@@ -263,3 +263,27 @@ def test_turnscope_clave_con_identidad() -> None:
 
     scope = TurnScope("telegram", "42", IdentityScope("user", "ana"))
     assert scope.clave_de_identidad == IdentityScope("user", "ana")
+
+
+# ---------------------------------------------------------------------------
+# reply_to — el canal fija adónde vuelve un aviso agendado desde esta conversación
+# ---------------------------------------------------------------------------
+
+
+def test_reply_to_cambia_el_routing_key():
+    """Android: un recordatorio agendado desde una sesión vuelve a ESA sesión,
+    no a la Bandeja del usuario."""
+    ctx = ChannelContext(channel_type="android", user_id="alberto", reply_to="alberto/s1")
+    assert ctx.routing_key == "android:alberto/s1"
+
+
+def test_sin_reply_to_el_routing_key_no_cambia():
+    """Telegram no lo fija: su comportamiento sigue igual (en grupos, al privado)."""
+    ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
+    assert ctx.reply_to is None
+    assert ctx.routing_key == "telegram:42"
+
+
+def test_reply_to_vacio_se_rechaza():
+    with pytest.raises(ValueError):
+        ChannelContext(channel_type="android", user_id="alberto", reply_to="  ")

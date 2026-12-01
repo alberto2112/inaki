@@ -926,3 +926,132 @@ async def test_reroute_que_falla_no_mata_el_turno():
     )
 
     assert result == "hecho igual"
+
+
+# ---------------------------------------------------------------------------
+# IInflightSource — fuente de drain inyectable (turno efímero, sin history.db)
+# ---------------------------------------------------------------------------
+
+
+async def test_inflight_en_memoria_drena_sin_history_store():
+    """Un turno que no toca history.db (efímero) drena mensajes en vuelo desde
+    una cola en memoria, en los mismos checkpoints que la fuente persistida."""
+    from inaki.kernel.domain.inflight import ColaInflight
+
+    initial_msg = Message(role=Role.USER, content="buscá casas")
+    cola = ColaInflight()
+    call_count = 0
+    visto_en_iter_2 = False
+
+    async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
+        nonlocal call_count, visto_en_iter_2
+        call_count += 1
+        if call_count == 1:
+            cola.encolar(Message(role=Role.USER, content="y que admita perros"))
+            return _tool_call_response()
+        visto_en_iter_2 = any(m.content == "y que admita perros" for m in messages)
+        return LLMResponse.of_text("listo")
+
+    llm = AsyncMock()
+    llm.complete = AsyncMock(side_effect=llm_complete)
+    llm.thinking_active = False
+
+    result = await run_tool_loop(
+        llm=llm,
+        tools=_make_tools(),
+        messages=[initial_msg],
+        system_prompt="x",
+        tool_schemas=[],
+        max_iterations=5,
+        circuit_breaker_threshold=3,
+        agent_id="agent1",
+        inflight=cola,
+    )
+
+    assert result == "listo"
+    assert visto_en_iter_2
+    assert await cola.pendientes() == []  # drenar vacía la cola
+
+
+async def test_inflight_en_memoria_respeta_checkpoint_c():
+    """Un mensaje que llega mientras el LLM genera la respuesta final no se
+    pierde: el checkpoint C lo drena y la respuesta deja de ser final."""
+    from inaki.kernel.domain.inflight import ColaInflight
+
+    cola = ColaInflight()
+    call_count = 0
+
+    async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            cola.encolar(Message(role=Role.USER, content="esperá, una cosa más"))
+            return LLMResponse.of_text("borrador")
+        return LLMResponse.of_text("final con la cosa más")
+
+    llm = AsyncMock()
+    llm.complete = AsyncMock(side_effect=llm_complete)
+    llm.thinking_active = False
+
+    result = await run_tool_loop(
+        llm=llm,
+        tools=_make_tools(),
+        messages=[Message(role=Role.USER, content="hola")],
+        system_prompt="x",
+        tool_schemas=[],
+        max_iterations=5,
+        circuit_breaker_threshold=3,
+        agent_id="agent1",
+        inflight=cola,
+    )
+
+    assert result == "final con la cosa más"
+    assert call_count == 2
+
+
+async def test_inflight_y_history_store_juntos_es_error():
+    """Dos fuentes de drain a la vez es ambiguo: el loop lo rechaza."""
+    from inaki.kernel.domain.inflight import ColaInflight
+
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=LLMResponse.of_text("x"))
+    llm.thinking_active = False
+
+    with pytest.raises(ValueError, match="inflight"):
+        await run_tool_loop(
+            llm=llm,
+            tools=_make_tools(),
+            messages=[Message(role=Role.USER, content="hola")],
+            system_prompt="x",
+            tool_schemas=[],
+            max_iterations=5,
+            circuit_breaker_threshold=3,
+            agent_id="agent1",
+            history_store=_FakeHistoryStore(),
+            scope=_SCOPE,
+            inflight=ColaInflight(),
+        )
+
+
+async def test_history_store_sin_scope_no_toca_el_store():
+    """Sin scope no hay drain: el loop no consulta el store ni bootstrapea."""
+    store = MagicMock(spec=IHistoryStore)
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=LLMResponse.of_text("ok"))
+    llm.thinking_active = False
+
+    result = await run_tool_loop(
+        llm=llm,
+        tools=_make_tools(),
+        messages=[Message(role=Role.USER, content="hola")],
+        system_prompt="x",
+        tool_schemas=[],
+        max_iterations=5,
+        circuit_breaker_threshold=3,
+        agent_id="agent1",
+        history_store=store,
+        scope=None,
+    )
+
+    assert result == "ok"
+    assert store.mock_calls == []

@@ -576,6 +576,12 @@ class RecordingIntermediateSink(IIntermediateSink):
         # Efímero: se muestra, no se acumula ni se persiste.
         await self._inner.thinking()
 
+    async def tool_started(self, name: str) -> None:
+        await self._inner.tool_started(name)
+
+    async def tool_finished(self, name: str, ok: bool) -> None:
+        await self._inner.tool_finished(name, ok)
+
 
 class PersistingIntermediateSink(IIntermediateSink):
     """Envuelve un sink real y persiste cada emisión EN CALIENTE.
@@ -602,3 +608,9 @@ class PersistingIntermediateSink(IIntermediateSink):
 
     async def thinking(self) -> None:
         await self._inner.thinking()
+
+    async def tool_started(self, name: str) -> None:
+        await self._inner.tool_started(name)
+
+    async def tool_finished(self, name: str, ok: bool) -> None:
+        await self._inner.tool_finished(name, ok)

@@ -658,7 +658,13 @@ async def run_tool_loop(
                     agent_id,
                 )
             else:
+                # Aviso efímero alrededor de la ejecución REAL: el canal decide si
+                # lo muestra ("process_photo · en curso"). Las rechazadas no corren.
+                if intermediate_sink is not None:
+                    await intermediate_sink.tool_started(tool_name)
                 result = await tools.execute(tool_name, **kwargs)
+                if intermediate_sink is not None:
+                    await intermediate_sink.tool_finished(tool_name, result.success)
             tracer.trace(
                 "tool.result",
                 tool=tool_name,

@@ -639,7 +639,9 @@ class RunAgentUseCase:
         - ``inflight`` es la cola en memoria donde el canal deja los mensajes que
           llegan mientras el turno corre (nunca ``record_user_message``);
         - ``identidad`` es explícita y NO se guarda en ``conversation_identity``;
-        - ``tracer`` permite al canal pasar uno que no registre contenido.
+        - ``tracer`` permite al canal pasar uno que no registre contenido;
+        - corre ``sin_rastro``: el kernel rechaza al ejecutar lo que deja rastro fuera
+          de la conversación (escribir memoria, agendar, delegar en background).
 
         Devuelve la respuesta, los mensajes nuevos del turno (con los tool results
         recortados como en una persistente, sin prometer un ``tool_output``) y el
@@ -663,6 +665,9 @@ class RunAgentUseCase:
                     identidad=identidad,
                     fuente=fuente,
                     tracer=tracer,
+                    # Nada de lo dicho deja huella: el kernel rechaza escribir
+                    # memoria, agendar y delegar en background (spec S5).
+                    sin_rastro=True,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -688,6 +693,7 @@ class RunAgentUseCase:
         identidad: IdentityScope | None = None,
         fuente: _FuenteDeHistoria | None = None,
         tracer: ITurnTracer | None = None,
+        sin_rastro: bool = False,
     ) -> str:
         """Cuerpo del turno. ``channel``/``chat_id`` llegan ya normalizados por ``execute``.
 
@@ -940,6 +946,7 @@ class RunAgentUseCase:
                 reroute_max_extra_tools=self._settings.tools_top_k,
                 tracer=turno,
                 turno_de_operador=es_operador,
+                sin_rastro=sin_rastro,
             )
         except ToolLoopMaxIterationsError as e:
             response = e.last_response or (

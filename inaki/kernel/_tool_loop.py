@@ -65,15 +65,28 @@ _RECHAZO_PRIVILEGIO = (
 )
 
 
-def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
-    """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
-    parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
-    objetivo = (
+# Rechazo de una operación que deja rastro (`ITool.trace_operations`) en un turno que
+# no puede dejarlo: la conversación efímera no se guarda en el servidor, así que
+# escribir memoria, agendar o delegar en background dejaría algo que no le pertenece.
+_RECHAZO_RASTRO = (
+    "SIN RASTRO — {objetivo} deja rastro fuera de esta conversación, y esta conversación "
+    "es efímera (no se guarda en el servidor): NO la vuelvas a llamar. Decile al usuario "
+    "que para eso abra una sesión persistente."
+)
+
+
+def _objetivo(tool_name: str, operacion: str | None) -> str:
+    return (
         f"la operación '{operacion}' de la tool '{tool_name}'"
         if operacion
         else f"la tool '{tool_name}'"
     )
-    return _RECHAZO_PRIVILEGIO.format(objetivo=objetivo)
+
+
+def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
+    """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
+    parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
+    return _RECHAZO_PRIVILEGIO.format(objetivo=_objetivo(tool_name, operacion))
 
 
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
@@ -230,6 +243,7 @@ async def run_tool_loop(
     reroute_max_extra_tools: int = 0,
     tracer: ITurnTracer | None = None,
     turno_de_operador: bool = False,
+    sin_rastro: bool = False,
 ) -> str:
     """
     Ejecuta el loop LLM + tool-dispatch hasta obtener respuesta final o
@@ -335,6 +349,11 @@ async def run_tool_loop(
             declara ``requires_operator`` se rechaza ANTES de ejecutarse. Default
             ``False`` (falla cerrado): el one-shot de la delegación no lo pasa, así
             que un hijo nunca hereda el privilegio del turno del padre.
+        sin_rastro: True en un turno que no puede dejar rastro fuera de la
+            conversación (el efímero). Una llamada que ``tools.leaves_trace``
+            reporta (escribir memoria, agendar, delegar en background) se rechaza
+            ANTES de ejecutarse, en la misma puerta que el privilegio. Default
+            ``False``: no se consulta.
 
     Returns:
         El texto de respuesta final del LLM (sin tool calls).
@@ -618,6 +637,22 @@ async def run_tool_loop(
                 )
                 logger.warning(
                     "[privilegio] '%s'%s rechazada: turno sin operador (agent=%s)",
+                    tool_name,
+                    f" (operación '{operacion}')" if operacion else "",
+                    agent_id,
+                )
+            elif sin_rastro and tools.leaves_trace(tool_name, kwargs):
+                operacion = tools.operation_of(tool_name, kwargs)
+                rechazo = _RECHAZO_RASTRO.format(objetivo=_objetivo(tool_name, operacion))
+                result = ToolResult(
+                    tool_name=tool_name,
+                    output=rechazo,
+                    success=False,
+                    error=rechazo,
+                    retryable=False,
+                )
+                logger.info(
+                    "[sin-rastro] '%s'%s rechazada: turno efímero (agent=%s)",
                     tool_name,
                     f" (operación '{operacion}')" if operacion else "",
                     agent_id,

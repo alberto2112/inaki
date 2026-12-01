@@ -322,3 +322,73 @@ async def test_execute_persistente_sigue_igual(uc, mock_history):
 
     mock_history.load.assert_awaited()
     mock_history.append.assert_awaited()
+
+
+# --- Sin rastro (T4) ------------------------------------------------------------
+
+
+async def test_el_turno_inyectado_corre_sin_rastro(uc):
+    visto: list[dict] = []
+
+    async def loop_espia(*_a, **kw):
+        visto.append(kw)
+        return "ok"
+
+    with patch("inaki.kernel.run_agent.run_tool_loop", new=loop_espia):
+        await _inyectado(uc)
+
+    assert visto[0]["sin_rastro"] is True
+
+
+async def test_el_turno_persistente_puede_dejar_rastro(uc):
+    visto: list[dict] = []
+
+    async def loop_espia(*_a, **kw):
+        visto.append(kw)
+        return "ok"
+
+    with patch("inaki.kernel.run_agent.run_tool_loop", new=loop_espia):
+        await uc.execute("hola", channel="telegram", chat_id="42")
+
+    assert visto[0]["sin_rastro"] is False
+
+
+async def test_en_un_turno_efimero_delegate_sync_no_se_ejecuta(uc, mock_llm, mock_tools):
+    """Regresión del verificador de T4: un hijo ``delegate(wait=True)`` corría con las
+    tools del padre sin saber que el turno era efímero y podía escribir memoria."""
+    from inaki.agents.delegation.delegate_tool import DelegateTool
+
+    mock_tools.leaves_trace = lambda nombre, kwargs: (
+        DelegateTool.__new__(DelegateTool).leaves_trace(kwargs) if nombre == "delegate" else False
+    )
+    mock_tools.operation_of = lambda nombre, kwargs: None
+    mock_tools.execute = AsyncMock(
+        return_value=ToolResult(tool_name="delegate", output="hecho", success=True)
+    )
+    mock_llm.complete = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                text_blocks=[],
+                tool_calls=[
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "delegate",
+                            "arguments": json.dumps(
+                                {"agent_id": "dev", "task": "guardá esto en memoria", "wait": True}
+                            ),
+                        },
+                    }
+                ],
+                raw="",
+            ),
+            LLMResponse.of_text("no puedo delegar acá"),
+        ]
+    )
+
+    resultado = await _inyectado(uc)
+
+    mock_tools.execute.assert_not_awaited()
+    rechazo = next(m for m in resultado.mensajes_nuevos if m.role == Role.TOOL)
+    assert "SIN RASTRO" in rechazo.content

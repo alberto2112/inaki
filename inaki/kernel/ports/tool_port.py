@@ -60,6 +60,26 @@ class ITool(ABC):
     # Nombre del parámetro que despacha la operación (casi siempre "operation").
     operation_param: str | None = None
 
+    # Operaciones que dejan RASTRO fuera de la conversación (escribir memoria,
+    # agendar, delegar en background). Gemelo de `requires_operator`: la tool DECLARA,
+    # el canal DECIDE si el turno puede dejar rastro (un turno efímero no) y el kernel
+    # HACE CUMPLIR en `run_tool_loop(sin_rastro=True)`. Exige `operation_param` y que
+    # cada operación esté en el `enum` del parámetro (`ToolRegistry.register` lo
+    # valida). Una tool cuya operación no sale de un parámetro sobrescribe
+    # `leaves_trace`. Vacía (default) → la tool nunca deja rastro.
+    trace_operations: frozenset[str] = frozenset()
+
+    def leaves_trace(self, kwargs: Mapping[str, Any]) -> bool:
+        """``True`` si ESTA llamada deja rastro fuera de la conversación.
+
+        Con ``trace_operations`` declarada, una operación ausente cuenta como que deja
+        rastro: falla cerrado, igual que el privilegio.
+        """
+        if not self.trace_operations:
+            return False
+        operacion = self.operation_of(kwargs)
+        return operacion is None or operacion in self.trace_operations
+
     def operation_of(self, kwargs: Mapping[str, Any]) -> str | None:
         """La operación que piden estos kwargs, normalizada; ``None`` si no hay.
 
@@ -94,6 +114,15 @@ class IToolExecutor(ABC):
         inexistente devuelve ``False``: el rechazo de "no encontrada" ya la corta.
         """
         ...
+
+    def leaves_trace(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        """True si ESTA llamada deja rastro fuera de la conversación (ver ``ITool``).
+
+        El default es ``True``: un executor que no lo implemente no puede dejar que un
+        turno efímero escriba memoria o agende (falla cerrado). Solo se consulta con
+        ``run_tool_loop(sin_rastro=True)``.
+        """
+        return True
 
     def operation_of(self, tool_name: str, kwargs: Mapping[str, Any]) -> str | None:
         """La operación que piden estos kwargs, o ``None``. SOLO para redactar el rechazo.

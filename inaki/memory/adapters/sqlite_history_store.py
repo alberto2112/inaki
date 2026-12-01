@@ -477,6 +477,7 @@ class SQLiteHistoryStore(IHistoryStore):
         self,
         agent_id: str,
         channels: list[str] | None = None,
+        conversacion: IdentityScope | None = None,
     ) -> list[LotePendiente]:
         # La identidad efectiva es la de la conversación si la tiene guardada y,
         # si no, la propia conversación (LEFT JOIN + COALESCE).
@@ -494,6 +495,9 @@ class SQLiteHistoryStore(IHistoryStore):
         if channels:
             sql += f" AND h.channel IN ({', '.join('?' * len(channels))})"
             params.extend(channels)
+        if conversacion is not None:
+            sql += " AND h.channel = ? AND h.chat_id = ?"
+            params.extend([conversacion.channel, conversacion.chat_id])
         sql += " ORDER BY h.id ASC"
 
         async with self._conn() as conn:
@@ -519,6 +523,17 @@ class SQLiteHistoryStore(IHistoryStore):
             LotePendiente(identidad=clave, ids=tuple(ids), mensajes=tuple(mensajes))
             for clave, (ids, mensajes) in grupos.items()
         ]
+
+    async def count_uninfused(self, agent_id: str, conversacion: IdentityScope) -> int:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            rows = await conn.execute_fetchall(
+                "SELECT COUNT(*) FROM history WHERE agent_id = ? AND channel = ? "
+                "AND chat_id = ? AND infused = 0 "
+                "AND role IN ('user', 'assistant') AND tool_calls IS NULL",
+                (agent_id, conversacion.channel, conversacion.chat_id),
+            )
+        return int(list(rows)[0][0])
 
     async def mark_infused_ids(self, agent_id: str, ids: Sequence[int]) -> int:
         if not ids:

@@ -22,15 +22,21 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Protocol
 
 from inaki.kernel.domain.skill import Skill
 from inaki.kernel.domain.agent_context import AgentContext
 from inaki.kernel.domain.agent_info import AgentInfoDTO
 from inaki.kernel.domain.agent_settings import RunAgentSettings
 from inaki.kernel.domain.conversation_state import ConversationState
+from inaki.kernel.domain.historial_protocolar import (
+    normalizar_grupos_protocolares,
+    ventana_por_conversacion,
+)
+from inaki.kernel.domain.inflight import IInflightSource
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 from inaki.kernel.ports.channel_port import IIntermediateSink
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
@@ -89,6 +95,192 @@ _TRUNCADO_MARCADOR = (
     "\n…[{omitidos} of {total} chars omitted. Full output still stored: "
     'call tool_output with ref="{ref}"]…\n'
 )
+# Turno inyectado (efímero): el output completo NO se guarda en ningún lado, así
+# que el marcador no puede prometer un ``tool_output`` (invariante
+# ``tool-output-completo``: "no lo tengo" no es "no pasó").
+_TRUNCADO_MARCADOR_SIN_ARCHIVO = (
+    "\n…[{omitidos} of {total} chars omitted. The full output was not kept: "
+    "this conversation is not stored on the server]…\n"
+)
+
+
+@dataclass
+class TurnoInyectado:
+    """Resultado de ``execute_inyectado``: lo que el cliente guarda del turno.
+
+    ``mensajes_nuevos`` va en el orden en que el LLM los vio: el user del turno,
+    el rastro protocolar (assistant con tool_calls y tool results recortados),
+    los mensajes en vuelo drenados y la respuesta final. ``estado`` es el sticky
+    state que el cliente devuelve en el turno siguiente.
+    """
+
+    respuesta: str
+    mensajes_nuevos: list[Message] = field(default_factory=list)
+    estado: ConversationState = field(default_factory=ConversationState)
+
+
+class _FuenteDeHistoria(Protocol):
+    """De dónde sale y adónde va el historial de un turno (interna del kernel).
+
+    ``_HistoriaPersistida`` es ``history.db`` (el turno de siempre);
+    ``_HistoriaInyectada`` es el historial que manda el cliente y nunca toca la DB.
+    """
+
+    persiste: bool
+
+    async def cargar(self) -> list[Message]: ...
+
+    async def cargar_estado(self) -> ConversationState: ...
+
+    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+        """Registra el user del turno y devuelve los kwargs de drain del tool loop."""
+        ...
+
+    async def registrar(self, msg: Message) -> None: ...
+
+    async def registrar_rastro(self, msg: Message) -> None: ...
+
+    async def guardar_estado(self, estado: ConversationState) -> None: ...
+
+
+class _HistoriaPersistida:
+    """``history.db``: exactamente el comportamiento previo de ``_execute_turn``."""
+
+    def __init__(
+        self, uc: RunAgentUseCase, agent_id: str, channel: str, chat_id: str, ephemeral: bool
+    ) -> None:
+        self._uc = uc
+        self._history = uc._history
+        self._agent_id = agent_id
+        self._channel = channel
+        self._chat_id = chat_id
+        self._ephemeral = ephemeral
+        self.persiste = not ephemeral
+
+    async def cargar(self) -> list[Message]:
+        # Aislar historial por (channel, chat_id) salvo que merge_chats esté activo.
+        # Sin filtro, el LLM recibiría mensajes de otros chats del mismo agente
+        # (p. ej. privado de Telegram viendo mensajes del grupo).
+        if self._uc._settings.merge_chats:
+            return await self._history.load(self._agent_id)
+        return await self._history.load(
+            self._agent_id, channel=self._channel, chat_id=self._chat_id
+        )
+
+    async def cargar_estado(self) -> ConversationState:
+        return await self._history.load_state(
+            self._agent_id, channel=self._channel, chat_id=self._chat_id
+        )
+
+    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+        """Persiste el user del turno ANTES de llamar al LLM y arma el drain.
+
+        Si el provider tira (timeout, 4xx, 5xx) la pregunta del usuario queda
+        guardada y el próximo turno la ve. En el flujo history-derived
+        (``user_input=None``) el mensaje ya lo persistió ``record_user_message``:
+        no hay doble persistencia. El cursor del drain es el rowid que devuelve
+        ese append (baseline exacto); sin append (history-derived y ephemeral) cae
+        a MAX(id) del scope. Por rowid, no por conteo: inmune a la ventana
+        ``max_messages`` y al coalesce (``in-flight-message-injection``). Race
+        residual aceptado (uso doméstico): un mensaje que aterrice entre el load
+        del historial y esta línea entra recién en el próximo turno.
+        """
+        history_cursor: int | None = None
+        if not self._ephemeral and user_msg is not None:
+            history_cursor = await self._history.append(
+                self._agent_id, user_msg, channel=self._channel, chat_id=self._chat_id
+            )
+        if history_cursor is None:
+            history_cursor = await self._history.last_row_id(
+                self._agent_id, channel=self._channel, chat_id=self._chat_id
+            )
+        return {
+            "history_store": self._history,
+            "scope": (self._agent_id, self._channel, self._chat_id),
+            "history_cursor": history_cursor,
+        }
+
+    async def registrar(self, msg: Message) -> None:
+        await self._history.append(
+            self._agent_id, msg, channel=self._channel, chat_id=self._chat_id
+        )
+
+    async def registrar_rastro(self, msg: Message) -> None:
+        await self._uc._append_trace(
+            self._agent_id, msg, channel=self._channel, chat_id=self._chat_id
+        )
+
+    async def guardar_estado(self, estado: ConversationState) -> None:
+        await self._history.save_state(
+            self._agent_id, estado, channel=self._channel, chat_id=self._chat_id
+        )
+
+
+class _InflightQueRegistra:
+    """Drena la cola del canal y anota lo drenado en los mensajes nuevos del turno.
+
+    Así el cliente recibe el mensaje en vuelo en la posición en que el LLM lo vio.
+    """
+
+    def __init__(self, fuente: IInflightSource, nuevos: list[Message]) -> None:
+        self._fuente = fuente
+        self._nuevos = nuevos
+
+    async def pendientes(self) -> list[Message]:
+        drenados = await self._fuente.pendientes()
+        self._nuevos.extend(drenados)
+        return drenados
+
+
+class _HistoriaInyectada:
+    """Historial que manda el cliente: se recorta, se normaliza y nunca toca history.db."""
+
+    persiste = True
+
+    def __init__(
+        self,
+        uc: RunAgentUseCase,
+        historial: Sequence[Message],
+        estado: ConversationState | None,
+        inflight: IInflightSource | None,
+    ) -> None:
+        self._uc = uc
+        self._historial = historial
+        self._estado = estado or ConversationState()
+        self._inflight = inflight
+        self.nuevos: list[Message] = []
+        self.estado_final: ConversationState = self._estado
+
+    async def cargar(self) -> list[Message]:
+        # Misma regla que el load SQL: ventana por conversación y después
+        # normalización de grupos protocolares (un grupo roto es un 400).
+        ventana = ventana_por_conversacion(
+            self._historial, self._uc._settings.historial_max_mensajes
+        )
+        return normalizar_grupos_protocolares(ventana)
+
+    async def cargar_estado(self) -> ConversationState:
+        return self._estado
+
+    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+        if user_msg is not None:
+            self.nuevos.append(user_msg)
+        inflight = (
+            _InflightQueRegistra(self._inflight, self.nuevos)
+            if self._inflight is not None
+            else None
+        )
+        return {"history_store": None, "inflight": inflight}
+
+    async def registrar(self, msg: Message) -> None:
+        self.nuevos.append(msg)
+
+    async def registrar_rastro(self, msg: Message) -> None:
+        recortado = self._uc._truncate_tool_result(msg, con_archivo=False)
+        self.nuevos.append(recortado[0] if recortado is not None else msg)
+
+    async def guardar_estado(self, estado: ConversationState) -> None:
+        self.estado_final = estado
 
 
 @dataclass
@@ -420,6 +612,66 @@ class RunAgentUseCase:
             return identidad
         return await self._history.load_identity(agent_id, channel, chat_id)
 
+    async def execute_inyectado(
+        self,
+        *,
+        historial: Sequence[Message],
+        estado: ConversationState | None,
+        user_input: str,
+        ctx: ChannelContext | None,
+        channel: str,
+        chat_id: str,
+        identidad: IdentityScope | None,
+        intermediate_sink: IIntermediateSink | None = None,
+        es_operador: bool = False,
+        inflight: IInflightSource | None = None,
+        tracer: ITurnTracer | None = None,
+    ) -> TurnoInyectado:
+        """Turno con el historial que manda el cliente; nunca toca ``history.db``.
+
+        Es el turno efímero del canal Android: el historial vive en el dispositivo.
+        Corre el MISMO ``_execute_turn`` que ``execute`` (digest, routing, knowledge,
+        tool loop) con otra fuente de historia:
+
+        - ``historial`` entra con la ventana por conversación
+          (``historial_max_mensajes``) y normalizado (grupos protocolares sanos);
+        - ``estado`` es el sticky state que devolvió el turno anterior;
+        - ``inflight`` es la cola en memoria donde el canal deja los mensajes que
+          llegan mientras el turno corre (nunca ``record_user_message``);
+        - ``identidad`` es explícita y NO se guarda en ``conversation_identity``;
+        - ``tracer`` permite al canal pasar uno que no registre contenido.
+
+        Devuelve la respuesta, los mensajes nuevos del turno (con los tool results
+        recortados como en una persistente, sin prometer un ``tool_output``) y el
+        estado sticky resultante.
+        """
+        fuente = _HistoriaInyectada(self, historial, estado, inflight)
+        token = set_current_channel_context(ctx)
+        try:
+            token_scope = set_current_turn_scope(TurnScope(channel, chat_id, identidad))
+            try:
+                respuesta = await self._execute_turn(
+                    user_input=user_input,
+                    tools_override=None,
+                    intermediate_sink=intermediate_sink,
+                    ctx=ctx,
+                    channel=channel,
+                    chat_id=chat_id,
+                    ephemeral=False,
+                    skip_marker=None,
+                    es_operador=es_operador,
+                    identidad=identidad,
+                    fuente=fuente,
+                    tracer=tracer,
+                )
+            finally:
+                reset_current_turn_scope(token_scope)
+        finally:
+            reset_current_channel_context(token)
+        return TurnoInyectado(
+            respuesta=respuesta, mensajes_nuevos=fuente.nuevos, estado=fuente.estado_final
+        )
+
     async def _execute_turn(
         self,
         user_input: str | None,
@@ -434,6 +686,8 @@ class RunAgentUseCase:
         query: str | None = None,
         skip_routing: bool = False,
         identidad: IdentityScope | None = None,
+        fuente: _FuenteDeHistoria | None = None,
+        tracer: ITurnTracer | None = None,
     ) -> str:
         """Cuerpo del turno. ``channel``/``chat_id`` llegan ya normalizados por ``execute``.
 
@@ -443,7 +697,9 @@ class RunAgentUseCase:
         sticky state, debug de foto).
         """
         agent_id = self._settings.agent_id
-        turno = self._tracer.bind(
+        if fuente is None:
+            fuente = _HistoriaPersistida(self, agent_id, channel, chat_id, ephemeral)
+        turno = (tracer or self._tracer).bind(
             agent_id=agent_id, turn_id=uuid.uuid4().hex[:12], channel=channel, chat_id=chat_id
         )
         turno.trace(
@@ -478,13 +734,7 @@ class RunAgentUseCase:
         # y sin ella el LLM no sabría que el path local del bloque es accionable.
         extra_sections_snapshot.append(ATTACHMENTS_SECTION)
 
-        # Aislar historial por (channel, chat_id) salvo que merge_chats esté activo.
-        # Sin filtro, el LLM recibiría mensajes de otros chats del mismo agente
-        # (p. ej. privado de Telegram viendo mensajes del grupo).
-        if self._settings.merge_chats:
-            history = await self._history.load(agent_id)
-        else:
-            history = await self._history.load(agent_id, channel=channel, chat_id=chat_id)
+        history = await fuente.cargar()
 
         # Modo "history-derived": el caller ya persistió los mensajes vía
         # ``record_user_message``. La query para embedding/routing se deriva del
@@ -508,7 +758,7 @@ class RunAgentUseCase:
 
         clave = identidad or IdentityScope(channel, chat_id)
         digest_text = self._read_digest(channel=clave.channel, chat_id=clave.chat_id)
-        prev_state = await self._history.load_state(agent_id, channel=channel, chat_id=chat_id)
+        prev_state = await fuente.cargar_estado()
 
         routing = await run_semantic_routing(
             query=query,
@@ -574,33 +824,7 @@ class RunAgentUseCase:
             messages=[{"role": m.role.value, "content": m.content} for m in messages],
         )
 
-        # Persistir el user_msg ANTES del LLM call. Si el provider tira
-        # (timeout, 4xx, 5xx, etc.) la pregunta del usuario queda guardada y
-        # el próximo turno la puede ver. Antes la persistencia ocurría DESPUÉS
-        # del LLM y cualquier error del provider hacía que el mensaje del
-        # usuario se perdiera silenciosamente. En el flujo history-derived
-        # (user_input=None) el mensaje ya fue persistido vía record_user_message,
-        # así que no hay double-persist.
-        # Baseline del drain del tool loop: el rowid de la última fila del scope
-        # que este turno YA tiene en contexto. Preferimos el id que devuelve el
-        # append del user_msg (exacto); en los flujos sin append (history-derived
-        # — record_user_message ya persistió — y ephemeral) cae a MAX(id) del
-        # scope. Reemplaza el conteo de users sobre load(): la ventana
-        # max_messages hacía el conteo ciego cuando estaba llena (un mensaje
-        # nuevo expulsa otro del borde y el total no crece) — el "para" del
-        # usuario jamás llegaba al LLM. El cursor por rowid es inmune a la
-        # ventana y al coalesce. Race residual aceptado (uso doméstico): un
-        # mensaje que aterrice entre el load del historial y esta línea queda
-        # fuera del turno actual, pero aparece en el próximo.
-        history_cursor: int | None = None
-        if not ephemeral and user_msg is not None:
-            history_cursor = await self._history.append(
-                agent_id, user_msg, channel=channel, chat_id=chat_id
-            )
-        if history_cursor is None:
-            history_cursor = await self._history.last_row_id(
-                agent_id, channel=channel, chat_id=chat_id
-            )
+        drain_kwargs = await fuente.abrir(user_msg)
 
         # incremental-persist: la persistencia del rastro del turno (narración +
         # tool calls) puede ocurrir EN CALIENTE, mensaje a mensaje, o en batch al
@@ -612,7 +836,7 @@ class RunAgentUseCase:
         # crash/restart del daemon no borra minutos de trabajo ya narrado, y
         # los mensajes in-flight del usuario quedan intercalados en su orden
         # real (la normalización de grupos del store los reubica al cargar).
-        incremental = not ephemeral and skip_marker is None
+        incremental = fuente.persiste and skip_marker is None
 
         # Narración en vivo (texto que acompaña tool_calls): con el flag
         # persist-tool-calls activo viaja dentro del content del assistant del
@@ -625,12 +849,7 @@ class RunAgentUseCase:
             if incremental:
 
                 async def _persist_narration(block: str) -> None:
-                    await self._history.append(
-                        agent_id,
-                        Message(role=Role.ASSISTANT, content=block),
-                        channel=channel,
-                        chat_id=chat_id,
-                    )
+                    await fuente.registrar(Message(role=Role.ASSISTANT, content=block))
 
                 loop_sink = PersistingIntermediateSink(intermediate_sink, _persist_narration)
             else:
@@ -648,7 +867,7 @@ class RunAgentUseCase:
             if incremental:
 
                 async def _persist_trace_msg(msg: Message) -> None:
-                    await self._append_trace(agent_id, msg, channel=channel, chat_id=chat_id)
+                    await fuente.registrar_rastro(msg)
 
                 persist_trace = _persist_trace_msg
             else:
@@ -696,12 +915,10 @@ class RunAgentUseCase:
                 agent_id=self._settings.agent_id,
                 intermediate_sink=loop_sink,
                 request_delay_seconds=self._settings.request_delay_seconds,
-                # in-flight-message-injection: activamos drainage pasando el
-                # history store y el scope del turno. El loop releerá history
-                # entre iteraciones y drenará mensajes role=user nuevos.
-                history_store=self._history,
-                scope=(agent_id, channel, chat_id),
-                history_cursor=history_cursor,
+                # in-flight-message-injection: la fuente decide de dónde drena el
+                # loop — history.db con cursor por rowid (persistente) o la cola
+                # en memoria del canal (inyectado).
+                **drain_kwargs,
                 tool_trace=tool_trace,
                 # tool-page-in: el agente principal puede paginar cualquier tool
                 # de su registry si el LLM la llama sin que el routing la haya
@@ -734,7 +951,7 @@ class RunAgentUseCase:
         # marcador aparece en cualquier parte de la respuesta, descartamos persistencia.
         skip_persist = is_skip_response(response, skip_marker)
 
-        if not ephemeral and not skip_persist:
+        if fuente.persiste and not skip_persist:
             # Persistimos los intermedios ANTES que la respuesta final: mismo
             # orden en que el usuario los recibió en el canal. Mismo guard que
             # la respuesta final (ephemeral/skip_persist) — un turno de prueba
@@ -745,31 +962,18 @@ class RunAgentUseCase:
                 # que persistimos ESTE trace y NO además recording_sink.messages (sería
                 # duplicar la misma narración). Los tool results se truncan al persistir.
                 for msg in tool_trace:
-                    await self._append_trace(agent_id, msg, channel=channel, chat_id=chat_id)
+                    await fuente.registrar_rastro(msg)
             elif recording_sink is not None:
                 for block in recording_sink.messages:
-                    await self._history.append(
-                        agent_id,
-                        Message(role=Role.ASSISTANT, content=block),
-                        channel=channel,
-                        chat_id=chat_id,
-                    )
+                    await fuente.registrar(Message(role=Role.ASSISTANT, content=block))
             if routing.state_dirty:
-                await self._history.save_state(
-                    agent_id,
+                await fuente.guardar_estado(
                     ConversationState(
                         sticky_skills=routing.new_sticky_skills,
                         sticky_tools=routing.new_sticky_tools,
-                    ),
-                    channel=channel,
-                    chat_id=chat_id,
+                    )
                 )
-            await self._history.append(
-                agent_id,
-                Message(role=Role.ASSISTANT, content=response),
-                channel=channel,
-                chat_id=chat_id,
-            )
+            await fuente.registrar(Message(role=Role.ASSISTANT, content=response))
 
         turno.trace("turn.end", response=response, skip_persist=skip_persist)
         return response
@@ -797,7 +1001,9 @@ class RunAgentUseCase:
             agent_id, persistido, channel=channel, chat_id=chat_id, full_output=archivo
         )
 
-    def _truncate_tool_result(self, message: Message) -> tuple[Message, ToolOutputArchive] | None:
+    def _truncate_tool_result(
+        self, message: Message, *, con_archivo: bool = True
+    ) -> tuple[Message, ToolOutputArchive] | None:
         """``(mensaje truncado, output completo)``, o ``None`` si no hay que truncar.
 
         Los mensajes que no son ``role=tool`` nunca se recortan (el assistant con
@@ -811,7 +1017,8 @@ class RunAgentUseCase:
         cabeza = max_chars * _TRUNCADO_PROPORCION_CABEZA // 100
         cola = max_chars - cabeza
         omitidos = len(content) - max_chars
-        marcador = _TRUNCADO_MARCADOR.format(omitidos=omitidos, total=len(content), ref=ref)
+        plantilla = _TRUNCADO_MARCADOR if con_archivo else _TRUNCADO_MARCADOR_SIN_ARCHIVO
+        marcador = plantilla.format(omitidos=omitidos, total=len(content), ref=ref)
         truncated = content[:cabeza] + marcador + (content[-cola:] if cola else "")
         return (
             message.model_copy(update={"content": truncated}),

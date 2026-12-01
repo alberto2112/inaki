@@ -34,7 +34,6 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    ```yaml
    channels:
      telegram:
-       allowed_user_ids: [YOUR_USER_ID]
        allowed_chat_ids: []          # will be filled after Scenario D
        groups:
          behavior: mention
@@ -50,7 +49,6 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    ```yaml
    channels:
      telegram:
-       allowed_user_ids: [YOUR_USER_ID]
        allowed_chat_ids: []
        groups:
          behavior: mention
@@ -86,7 +84,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
 
 **Steps:**
 
-1. From your account (in `allowed_user_ids`), send a message in the group.
+1. From your own account, send a message in the group.
 2. **Expected:** no bot responds in Telegram.
 3. In the Pi_A logs:
    ```

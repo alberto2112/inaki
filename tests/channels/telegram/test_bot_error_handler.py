@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from telegram.error import BadRequest, NetworkError, TimedOut
 
+from tests.channels.telegram.conftest import ADMISION_PRIVADA
 from inaki.channels.telegram.ports import TelegramChannelSettings
 
 
@@ -26,9 +27,7 @@ def settings() -> MagicMock:
     cfg.id = "dev"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
-    cfg.telegram = TelegramChannelSettings(
-        token="dummy-token", allowed_user_ids=("12345",), reactions=False
-    )
+    cfg.telegram = TelegramChannelSettings(token="dummy-token", reactions=False)
     return cfg
 
 
@@ -135,7 +134,7 @@ async def test_run_pipeline_timed_out_no_muestra_error_al_usuario(bot, caplog) -
         ),
         caplog.at_level(logging.WARNING),
     ):
-        await bot._turns.run(update, user_input="hola", chat_type="private")
+        await bot._turns.run(update, "hola", ADMISION_PRIVADA, chat_type="private")
 
     # Se logueó como blip de red, sin ERROR ni traceback.
     assert any("error de red entregando" in r.getMessage() for r in caplog.records)
@@ -162,7 +161,7 @@ async def test_run_pipeline_error_real_si_muestra_error(bot, caplog) -> None:
         ),
         caplog.at_level(logging.WARNING),
     ):
-        await bot._turns.run(update, user_input="hola", chat_type="private")
+        await bot._turns.run(update, "hola", ADMISION_PRIVADA, chat_type="private")
 
     assert any(r.levelno == logging.ERROR for r in caplog.records)
     update.message.reply_text.assert_awaited_once()

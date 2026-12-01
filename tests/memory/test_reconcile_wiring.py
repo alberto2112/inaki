@@ -44,6 +44,7 @@ from inaki.memory.tools.memory_tool import MemoryTool
 from inaki.memory.tools.search_history_tool import SearchHistoryTool
 from inaki.memory.tools.tool_output_tool import ToolOutputTool
 from inaki.memory.use_cases.digest import DigestWriter
+from inaki.kernel.ports.identity_port import IReetiquetadorDeIdentidad
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
 from inaki.memory.wiring import (
     MemoryJobs,
@@ -51,6 +52,7 @@ from inaki.memory.wiring import (
     build_memory_jobs,
     build_memory_settings,
     build_memory_tools,
+    build_reetiquetador,
     wire_sub_agentes_de_memoria,
 )
 
@@ -395,7 +397,7 @@ def test_build_memory_tools_devuelve_memory_search_history_y_tool_output() -> No
         memory=memory,
         embedder=FakeEmbedder(),
         history=AsyncMock(),
-        get_channel_context=lambda: None,
+        get_identidad=lambda: None,
         digest=digest,
     )
 
@@ -403,6 +405,19 @@ def test_build_memory_tools_devuelve_memory_search_history_y_tool_output() -> No
     assert isinstance(tools[0], MemoryTool)
     assert isinstance(tools[1], SearchHistoryTool)
     assert isinstance(tools[2], ToolOutputTool)
+
+
+def test_build_reetiquetador_arma_el_use_case_con_el_digest_del_agente() -> None:
+    memory = MagicMock()
+    digest = DigestWriter(
+        memory, agent_id="test-agent", settings=build_memory_settings(_make_memory_config())
+    )
+
+    uc = build_reetiquetador(
+        _make_agent_config(), memory=memory, history=AsyncMock(), digest=digest
+    )
+
+    assert isinstance(uc, IReetiquetadorDeIdentidad)
 
 
 # ---------------------------------------------------------------------------
@@ -430,3 +445,33 @@ def test_build_memory_jobs_comparte_la_instancia_de_digest_con_el_caller() -> No
 
     assert jobs.consolidate is not None
     assert jobs.consolidate._digest is digest
+
+
+def _cfg_con_digest(plantilla: str) -> AgentConfig:
+    mem = MemoriesConfig(db_filename=":memory:", digest_filename=plantilla)
+    return _make_agent_config(agent_id="agente-x", memory_cfg=mem)
+
+
+def test_build_digest_writer_avisa_si_el_template_no_tiene_agent_id(caplog) -> None:
+    import logging
+
+    from inaki.memory.wiring import build_digest_writer
+
+    cfg = _cfg_con_digest("mem/propio_{channel}_{chat_id}.md")
+    with caplog.at_level(logging.WARNING):
+        build_digest_writer(cfg, AsyncMock())
+
+    avisos = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("agente-x" in m and "propio_{channel}_{chat_id}" in m for m in avisos)
+
+
+def test_build_digest_writer_no_avisa_con_agent_id(caplog) -> None:
+    import logging
+
+    from inaki.memory.wiring import build_digest_writer
+
+    cfg = _cfg_con_digest("mem/d_{agent_id}_{channel}_{chat_id}.md")
+    with caplog.at_level(logging.WARNING):
+        build_digest_writer(cfg, AsyncMock())
+
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]

@@ -124,7 +124,6 @@ def config_files(home: Path) -> tuple[Path, Path]:
             channels:
               telegram:
                 token: "{TELEGRAM_TOKEN}"
-                allowed_user_ids: ["{USER_ID}"]
                 voice_enabled: false
             """
         ),

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests.channels.telegram.conftest import GateAbierto
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.channel_context import ChannelContext
@@ -45,11 +46,12 @@ def _make_bot(run_agent_response: str = "ok") -> tuple[TelegramBot, MagicMock]:
     agent_cfg.id = "test-agent"
     agent_cfg.telegram = TelegramChannelSettings(
         token="fake-token",
-        allowed_user_ids=(),
         reactions=False,
     )
 
     container = MagicMock()
+
+    container.identity_gate = GateAbierto()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value=run_agent_response)
     container.run_agent.set_extra_system_sections = MagicMock()

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,7 +31,12 @@ from typing import AsyncIterator
 import aiosqlite
 
 from inaki.kernel.domain.conversation_state import ConversationState
-from inaki.kernel.ports.history_port import IHistoryStore, ToolOutputArchive
+from inaki.kernel.ports.history_port import (
+    IHistoryStore,
+    LotePendiente,
+    ToolOutputArchive,
+)
+from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
@@ -103,6 +109,18 @@ CREATE TABLE IF NOT EXISTS agent_state (
     chat_id    TEXT    NOT NULL DEFAULT '',
     state_json TEXT    NOT NULL,
     updated_at TEXT    NOT NULL,
+    PRIMARY KEY (agent_id, channel, chat_id)
+);
+"""
+
+# Identidad por CONVERSACIÓN (no por fila de history). ``clear`` no la toca.
+_CREATE_IDENTITY_TABLE = """
+CREATE TABLE IF NOT EXISTS conversation_identity (
+    agent_id         TEXT NOT NULL,
+    channel          TEXT NOT NULL,
+    chat_id          TEXT NOT NULL,
+    identity_channel TEXT NOT NULL,
+    identity_chat_id TEXT NOT NULL,
     PRIMARY KEY (agent_id, channel, chat_id)
 );
 """
@@ -235,6 +253,7 @@ class SQLiteHistoryStore(IHistoryStore):
         await conn.execute(_CREATE_CHANNEL_CHAT_INDEX)
         await conn.execute(_CREATE_FULL_REF_INDEX)
         await self._ensure_agent_state_schema(conn)
+        await conn.execute(_CREATE_IDENTITY_TABLE)
         await conn.commit()
 
     async def _ensure_history_columns(self, conn: aiosqlite.Connection) -> None:
@@ -527,73 +546,74 @@ class SQLiteHistoryStore(IHistoryStore):
         # DESC en el SQL → más recientes primero (lo que se quiere en una búsqueda).
         return [self._row_to_message(r) for r in rows]
 
-    async def load_uninfused(
+    async def load_uninfused_por_identidad(
         self,
         agent_id: str,
         channels: list[str] | None = None,
-    ) -> list[Message]:
-        base_sql = f"SELECT {_COLS} FROM history WHERE agent_id = ? AND infused = 0"
+    ) -> list[LotePendiente]:
+        # La identidad efectiva es la de la conversación si la tiene guardada y,
+        # si no, la propia conversación (LEFT JOIN + COALESCE).
+        cols = ", ".join(f"h.{c.strip()}" for c in _COLS.split(","))
+        sql = (
+            f"SELECT h.id AS rowid_h, {cols}, "
+            "COALESCE(ci.identity_channel, h.channel) AS ident_channel, "
+            "COALESCE(ci.identity_chat_id, h.chat_id) AS ident_chat_id "
+            "FROM history h LEFT JOIN conversation_identity ci "
+            "ON ci.agent_id = h.agent_id AND ci.channel = h.channel AND ci.chat_id = h.chat_id "
+            "WHERE h.agent_id = ? AND h.infused = 0"
+        )
         params: list = [agent_id]
-
-        # Filtro opcional por canal: solo si la lista tiene al menos un elemento.
+        # Filtro opcional por canal de la conversación.
         if channels:
-            placeholders = ", ".join("?" * len(channels))
-            base_sql += f" AND channel IN ({placeholders})"
+            sql += f" AND h.channel IN ({', '.join('?' * len(channels))})"
             params.extend(channels)
-
-        base_sql += " ORDER BY id ASC"
+        sql += " ORDER BY h.id ASC"
 
         async with self._conn() as conn:
             await self._ensure_schema(conn)
-            rows = list(await conn.execute_fetchall(base_sql, tuple(params)))
+            rows = list(await conn.execute_fetchall(sql, tuple(params)))
+
+        grupos: dict[IdentityScope, tuple[list[int], list[Message]]] = {}
+        for r in rows:
+            clave = IdentityScope(r["ident_channel"], r["ident_chat_id"])
+            ids, mensajes = grupos.setdefault(clave, ([], []))
+            ids.append(int(r["rowid_h"]))
+            mensajes.append(self._row_to_message(r))
 
         logger.info(
-            "load_uninfused: db=%s agent_id=%r channels=%r encontrados=%d",
+            "load_uninfused_por_identidad: db=%s agent_id=%r channels=%r filas=%d lotes=%d",
             self._db_path,
             agent_id,
             channels,
             len(rows),
+            len(grupos),
         )
-        return [self._row_to_message(r) for r in rows]
+        return [
+            LotePendiente(identidad=clave, ids=tuple(ids), mensajes=tuple(mensajes))
+            for clave, (ids, mensajes) in grupos.items()
+        ]
 
-    async def mark_infused(
-        self,
-        agent_id: str,
-        channel: str | None = None,
-        chat_id: str | None = None,
-    ) -> int:
-        # Construir el WHERE dinámicamente.
-        # Para channel/chat_id con valor None se usa IS NULL (matchea NULLs en la BD).
-        # Para valores no-None se usa = ? (matchea el valor exacto).
-        # Nunca se omite el filtro — None NO significa "sin filtro".
-        sql = "UPDATE history SET infused = 1 WHERE agent_id = ? AND infused = 0"
-        params: list = [agent_id]
-
-        if channel is None:
-            sql += " AND channel IS NULL"
-        else:
-            sql += " AND channel = ?"
-            params.append(channel)
-
-        if chat_id is None:
-            sql += " AND chat_id IS NULL"
-        else:
-            sql += " AND chat_id = ?"
-            params.append(chat_id)
-
+    async def mark_infused_ids(self, agent_id: str, ids: Sequence[int]) -> int:
+        if not ids:
+            return 0
+        marcadas = 0
         async with self._conn() as conn:
             await self._ensure_schema(conn)
-            cursor = await conn.execute(sql, tuple(params))
-            await conn.commit()
-            if cursor.rowcount > 0:
-                logger.info(
-                    "Historial de '%s' scope=(channel=%r, chat_id=%r): %d mensaje(s) marcado(s) como infused",
-                    agent_id,
-                    channel,
-                    chat_id,
-                    cursor.rowcount,
+            # Por tandas: SQLite limita las variables de una sentencia.
+            for i in range(0, len(ids), 500):
+                tanda = list(ids[i : i + 500])
+                cursor = await conn.execute(
+                    "UPDATE history SET infused = 1 WHERE agent_id = ? AND infused = 0 "
+                    f"AND id IN ({', '.join('?' * len(tanda))})",
+                    (agent_id, *tanda),
                 )
-            return cursor.rowcount or 0
+                marcadas += cursor.rowcount or 0
+            await conn.commit()
+        if marcadas:
+            logger.info(
+                "Historial de '%s': %d mensaje(s) marcado(s) como infused", agent_id, marcadas
+            )
+        return marcadas
 
     async def trim(self, agent_id: str, keep_last: int) -> None:
         if keep_last <= 0:
@@ -743,6 +763,43 @@ class SQLiteHistoryStore(IHistoryStore):
                 "ON CONFLICT(agent_id, channel, chat_id) DO UPDATE SET "
                 "state_json = excluded.state_json, updated_at = excluded.updated_at",
                 (agent_id, channel, chat_id, payload, updated_at),
+            )
+            await conn.commit()
+
+    async def load_identity(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+    ) -> IdentityScope | None:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            async with conn.execute(
+                "SELECT identity_channel, identity_chat_id FROM conversation_identity "
+                "WHERE agent_id = ? AND channel = ? AND chat_id = ?",
+                (agent_id, channel, chat_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return None
+        return IdentityScope(row["identity_channel"], row["identity_chat_id"])
+
+    async def save_identity(
+        self,
+        agent_id: str,
+        conversacion: IdentityScope,
+        identidad: IdentityScope,
+    ) -> None:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            await conn.execute(
+                "INSERT INTO conversation_identity "
+                "(agent_id, channel, chat_id, identity_channel, identity_chat_id) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(agent_id, channel, chat_id) DO UPDATE SET "
+                "identity_channel = excluded.identity_channel, "
+                "identity_chat_id = excluded.identity_chat_id",
+                (agent_id, conversacion.channel, conversacion.chat_id, *identidad),
             )
             await conn.commit()
 

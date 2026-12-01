@@ -182,6 +182,8 @@ def _build_container(
             append=AsyncMock(return_value=1),
             load_state=AsyncMock(return_value=ConversationState()),
             save_state=AsyncMock(),
+            load_identity=AsyncMock(return_value=None),
+            save_identity=AsyncMock(),
             last_row_id=AsyncMock(return_value=1),
             load_user_messages_since=AsyncMock(return_value=(1, [])),
         ),
@@ -213,6 +215,7 @@ def _build_container(
         jobs=MemoryJobs(None, None),
         scope_registry=MagicMock(),
         tracer=NullTurnTracer(),
+        digest=MagicMock(),
         workspace=Path("workspace-falso"),
     )
 

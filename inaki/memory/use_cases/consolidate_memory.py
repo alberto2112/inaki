@@ -2,36 +2,34 @@
 ConsolidateMemoryUseCase — extrae recuerdos del historial y lo trunca.
 
 Flujo:
-  1. Cargar mensajes pendientes de procesamiento (`infused = 0`)
+  1. Cargar los lotes pendientes (`infused = 0`) agrupados por IDENTIDAD
+     (`IHistoryStore.load_uninfused_por_identidad`): la identidad guardada de la
+     conversación o, si no hay, la propia conversación ``(channel, chat_id)``.
   2. Si no hay pendientes → no-op idempotente (sin trim, sin nada)
-  3. AGRUPAR mensajes por ``(channel, chat_id)`` — cada grupo es una
-     conversación distinta. Sin esto, el LLM extractor mezclaría
-     contextos no relacionados (p. ej. dos grupos de Telegram distintos
-     manejados por el mismo agente).
-  4. Por cada grupo:
-       a. Enviar los mensajes del grupo al LLM con prompt extractor
+  3. Cada lote es un grupo distinto: el LLM extractor no mezcla contextos no
+     relacionados (p. ej. dos grupos de Telegram del mismo agente), pero sí une
+     las conversaciones de un mismo usuario (``("user", slug)``).
+  4. Por cada lote:
+       a. Enviar los mensajes del lote al LLM con prompt extractor
        b. Filtrar hechos por min_relevance_score
        c. Para cada hecho: generar embedding + construir MemoryEntry
-          (con ``channel``/``chat_id`` del grupo) + persistir
-       d. Regenerar digest markdown del scope ``(channel, chat_id)`` — vía
-          ``DigestWriter`` (`inaki/memory/use_cases/digest.py`), compartido con
-          la tool `memory`
-       e. Marcar los mensajes de ESE scope como ``infused=1`` — DENTRO
-          del loop, justo después de procesar el scope exitosamente.
-          Razón: si un scope posterior falla, los scopes ya procesados
-          quedan marcados y no se reprocesan en la próxima corrida.
-          El mark global final se eliminó para evitar el bug de doble
-          extracción cuando un scope falla a mitad del loop.
-       f. Esperar ``delay_seconds`` antes del siguiente grupo
+          (con el ``channel``/``chat_id`` de la IDENTIDAD del lote) + persistir
+       d. Regenerar digest markdown de la identidad — vía ``DigestWriter``
+          (`inaki/memory/use_cases/digest.py`), compartido con la tool `memory`
+       e. Marcar como ``infused=1`` las filas del lote POR ID — DENTRO del loop,
+          justo después de procesarlo. Por id y no por scope: un lote cruza
+          conversaciones, y un mensaje que entra durante la extracción no está en
+          los ids leídos, así que queda pendiente en vez de perderse. Si un lote
+          posterior falla, los ya procesados quedan marcados y no se reprocesan.
+       f. Esperar ``delay_seconds`` antes del siguiente lote
           (excepto el último) para no saturar el LLM remoto.
   5. `history.trim(agent_id, keep_last=resolved_keep_last)` — solo
-     si TODOS los scopes tuvieron éxito (llegamos hasta aquí).
+     si TODOS los lotes tuvieron éxito (llegamos hasta aquí).
 
-Si falla la extracción/persistencia de UN scope, abortamos: los scopes
-anteriores ya quedaron marcados (infused=1) y sus recuerdos en la DB;
-el scope fallido y los siguientes conservan infused=0 y se reintentarán
-en la próxima corrida. El trim NO corre si hay un fallo — el historial
-de los scopes no marcados queda intacto.
+Si falla la extracción/persistencia de UN lote, abortamos: los anteriores
+ya quedaron marcados (infused=1) y sus recuerdos en la DB; el fallido y los
+siguientes conservan infused=0 y se reintentarán en la próxima corrida.
+El trim NO corre si hay un fallo — el historial de los no marcados queda intacto.
 Para evitar duplicados a largo plazo, los embeddings idénticos (mismo
 ``content``) se reemplazan por id en el adaptador SQLite.
 """
@@ -41,7 +39,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -56,6 +53,7 @@ from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.shared.errors import ConsolidationError
+from inaki.shared.identity import CANAL_USUARIO
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
@@ -180,58 +178,61 @@ class ConsolidateMemoryUseCase:
         # tuple inmutable del VO → list para el contrato del port de history.
         cfg_channels = self._memory_cfg.consolidation.channels_infused
         channels_infused = list(cfg_channels) if cfg_channels else None
-        messages = await self._history.load_uninfused(self._agent_id, channels=channels_infused)
-        if not messages:
+        lotes = await self._history.load_uninfused_por_identidad(
+            self._agent_id, channels=channels_infused
+        )
+        if not lotes:
             return "No hay mensajes nuevos para consolidar."
 
-        # 2. Agrupar por (channel, chat_id) preservando orden de aparición.
-        # OrderedDict garantiza determinismo: el primer scope que aparezca en
-        # el historial se procesa primero (útil para tests y logs reproducibles).
-        groups: "OrderedDict[tuple[str | None, str | None], list[Message]]" = OrderedDict()
-        for msg in messages:
-            if msg.role not in (Role.USER, Role.ASSISTANT):
-                continue
-            key = (msg.channel, msg.chat_id)
-            groups.setdefault(key, []).append(msg)
-
-        if not groups:
+        # 2. Cada lote ya viene agrupado por IDENTIDAD efectiva (la guardada de la
+        # conversación o, si no hay, la propia conversación), en orden de aparición.
+        # Dos conversaciones de un mismo usuario son UN lote y UNA extracción. Se
+        # extrae solo de lo conversacional (user/assistant); el rastro `tool` viaja
+        # en `ids` para marcarse junto con el resto del lote.
+        lotes = [
+            lote
+            for lote in lotes
+            if any(m.role in (Role.USER, Role.ASSISTANT) for m in lote.mensajes)
+        ]
+        if not lotes:
             return "No hay mensajes user/assistant para consolidar."
 
         logger.info(
-            "Consolidación '%s': %d mensaje(s) repartidos en %d scope(s) (channel, chat_id)",
+            "Consolidación '%s': %d mensaje(s) repartidos en %d identidad(es)",
             self._agent_id,
-            len(messages),
-            len(groups),
+            sum(len(lote.ids) for lote in lotes),
+            len(lotes),
         )
 
-        # 3. Procesar cada grupo. Si UN scope falla, abortamos sin truncar.
-        # Los scopes procesados exitosamente antes del fallo YA quedaron
-        # marcados (infused=1) dentro del loop — no se reprocesan en el
-        # próximo intento. El scope fallido y los siguientes conservan
+        # 3. Procesar cada lote. Si UNO falla, abortamos sin truncar. Los lotes
+        # procesados antes del fallo YA quedaron marcados (infused=1) dentro del
+        # loop — no se reprocesan. El lote fallido y los siguientes conservan
         # infused=0 y se reintentarán en la próxima corrida.
         total_stored = 0
-        scope_keys = list(groups.keys())
-        for idx, scope in enumerate(scope_keys):
-            channel, chat_id = scope
-            stored = await self._consolidate_scope(channel, chat_id, groups[scope])
+        for idx, lote in enumerate(lotes):
+            identidad = lote.identidad
+            conversacion = [m for m in lote.mensajes if m.role in (Role.USER, Role.ASSISTANT)]
+            stored = await self._consolidate_scope(
+                identidad.channel, identidad.chat_id, conversacion
+            )
             total_stored += stored
 
-            # Marcar los mensajes de ESTE scope como infused inmediatamente
-            # tras procesarlo exitosamente. Si mark_infused falla, abortamos
+            # Marcar por IDS de fila (no por scope): un lote de identidad cruza
+            # varias conversaciones, y un mensaje que entró durante la extracción
+            # no está en `lote.ids`, así que queda pendiente. Si falla, abortamos
             # con ConsolidationError — el trim no corre.
             try:
-                await self._history.mark_infused(self._agent_id, channel=channel, chat_id=chat_id)
+                await self._history.mark_infused_ids(self._agent_id, lote.ids)
             except Exception as exc:
                 raise ConsolidationError(
-                    f"Error marcando mensajes como infused "
-                    f"(channel={channel!r}, chat_id={chat_id!r}): {exc}"
+                    f"Error marcando mensajes como infused (identidad={tuple(identidad)!r}): {exc}"
                 ) from exc
 
-            # Delay entre scopes (no antes del primero, no después del último).
-            is_last = idx == len(scope_keys) - 1
+            # Delay entre lotes (no antes del primero, no después del último).
+            is_last = idx == len(lotes) - 1
             if not is_last and self._delay_seconds > 0:
                 logger.debug(
-                    "Consolidación '%s': esperando %ds antes del siguiente scope",
+                    "Consolidación '%s': esperando %ds antes del siguiente lote",
                     self._agent_id,
                     self._delay_seconds,
                 )
@@ -249,11 +250,11 @@ class ConsolidateMemoryUseCase:
             "en %d scope(s), últimos %d mensaje(s) preservados",
             self._agent_id,
             total_stored,
-            len(groups),
+            len(lotes),
             keep_last,
         )
         return (
-            f"✓ {total_stored} recuerdo(s) extraído(s) en {len(groups)} scope(s). "
+            f"✓ {total_stored} recuerdo(s) extraído(s) en {len(lotes)} scope(s). "
             f"Historial truncado (últimos {keep_last} mensajes preservados)."
         )
 
@@ -353,6 +354,15 @@ class ConsolidateMemoryUseCase:
                 threshold,
             )
         facts = filtered
+
+        # La extracción puede tardar: si mientras tanto la conversación se vinculó a
+        # un usuario (reetiquetado), los recuerdos van a la identidad NUEVA. Si no, el
+        # reetiquetado ya corrió y estos quedarían varados en el scope viejo, que
+        # ningún turno lee. Solo aplica a un lote que todavía es una conversación.
+        if channel is not None and chat_id is not None and channel != CANAL_USUARIO:
+            actual = await self._history.load_identity(self._agent_id, channel, chat_id)
+            if actual is not None:
+                channel, chat_id = actual.channel, actual.chat_id
 
         # Embeddings + persistencia.
         stored = 0

@@ -79,8 +79,8 @@ El CLI offline (`inaki/`) puede construir el use case directo para bootstrap sin
 **Excepción CERRADA — los slash commands de Telegram** (`commands.py`: `/stop`, `/clear`,
 `/consolidate`, `/reconcile`, `/scheduler`, `/ratelimit`, `/reload`, `/chatid`, `/model`,
 `/effort`, `/temperature`). NO son
-la vía de acceso a capacidades: son el **panel de control del OPERADOR** — admin-only por
-`allowed_user_ids`, deterministas, sin pasar por el LLM. Existen para cuando el LLM está
+la vía de acceso a capacidades: son el **panel de control del OPERADOR** — autorizado por
+usuario vinculado y rol (`IIdentityGate`), deterministas, sin pasar por el LLM. Existen para cuando el LLM está
 ocupado, o cuando querés CERTEZA de que la acción se hizo. Toda capacidad que exponen
 está también (y primero) como tool. Reglas: extender un slash **YA existente** con un
 sub-comando cuya capacidad ya vive en una tool es aceptable (costo: un port más en
@@ -103,11 +103,11 @@ usa los slash). El `set` corre con el `ChannelContext` del chat publicado para q
 agende el aviso de vuelta tras el reinicio. → `slash-de-config`
 
 `/reload` además DESCARTA los overrides de runtime que `config` (`operation: set`) dejó en memoria y avisa
-cuáles (`config-set-efimero`). El privilegio de operador para tools es más estricto que el
-de los slash: con `allowed_user_ids` vacía los slash los usa cualquiera por privado, pero
-`config` con `operation: set` falla cerrado (con `operator_user_ids` y `allowed_user_ids` vacías
-nadie es operador; si solo `operator_user_ids` está vacía, heredan los de `allowed_user_ids`). La
-asimetría es inherente y está aceptada.
+cuáles (`config-set-efimero`). Quién puede cada slash lo decide `IIdentityGate.resolver`
+con el `user.id` exacto del remitente: un usuario vinculado usa `/help`, `/chatid` y los de su
+privado; el operador, el panel completo (en grupos solo `/stop` `/clear` `/new` y la lectura
+de `/model` `/effort` `/temperature`); el resto, silencio. El privilegio de operador para tools
+sale de la misma fuente (privado ∧ vinculado ∧ rol operador ∧ no revocado). → `identidad-de-usuario`
 
 ## Tiers de recursos — harness-global vs per-agente
 
@@ -119,7 +119,7 @@ del caos histórico (algunos recursos aislables per-agente, otros forzados globa
 regla escrita).
 
 - **Harness-global (singleton, compartido por TODOS los agentes del proceso):**
-  `knowledge`, `scheduler`, `faces`/`photos`. Config SOLO en `GlobalConfig` (NUNCA en
+  `knowledge`, `scheduler`, `identity`, `faces`/`photos`. Config SOLO en `GlobalConfig` (NUNCA en
   `AgentConfig`; la única excepción es `photos.scene`, que no es un singleton sino el
   describer de escena que ya se construía uno por agente — ver `photos-scene-por-agente`
   en `migraciones.md`); se construyen UNA vez en la pasada 2 del ensamblador (viven en el `HarnessRuntime`), no por agente. Son los
@@ -138,6 +138,21 @@ regla escrita).
   configs con `RuntimePath` usados como default de `GlobalConfig` (`scheduler`, `knowledge`)
   usan `Field(default_factory=...)` para resolver en runtime, no al importar. **Puertos NO
   se derivan del home**: una 2ª instancia declara `admin.port`/`broadcast.server.port` en su YAML.
+
+- **`identity` (harness-global)** — Quién es cada persona vive UNA vez por instancia, en
+  `identity.db` (`inaki/identity/`: usuarios, tokens de registro y vínculos `(canal,
+  id_externo)`); no hay identidad por agente. Dos contratos de import-linter lo guardan:
+  `inaki/identity solo conoce el kernel y shared` (adapters, domain, ports, use cases, tools,
+  `rate_limit` y `settings` no importan config ni ningún otro módulo) y
+  `inaki/identity/wiring solo conoce el kernel, shared y config` (el único fichero con permiso
+  para importar `inaki.config`). Los canales tienen `inaki.identity` prohibido: lo que
+  necesitan lo declara el kernel en `inaki/kernel/ports/identity_port.py`.
+  `IIdentityGate` (`resolver`, `esta_bloqueado`, `canjear`) es lo que la compuerta de un canal
+  consume, sin caché, para que el CLI y el daemon nunca vean estados distintos.
+  `IReetiquetadorDeIdentidad` (`reetiquetar(agent_id, origen, destino)`) lo implementa cada
+  agente (memoria, digest y contexto por entidad); el ensamblador se lo reparte a identity
+  por el enlace tardío de la pasada 3, porque identity se construye antes que los agentes.
+  → `identidad-de-usuario`
 
 - **Per-agente (compartir vs aislar es CONFIGURABLE):** `memory`, `history`, `channels`,
   `llm`, `embedding`. Config en `AgentConfig`; se construyen por agente en

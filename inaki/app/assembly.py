@@ -14,9 +14,11 @@ anterior como PARÁMETROS (no como atributos que "ya deberían estar"):
    los jobs de memoria. Produce un ``_Borrador``: una dataclass PRIVADA y mutable
    del ensamblador que nunca sale de este módulo.
 2. **Harness** — router de canales, dispatcher, cola background, consolidate-all,
-   scheduler, singletons de fotos, repo de ficheros de Telegram.
+   scheduler, singletons de fotos, repo de ficheros de Telegram, identidad
+   (``Identity``: un solo ``identity.db``, harness-global).
 3. **Cruzar** — con todos los agentes construidos: delegación, tool del
-   scheduler, fotos, tools de Telegram y broadcast, sub-agentes de memoria. Cada
+   scheduler, fotos, tools de Telegram y broadcast, sub-agentes de memoria,
+   identidad (tool ``users`` por agente y el reetiquetador de cada uno). Cada
    ``_wire_*`` registra tools sobre los objetos del borrador y anota en él lo que
    irá al runtime. Las mutaciones legítimas (registrar una tool,
    ``set_background_queue``, ``set_extractor``) actúan sobre los objetos; el
@@ -76,6 +78,7 @@ from inaki.kernel.domain.channel_router import ChannelFallbackSettings, ChannelR
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
+from inaki.kernel.ports.identity_port import IIdentityGate, IReetiquetadorDeIdentidad
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.memory_port import IMemoryRepository
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
@@ -84,18 +87,30 @@ from inaki.kernel.ports.turn_tracer_port import ITurnTracer, NullTurnTracer
 from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
+from inaki.identity.domain.usuario import Vinculo
+from inaki.identity.use_cases.reetiquetar import ReetiquetarVinculoUseCase
+from inaki.identity.wiring import (
+    Identity,
+    build_entrega,
+    build_identity,
+    build_reetiquetar_vinculo,
+    build_users_tool,
+)
 from inaki.knowledge.wiring import KnowledgeBundle, build_knowledge, build_knowledge_tools
 from inaki.llm.wiring import LLMProviderFactory
 from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
+from inaki.memory.use_cases.digest import DigestWriter
 from inaki.memory.wiring import (
     MemoryJobs,
     SubAgenteDeMemoria,
     build_consolidate_all,
     build_digest_writer,
+    build_regenerador_digests,
     build_history_store,
     build_memory_jobs,
     build_memory_repo,
     build_memory_tools,
+    build_reetiquetador,
     wire_sub_agentes_de_memoria,
 )
 from inaki.observability import JsonlTurnTracer, is_debug_enabled, startup_event
@@ -122,6 +137,7 @@ from inaki.shared.channel_context import (
     current_turn_scope,
 )
 from inaki.shared.errors import ConfigError, InakiError
+from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
 from inaki.tools.registry import ToolRegistry
 from inaki.tools.wiring import build_builtin_tools, build_tool_config_store, resolver_workspace
@@ -154,6 +170,9 @@ class _Borrador:
     jobs: MemoryJobs
     scope_registry: IScopeRegistry
     tracer: ITurnTracer
+    # El MISMO ``DigestWriter`` que usan la tool ``memory`` y la consolidación: el
+    # reetiquetador de identidad regenera el digest con su formato y su ruta.
+    digest: DigestWriter
     # ``workspace.path`` efectivo (el que ya resolvieron las file tools): la raíz donde la
     # cola de background crea el workdir de las delegaciones de este agente.
     workspace: Path
@@ -179,6 +198,26 @@ class _Borrador:
         return list(self.tools._tools.keys())
 
 
+class _ReetiquetadorTardio:
+    """Enlace tardío del reetiquetado de vínculos (``IReetiquetadorDeVinculo``).
+
+    La identidad se construye en la pasada 2, pero su reetiquetador necesita el almacén
+    de esa misma identidad Y el reetiquetador de cada agente (pasada 3): el objeto es el
+    mismo, el destino llega después (``_wire_identity``), como los dicts de ``_Registros``.
+    """
+
+    def __init__(self) -> None:
+        self._destino: ReetiquetarVinculoUseCase | None = None
+
+    def enlazar(self, destino: ReetiquetarVinculoUseCase) -> None:
+        self._destino = destino
+
+    async def execute(self, vinculo: Vinculo) -> bool:
+        if self._destino is None:
+            raise RuntimeError("El reetiquetado de identidad no se enlazó (ensamblado incompleto).")
+        return await self._destino.execute(vinculo)
+
+
 @dataclass
 class _Registros:
     """Enlace tardío: dicts que se entregan vacíos en la pasada 2 y se rellenan al final."""
@@ -201,6 +240,25 @@ class _ContextoDelTurno:
     def get_turn_scope() -> TurnScope | None:
         return current_turn_scope()
 
+    @staticmethod
+    def get_identidad() -> IdentityScope | None:
+        """Scope de la tool ``memory`` en el turno en curso.
+
+        Con identidad del turno (informada por el canal o guardada para la
+        conversación) es esa: la misma clave con la que el turno lee el digest.
+        Sin identidad, exactamente lo de antes de la identidad: con
+        ``ChannelContext``, su conversación ``(channel_type, chat_id or "")``; sin
+        él (scheduler, ``[bg-N]``, ``agent_send``), ``None`` = el recuerdo global,
+        sin filtro de scope.
+        """
+        scope = current_turn_scope()
+        if scope is not None and scope.identidad is not None:
+            return scope.identidad
+        ctx = current_channel_context()
+        if ctx is None:
+            return None
+        return IdentityScope(ctx.channel_type, ctx.chat_id or "")
+
 
 contexto_del_turno = _ContextoDelTurno()
 
@@ -216,6 +274,10 @@ class _Harness:
     scheduler: SchedulerBundle
     photos: PhotosSingletons | None
     telegram_file_repo: IFileRecordRepo | None
+    # Identidad harness-global. ``identity.identificar`` es el ``IIdentityGate`` que la
+    # pasada 4 entrega a los canales (``build_telegram_bot_ports``).
+    identity: Identity
+    reetiquetador_tardio: _ReetiquetadorTardio
 
 
 # ---------------------------------------------------------------------------
@@ -285,9 +347,12 @@ def ensamblar(
         _wire_photos(borrador, global_config, harness)
         _wire_telegram_tools(borrador, global_config, harness, registros)
     _wire_memory_sub_agents(global_config, registry, borradores)
+    reetiquetar_vinculo = _wire_identity(registry, borradores, harness)
 
     # 4. Canales
-    channels = _construir_canales(registry, borradores, registros, reloader)
+    channels = _construir_canales(
+        registry, borradores, registros, reloader, harness.identity.identificar
+    )
 
     # 5. Ensamblar
     for agent_id, borrador in borradores.items():
@@ -307,6 +372,13 @@ def ensamblar(
         scope_registry=scope_registry,
         tracer=tracer,
         telegram_bots=registros.bots,
+        identity=harness.identity,
+        reetiquetar_vinculo=reetiquetar_vinculo,
+        regeneradores_digest=tuple(
+            build_regenerador_digests(b.cfg, memory=b.memory, digest=b.digest)
+            for agent_id, b in borradores.items()
+            if not registry.is_sub_agent(agent_id)
+        ),
     )
 
 
@@ -371,7 +443,7 @@ def _construir_agente(
             memory=memory,
             embedder=embedder,
             history=history,
-            get_channel_context=contexto_del_turno.get_channel_context,
+            get_identidad=contexto_del_turno.get_identidad,
             digest=digest,
         ),
         *build_builtin_tools(cfg, workspace=workspace, config_store=tool_config_store),
@@ -444,6 +516,7 @@ def _construir_agente(
         jobs=jobs,
         scope_registry=scope_registry,
         tracer=tracer,
+        digest=digest,
         workspace=workspace,
         outbounds=outbounds,
     )
@@ -574,6 +647,13 @@ def _construir_harness(
             _data_db_path(borradores, "telegram_files.db")
         )
 
+    reetiquetador_tardio = _ReetiquetadorTardio()
+    identity = build_identity(
+        global_cfg.identity,
+        reetiquetador=reetiquetador_tardio,
+        entrega=build_entrega(router),
+    )
+
     return _Harness(
         router=router,
         dispatcher=dispatcher,
@@ -582,6 +662,8 @@ def _construir_harness(
         scheduler=scheduler,
         photos=photos,
         telegram_file_repo=telegram_file_repo,
+        identity=identity,
+        reetiquetador_tardio=reetiquetador_tardio,
     )
 
 
@@ -814,6 +896,39 @@ def _wire_memory_sub_agents(
         )
 
 
+def _wire_identity(
+    registry: AgentRegistry, borradores: dict[str, _Borrador], harness: _Harness
+) -> ReetiquetarVinculoUseCase:
+    """La tool ``users`` por agente regular y el reetiquetado de vínculos de TODOS.
+
+    Solo los regulares conversan y reciben la tool; el reetiquetador de cada uno usa SU
+    memoria, SU historial y el ``DigestWriter`` que ya comparten la tool ``memory`` y la
+    consolidación. Los sub-agentes no tienen conversaciones propias: no aportan
+    reetiquetador.
+    """
+    reetiquetadores: dict[str, IReetiquetadorDeIdentidad] = {}
+    for agent_id, b in borradores.items():
+        if registry.is_sub_agent(agent_id):
+            continue
+        try:
+            reetiquetadores[agent_id] = build_reetiquetador(
+                b.cfg, memory=b.memory, history=b.history, digest=b.digest
+            )
+            b.tools.register(
+                build_users_tool(harness.identity.manage, sender=harness.router, agent_id=agent_id)
+            )
+        except Exception as exc:
+            raise ConfigError(
+                f"Agente '{agent_id}': falló el wiring de identidad. La tool `users` y el "
+                f"reetiquetado de sus conversaciones no funcionarían. Detalle: {exc}"
+            ) from exc
+    reetiquetar = build_reetiquetar_vinculo(
+        harness.identity, reetiquetadores=reetiquetadores, users_dir=get_inaki_home() / "users"
+    )
+    harness.reetiquetador_tardio.enlazar(reetiquetar)
+    return reetiquetar
+
+
 # ---------------------------------------------------------------------------
 # 4. Canales
 # ---------------------------------------------------------------------------
@@ -824,6 +939,7 @@ def _construir_canales(
     borradores: dict[str, _Borrador],
     registros: _Registros,
     reloader: DaemonReloader,
+    identity_gate: IIdentityGate,
 ) -> list[IChannel]:
     """Un ``IChannel`` por agente regular con token. Un bot que no se puede
     construir se reporta como ``startup.resource`` con ``status=error`` y no
@@ -847,7 +963,10 @@ def _construir_canales(
             continue
         try:
             bot, channel = build_channel(
-                agent_cfg, build_telegram_bot_ports(_FuenteDelBot(b)), b.telegram, reloader=reloader
+                agent_cfg,
+                build_telegram_bot_ports(_FuenteDelBot(b), identity_gate),
+                b.telegram,
+                reloader=reloader,
             )
         except ValueError as exc:
             startup_event(

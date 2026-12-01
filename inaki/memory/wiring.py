@@ -36,7 +36,9 @@ from inaki.memory.use_cases.consolidate_all_agents import ConsolidateAllAgentsUs
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
-from inaki.shared.channel_context import ChannelContext
+from inaki.memory.use_cases.regenerar_digests import RegenerarDigestsFaltantes
+from inaki.memory.use_cases.reetiquetar_identidad import ReetiquetarIdentidadUseCase
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +83,51 @@ def build_history_store(cfg: AgentConfig) -> SQLiteHistoryStore:
 def build_digest_writer(cfg: AgentConfig, memory: IMemoryRepository) -> DigestWriter:
     """El renderer ÚNICO del digest markdown, compartido por la tool ``memory``
     (``create``/``update``/``delete`` en vivo) y ``ConsolidateMemoryUseCase``
-    (extracción nocturna) — mismo formato, mismo fichero por scope."""
+    (extracción nocturna) — mismo formato, mismo fichero por scope.
+
+    Es el punto donde se mapea el template del digest al VO de CADA agente, así que acá
+    se avisa (WARNING, sin abortar ni corregir en silencio) de un template sin
+    ``{agent_id}``: los agentes que comparten un scope se pisarían el digest."""
+    if "{agent_id}" not in cfg.memories.digest_filename:
+        logger.warning(
+            "Agente '%s': memories.digest_filename (%s) no contiene {agent_id}. Los agentes "
+            "que comparten un scope (p. ej. el mismo chat privado o la identidad de usuario) "
+            "se sobrescribirán el digest entre sí y uno leerá recuerdos del otro.",
+            cfg.id,
+            cfg.memories.digest_filename,
+        )
     return DigestWriter(memory, agent_id=cfg.id, settings=build_memory_settings(cfg.memories))
+
+
+def build_regenerador_digests(
+    cfg: AgentConfig, *, memory: IMemoryRepository, digest: DigestWriter
+) -> RegenerarDigestsFaltantes:
+    """El regenerador de arranque de los digests por agente (``digest`` = el del agente)."""
+    return RegenerarDigestsFaltantes(
+        memory=memory,
+        digest=digest,
+        settings=build_memory_settings(cfg.memories),
+        agent_id=cfg.id,
+    )
+
+
+def build_reetiquetador(
+    cfg: AgentConfig,
+    *,
+    memory: IMemoryRepository,
+    history: IHistoryStore,
+    digest: DigestWriter,
+) -> ReetiquetarIdentidadUseCase:
+    """El reetiquetador de identidad de UN agente (``IReetiquetadorDeIdentidad``).
+
+    ``digest`` es la misma instancia que usan la tool ``memory`` y la consolidación,
+    así el digest regenerado al reetiquetar tiene el formato y la ruta del turno."""
+    return ReetiquetarIdentidadUseCase(
+        history=history,
+        memory=memory,
+        digest=digest,
+        settings=build_memory_settings(cfg.memories),
+    )
 
 
 def resolver_llm_de_memorias(cfg: AgentConfig, base_llm: ILLMProvider) -> ILLMProvider:
@@ -174,7 +219,7 @@ def build_memory_tools(
     memory: IMemoryRepository,
     embedder: IEmbeddingProvider,
     history: IHistoryStore,
-    get_channel_context: Callable[[], ChannelContext | None],
+    get_identidad: Callable[[], IdentityScope | None],
     digest: DigestWriter,
 ) -> list[ITool]:
     """Gestión de recuerdos (tool única ``memory``: search/list/update/delete, y
@@ -187,7 +232,7 @@ def build_memory_tools(
             memory=memory,
             embedder=embedder,
             agent_id=cfg.id,
-            get_channel_context=get_channel_context,
+            get_identidad=get_identidad,
             digest=digest,
             capture=capture,
         ),

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.channels.telegram.ports import TelegramChannelSettings
+from tests.channels.telegram.conftest import GateAbierto
 
 
 @pytest.fixture
@@ -29,6 +30,7 @@ def mock_ports(mock_reconcile_uc) -> MagicMock:
     """Mock de TelegramBotPorts con reconcile_memory configurado."""
     ports = MagicMock()
     ports.reconcile_memory = mock_reconcile_uc
+    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
     return ports
 
 
@@ -37,6 +39,7 @@ def mock_ports_sin_reconcile() -> MagicMock:
     """Mock de TelegramBotPorts sin reconcile_memory (None)."""
     ports = MagicMock()
     ports.reconcile_memory = None
+    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
     return ports
 
 
@@ -47,9 +50,7 @@ def settings() -> MagicMock:
     cfg.id = "dev"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
-    cfg.telegram = TelegramChannelSettings(
-        token="dummy-token", allowed_user_ids=("12345",), reactions=False
-    )
+    cfg.telegram = TelegramChannelSettings(token="dummy-token", reactions=False)
     return cfg
 
 
@@ -95,7 +96,7 @@ async def test_cmd_reconcile_ejecuta_use_case_y_muestra_resultado(bot, mock_reco
 
 
 async def test_cmd_reconcile_no_autorizado_no_hace_nada(bot, mock_reconcile_uc) -> None:
-    """_cmd_reconcile ignora la solicitud si el usuario no está en allowed_user_ids."""
+    """_cmd_reconcile ignora la solicitud si el remitente no está vinculado."""
     update = MagicMock()
     update.effective_user.id = 99999  # no está en la lista
     update.message.reply_text = AsyncMock()

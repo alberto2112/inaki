@@ -47,22 +47,22 @@ def test_sanitize_digest_scope_replaces_unsafe_chars() -> None:
 
 
 def test_resolved_digest_path_substitutes_placeholders() -> None:
-    settings = MemorySettings(digest_template="mem/digest_{channel}_{chat_id}.md")
-    p = settings.resolved_digest_path("telegram", "-1001")
-    assert p.name == "digest_telegram_-1001.md"
+    settings = MemorySettings(digest_template="mem/digest_{agent_id}_{channel}_{chat_id}.md")
+    p = settings.resolved_digest_path("ag", "telegram", "-1001")
+    assert p.name == "digest_ag_telegram_-1001.md"
 
 
 def test_resolved_digest_path_sanitizes_components() -> None:
-    settings = MemorySettings(digest_template="mem/digest_{channel}_{chat_id}.md")
-    p = settings.resolved_digest_path("tele:gram", None)
-    assert p.name == "digest_tele_gram_default.md"
+    settings = MemorySettings(digest_template="mem/digest_{agent_id}_{channel}_{chat_id}.md")
+    p = settings.resolved_digest_path("ag", "tele:gram", None)
+    assert p.name == "digest_ag_tele_gram_default.md"
 
 
 def test_resolved_digest_path_legacy_filename_without_placeholders() -> None:
     """Config legacy sin placeholders → un único archivo para todos los scopes."""
     settings = MemorySettings(digest_template="mem/single.md")
-    p1 = settings.resolved_digest_path("telegram", "1")
-    p2 = settings.resolved_digest_path("cli", None)
+    p1 = settings.resolved_digest_path("ag", "telegram", "1")
+    p2 = settings.resolved_digest_path("ag", "cli", None)
     assert p1 == p2  # mismo archivo — comportamiento de compatibilidad temporal
 
 

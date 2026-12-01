@@ -62,7 +62,7 @@ async def test_write_crea_directorios_y_escribe_el_scope_correcto(mock_memory, t
 
     await writer.write("telegram", "-1001")
 
-    expected_path = cfg.resolved_digest_path("telegram", "-1001")
+    expected_path = cfg.resolved_digest_path("test", "telegram", "-1001")
     assert expected_path.exists()
     content = expected_path.read_text(encoding="utf-8")
     assert "Le gusta Python" in content
@@ -93,7 +93,7 @@ async def test_write_no_propaga_si_get_recent_lanza(mock_memory, tmp_path):
     # No debe lanzar — best-effort.
     await writer.write("telegram", "-1001")
 
-    assert not cfg.resolved_digest_path("telegram", "-1001").exists()
+    assert not cfg.resolved_digest_path("test", "telegram", "-1001").exists()
 
 
 async def test_write_no_propaga_si_el_path_no_es_escribible(mock_memory, tmp_path, monkeypatch):

@@ -5,7 +5,7 @@ Cubre:
 - Cambio de count solo (clamp 1..99, error si <1, error si no es int).
 - Cambio de count + window (clamp window 1..900s).
 - Reset a defaults de config.
-- Autorización vía `allowed_user_ids` (no autorizado → silencio).
+- Autorización vía el vínculo de identidad (no vinculado → silencio); solo el operador.
 - Sin política wired / agente no autónomo → mensaje informativo.
 """
 
@@ -17,11 +17,14 @@ import pytest
 
 from inaki.channels.telegram.rate_limit import GroupRateLimit
 from inaki.channels.telegram.ports import TelegramChannelSettings, TelegramGroupSettings
+from tests.channels.telegram.conftest import GateAbierto
 
 
 @pytest.fixture
 def mock_container() -> MagicMock:
-    return MagicMock()
+    container = MagicMock()
+    container.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    return container
 
 
 @pytest.fixture
@@ -32,7 +35,6 @@ def agent_cfg() -> MagicMock:
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=("12345",),
         reactions=False,
         groups=TelegramGroupSettings(
             behavior="autonomous",

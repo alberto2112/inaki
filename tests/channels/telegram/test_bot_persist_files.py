@@ -15,17 +15,23 @@ import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests.channels.telegram.conftest import GateAbierto
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.files.model import FileContentType, TelegramFileRecord
 from inaki.channels.telegram.ports import TelegramChannelSettings
 
 
-def _make_bot(*, has_repo: bool = True, voice_enabled: bool = True, tmp_path=None):
+def _make_bot(
+    *,
+    has_repo: bool = True,
+    voice_enabled: bool = True,
+    tmp_path=None,
+    desvinculados: tuple[str, ...] = (),
+):
     agent_cfg = MagicMock()
     agent_cfg.id = "test-agent"
     agent_cfg.telegram = TelegramChannelSettings(
         token="fake-token",
-        allowed_user_ids=(),
         voice_enabled=voice_enabled,
     )
     agent_cfg.transcription.max_audio_mb = 10
@@ -33,6 +39,8 @@ def _make_bot(*, has_repo: bool = True, voice_enabled: bool = True, tmp_path=Non
     agent_cfg.workspace_path = str(tmp_path) if tmp_path else "/tmp/test-ws"
 
     container = MagicMock()
+
+    container.identity_gate = GateAbierto(desvinculados=desvinculados)
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="ok")
     container.run_agent.set_extra_system_sections = MagicMock()
@@ -574,9 +582,9 @@ async def test_handle_silent_media_persiste_metadata_correcta():
 
 
 async def test_silent_media_user_no_autorizado_no_persiste():
-    bot, container, repo = _make_bot()
-    bot._auth.allowed_user_ids = ["999"]  # 42 no está
+    bot, container, repo = _make_bot(desvinculados=("42",))  # 42 no está vinculado
     update = _document_update()
+    update.effective_chat.send_message = AsyncMock()
     ctx = MagicMock()
 
     await bot._media.handle_silent_media(update, ctx)

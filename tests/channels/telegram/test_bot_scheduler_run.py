@@ -19,6 +19,7 @@ import pytest
 from inaki.scheduler.domain.manual_run_result import ManualRunResult
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.errors import TaskNotFoundError
+from tests.channels.telegram.conftest import GateAbierto
 
 
 @pytest.fixture
@@ -37,6 +38,7 @@ def mock_ports(mock_runner) -> MagicMock:
     ports = MagicMock()
     ports.schedule_task = MagicMock()
     ports.manual_task_runner = mock_runner
+    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
     return ports
 
 
@@ -46,9 +48,7 @@ def settings() -> MagicMock:
     cfg.id = "dev"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
-    cfg.telegram = TelegramChannelSettings(
-        token="dummy-token", allowed_user_ids=("12345",), reactions=False
-    )
+    cfg.telegram = TelegramChannelSettings(token="dummy-token", reactions=False)
     return cfg
 
 

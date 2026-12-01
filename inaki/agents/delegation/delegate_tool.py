@@ -606,7 +606,7 @@ class DelegateTool(ITool):
             )
             scope = None
 
-        channel, chat_id = scope if scope is not None else ("", "")
+        channel, chat_id = (scope.channel, scope.chat_id) if scope is not None else ("", "")
 
         # 3. Encolar (REQ-BGD-2)
         try:

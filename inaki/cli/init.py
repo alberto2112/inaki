@@ -113,27 +113,7 @@ def init(
         extra: dict = {}
         if typer.confirm("¿Conectar este agente a Telegram?", default=False):
             token = typer.prompt("Token del bot (BotFather)", hide_input=True)
-            ids = typer.prompt(
-                "IDs de usuario permitidos, separados por coma (vacío = todos)",
-                default="",
-                show_default=False,
-            )
-            allowed = _ids_separados_por_coma(ids)
-            telegram: dict = {"token": token, "allowed_user_ids": allowed}
-            # Con la lista restringida los operadores heredan ``allowed_user_ids``: no hay
-            # nada que preguntar. Solo con el bot abierto (habla cualquiera) hace falta
-            # decir quién manda, y vacío significa que nadie.
-            if not allowed:
-                operadores = _ids_separados_por_coma(
-                    typer.prompt(
-                        "IDs de operador, separados por coma — quiénes pueden cambiar la "
-                        "config por chat (vacío = nadie)",
-                        default="",
-                        show_default=False,
-                    )
-                )
-                if operadores:
-                    telegram["operator_user_ids"] = operadores
+            telegram: dict = {"token": token}
             extra["channels"] = {"telegram": telegram}
 
         CreateAgentUseCase(repo).execute(
@@ -158,9 +138,14 @@ def init(
         AgentRegistry(agents_dir, global_raw)
     typer.secho("\n✓ Configuración válida.", fg="green")
 
-    # --- [4] modelo de embeddings -------------------------------------------
+    # --- [4] usuario operador ------------------------------------------------
+    if crear_agente:
+        _paso(4, "Usuario operador")
+        _ofrecer_operador()
+
+    # --- [5] modelo de embeddings -------------------------------------------
     if not no_model and global_cfg.embedding.provider == "e5_onnx":
-        _paso(4, "Modelo local de embeddings")
+        _paso(5, "Modelo local de embeddings")
         _descargar_modelo(Path(global_cfg.embedding.model_dirname))
 
     typer.echo(
@@ -168,9 +153,44 @@ def init(
     )
 
 
-def _ids_separados_por_coma(texto: str) -> list[str]:
-    """``"11, 22,"`` → ``["11", "22"]``: el parseo de las listas de ids del wizard."""
-    return [s.strip() for s in texto.split(",") if s.strip()]
+def _ofrecer_operador() -> None:
+    """Ofrece dar de alta al operador por el MISMO camino que ``inaki users add --operador``.
+
+    Quién habla con el bot ya no se declara en el YAML: se vincula con un token. El token
+    se IMPRIME (es el canal de entrega del CLI) y nunca se loguea."""
+    from inaki.cli.users import _correr, _imprimir_token, _linea, _manage
+    from inaki.identity.domain.usuario import validar_slug
+    from inaki.shared.errors import UsuarioYaExisteError
+
+    if not typer.confirm("¿Crear tu usuario operador?", default=True):
+        typer.echo("  sin usuarios, el bot no responde a nadie; creá uno con `inaki users add`")
+        return
+    while True:
+        usuario_id = typer.prompt("Id de usuario (slug: a-z, 0-9, '-'; 2 a 32)", default="admin")
+        try:
+            validar_slug(usuario_id)
+            break
+        except ValueError as exc:
+            typer.secho(str(exc), fg="red", err=True)
+
+    async def _alta():
+        try:
+            return await _manage().add(usuario_id, operador=True)
+        except UsuarioYaExisteError as exc:
+            return exc
+
+    resultado = _correr(_alta())  # otros errores de identidad cortan, como en `inaki users`
+    if isinstance(resultado, UsuarioYaExisteError):
+        # Un segundo agente (o un alta previa con `inaki users add`) no es un error del
+        # asistente: se avisa y se sigue con los pasos que faltan.
+        typer.echo(
+            f"  {resultado} Si es tuyo, pedí un token nuevo con `inaki users token {usuario_id}`."
+        )
+        return
+    usuario, token = resultado
+    typer.echo(f"  usuario creado: {_linea(usuario)}")
+    _imprimir_token(token)
+    typer.echo("  Mandá el token al bot por privado, o abrí el bot y escribí `/start <token>`.")
 
 
 def _descargar_modelo(dest: Path) -> None:

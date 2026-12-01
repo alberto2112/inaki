@@ -42,7 +42,6 @@ def agent_cfg_autonomous() -> MagicMock:
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=(),
         reactions=False,
         groups=TelegramGroupSettings(
             behavior="autonomous",

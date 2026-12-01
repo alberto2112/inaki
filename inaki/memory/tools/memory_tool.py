@@ -27,14 +27,15 @@ Operaciones:
     se crea una entry nueva. Nunca en silencio: la salida siempre dice si
     creó o fusionó, y con qué id. Regenera el digest del scope al final.
 
-Scope del turno: ``get_channel_context()`` (patrón idéntico a
-``SchedulerTool`` — callable inyectado por el composition root, ``None`` en
-triggers del scheduler y en tests). Con contexto: ``channel =
-ctx.channel_type``, ``chat_id = ctx.chat_id or ""`` — mismo criterio que
-``RunAgentUseCase`` al perfilar mensajes, así el scope de un ``create`` en
-vivo coincide con el que usa la consolidación nocturna para el mismo turno.
-Sin contexto (scheduler, tests): ``channel = None``, ``chat_id = None`` — el
-recuerdo "global" que ya existe como concepto (filas pre-migración).
+Scope del turno: ``get_identidad()`` (callable inyectado por el composition
+root, ver ``_ContextoDelTurno.get_identidad``). Con identidad del turno
+(``("user", slug)`` para un usuario vinculado) es esa: la MISMA clave con la
+que el turno lee el digest, así que lo que la tool escribe es lo que el turno
+siguiente lee (CI-10) y coincide con el scope de la consolidación nocturna.
+Sin identidad, el criterio de siempre: con ``ChannelContext``, su conversación
+``(channel_type, chat_id or "")``; sin él (scheduler, ``[bg-N]``, tests),
+``None`` → ``channel = None``, ``chat_id = None`` — el recuerdo "global" (sin
+filtro de scope al listar; filas pre-migración).
 
 Invariante ``outbound-send-single-owner``: esta tool NUNCA escribe en
 ``history.db`` ni recibe el history store — el tool loop persiste el rastro
@@ -55,7 +56,7 @@ from inaki.kernel.ports.memory_port import IMemoryRepository
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.use_cases.digest import DigestWriter
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -123,14 +124,14 @@ class MemoryTool(ITool):
         memory: IMemoryRepository,
         embedder: IEmbeddingProvider,
         agent_id: str,
-        get_channel_context: Callable[[], ChannelContext | None],
+        get_identidad: Callable[[], IdentityScope | None],
         digest: DigestWriter,
         capture: CaptureSettings,
     ) -> None:
         self._memory = memory
         self._embedder = embedder
         self._agent_id = agent_id
-        self._get_channel_context = get_channel_context
+        self._get_identidad = get_identidad
         self._digest = digest
         self._capture = capture
 
@@ -145,17 +146,15 @@ class MemoryTool(ITool):
     # -- scope del turno ----------------------------------------------------
 
     def _scope_actual(self) -> tuple[str | None, str | None]:
-        """Resuelve ``(channel, chat_id)`` del turno en curso.
+        """Resuelve ``(channel, chat_id)`` del scope que da ``get_identidad()``.
 
-        Con contexto: mismo criterio que ``RunAgentUseCase`` (``chat_id or
-        ""``, nunca ``None`` si hay contexto) para que el scope de un
-        ``create`` en vivo coincida con el de la consolidación. Sin contexto
-        (scheduler, tests): ``(None, None)`` — el recuerdo "global".
+        ``None`` (sin identidad ni contexto: scheduler, ``[bg-N]``, tests) →
+        ``(None, None)``, el recuerdo "global".
         """
-        ctx = self._get_channel_context()
-        if ctx is None:
+        identidad = self._get_identidad()
+        if identidad is None:
             return None, None
-        return ctx.channel_type, ctx.chat_id or ""
+        return identidad.channel, identidad.chat_id
 
     # -- despacho -------------------------------------------------------
 

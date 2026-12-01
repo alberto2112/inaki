@@ -41,7 +41,6 @@ def agent_cfg_autonomous() -> MagicMock:
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=(),
         # El chat de los broadcasts de prueba (-100123) debe estar autorizado,
         # o el guard de ``_on_broadcast_received`` los descarta (ver
         # ``telegram-group-auth``: allowed_chat_ids vacío = ignora todo broadcast).
@@ -131,7 +130,6 @@ async def test_subscribe_broadcast_trigger_mention_noop(mock_container, mock_rec
     cfg.description = ""
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=(),
         groups=TelegramGroupSettings(
             behavior="mention",
             bot_username="inaki_bot",
@@ -478,7 +476,6 @@ async def test_on_broadcast_allowed_chat_ids_vacio_ignora_todo(
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=(),
         allowed_chat_ids=(),  # sin grupos autorizados
         groups=TelegramGroupSettings(
             behavior="autonomous",

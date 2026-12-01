@@ -1,6 +1,7 @@
 from typing import Protocol, runtime_checkable
 
 from inaki.kernel.domain.memory import MemoryEntry
+from inaki.shared.identity import IdentityScope
 
 
 @runtime_checkable
@@ -126,5 +127,32 @@ class IMemoryRepository(Protocol):
         IMPORTANTE: opera SOLO sobre la lista de ids recibida — NUNCA actualiza
         en lote global por agent_id. Esto preserva granularidad y evita el bug
         histórico de ``mark_infused`` que marcaba global.
+        """
+        ...
+
+    async def list_scopes(self, agent_id: str) -> list[tuple[str, str]]:
+        """Devuelve los ``(channel, chat_id)`` distintos donde ``agent_id`` tiene recuerdos.
+
+        Mismos filtros que ``get_recent``: excluye los soft-deleted, y solo el
+        agente pedido (el fichero de memoria es compartido). Los recuerdos sin
+        ``channel`` o sin ``chat_id`` no definen un scope de digest y se omiten.
+        """
+        ...
+
+    async def relabel_scope(
+        self,
+        agent_id: str,
+        origen: IdentityScope,
+        destino: IdentityScope,
+    ) -> int:
+        """Reetiqueta los recuerdos del scope ``origen`` al scope ``destino``.
+
+        Filtra SIEMPRE por ``agent_id`` (el fichero de memoria es compartido
+        entre agentes) y por match exacto de ``(channel, chat_id)``: un grupo
+        tiene otro ``chat_id`` y no se toca. Incluye los soft-deleted, para que
+        no queden filas huérfanas en el scope viejo. Idempotente: una segunda
+        llamada no encuentra nada que mover.
+
+        Devuelve el número de filas movidas.
         """
         ...

@@ -68,7 +68,7 @@ class DigestWriter:
                 chat_id=chat_id,
             )
             markdown = self.render(latest)
-            path = self._settings.resolved_digest_path(channel, chat_id)
+            path = self._settings.resolved_digest_path(self._agent_id, channel, chat_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(markdown, encoding="utf-8")
             logger.info(

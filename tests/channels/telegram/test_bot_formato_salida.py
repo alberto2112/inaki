@@ -31,7 +31,7 @@ def agent_cfg() -> MagicMock:
     cfg.id = "inaki"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
-    cfg.telegram = TelegramChannelSettings(token="dummy-token", allowed_user_ids=())
+    cfg.telegram = TelegramChannelSettings(token="dummy-token")
     return cfg
 
 

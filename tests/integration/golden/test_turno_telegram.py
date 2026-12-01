@@ -42,12 +42,13 @@ def bot(app_container):
     """``TelegramBot`` real con settings y ports salidos de los builders del container."""
     from inaki.channels.telegram.bot import TelegramBot
     from inaki.channels.telegram.wiring import build_telegram_bot_ports, build_telegram_bot_settings
+    from tests.channels.telegram.conftest import GateAbierto
 
     agente = app_container.get_agent(AGENT_ID)
     with patch("inaki.channels.telegram.bot.Application"):
         return TelegramBot(
             build_telegram_bot_settings(agente.agent_config),
-            build_telegram_bot_ports(agente),
+            build_telegram_bot_ports(agente, GateAbierto()),
         )
 
 
@@ -77,12 +78,17 @@ async def test_mensaje_privado_responde_y_persiste(
     ]
 
 
-async def test_usuario_no_autorizado_no_dispara_turno(bot, bordes_externos: FakeLLM) -> None:
+async def test_usuario_no_vinculado_no_dispara_turno(bot, bordes_externos: FakeLLM) -> None:
+    bot._ports.identity_gate.desvinculados.add("999")
     update = _update_privado("hola")
     update.effective_user.id = 999
     update.message.from_user.id = 999
+    update.effective_chat.send_message = AsyncMock()
 
     await bot._handle_message(update, context=None)
 
     update.message.reply_text.assert_not_awaited()
+    update.effective_chat.send_message.assert_awaited_once_with(
+        "No te conozco. Mandame tu token de registro."
+    )
     assert bordes_externos.llamadas == []

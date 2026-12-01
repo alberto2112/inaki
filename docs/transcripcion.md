@@ -58,7 +58,7 @@ channels:
 También aplica a documentos con mime `audio/*` — un mp3 adjuntado "como fichero"
 entra por acá.
 
-1. Usuario autorizado (`allowed_user_ids`) — si no, se descarta en silencio.
+1. Usuario vinculado (compuerta de identidad) — si no, la compuerta responde "No te conozco" y el audio no se transcribe ni se guarda.
 2. `file_id` persistido en `telegram_files.db` SIEMPRE (antes de cualquier chequeo de feature).
 3. `voice_enabled: true` — si no, se persiste el bloque `@audio` en historial
    (sin turno) y se corta.

@@ -23,7 +23,7 @@ from telegram.ext import ContextTypes
 
 from inaki.kernel.turn_dispatch import INFLIGHT_ACK
 from inaki.channels.telegram.files.model import FileContentType, TelegramFileRecord
-from inaki.channels.telegram.auth import TelegramAuth
+from inaki.channels.telegram.compuerta import Admision, CompuertaTelegram
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.group_flow import GroupFlow
 from inaki.channels.telegram.message_mapper import (
@@ -87,6 +87,7 @@ class _AlbumBuffer:
 
     update: Update
     chat_type: str
+    admision: Admision
     caption: str = ""
     task: asyncio.Task | None = None
     # True si este álbum (privado) tomó el slot del scope al crearse. El flush
@@ -105,7 +106,7 @@ class MediaHandlers:
         *,
         ports: TelegramBotPorts,
         settings: TelegramBotSettings,
-        auth: TelegramAuth,
+        compuerta: CompuertaTelegram,
         reactions: Reactions,
         turns: TurnRunner,
         groups: GroupFlow,
@@ -114,7 +115,7 @@ class MediaHandlers:
         self._ports = ports
         self._settings = settings
         self._voice_enabled: bool = settings.telegram.voice_enabled
-        self._auth = auth
+        self._compuerta = compuerta
         self._reactions = reactions
         self._turns = turns
         self._groups = groups
@@ -147,11 +148,9 @@ class MediaHandlers:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_authorized(update):
-            logger.warning(
-                "Foto rechazada de user_id=%s (no autorizado)",
-                user.id,
-            )
+        # La compuerta corre ANTES de persistir, descargar o analizar nada.
+        admision = await self._compuerta.admitir(update)
+        if admision is None:
             return
 
         # Álbumes: persisten file_id (sin face/scene) y entran al debounce.
@@ -166,7 +165,7 @@ class MediaHandlers:
                 # Persistencia simétrica igual — rastro @photo sin re-turno.
                 await self._record_straggler(update, str(chat.id))
                 return
-            await self._debounce_album(media_group_id, update, chat.type, caption_msg)
+            await self._debounce_album(media_group_id, update, chat.type, caption_msg, admision)
             return
 
         chat_type = chat.type
@@ -377,7 +376,7 @@ class MediaHandlers:
                 if dispara:
                     await self._groups.disparar(update, chat_type, consulta=enriched_content)
             else:
-                await self._turns.run(update, None, chat_type=chat_type)
+                await self._turns.run(update, None, admision, chat_type=chat_type)
         finally:
             # Liberar el slot SIEMPRE que lo hayamos adquirido, incluso si algún
             # camino lanzó excepción. Sin esto un fallo dejaría el scope busy
@@ -413,7 +412,12 @@ class MediaHandlers:
         return None
 
     async def _debounce_album(
-        self, media_group_id: str, update: Update, chat_type: str, caption: str
+        self,
+        media_group_id: str,
+        update: Update,
+        chat_type: str,
+        caption: str,
+        admision: Admision,
     ) -> None:
         """Registra un miembro del álbum y reinicia el timer de cierre.
 
@@ -438,7 +442,7 @@ class MediaHandlers:
         buf = self.album_buffers.get(media_group_id)
         is_new = buf is None
         if buf is None:
-            buf = _AlbumBuffer(update=update, chat_type=chat_type)
+            buf = _AlbumBuffer(update=update, chat_type=chat_type, admision=admision)
             # Guardar SINCRÓNICAMENTE (sin await antes) para cerrar la ventana de
             # carrera: a partir de acá, un miembro concurrente ve este buffer.
             self.album_buffers[media_group_id] = buf
@@ -516,7 +520,7 @@ class MediaHandlers:
                     user_input, channel="telegram", chat_id=chat_id_str
                 )
                 await self._reactions.react(update, "👀")
-                await self._turns.run(update, None, chat_type=buf.chat_type)
+                await self._turns.run(update, None, buf.admision, chat_type=buf.chat_type)
             else:
                 # Había un turno corriendo cuando llegó el álbum: solo dejamos el
                 # bloque persistido para que ese turno lo drene entre iteraciones.
@@ -753,7 +757,8 @@ class MediaHandlers:
         user = update.effective_user
         if user is None:
             return
-        if not self._auth.is_authorized(update):
+        admision = await self._compuerta.admitir(update)
+        if admision is None:
             return
 
         message = update.message
@@ -768,7 +773,7 @@ class MediaHandlers:
         # Audio disfrazado de documento → pipeline de voz completo (persiste
         # su propio record y su bloque @audio, con o sin transcripción).
         if content_type == "audio":
-            await self.handle_voice(update, context)
+            await self._procesar_voz(update, admision)
             return
 
         await self._persist_incoming_file(update)
@@ -785,7 +790,7 @@ class MediaHandlers:
             if media_group_id in self.albums_flushed:
                 await self._record_straggler(update, chat_id_str)
                 return
-            await self._debounce_album(media_group_id, update, chat_type, caption)
+            await self._debounce_album(media_group_id, update, chat_type, caption, admision)
             return
 
         # Pre-descargar al workspace para entregar un path concreto al LLM —
@@ -821,7 +826,7 @@ class MediaHandlers:
             await self._groups.handle_message(update, user_input, chat_type, preformatted=True)
         else:
             await self._reactions.react(update, "👀")
-            await self._turns.run(update, user_input, chat_type=chat_type)
+            await self._turns.run(update, user_input, admision, chat_type=chat_type)
 
     async def handle_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handler único para ``voice``, ``audio``, ``video_note`` y document-audio.
@@ -840,11 +845,15 @@ class MediaHandlers:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_authorized(update):
-            logger.warning(
-                "Audio rechazado de user_id=%s (no autorizado)",
-                user.id,
-            )
+        admision = await self._compuerta.admitir(update)
+        if admision is None:
+            return
+        await self._procesar_voz(update, admision)
+
+    async def _procesar_voz(self, update: Update, admision: Admision) -> None:
+        """Pipeline de voz de un update YA admitido por la compuerta."""
+        message = update.message
+        if message is None:
             return
 
         # Persistir file_id SIEMPRE, antes de cualquier check de feature o tamaño:
@@ -985,7 +994,7 @@ class MediaHandlers:
         # En grupos, el bot originante antepone el sender — misma estructura
         # que `_format_history_prefix` aplica a los broadcasts entrantes.
         if not es_grupo:
-            await self._turns.run(update, block, chat_type=chat_type)
+            await self._turns.run(update, block, admision, chat_type=chat_type)
             return
         # Grupo: persistir acá (sin turno de por medio que lo haga) y, si
         # corresponde, sumarse al buffer-flush como cualquier otro mensaje.

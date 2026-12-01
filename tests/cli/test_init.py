@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from typer.testing import CliRunner
 
 from inaki.cli import app
 from inaki.config.home import set_inaki_home
+from inaki.identity.domain.usuario import Usuario
 
 
 @pytest.fixture
@@ -30,8 +32,8 @@ def _init(home: Path, entrada: str, *extra: str):
 
 
 # Provider (default) / API key / Base URL / Modelo (default) / Id / Nombre / Descripción /
-# System prompt / ¿Telegram? / Token / IDs
-_PRIMERA_VEZ = "\nsk-test\n\n\n\nInaki\nAsistente\nSos Inaki.\ny\n123:ABC\n11, 22\n"
+# System prompt / ¿Telegram? / Token / ¿Crear tu usuario operador?
+_PRIMERA_VEZ = "\nsk-test\n\n\n\nInaki\nAsistente\nSos Inaki.\ny\n123:ABC\nn\n"
 
 
 def test_primera_vez_escribe_provider_agente_y_telegram_y_valida(home: Path) -> None:
@@ -48,7 +50,7 @@ def test_primera_vez_escribe_provider_agente_y_telegram_y_valida(home: Path) -> 
 
     agente = yaml.safe_load((home / "agents" / "general.yaml").read_text())
     assert agente["name"] == "Inaki" and agente["system_prompt"] == "Sos Inaki."
-    assert agente["channels"]["telegram"] == {"token": "123:ABC", "allowed_user_ids": ["11", "22"]}
+    assert agente["channels"]["telegram"] == {"token": "123:ABC"}
     assert oct((home / "config" / "global.yaml").stat().st_mode & 0o777) == "0o600"
 
 
@@ -85,44 +87,73 @@ def test_la_descarga_del_modelo_va_al_model_dirname_anclado_al_home(home: Path) 
     assert "modelo listo" in result.output
 
 
-# --- Operadores de Telegram: solo se preguntan con el bot abierto ---------------------
-
-_HASTA_TELEGRAM = "\nsk-test\n\n\n\nInaki\nAsistente\nSos Inaki.\ny\n123:ABC\n"
-_PREGUNTA_OPERADORES = "IDs de operador"
-
-
-def _telegram_del_agente(home: Path) -> dict:
-    return yaml.safe_load((home / "agents" / "general.yaml").read_text())["channels"]["telegram"]
-
-
-def test_bot_abierto_pregunta_por_los_operadores_y_los_escribe(home: Path) -> None:
-    """Fila "vacía / [yo]" de la tabla de verdad: habla cualquiera, opera el dueño."""
-    # IDs permitidos: vacío (abierto) / IDs de operador: 99, 77
-    result = _init(home, _HASTA_TELEGRAM + "\n99, 77\n")
+def test_telegram_solo_escribe_el_token(home: Path) -> None:
+    """Quién habla y quién opera ya no se declara en el YAML: lo decide ``inaki users``."""
+    result = _init(home, _PRIMERA_VEZ)
 
     assert result.exit_code == 0, result.output
-    assert _PREGUNTA_OPERADORES in result.output
-    assert "Configuración válida" in result.output
-    assert _telegram_del_agente(home) == {
-        "token": "123:ABC",
-        "allowed_user_ids": [],
-        "operator_user_ids": ["99", "77"],
-    }
+    telegram = yaml.safe_load((home / "agents" / "general.yaml").read_text())["channels"][
+        "telegram"
+    ]
+    assert telegram == {"token": "123:ABC"}
 
 
-def test_bot_abierto_con_operadores_vacios_no_escribe_el_campo(home: Path) -> None:
-    """Fila "vacía / vacía": nadie es operador, y el YAML no declara lo que no se eligió."""
-    result = _init(home, _HASTA_TELEGRAM + "\n\n")
+def test_no_escribe_listas_de_ids(home: Path) -> None:
+    """El YAML del agente no lleva ``allowed_user_ids`` ni ``operator_user_ids``."""
+    result = _init(home, _PRIMERA_VEZ)
 
     assert result.exit_code == 0, result.output
-    assert _PREGUNTA_OPERADORES in result.output
-    assert _telegram_del_agente(home) == {"token": "123:ABC", "allowed_user_ids": []}
+    assert "allowed_user_ids" not in result.output and "operator_user_ids" not in result.output
+    texto = (home / "agents" / "general.yaml").read_text()
+    assert "allowed_user_ids" not in texto and "operator_user_ids" not in texto
 
 
-def test_bot_restringido_no_pregunta_por_operadores_y_hereda(home: Path) -> None:
-    """Fila "[a, b] / vacía": los operadores heredan, así que no hay nada que preguntar."""
-    result = _init(home, _HASTA_TELEGRAM + "11, 22\n")
+def _usuarios(home: Path) -> Sequence[Usuario]:
+    import asyncio
+
+    from inaki.config import load_global_config
+    from inaki.identity.wiring import build_identity_cli
+
+    global_cfg, _ = load_global_config(home / "config")
+    return asyncio.run(build_identity_cli(global_cfg.identity).list())
+
+
+def test_ofrece_crear_operador_y_muestra_token(home: Path) -> None:
+    # ... Token / ¿Crear tu usuario operador? y / Id
+    entrada = _PRIMERA_VEZ[: -len("n\n")] + "y\nalberto\n"
+
+    result = _init(home, entrada)
 
     assert result.exit_code == 0, result.output
-    assert _PREGUNTA_OPERADORES not in result.output
-    assert _telegram_del_agente(home) == {"token": "123:ABC", "allowed_user_ids": ["11", "22"]}
+    assert "¿Crear tu usuario operador?" in result.output
+    usuarios = _usuarios(home)
+    assert [(u.id, u.rol.value) for u in usuarios] == [("alberto", "operador")]
+    assert "Token de registro:" in result.output
+    assert "/start" in result.output and "privado" in result.output
+
+
+def test_rechazar_oferta_no_crea_usuario(home: Path) -> None:
+    result = _init(home, _PRIMERA_VEZ)
+
+    assert result.exit_code == 0, result.output
+    assert "¿Crear tu usuario operador?" in result.output
+    assert "Token de registro" not in result.output
+    assert _usuarios(home) == []
+
+
+def test_operador_ya_existente_no_corta_el_asistente(home: Path) -> None:
+    """Si el id ya existe (p. ej. un segundo agente), init avisa y sigue: no sale con 1
+    ni se saltea los pasos que vienen después (la descarga del modelo)."""
+    alta = CliRunner().invoke(app, ["--home", str(home), "users", "add", "alberto", "--operador"])
+    assert alta.exit_code == 0, alta.output
+    entrada = _PRIMERA_VEZ[: -len("n\n")] + "y\nalberto\n"
+
+    with patch("inaki.embedding.download.descargar_modelo_e5"):
+        result = CliRunner().invoke(app, ["--home", str(home), "init"], input=entrada + "y\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Ya existe el usuario 'alberto'" in result.output
+    assert "inaki users token alberto" in result.output
+    assert "Token de registro" not in result.output
+    assert "modelo listo" in result.output
+    assert [u.id for u in _usuarios(home)] == ["alberto"]

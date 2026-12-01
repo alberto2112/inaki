@@ -37,7 +37,6 @@ def _mk_agent_cfg(
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=(),
         voice_enabled=True,
         groups=TelegramGroupSettings(
             behavior="mention",

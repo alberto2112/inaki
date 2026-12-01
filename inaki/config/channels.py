@@ -20,6 +20,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from inaki.shared.identity import CANAL_USUARIO
+
 Migracion = Callable[[Path, Path], None]
 """``(config_dir, agents_dir) -> None``; idempotente; corre en ``ensure_user_config``."""
 ValidacionRaw = Callable[[str, dict], None]
@@ -49,6 +51,10 @@ def registrar_canal(
     validar_agentes: ValidacionAgentes | None = None,
 ) -> None:
     """Registra (o reemplaza) el canal ``nombre``. Idempotente."""
+    if nombre == CANAL_USUARIO:
+        raise ValueError(
+            f"El nombre de canal '{CANAL_USUARIO}' está reservado para la identidad de usuario."
+        )
     _registro[nombre] = CanalRegistrado(nombre, modelo, migraciones, validar_raw, validar_agentes)
 
 

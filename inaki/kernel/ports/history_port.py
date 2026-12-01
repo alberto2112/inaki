@@ -1,8 +1,10 @@
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from inaki.kernel.domain.conversation_state import ConversationState
+from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message
 
 
@@ -18,6 +20,19 @@ class ToolOutputArchive:
 
     ref: str
     content: str
+
+
+@dataclass(frozen=True)
+class LotePendiente:
+    """Mensajes pendientes de consolidar que comparten una identidad.
+
+    ``ids`` son TODAS las filas pendientes del lote (el rastro ``tool`` incluido);
+    ``mensajes`` son esas mismas filas, en el mismo orden.
+    """
+
+    identidad: IdentityScope
+    ids: tuple[int, ...]
+    mensajes: tuple[Message, ...]
 
 
 class IHistoryStore(ABC):
@@ -207,42 +222,40 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
-    async def load_uninfused(
+    async def load_uninfused_por_identidad(
         self,
         agent_id: str,
         channels: list[str] | None = None,
-    ) -> list[Message]:
+    ) -> list[LotePendiente]:
         """
         Retorna los mensajes que aún no han pasado por el extractor de recuerdos
-        (flag ``infused=0``). Usado por la consolidación para evitar re-extraer
-        hechos de mensajes ya procesados que siguen vivos en el buffer por el
-        trim (keep_last).
+        (flag ``infused=0``), agrupados en lotes por IDENTIDAD efectiva.
+
+        La identidad de una fila es la guardada para su conversación
+        (``save_identity``) o, si no hay, la propia conversación
+        ``(channel, chat_id)``. Dos conversaciones con la misma identidad caen en
+        UN lote. Los lotes salen en orden de aparición (por el primer id) y los
+        mensajes de cada lote, por id ascendente.
+
+        ``LotePendiente.ids`` lleva TODAS las filas pendientes del lote (el rastro
+        ``tool`` incluido), para marcarlas con ``mark_infused_ids``.
 
         Args:
             agent_id: Identificador del agente.
-            channels: Si es una lista no vacía, solo retorna mensajes cuyos
-                ``channel`` estén en esa lista. ``None`` o lista vacía → sin filtro.
+            channels: Si es una lista no vacía, solo retorna filas cuyo ``channel``
+                (de la conversación) esté en esa lista. ``None`` o vacía → sin filtro.
         """
         ...
 
     @abstractmethod
-    async def mark_infused(
-        self,
-        agent_id: str,
-        channel: str | None = None,
-        chat_id: str | None = None,
-    ) -> int:
+    async def mark_infused_ids(self, agent_id: str, ids: Sequence[int]) -> int:
         """
-        Marca como ``infused=1`` los mensajes del scope ``(agent_id, channel, chat_id)``.
+        Marca como ``infused=1`` EXACTAMENTE las filas ``ids`` del agente.
 
-        ``channel`` y ``chat_id`` identifican el scope EXACTO:
-        - ``None`` significa que ese campo es ``NULL`` en la fila (recuerdos
-          pre-migración), NO "sin filtro". Se usa ``IS NULL`` en el SQL.
-        - Un valor no-``None`` filtra con ``= ?`` exacto.
-
-        Se llama dentro del loop de consolidación, tras procesar exitosamente
-        cada scope, para que los scopes anteriores queden marcados incluso si
-        un scope posterior falla. Retorna el número de filas afectadas.
+        Se marca por id y no por scope: un lote de identidad cruza varias
+        conversaciones, y un mensaje que entra entre la lectura del lote y el
+        marcado no está en ``ids``, así que queda pendiente. Siempre filtra por
+        ``agent_id``. Retorna el número de filas afectadas.
         """
         ...
 
@@ -314,5 +327,33 @@ class IHistoryStore(ABC):
         """Persiste el estado conversacional del scope ``(agent_id, channel, chat_id)`` (upsert).
 
         Actualiza ``updated_at`` con la marca de tiempo UTC del momento del save.
+        """
+        ...
+
+    @abstractmethod
+    async def load_identity(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+    ) -> IdentityScope | None:
+        """Identidad guardada de la conversación ``(agent_id, channel, chat_id)``.
+
+        ``None`` si nunca se guardó una: el llamador cae a la propia conversación.
+        La identidad vive por CONVERSACIÓN, no por fila de ``history``.
+        """
+        ...
+
+    @abstractmethod
+    async def save_identity(
+        self,
+        agent_id: str,
+        conversacion: IdentityScope,
+        identidad: IdentityScope,
+    ) -> None:
+        """Guarda (upsert) la identidad de la conversación ``conversacion``.
+
+        ``conversacion`` es el par ``(channel, chat_id)`` de la conversación.
+        ``clear`` NO la borra: es una asociación, no historial.
         """
         ...

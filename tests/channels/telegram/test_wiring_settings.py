@@ -25,13 +25,10 @@ def test_sin_canal_devuelve_defaults() -> None:
     assert vo.emit.assistant_response is True
 
 
-def test_los_ids_se_normalizan_a_tuplas_de_str() -> None:
+def test_los_chats_se_normalizan_a_tuplas_de_str() -> None:
     """El YAML trae ints; el bot siempre comparó strings."""
-    vo = build_telegram_channel_settings(
-        _cfg(allowed_user_ids=[123, 456], allowed_chat_ids=[-1001])
-    )
+    vo = build_telegram_channel_settings(_cfg(allowed_chat_ids=[-1001]))
 
-    assert vo.allowed_user_ids == ("123", "456")
     assert vo.allowed_chat_ids == ("-1001",)
 
 

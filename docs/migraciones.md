@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operador` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
 | [`service-install-bajo-sudo`](#service-install-bajo-sudo) | Si instalaste la unidad con `sudo inaki service install`, mirá `systemctl cat inaki`: si dice `/root/.inaki`, re-correr `inaki service install` (con o sin sudo) con esta versión — la unidad vieja no arranca (`200/CHDIR`) |
 | [`config-rota-no-reinicia`](#config-rota-no-reinicia) | Re-correr `inaki service install` en cada máquina para que la unidad tenga `RestartPreventExitStatus=78` (sin eso, una config rota sigue en loop de reinicios) |
 | [`openai-habla-responses`](#openai-habla-responses) | **Puede impedir el arranque**: cambiar `provider: openai_responses` por `provider: openai` en `llm`/`memories.llm` y borrar la entrada `providers.openai_responses` (su `api_key` ya está en `providers.openai`). Con modelos de razonamiento, subir `llm.timeout_seconds` (el adapter pasó a respetarlo; antes usaba 120 fijos) |
@@ -69,7 +70,7 @@ existe este documento— y la contradicción no queda flotando.
 `agent-state-scoped-by-channel-chat`, `secrets-layer-eradication`,
 `channels-validados-al-cargar`, `motor-de-merge-unico`, `kernel-limpio` (quita `photos.debug`
 de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a `photos.faces`), `knowledge-token-budget-retirado` (quita
-`knowledge.token_budget_warn_threshold` de `global.yaml`).
+`knowledge.token_budget_warn_threshold` de `global.yaml`), `digest-por-agente` (reescribe el literal del viejo default de `memories.digest_filename` y regenera los digests por agente al arrancar), `identidad-de-usuario` (quita `allowed_user_ids` y `operator_user_ids` de `channels.telegram`; la acción del operador está en la tabla de arriba).
 
 ### Sin migración — pero cambian comportamiento observable
 
@@ -134,7 +135,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -143,7 +144,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `telegram-photo-recognition`, `drop-per-agent-rest`
 - **Contexto per-entidad**: `channel-contextid`, `group-context-by-chat-id`
   *(superseded)*, `per-user-context-files` *(superseded)*
-- **Memoria**: `memory-management-tools`, `memory-scoped-by-channel-chat`,
+- **Memoria**: `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
@@ -159,6 +160,122 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `identidad-de-usuario`
+
+**El caso (2026-12)**: la identidad era lo que el canal decía: el scope de conversación
+`(channel, chat_id)` servía a la vez de clave del historial, del digest, del contexto por
+entidad y de los recuerdos, y quién podía hablar y quién era operador lo decidían dos listas
+de la config de cada bot (`allowed_user_ids` y `operator_user_ids`). Una persona en dos
+canales eran dos desconocidos, y una lista de ids en un YAML era toda la autenticación.
+
+**Cambio (BREAKING)**: nace el módulo `inaki/identity/` (harness-global, `identity.db`) con
+tres conceptos: usuario (`id`, nombre, rol `operador`/`invitado`, agentes permitidos),
+token de registro (un solo uso, 15 min por autoservicio y 24 h por invitación, solo se guarda su
+`sha256`) y vínculo `(canal, id_externo)` → usuario. En Telegram el `id_externo` es el
+`user_id`, no el `chat_id`.
+
+- **Compuerta**: en un privado, antes de persistir nada, `IIdentityGate.resolver`. Un
+  remitente no vinculado no deja filas en `history.db`, no se transcribe ni dispara un turno:
+  recibe «No te conozco. Mandame tu token de registro.» y, si manda un token válido (o
+  `/start <token>`), se vincula, el mensaje se borra del chat y el bot lo saluda. Cinco
+  canjes fallidos por hora y por puerta la silencian el resto de la hora.
+- **Identidad del turno**: en un privado vinculado es `("user", <usuario_id>)`; la conversación
+  sigue siendo `(telegram, chat_id)`. El historial se lee por conversación; el digest, el
+  contexto por entidad y los recuerdos nuevos, por identidad. La tabla `conversation_identity`
+  de `history.db` guarda la identidad de cada conversación vinculada (no hay una columna por
+  fila). La consolidación agrupa por identidad y marca por ids de fila.
+- **Operador**: privado ∧ vinculado ∧ `rol == operador` ∧ no revocado. En un grupo nunca hay
+  operador. Los slash commands se autorizan por el remitente exacto: vinculado con el agente
+  permitido → `/help`, `/chatid` y `/stop` `/clear` `/new` por privado; operador → además
+  `/consolidate` `/reconcile` `/reload` `/scheduler` `/ratelimit`, la lectura de `/model`
+  `/effort` `/temperature` y `/stop` `/clear` `/new` en grupos (el `set` de esos tres, solo por
+  privado); cualquier otro, silencio.
+- **Grupos**: sin cambios. `allowed_chat_ids` decide dónde habla el bot y la identidad es la
+  del grupo; un token pegado en un grupo no se canjea.
+- **Primer vínculo**: lo ya aprendido sigue a la persona. Los recuerdos `(telegram, <id>)` de
+  todos los agentes pasan a `("user", <usuario>)`, se regenera el digest, se mueve
+  `users/telegram/<id>.md` a `users/user/<usuario>.md` (si el destino existe no se pisa: ERROR
+  que nombra los dos ficheros) y las demás puertas del usuario reciben un aviso. El
+  reetiquetado es idempotente; `memories` y `history` viven en ficheros distintos, así que el
+  vínculo guarda `reetiquetado_en` y el arranque reintenta los pendientes.
+- **Migración automática**: `migrate_telegram_identity_fields` quita `allowed_user_ids` y
+  `operator_user_ids` de `channels.telegram` en `global.yaml`, `global.secrets.yaml` (si
+  existe) y cada YAML de agente y sub-agente, un INFO por fichero con los valores quitados.
+  Idempotente, conserva comentarios. NO crea usuarios.
+- **Superficies**: tool `users` (privilegiada por operación: `token_propio` libre y solo por
+  privado, el resto del operador), CLI `inaki users …` (directo contra `identity.db`, anda con
+  el daemon parado) y el gateway `POST /admin/tool/invoke`. `inaki init` ofrece crear el
+  operador en lugar de preguntar ids. Config nueva: bloque `identity` en `global.yaml`.
+- **Reservado**: `user` es un nombre de canal reservado; `registrar_canal("user", …)` lanza error.
+- **Digest por agente**: el digest que lee el turno pasó a llevar al agente en su ruta; es un
+  cambio aparte, ver [`digest-por-agente`](#digest-por-agente).
+
+**Acción del operador**: tras actualizar, el bot solo responde «No te conozco» por privado.
+Antes de reiniciar, anotar los ids del log INFO (o de los YAML). Después:
+
+```
+inaki users add alberto --operador   # imprime el token (vale 24 h)
+# mandarle el token al bot por privado, o abrir t.me/<bot>?start=<token>
+```
+
+Con `identity.db` sin ningún operador activo el arranque loguea un WARNING que nombra ese
+comando; no es un error de config, porque un daemon sin usuarios es válido. Un invitado se da
+de alta con `inaki users add <id>` (opcional `--agents a,b`).
+
+**Rollback**: respaldar `data/` y `mem/` ANTES de actualizar. El reetiquetado reescribe
+`memories`, `history` y los digests, y vuelve a los recuerdos `("user", …)`: una versión
+anterior no los lee. Para volver, restaurar ambos directorios, volver a escribir las listas
+`allowed_user_ids`/`operator_user_ids` en `channels.telegram` con los valores del log INFO de
+la migración y arrancar la versión vieja.
+
+**Riesgo cerrado — consolidación en vuelo**: una consolidación que había leído su lote como
+conversación podía, si durante la extracción la conversación se vinculaba, guardar los
+recuerdos bajo el scope viejo DESPUÉS del reetiquetado, varados donde ningún turno lee. La
+consolidación relee la identidad de la conversación justo antes de persistir y, si cambió,
+recuerdos y digest van a la identidad nueva.
+
+**Invariantes**: **NUNCA** un token de registro por el LLM, `history.db` ni un `ToolResult`.
+**NUNCA** una identidad de conversación por fila de historial: vive en `conversation_identity`.
+**NUNCA** un reetiquetado que no sea idempotente ni se reintente al arrancar. **NUNCA** un
+canal que importe `inaki.identity`: consume el port del kernel `IIdentityGate`.
+
+### `digest-por-agente`
+
+**El caso (2026-11)**: el digest markdown (`mem/digest_<channel>_<chat_id>.md`) no llevaba
+al agente en su ruta. Los agentes comparten un fichero de memoria y UN template global
+(`memories.digest_filename`), y desde el chat privado de Telegram (cuyo `chat_id` es el id
+del usuario, igual en todos los bots) y la identidad `("user", id)` (la misma para todos
+los agentes) varios agentes terminaban con el mismo scope. `DigestWriter` filtraba el
+contenido por `agent_id` pero escribía en la ruta compartida: el último en escribir
+pisaba el digest del otro, y el turno de uno leía recuerdos de otro agente.
+
+**Cambio**: el template gana el placeholder `{agent_id}` y el default pasa a
+`mem/digest_{agent_id}_{channel}_{chat_id}.md` (schema y `MemorySettings`).
+`MemorySettings.resolved_digest_path(agent_id, channel, chat_id)` sustituye los tres,
+sanitizados igual. El turno, `inspect`, `DigestWriter` y el reetiquetado de identidad
+usan la ruta de SU agente (el reetiquetado ya no puede borrar el digest viejo de otro
+agente).
+
+- **Migración automática**: el arranque reescribe `memories.digest_filename` solo cuando
+  vale EXACTAMENTE el literal del viejo default (`mem/digest_{channel}_{chat_id}.md`), en
+  `global.yaml` y en cada YAML de agente y sub-agente (`migrate_digest_filename_agent_id`,
+  un INFO por fichero, idempotente, conserva comentarios). Un template propio NO se
+  reescribe, porque puede ser deliberado.
+- **Template propio sin `{agent_id}`**: se respeta, pero el arranque loguea un WARNING por
+  agente (`build_digest_writer`) avisando de que los agentes que comparten un scope se
+  pisarán el digest. Agregar `{agent_id}` queda a cargo del operador.
+- **Digests existentes**: los ficheros viejos compartidos NO se movieron (su dueño es
+  ambiguo). Al arrancar, cada agente regular regenera —con su propio `DigestWriter`, ya
+  filtrado por `agent_id`— el digest de cada scope donde tiene recuerdos vivos y cuyo
+  fichero nuevo no existe (`RegenerarDigestsFaltantes`, método nuevo
+  `IMemoryRepository.list_scopes`). Un fallo se loguea como ERROR y no aborta el arranque.
+
+**Acción del operador (opcional)**: los ficheros `~/.inaki/mem/digest_<channel>_<chat_id>.md`
+del formato viejo quedaron huérfanos —nadie los lee— y se pueden borrar a mano.
+
+**Invariante**: **NUNCA** un fichero derivado de datos por agente en una ruta que no
+incluya al agente cuando el almacén de origen es compartido.
 
 ### `photos-scene-por-agente`
 

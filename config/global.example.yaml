@@ -120,9 +120,9 @@ embedding:
 memories:
   # Fichero SQLite del store de recuerdos (tablas ``memories`` y ``memory_embeddings``).
   db_filename: data/inaki.db
-  # Template del fichero markdown del digest, con los placeholders ``{channel}`` y
-  # ``{chat_id}``.
-  digest_filename: mem/digest_{channel}_{chat_id}.md
+  # Template del fichero markdown del digest, con los placeholders ``{agent_id}``,
+  # ``{channel}`` y ``{chat_id}``.
+  digest_filename: mem/digest_{agent_id}_{channel}_{chat_id}.md
   # Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
   digest_size: 14
   # LLM base COMPARTIDO por consolidación y reconciliación (modo directo). ``None`` →
@@ -363,6 +363,30 @@ scheduler:
     default: null
     # Redirecciones ``channel_type → target string``, evaluadas antes que ``default``.
     overrides: {}
+
+# -----------------------------------------------------------------------------
+# [identity]
+# -----------------------------------------------------------------------------
+#
+# Identidad de usuario: quién es cada persona y por qué puertas (canales) entra.
+#
+# Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y todos los agentes
+# comparten una única ``identity.db``. Un usuario se da de alta con
+# ``inaki users add`` y vincula cada puerta (por ejemplo su chat de Telegram)
+# canjeando un token de registro de un solo uso.
+
+identity:
+  db_filename: data/identity.db   # Fichero SQLite con usuarios, tokens de registro y vínculos.
+  # Vida, en horas, de un token emitido por un operador (``inaki users add`` o
+  # ``token``) para invitar a alguien o sumar una puerta. Es larga porque el token se le
+  # pasa a otra persona. Debe ser mayor que 0.
+  token_ttl_invitacion_hours: 24
+  # Vida, en minutos, de un token que un usuario pide para sí mismo desde una
+  # conversación privada. Es corta porque se usa enseguida. Emitir uno nuevo invalida el
+  # pendiente anterior. Debe ser mayor que 0.
+  token_ttl_autoservicio_minutes: 15
+  # Canjes fallidos tolerados por ``(canal, id_externo)`` y por hora.
+  canjes_fallidos_por_hora: 5
 
 # -----------------------------------------------------------------------------
 # [workspace]

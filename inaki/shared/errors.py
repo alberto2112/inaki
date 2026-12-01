@@ -245,3 +245,23 @@ class ReferenciaInvalidaError(InakiError):
         self.campo = campo
         self.valor = valor
         self.disponibles = disponibles
+
+
+class IdentityError(InakiError):
+    """Base de los errores de identidad de usuario."""
+
+
+class TokenInvalidoError(IdentityError):
+    """El token de registro no existe, venció, ya se usó o no es canjeable."""
+
+
+class CanjesAgotadosError(IdentityError):
+    """Se superó el límite de canjes fallidos por hora."""
+
+
+class UsuarioYaExisteError(IdentityError):
+    """Ya existe un usuario con ese slug."""
+
+
+class UsuarioNoEncontradoError(IdentityError):
+    """El usuario pedido no existe."""

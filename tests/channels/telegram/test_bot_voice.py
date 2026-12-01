@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.channels.telegram.conftest import GateAbierto
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.errors import TranscriptionError
 
@@ -30,7 +31,6 @@ from inaki.shared.errors import TranscriptionError
 def _mk_agent_cfg(
     *,
     voice_enabled: bool = True,
-    allowed_user_ids: list[int] | None = None,
     reactions: bool = True,
     max_audio_mb: int = 25,
     language: str | None = None,
@@ -41,7 +41,6 @@ def _mk_agent_cfg(
     cfg.description = "Asistente"
     tg = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=tuple(str(uid) for uid in allowed_user_ids or []),
         reactions=reactions,
         voice_enabled=voice_enabled,
     )
@@ -57,17 +56,18 @@ def _mk_agent_cfg(
 
 @pytest.fixture
 def agent_cfg() -> MagicMock:
-    return _mk_agent_cfg(voice_enabled=True, allowed_user_ids=[12345], reactions=True)
+    return _mk_agent_cfg(voice_enabled=True, reactions=True)
 
 
 @pytest.fixture
 def agent_cfg_voice_off() -> MagicMock:
-    return _mk_agent_cfg(voice_enabled=False, allowed_user_ids=[12345])
+    return _mk_agent_cfg(voice_enabled=False)
 
 
 @pytest.fixture
 def mock_container(mock_transcription) -> MagicMock:
     container = MagicMock()
+    container.identity_gate = GateAbierto()
     container.transcription = mock_transcription
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="Respuesta del agente")
@@ -167,8 +167,10 @@ def _mk_voice(bytes_result: bytes = b"audio-data", file_size: int = 1024):
 
 
 async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> None:
+    mock_container.identity_gate = GateAbierto(desvinculados=("999",))
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(user_id=999, voice=_mk_voice())
+    update.effective_chat.send_message = AsyncMock()
     context = MagicMock()
 
     await bot._media.handle_voice(update, context)
@@ -388,7 +390,7 @@ async def test_document_con_mime_audio_rutea_al_pipeline_de_voz(agent_cfg, mock_
 
 
 async def test_reactions_false_no_envia_set_reaction(mock_container) -> None:
-    agent_cfg = _mk_agent_cfg(voice_enabled=True, allowed_user_ids=[12345], reactions=False)
+    agent_cfg = _mk_agent_cfg(voice_enabled=True, reactions=False)
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(voice=_mk_voice())
     context = MagicMock()
@@ -431,7 +433,7 @@ def test_voice_enabled_false_registra_handlers_para_persistencia(mock_container)
     Esto permite que ``download_from_telegram`` recupere audios incluso si la
     transcripción está deshabilitada en la config.
     """
-    cfg = _mk_agent_cfg(voice_enabled=False, allowed_user_ids=[12345])
+    cfg = _mk_agent_cfg(voice_enabled=False)
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app

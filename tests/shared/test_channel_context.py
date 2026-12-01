@@ -246,3 +246,20 @@ def test_context_id_nunca_vacio() -> None:
     """``user_id`` nunca es vacío (validador) → ``context_id`` siempre resuelve."""
     ctx = ChannelContext(channel_type="telegram", user_id="99")
     assert ctx.context_id == "99"
+
+
+def test_turnscope_clave_default_es_conversacion() -> None:
+    from inaki.shared.channel_context import TurnScope
+    from inaki.shared.identity import IdentityScope
+
+    scope = TurnScope("telegram", "42")
+    assert scope.identidad is None
+    assert scope.clave_de_identidad == IdentityScope("telegram", "42")
+
+
+def test_turnscope_clave_con_identidad() -> None:
+    from inaki.shared.channel_context import TurnScope
+    from inaki.shared.identity import IdentityScope
+
+    scope = TurnScope("telegram", "42", IdentityScope("user", "ana"))
+    assert scope.clave_de_identidad == IdentityScope("user", "ana")

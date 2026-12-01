@@ -66,10 +66,19 @@ from inaki.shared.channel_context import (
     set_current_turn_scope,
 )
 from inaki.shared.errors import ToolLoopMaxIterationsError
+from inaki.shared.identity import CANAL_USUARIO, IdentityScope
 from inaki.shared.message import Message, Role
 from inaki.shared.skip_marker import is_skip_response
 
 logger = logging.getLogger(__name__)
+
+
+def _context_id(ctx: ChannelContext | None, identidad: IdentityScope | None) -> str | None:
+    """Valor de ``{{CHANNEL.CONTEXTID}}`` (C-2): el slug con identidad de usuario, si no ``ctx.context_id``."""
+    if identidad is not None and identidad.channel == CANAL_USUARIO:
+        return identidad.chat_id
+    return ctx.context_id if ctx else None
+
 
 # Truncado de tool results al persistirlos: se conserva el 40 % del presupuesto
 # de la cabeza y el 60 % de la cola (el final suele traer el exit code, el JSON de
@@ -185,7 +194,9 @@ class RunAgentUseCase:
             return (None, None, None, None)
         return (ctx.sender_name, ctx.username, ctx.first_name, ctx.last_name)
 
-    def _read_user_context(self, ctx: ChannelContext | None) -> str:
+    def _read_user_context(
+        self, ctx: ChannelContext | None, identidad: IdentityScope | None = None
+    ) -> str:
         """Lee el contexto per-entidad (memoria caliente) para el turno actual.
 
         Concatena dos capas (la primera que falte se omite):
@@ -207,21 +218,36 @@ class RunAgentUseCase:
         de path o ``..`` se descarta el lookup (defensa básica contra path traversal,
         aunque los valores vienen del canal — paranoia barata).
 
+        Identidad de usuario (C-2): solo si ``identidad.channel == "user"`` el archivo
+        específico pasa a ser ``users/user/{identidad.chat_id}.md``. Cualquier otra
+        identidad (o ninguna) deja la clave como hoy. ``_common.md`` sigue siendo el del
+        canal de la conversación.
+
         Sin ``ChannelContext`` (ej: scheduler triggers que no pasan por un adapter
-        inbound) o ningún archivo presente → ``""``. Mismo criterio que el digest.
+        inbound) y sin identidad de usuario, o ningún archivo presente → ``""``.
+        Mismo criterio que el digest.
         """
-        if ctx is None or not self._settings.users_dir:
+        es_usuario = identidad is not None and identidad.channel == CANAL_USUARIO
+        if not self._settings.users_dir or (ctx is None and not es_usuario):
             return ""
 
-        base = Path(self._settings.users_dir) / ctx.channel_type
-
         instructions = ""
-        try:
-            instructions = (base / "_common.md").read_text(encoding="utf-8")
-        except (FileNotFoundError, OSError):
-            pass
+        if ctx is not None:
+            try:
+                instructions = (
+                    Path(self._settings.users_dir) / ctx.channel_type / "_common.md"
+                ).read_text(encoding="utf-8")
+            except (FileNotFoundError, OSError):
+                pass
 
-        candidates = (ctx.context_id,)
+        if es_usuario:
+            assert identidad is not None
+            base = Path(self._settings.users_dir) / CANAL_USUARIO
+            candidates = (identidad.chat_id,)
+        else:
+            assert ctx is not None
+            base = Path(self._settings.users_dir) / ctx.channel_type
+            candidates = (ctx.context_id,)
 
         entity_specific = ""
         for candidate in candidates:
@@ -241,9 +267,10 @@ class RunAgentUseCase:
         Lee el digest markdown del scope ``(channel, chat_id)``. Retorna ``''``
         si no existe o falla la lectura. ``None`` o cadena vacía en cualquier
         componente del scope se sanitizan a ``"default"`` (ver
-        ``MemorySettings.resolved_digest_path``).
+        ``MemorySettings.resolved_digest_path``). Lee el digest de ESTE agente: el
+        fichero de memoria y el template son compartidos entre agentes.
         """
-        path = self._settings.memory.resolved_digest_path(channel, chat_id)
+        path = self._settings.memory.resolved_digest_path(self._settings.agent_id, channel, chat_id)
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -269,6 +296,7 @@ class RunAgentUseCase:
         es_operador: bool = False,
         query: str | None = None,
         skip_routing: bool = False,
+        identidad: IdentityScope | None = None,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -331,6 +359,10 @@ class RunAgentUseCase:
                 TTL (mismo camino que el bypass por input corto). El page-in sigue
                 disponible. Lo que NO cambia: el re-routing de mensajes drenados
                 in-flight, que sí son usuario. Default ``False``.
+            identidad: identidad del turno (``("user", slug)`` para un usuario vinculado).
+                Si se informa, se guarda como identidad de la conversación
+                ``(channel, chat_id)``; si es ``None`` se lee la guardada (scheduler,
+                ``[bg-N]``) y, sin ninguna, la identidad es la propia conversación.
         """
         # Una sola fuente de verdad: con ctx presente, el scope (channel, chat_id)
         # se deriva de él salvo override explícito del caller.
@@ -341,27 +373,52 @@ class RunAgentUseCase:
         # Set incondicional — también con ctx=None — para que un execute()
         # anidado (delegación sync) no herede el contexto del turno padre.
         token = set_current_channel_context(ctx)
-        # El scope va aparte: un turno sin remitente (``[bg-N]``, ``agent_send``)
-        # tiene ctx=None pero sí conversación, y ``delegate`` la necesita para
-        # devolverle el resultado (FIX bg-scope-del-turno).
-        token_scope = set_current_turn_scope(TurnScope(effective_channel, effective_chat_id))
         try:
-            return await self._execute_turn(
-                user_input=user_input,
-                tools_override=tools_override,
-                intermediate_sink=intermediate_sink,
-                ctx=ctx,
-                channel=effective_channel,
-                chat_id=effective_chat_id,
-                ephemeral=ephemeral,
-                skip_marker=skip_marker,
-                es_operador=es_operador,
-                query=query,
-                skip_routing=skip_routing,
+            # Dentro del try: resolver la identidad toca history.db, y si falla el
+            # contexto del canal se restaura igual.
+            identidad = await self._resolver_identidad(
+                effective_channel, effective_chat_id, identidad
             )
+            # El scope va aparte: un turno sin remitente (``[bg-N]``, ``agent_send``)
+            # tiene ctx=None pero sí conversación, y ``delegate`` la necesita para
+            # devolverle el resultado (FIX bg-scope-del-turno).
+            token_scope = set_current_turn_scope(
+                TurnScope(effective_channel, effective_chat_id, identidad)
+            )
+            try:
+                return await self._execute_turn(
+                    user_input=user_input,
+                    tools_override=tools_override,
+                    intermediate_sink=intermediate_sink,
+                    ctx=ctx,
+                    channel=effective_channel,
+                    chat_id=effective_chat_id,
+                    ephemeral=ephemeral,
+                    skip_marker=skip_marker,
+                    es_operador=es_operador,
+                    query=query,
+                    skip_routing=skip_routing,
+                    identidad=identidad,
+                )
+            finally:
+                reset_current_turn_scope(token_scope)
         finally:
-            reset_current_turn_scope(token_scope)
             reset_current_channel_context(token)
+
+    async def _resolver_identidad(
+        self, channel: str, chat_id: str, identidad: IdentityScope | None
+    ) -> IdentityScope | None:
+        """Guarda la identidad informada o lee la de la conversación.
+
+        Con identidad explícita la persiste (upsert) como identidad de la conversación
+        ``(channel, chat_id)``; sin ella devuelve la guardada o ``None`` (= la propia
+        conversación, ver ``TurnScope.clave_de_identidad``).
+        """
+        agent_id = self._settings.agent_id
+        if identidad is not None:
+            await self._history.save_identity(agent_id, IdentityScope(channel, chat_id), identidad)
+            return identidad
+        return await self._history.load_identity(agent_id, channel, chat_id)
 
     async def _execute_turn(
         self,
@@ -376,6 +433,7 @@ class RunAgentUseCase:
         es_operador: bool = False,
         query: str | None = None,
         skip_routing: bool = False,
+        identidad: IdentityScope | None = None,
     ) -> str:
         """Cuerpo del turno. ``channel``/``chat_id`` llegan ya normalizados por ``execute``.
 
@@ -448,7 +506,8 @@ class RunAgentUseCase:
             # del batch entra igual al LLM como historial.
             query = query or trailing
 
-        digest_text = self._read_digest(channel=channel, chat_id=chat_id)
+        clave = identidad or IdentityScope(channel, chat_id)
+        digest_text = self._read_digest(channel=clave.channel, chat_id=clave.chat_id)
         prev_state = await self._history.load_state(agent_id, channel=channel, chat_id=chat_id)
 
         routing = await run_semantic_routing(
@@ -476,7 +535,7 @@ class RunAgentUseCase:
             agent_id=agent_id,
         )
 
-        user_context = self._read_user_context(ctx)
+        user_context = self._read_user_context(ctx, identidad)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             ctx
         )
@@ -489,7 +548,7 @@ class RunAgentUseCase:
             workspace_root=self._settings.workspace_root or None,
             channel=channel or None,
             chat_id=chat_id or None,
-            context_id=ctx.context_id if ctx else None,
+            context_id=_context_id(ctx, identidad),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,
@@ -770,9 +829,13 @@ class RunAgentUseCase:
         Útil para debuggear qué ve el LLM en cada turno.
 
         ``channel``/``chat_id`` permiten inspeccionar el digest del scope
-        correspondiente. Defaults vacíos → digest del scope ``default``.
+        correspondiente. Defaults vacíos → digest del scope ``default``. Como el turno,
+        usa la identidad guardada de la conversación si la hay (solo lectura: inspect
+        nunca guarda identidad).
         """
-        digest_text = self._read_digest(channel=channel, chat_id=chat_id)
+        identidad = await self._history.load_identity(self._settings.agent_id, channel, chat_id)
+        clave = identidad or IdentityScope(channel, chat_id)
+        digest_text = self._read_digest(channel=clave.channel, chat_id=clave.chat_id)
         all_skills = await self._skills.list_all()
         all_schemas = self._tools.get_schemas()
         skills_routing_active = len(all_skills) > self._settings.skills_min_skills
@@ -836,7 +899,7 @@ class RunAgentUseCase:
         )
 
         inspect_ctx = current_channel_context()
-        user_context = self._read_user_context(inspect_ctx)
+        user_context = self._read_user_context(inspect_ctx, identidad)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             inspect_ctx
         )
@@ -849,7 +912,7 @@ class RunAgentUseCase:
             workspace_root=self._settings.workspace_root or None,
             channel=channel or None,
             chat_id=chat_id or None,
-            context_id=inspect_ctx.context_id if inspect_ctx else None,
+            context_id=_context_id(inspect_ctx, identidad),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,

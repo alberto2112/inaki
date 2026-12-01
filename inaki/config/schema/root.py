@@ -18,6 +18,7 @@ from inaki.config.schema.channels import ChannelsGlobalConfig
 from inaki.config.schema.chat_history import ChatHistoryConfig
 from inaki.config.schema.delegation import AgentDelegationConfig, DelegationConfig
 from inaki.config.schema.embedding import EmbeddingConfig
+from inaki.config.schema.identity import IdentityConfig
 from inaki.config.schema.knowledge import KnowledgeConfig
 from inaki.config.schema.llm import LLMConfig
 from inaki.config.schema.memories import MemoriesConfig
@@ -160,7 +161,7 @@ class AgentConfig(_ConfigBaseModel):
     iterar o preguntar qué canales declaró el agente.
 
     No se cambia en runtime con ``config set``: acá viven el token y
-    ``allowed_user_ids``, y cambiarlos desde un chat sería escalar privilegios.
+    los chats permitidos, y cambiarlos desde un chat sería escalar privilegios.
     """
     providers: dict[str, ProviderConfig] = Field(
         default={}, json_schema_extra={"fijo_en_runtime": True}
@@ -236,7 +237,7 @@ class GlobalConfig(_ConfigBaseModel):
        ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
        campos que declara.
     2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-       ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
+       ``identity``, ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
        contraparte per-agente. Son recursos del arnés o políticas del proceso;
        escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
        rechaza como clave desconocida o se filtra.
@@ -295,6 +296,12 @@ class GlobalConfig(_ConfigBaseModel):
     # home seteado), no al importar el módulo. Sin esto, `--home` no relocaliza la db si
     # el bloque `scheduler` falta del YAML. Vale para todo config con RuntimePath usado
     # como default de GlobalConfig/AgentConfig.
+    identity: IdentityConfig = Field(default_factory=IdentityConfig)
+    """Identidad de usuario: TTL de los tokens de registro y límite de canjes fallidos.
+
+    Recurso HARNESS-GLOBAL: una sola ``identity.db`` para todos los agentes. Bloque
+    nuevo con defaults: una instalación que no lo declara sigue arrancando igual."""
+
     workspace: WorkspaceConfig = WorkspaceConfig()
     """Sandbox de filesystem por DEFECTO para las tools. Heredable por agente."""
 

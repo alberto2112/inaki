@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from inaki.scheduler.ports.use_case import IManualTaskRunner
 from inaki.kernel.ports.channel_port import IChannelOutbound
+from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.kernel.ports.tool_port import IToolExecutor
 from inaki.kernel.conversation_history import ConversationHistory
@@ -38,6 +39,8 @@ class TelegramBotPorts:
     run_agent: RunAgentUseCase
     history: ConversationHistory
     scope_registry: IScopeRegistry
+    identity_gate: IIdentityGate
+    """Compuerta de identidad (harness-global): quién habla, antes de persistir nada."""
     consolidate_memory: ConsolidateMemoryUseCase | None = None
     reconcile_memory: ReconcileMemoryUseCase | None = None
     schedule_task: ScheduleTaskUseCase | None = None
@@ -93,9 +96,6 @@ class TelegramChannelSettings:
     """
 
     token: str = ""
-    allowed_user_ids: tuple[str, ...] = ()
-    operator_user_ids: tuple[str, ...] = ()
-    """Operadores declarados; vacía = heredan ``allowed_user_ids`` (lo resuelve ``TelegramAuth``)."""
     allowed_chat_ids: tuple[str, ...] = ()
     reactions: bool = False
     voice_enabled: bool = True

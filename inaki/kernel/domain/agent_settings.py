@@ -105,27 +105,32 @@ class MemorySettings(BaseModel, frozen=True):
 
     ``digest_template`` llega ya resuelto a ruta absoluta por el container
     (la expansión de ``~/.inaki/`` es responsabilidad del loader de config).
-    Admite los placeholders ``{channel}`` y ``{chat_id}``.
+    Admite los placeholders ``{agent_id}``, ``{channel}`` y ``{chat_id}``.
     """
 
-    digest_template: str = "mem/digest_{channel}_{chat_id}.md"
+    digest_template: str = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
     digest_size: int = 14
     consolidation: ConsolidationSettings = ConsolidationSettings()
     reconciliation: ReconciliationSettings = ReconciliationSettings()
     capture: CaptureSettings = CaptureSettings()
 
-    def resolved_digest_path(self, channel: str | None, chat_id: str | None) -> Path:
+    def resolved_digest_path(
+        self, agent_id: str | None, channel: str | None, chat_id: str | None
+    ) -> Path:
         """
-        Devuelve la ruta del digest markdown para el scope ``(channel, chat_id)``.
+        Devuelve la ruta del digest markdown del agente ``agent_id`` para el scope
+        ``(channel, chat_id)``.
 
-        Aplica ``sanitize_digest_scope`` a ambos componentes y formatea el
-        template. Si el template no contiene los placeholders ``{channel}`` y
-        ``{chat_id}`` (config legacy), se devuelve la misma ruta para todos los
-        scopes — comportamiento de compatibilidad temporal.
+        Aplica ``sanitize_digest_scope`` a los tres componentes y formatea el
+        template. Los agentes comparten un mismo fichero de memoria y un mismo
+        template global: sin ``{agent_id}`` dos agentes con el mismo scope se
+        pisan el digest. Si el template no contiene los placeholders (config
+        propia del operador), se devuelve la misma ruta para todos los scopes.
         """
+        aid = sanitize_digest_scope(agent_id)
         ch = sanitize_digest_scope(channel)
         cid = sanitize_digest_scope(chat_id)
-        formatted = self.digest_template.format(channel=ch, chat_id=cid)
+        formatted = self.digest_template.format(agent_id=aid, channel=ch, chat_id=cid)
         return Path(formatted)
 
 

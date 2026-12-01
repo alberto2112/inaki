@@ -1,26 +1,39 @@
 """Comandos slash del TelegramBot (/start, /help, /scheduler, /ratelimit, ...).
 
 Colaborador de ``TelegramBot`` con dependencias explícitas. Son el panel del
-OPERADOR: admin-only (``TelegramAuth.is_allowed``), deterministas, sin LLM. Lo
-único que MUTAN en el proceso es la política de rate limit (``GroupRateLimit``),
-que el flujo de grupos y el ingress de broadcast leen. ``/model``, ``/effort`` y
-``/temperature`` no mutan nada propio: son atajos de la tool ``config`` del agente
-(``get`` sin argumentos, ``set`` con ellos), y el ``set`` exige ``is_operator``."""
+OPERADOR (con unos pocos comandos abiertos a todo usuario vinculado), deterministas, sin
+LLM. Quién puede cada uno lo decide ``IIdentityGate.resolver`` con el ``user.id`` exacto
+del remitente, nunca por turnos:
+
+- vinculado (cualquier rol): ``/help``, ``/chatid`` (en cualquier chat) y ``/stop``
+  ``/clear`` ``/new`` en su privado;
+- operador: además ``/consolidate`` ``/reconcile`` ``/reload`` ``/scheduler`` ``/ratelimit``,
+  la lectura de ``/model`` ``/effort`` ``/temperature`` y ``/stop`` ``/clear`` ``/new`` en un
+  grupo; el ``set`` de esos tres, solo por privado;
+- no vinculado o revocado: silencio.
+
+Lo único que MUTAN en el proceso es la política de rate limit (``GroupRateLimit``), que el
+flujo de grupos y el ingress de broadcast leen. ``/model``, ``/effort`` y ``/temperature``
+no mutan nada propio: son atajos de la tool ``config`` del agente (``get`` sin argumentos,
+``set`` con ellos)."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 from telegram import BotCommand, Message, Update
 from telegram.ext import Application, ContextTypes
 
 from inaki.channels.telegram.auth import TelegramAuth
-from inaki.channels.telegram.message_mapper import split_message
+from inaki.channels.telegram.compuerta import CANAL, CompuertaTelegram
+from inaki.channels.telegram.message_mapper import _TIPOS_GRUPO, split_message
 from inaki.channels.telegram.ports import TelegramBotPorts, TelegramBotSettings
 from inaki.channels.telegram.rate_limit import GroupRateLimit
+from inaki.kernel.domain.identity import Rol, UsuarioResuelto
 from inaki.scheduler.domain.task import ScheduledTask
 from inaki.shared.channel_context import (
     ChannelContext,
@@ -81,6 +94,17 @@ _EFFORT = _AtajoDeConfig("/effort", "<nivel|off>", ("llm.reasoning_effort",), 1,
 _TEMPERATURE = _AtajoDeConfig("/temperature", "<valor>", ("llm.temperature",), 1, _set_temperature)
 
 
+class _Exige(Enum):
+    """Qué le pide un slash a quien lo invoca."""
+
+    VINCULADO = "vinculado"
+    """Cualquier usuario vinculado."""
+    OPERADOR = "operador"
+    """Un usuario vinculado con rol operador."""
+    SEGUN_CHAT = "segun_chat"
+    """Vinculado en su privado; operador en un grupo (``/stop`` ``/clear`` ``/new``)."""
+
+
 class SlashCommands:
     """Handlers de comandos + registro del menú de comandos en Telegram."""
 
@@ -91,6 +115,7 @@ class SlashCommands:
         settings: TelegramBotSettings,
         app: Application,
         auth: TelegramAuth,
+        compuerta: CompuertaTelegram,
         rate_limit: GroupRateLimit,
         reloader: Any,
     ) -> None:
@@ -98,18 +123,44 @@ class SlashCommands:
         self._settings = settings
         self._app = app
         self._auth = auth
+        self._compuerta = compuerta
         self._rate_limit = rate_limit
         # DaemonReloader compartido — lo inyecta el composition root. Permite que
         # /reload cierre y reabra todos los canales del daemon. Opcional: en tests
         # o arranques sueltos puede ser None y /reload responde sin efecto.
         self._reloader = reloader
 
+    async def _autorizar(
+        self, update: Update, exige: _Exige, *, cualquier_chat: bool = False
+    ) -> UsuarioResuelto | None:
+        """El usuario vinculado que invoca el slash si cumple ``exige``; ``None`` = silencio.
+
+        Resuelve por el ``user.id`` exacto del update (no vinculado, revocado o sin este
+        agente entre los permitidos → ``None``).
+        En un grupo, ``allowed_chat_ids`` manda (salvo ``cualquier_chat``, de ``/chatid``).
+        """
+        user = update.effective_user
+        chat = update.effective_chat
+        if user is None or chat is None:
+            return None
+        en_grupo = chat.type in _TIPOS_GRUPO
+        if en_grupo and not cualquier_chat and not self._auth.is_allowed_chat(chat.id):
+            return None
+        usuario = await self._ports.identity_gate.resolver(CANAL, str(user.id))
+        # Sin este agente entre los suyos, igual que la compuerta del turno: silencio.
+        if usuario is None or not usuario.permite(self._settings.id):
+            return None
+        es_operador = usuario.rol == Rol.OPERADOR
+        if exige is _Exige.OPERADOR or (exige is _Exige.SEGUN_CHAT and en_grupo):
+            return usuario if es_operador else None
+        return usuario
+
     async def cmd_chatid(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """/chatid — responde con el ID del chat actual.
 
         Bypasea ``allowed_chat_ids`` para poder usarlo antes de agregar el grupo a la whitelist
-        (bootstrap de configuración). Sin embargo, sigue respetando ``allowed_user_ids``:
-        si el usuario no está autorizado, se ignora silenciosamente.
+        (bootstrap de configuración). Sigue exigiendo un usuario vinculado: si el remitente
+        no lo está (o fue revocado), se ignora silenciosamente.
 
         Útil para obtener el ``chat_id`` de un grupo y agregarlo a ``allowed_chat_ids``.
         """
@@ -118,7 +169,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.VINCULADO, cualquier_chat=True) is None:
             return
 
         chat_id = chat.id
@@ -134,11 +185,23 @@ class SlashCommands:
         await message.reply_text(str(chat_id))
 
     async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        user = update.effective_user
+        """/start — presentación del agente, y canje del token del enlace profundo.
+
+        ``/start <token>`` (``t.me/<bot>?start=<token>``) es la MISMA compuerta que el texto
+        plano (``canjear_desde``): no es un slash del operador. Sin argumentos: un vinculado
+        recibe la presentación y un no vinculado, la respuesta de la compuerta ("No te
+        conozco…"). En un grupo, silencio.
+        """
+        chat = update.effective_chat
         message = update.message
-        if user is None or message is None:
+        if chat is None or message is None or update.effective_user is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if chat.type in _TIPOS_GRUPO:
+            return
+        if context.args:
+            await self._compuerta.canjear_desde(update, context.args[0])
+            return
+        if await self._compuerta.admitir(update) is None:
             return
         await message.reply_text(f"Hola, soy {self._settings.name}. {self._settings.description}")
 
@@ -147,7 +210,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.VINCULADO) is None:
             return
         await message.reply_text(
             "/stop — Detener la tarea en curso de ESTE chat (kill-switch)\n"
@@ -175,7 +238,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
         uc = self._ports.consolidate_memory
         if uc is None:
@@ -193,7 +256,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
         uc = self._ports.reconcile_memory
         if uc is None:
@@ -219,7 +282,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
             return
         scope = (self._settings.id, "telegram", str(chat.id))
         if await self._ports.scope_registry.request_cancel(scope):
@@ -228,13 +291,15 @@ class SlashCommands:
             await message.reply_text("No hay ninguna tarea corriendo en este chat.")
 
     async def cmd_clear(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Borra el historial SOLO del chat actual (privado o grupo)."""
+        """Borra el historial SOLO del chat actual (privado o grupo).
+
+        Un usuario vinculado lo usa en su privado; en un grupo, solo el operador."""
         user = update.effective_user
         chat = update.effective_chat
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
             return
         chat_id = str(chat.id)
         try:
@@ -265,7 +330,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
             return
         chat_id = str(chat.id)
 
@@ -315,7 +380,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
         if self._reloader is None:
             await message.reply_text(
@@ -361,10 +426,10 @@ class SlashCommands:
 
         No reimplementa nada: la validación, la denylist, el no-op, el store en memoria
         y el reload que aplica el cambio son los de ``config set`` (efímero: se pierde
-        con ``/reload`` o reinicio). Leer lo puede cualquiera que use los slash; cambiar,
-        solo el operador (``is_operator``: privado y en la lista de operadores). El
-        kernel hace cumplir ``requires_operator`` en el tool loop, pero esto no es un
-        turno: el canal decide ``es_operador`` y acá se aplica, igual que en un turno.
+        con ``/reload`` o reinicio). Leer y cambiar es del operador vinculado; cambiar,
+        además, solo por privado. El kernel hace cumplir ``requires_operator``
+        en el tool loop, pero esto no es un turno: el canal decide ``es_operador`` y acá se
+        aplica, igual que en un turno.
 
         El ``set`` corre con el ``ChannelContext`` de este chat publicado para que la
         tool agende el aviso de "volví con el cambio aplicado" tras el reinicio.
@@ -374,7 +439,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
         tools = self._ports.tools
         if tools is None:
@@ -390,9 +455,9 @@ class SlashCommands:
             await message.reply_text("\n".join(salidas))
             return
 
-        if not self._auth.is_operator(user.id, chat.type):
+        if chat.type in _TIPOS_GRUPO:
             await message.reply_text(
-                f"Cambiar la config es solo para el operador, por privado. "
+                f"Cambiar la config es solo por privado. "
                 f"Sin argumentos, {atajo.comando} muestra el valor actual."
             )
             return
@@ -441,7 +506,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
 
         if not self._rate_limit.enabled:
@@ -537,7 +602,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_allowed(user.id):
+        if await self._autorizar(update, _Exige.OPERADOR) is None:
             return
 
         uc = self._ports.schedule_task

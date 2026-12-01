@@ -33,6 +33,7 @@ from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
+from inaki.shared.channel_context import TurnScope
 from inaki.shared.message import Message, Role
 
 
@@ -402,7 +403,7 @@ def _montar(
         store=store,
     )
     contenedor = MagicMock()
-    contenedor.get_turn_scope = MagicMock(return_value=("telegram", "42"))
+    contenedor.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
     tool = DelegateTool(
         allowed_targets=["r"],
         build_child=MagicMock(return_value=None),

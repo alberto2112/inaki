@@ -36,11 +36,14 @@ from inaki.kernel.ports.turn_tracer_port import ITurnTracer
 from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
+from inaki.identity.use_cases.reetiquetar import ReetiquetarVinculoUseCase
+from inaki.identity.wiring import Identity
 from inaki.knowledge.wiring import KnowledgeBundle
 from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
 from inaki.memory.use_cases.consolidate_all_agents import ConsolidateAllAgentsUseCase
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
+from inaki.memory.use_cases.regenerar_digests import RegenerarDigestsFaltantes
 from inaki.perception.use_cases.process_photo import ProcessPhotoUseCase
 from inaki.perception.use_cases.transcribe_audio import TranscribeAudioUseCase
 from inaki.scheduler.ports.use_case import IManualTaskRunner
@@ -108,6 +111,12 @@ class HarnessRuntime:
     scope_registry: IScopeRegistry
     tracer: ITurnTracer
     telegram_bots: Mapping[str, TelegramBot]
+    # Identidad de usuario (harness-global). ``identity.identificar`` es la compuerta
+    # (``IIdentityGate``) que la pasada de canales entregará a cada bot.
+    identity: Identity
+    reetiquetar_vinculo: ReetiquetarVinculoUseCase
+    # Un regenerador de digests por agente regular: recrea al arrancar los de la ruta por agente.
+    regeneradores_digest: tuple[RegenerarDigestsFaltantes, ...] = ()
 
     def get_agent(self, agent_id: str) -> AgentRuntime:
         if agent_id not in self.agents:
@@ -120,12 +129,54 @@ class HarnessRuntime:
     async def startup(self) -> None:
         """Arranca el scheduler (tras sembrar sus builtins) y la cola de background.
         Los canales (bots, broadcast) los arranca el runner vía ``channels``."""
+        await self._arrancar_identidad()
+        await self._regenerar_digests()
         if self.global_config.scheduler.enabled:
             await self._reconciliar_builtins()
             await self.scheduler.service.start()
             logger.info("SchedulerService iniciado")
         await self.background_queue.start()
         logger.info("BackgroundDelegationQueue iniciada")
+
+    async def _regenerar_digests(self) -> None:
+        """Recrea los digests por agente que faltan (el default pasó a llevar ``{agent_id}``).
+
+        Cada regenerador loguea ERROR si falla y no propaga: el arranque no se aborta."""
+        for regenerador in self.regeneradores_digest:
+            await regenerador.execute()
+
+    async def _arrancar_identidad(self) -> None:
+        """Reintenta los reetiquetados pendientes y avisa si nadie podría operar.
+
+        Ninguno de los dos aborta el arranque: sin esto el daemon seguiría sirviendo, pero
+        el log dice qué capacidad quedó coja.
+        """
+        try:
+            completados = await self.reetiquetar_vinculo.reintentar_pendientes()
+            if completados:
+                logger.info(
+                    "Reetiquetado de identidad: %d vínculo(s) pendiente(s) completado(s)",
+                    completados,
+                )
+        except Exception:
+            logger.exception(
+                "El reetiquetado de los vínculos de identidad pendientes QUEDÓ SIN REINTENTAR: "
+                "esas conversaciones siguen bajo su identidad de canal hasta el próximo arranque."
+            )
+        try:
+            operadores = await self.identity.manage.contar_operadores()
+        except Exception:
+            logger.exception(
+                "No se pudo leer identity.db: el conteo de operadores y la identidad de "
+                "usuario pueden no estar disponibles."
+            )
+            return
+        if operadores == 0:
+            logger.warning(
+                "No hay ningún usuario operador activo: nadie podrá usar los comandos de "
+                "operador ni la tool `users` de privilegio. Creá uno con "
+                "`inaki users add <id> --operador`."
+            )
 
     async def shutdown(self) -> None:
         await self.background_queue.stop()

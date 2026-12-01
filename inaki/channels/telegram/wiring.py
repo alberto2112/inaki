@@ -38,6 +38,7 @@ from inaki.channels.telegram.tools.send_telegram_message_tool import SendTelegra
 from inaki.channels.telegram.tools.send_to_telegram_tool import SendToTelegramTool
 from inaki.config import AgentConfig
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
+from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.kernel.ports.tool_port import IToolExecutor
 from inaki.kernel.ports.history_port import IHistoryStore
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
@@ -98,8 +99,6 @@ def build_telegram_channel_settings(
     )
     return TelegramChannelSettings(
         token=tg_cfg.token,
-        allowed_user_ids=tuple(str(uid) for uid in tg_cfg.allowed_user_ids),
-        operator_user_ids=tuple(str(uid) for uid in tg_cfg.operator_user_ids),
         allowed_chat_ids=tuple(str(cid) for cid in tg_cfg.allowed_chat_ids),
         reactions=tg_cfg.reactions,
         voice_enabled=tg_cfg.voice_enabled,
@@ -140,15 +139,21 @@ class FuentesDelBot(Protocol):
     tools: IToolExecutor
 
 
-def build_telegram_bot_ports(fuente: FuentesDelBot) -> TelegramBotPorts:
+def build_telegram_bot_ports(
+    fuente: FuentesDelBot, identity_gate: IIdentityGate
+) -> TelegramBotPorts:
     """Snapshot de las dependencias del bot. Llamar DESPUÉS de las fases de
     wiring (scheduler, photos, telegram tools): los campos opcionales capturan
-    el valor wired, no una referencia al agente."""
+    el valor wired, no una referencia al agente.
+
+    ``identity_gate`` es harness-global (no sale del agente): lo reparte el composition
+    root a cada bot."""
     registro = fuente.channel_outbound_registry
     return TelegramBotPorts(
         run_agent=fuente.run_agent,
         history=fuente.history,
         scope_registry=fuente.scope_registry,
+        identity_gate=identity_gate,
         consolidate_memory=fuente.consolidate_memory,
         reconcile_memory=fuente.reconcile_memory,
         schedule_task=fuente.schedule_task,

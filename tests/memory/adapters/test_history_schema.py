@@ -149,35 +149,37 @@ async def test_separacion_entre_agents(store):
 
 
 # ---------------------------------------------------------------------------
-# load_uninfused con filtro de channels
+# load_uninfused_por_identidad con filtro de channels
 # ---------------------------------------------------------------------------
 
 
+async def _contenidos(store, channels=None) -> list[str]:
+    lotes = await store.load_uninfused_por_identidad("agente", channels=channels)
+    return [m.content for lote in lotes for m in lote.mensajes]
+
+
 async def test_load_uninfused_con_channels(store):
-    """load_uninfused con channels=['telegram'] retorna solo mensajes de ese canal."""
+    """Con channels=['telegram'] retorna solo mensajes de ese canal."""
     await store.append("agente", _user_msg("tg msg"), channel="telegram", chat_id="1")
     await store.append("agente", _user_msg("cli msg"), channel="cli", chat_id="")
 
-    msgs = await store.load_uninfused("agente", channels=["telegram"])
-    assert len(msgs) == 1
-    assert msgs[0].content == "tg msg"
+    assert await _contenidos(store, channels=["telegram"]) == ["tg msg"]
 
 
 async def test_load_uninfused_sin_channels_retorna_todos(store):
-    """load_uninfused sin channels retorna todos los mensajes no infused del agente."""
+    """Sin channels retorna todos los mensajes no infused del agente."""
     await store.append("agente", _user_msg("tg msg"), channel="telegram", chat_id="1")
     await store.append("agente", _user_msg("cli msg"), channel="cli", chat_id="")
 
-    msgs = await store.load_uninfused("agente")
-    assert len(msgs) == 2
+    assert len(await _contenidos(store)) == 2
 
 
 async def test_load_uninfused_excluye_infused(store):
-    """load_uninfused no retorna mensajes ya marcados como infused."""
-    await store.append("agente", _user_msg("para infusar"), channel="telegram", chat_id="1")
-    await store.mark_infused("agente", channel="telegram", chat_id="1")
+    """No retorna mensajes ya marcados como infused."""
+    id_viejo = await store.append(
+        "agente", _user_msg("para infusar"), channel="telegram", chat_id="1"
+    )
+    await store.mark_infused_ids("agente", [id_viejo])
     await store.append("agente", _user_msg("nuevo"), channel="telegram", chat_id="1")
 
-    msgs = await store.load_uninfused("agente")
-    assert len(msgs) == 1
-    assert msgs[0].content == "nuevo"
+    assert await _contenidos(store) == ["nuevo"]

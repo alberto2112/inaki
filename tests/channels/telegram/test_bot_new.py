@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from inaki.channels.telegram.ports import TelegramChannelSettings
+from tests.channels.telegram.conftest import GateAbierto
 
 
 @pytest.fixture
@@ -21,6 +22,7 @@ def mock_container() -> MagicMock:
     container = MagicMock()
     container.consolidate_memory.execute = AsyncMock(return_value="2 recuerdos extraídos")
     container.history.clear_history = AsyncMock(return_value=None)
+    container.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
     return container
 
 
@@ -30,9 +32,7 @@ def agent_cfg() -> MagicMock:
     cfg.id = "dev"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
-    cfg.telegram = TelegramChannelSettings(
-        token="dummy-token", allowed_user_ids=(), reactions=False
-    )
+    cfg.telegram = TelegramChannelSettings(token="dummy-token", reactions=False)
     return cfg
 
 

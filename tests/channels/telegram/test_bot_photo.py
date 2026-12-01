@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.channels.telegram.conftest import GateAbierto
 from inaki.channels.telegram.ports import (
     TelegramChannelSettings,
     TelegramEmitFlags,
@@ -29,16 +30,15 @@ from inaki.perception.domain.face import ProcessPhotoResult
 # ---------------------------------------------------------------------------
 
 
-def _mk_agent_cfg(*, allowed_user_ids: list[int] | None = None) -> MagicMock:
+def _mk_agent_cfg() -> MagicMock:
     cfg = MagicMock()
     cfg.id = "dev"
     cfg.name = "Inaki"
     cfg.description = "Asistente"
     tg = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=tuple(str(uid) for uid in allowed_user_ids or []),
         # 99 = chat_id default de _mk_update — autoriza los tests de grupo
-        # (en grupos la auth es por allowed_chat_ids, no por allowed_user_ids).
+        # (en grupos la auth es por allowed_chat_ids).
         allowed_chat_ids=("99",),
         reactions=True,
         voice_enabled=False,  # deshabilitar voz para simplificar
@@ -54,7 +54,7 @@ def _mk_agent_cfg(*, allowed_user_ids: list[int] | None = None) -> MagicMock:
 
 @pytest.fixture
 def agent_cfg() -> MagicMock:
-    return _mk_agent_cfg(allowed_user_ids=[12345])
+    return _mk_agent_cfg()
 
 
 @pytest.fixture
@@ -71,6 +71,7 @@ def mock_process_photo() -> AsyncMock:
 @pytest.fixture
 def mock_container(mock_process_photo) -> MagicMock:
     container = MagicMock()
+    container.identity_gate = GateAbierto()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="Respuesta del agente")
     container.history.record_photo_message = AsyncMock(return_value=42)
@@ -151,8 +152,10 @@ def _mk_update(
 
 
 async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> None:
+    mock_container.identity_gate = GateAbierto(desvinculados=("999",))
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(user_id=999)
+    update.effective_chat.send_message = AsyncMock()
     context = MagicMock()
 
     await bot._media.handle_photo(update, context)
@@ -201,6 +204,7 @@ async def test_album_dispara_pipeline_sin_procesar_como_foto(
 
 async def test_feature_disabled_process_photo_none(agent_cfg) -> None:
     container = MagicMock()
+    container.identity_gate = GateAbierto()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="")
     container.history.record_photo_message = AsyncMock(return_value=0)
@@ -226,6 +230,7 @@ async def test_feature_disabled_en_grupo_silencio_total(agent_cfg) -> None:
     cada vez que llega una foto.
     """
     container = MagicMock()
+    container.identity_gate = GateAbierto()
     container.run_agent = MagicMock()
     container.history.record_photo_message = AsyncMock(return_value=0)
     container.process_photo = None
@@ -713,7 +718,7 @@ def test_photo_handler_registrado_antes_que_texto(agent_cfg, mock_container) -> 
 # ---------------------------------------------------------------------------
 
 
-def _mk_agent_cfg_con_emit_photo(allowed_user_ids: list[int]) -> MagicMock:
+def _mk_agent_cfg_con_emit_photo() -> MagicMock:
     """AgentConfig con telegram.broadcast.emit.user_input_photo=true."""
     cfg = MagicMock()
     cfg.id = "agente_a"
@@ -721,7 +726,6 @@ def _mk_agent_cfg_con_emit_photo(allowed_user_ids: list[int]) -> MagicMock:
     cfg.description = "Asistente"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=tuple(str(uid) for uid in allowed_user_ids),
         # 99 = chat_id default de _mk_update — autoriza los tests de grupo.
         allowed_chat_ids=("99",),
         reactions=True,
@@ -744,7 +748,7 @@ def _mk_agent_cfg_con_emit_photo(allowed_user_ids: list[int]) -> MagicMock:
 
 async def test_handle_photo_grupo_dispara_emit_event_user_input_photo(mock_container):
     """En chat grupal con flag user_input_photo=true, el handler dispara _emit_event."""
-    cfg = _mk_agent_cfg_con_emit_photo(allowed_user_ids=[12345])
+    cfg = _mk_agent_cfg_con_emit_photo()
 
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
@@ -787,9 +791,11 @@ async def test_handle_photo_grupo_dispara_emit_event_user_input_photo(mock_conta
 
 async def test_handle_photo_modo_bang_emite_user_input_photo_sin_assistant_response():
     """Modo `!`: emite user_input_photo y NO dispara pipeline (sin assistant_response)."""
-    cfg = _mk_agent_cfg_con_emit_photo(allowed_user_ids=[12345])
+    cfg = _mk_agent_cfg_con_emit_photo()
 
     container = MagicMock()
+
+    container.identity_gate = GateAbierto()
     container.process_photo = AsyncMock()
     container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="texto extraído de la foto",

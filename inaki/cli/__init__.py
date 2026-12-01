@@ -1,7 +1,7 @@
 """Entry point del CLI ``inaki`` — composition root de los comandos.
 
 Cada comando vive en su módulo (``init``, ``chat``, ``daemon``, ``admin``, ``tool``, ``send``,
-``scheduler``, ``knowledge``, ``service``) y se registra acá. Los helpers compartidos están en
+``scheduler``, ``knowledge``, ``service``, ``users``) y se registra acá. Los helpers compartidos están en
 ``_common``; el bootstrap del daemon en ``inaki.app``.
 """
 
@@ -20,6 +20,7 @@ from inaki.cli.chat import invoke_default_chat, invoke_task
 from inaki.cli.knowledge import knowledge_app
 from inaki.cli.scheduler import scheduler_app
 from inaki.cli.service import service_app
+from inaki.cli.users import users_app
 from inaki.config.cli import config_app
 from inaki.config.home import set_inaki_home
 from inaki.observability import set_debug_override
@@ -44,6 +45,7 @@ app.add_typer(knowledge_app, name="knowledge", help="Manage document knowledge s
 config_app.command("web")(config_web.web)
 app.add_typer(config_app, name="config", help="Inspeccionar y editar la configuración efectiva")
 app.add_typer(service_app, name="service", help="Instalar o quitar la unidad systemd")
+app.add_typer(users_app, name="users", help="Alta y administración de usuarios (sin daemon)")
 
 app.command()(init.init)
 app.command()(chat.chat)

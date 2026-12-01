@@ -5,7 +5,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.kernel.domain.conversation_state import ConversationState
+from inaki.kernel.domain.identity import UsuarioResuelto
 from inaki.kernel.domain.llm_response import LLMResponse
+from inaki.shared.errors import CanjesAgotadosError, TokenInvalidoError
 from inaki.channels import registrar_canales_instalados
 from inaki.config import (
     AgentConfig,
@@ -88,18 +90,69 @@ def mock_skills() -> AsyncMock:
     return skills
 
 
+class FakeIdentityGate:
+    """``IIdentityGate`` en memoria: ``registrar`` vincula una puerta a un usuario.
+
+    Sin registro devuelve ``None`` (no vinculado); ``consultas`` guarda cada ``resolver``.
+    ``registrar_token`` deja un token canjeable (de un solo uso), ``bloquear`` agota una
+    puerta y ``canjes`` guarda cada intento de ``canjear``."""
+
+    def __init__(self) -> None:
+        self._puertas: dict[tuple[str, str], UsuarioResuelto] = {}
+        self._tokens: dict[str, UsuarioResuelto] = {}
+        self._bloqueadas: set[tuple[str, str]] = set()
+        self.consultas: list[tuple[str, str]] = []
+        self.canjes: list[tuple[str, str, str, str, str]] = []
+
+    def registrar(self, canal: str, id_externo: str, usuario: UsuarioResuelto) -> None:
+        self._puertas[(canal, id_externo)] = usuario
+
+    def registrar_token(self, token: str, usuario: UsuarioResuelto) -> None:
+        self._tokens[token] = usuario
+
+    def bloquear(self, canal: str, id_externo: str) -> None:
+        self._bloqueadas.add((canal, id_externo))
+
+    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
+        self.consultas.append((canal, id_externo))
+        return self._puertas.get((canal, id_externo))
+
+    async def esta_bloqueado(self, canal: str, id_externo: str) -> bool:
+        return (canal, id_externo) in self._bloqueadas
+
+    async def canjear(
+        self, token: str, canal: str, id_externo: str, etiqueta: str, *, agent_id: str
+    ) -> UsuarioResuelto:
+        self.canjes.append((token, canal, id_externo, etiqueta, agent_id))
+        if (canal, id_externo) in self._bloqueadas:
+            raise CanjesAgotadosError("Demasiados intentos fallidos: probá más tarde.")
+        usuario = self._tokens.pop(token, None)
+        if usuario is None:
+            raise TokenInvalidoError("Token inválido o vencido.")
+        self._puertas[(canal, id_externo)] = usuario
+        return usuario
+
+
+@pytest.fixture
+def fake_identity_gate() -> FakeIdentityGate:
+    return FakeIdentityGate()
+
+
 @pytest.fixture
 def mock_history() -> AsyncMock:
     history = AsyncMock()
     history.load.return_value = []
     history.load_full.return_value = []
-    history.load_uninfused.return_value = []
+    history.load_uninfused_por_identidad.return_value = []
     history.append.return_value = None
-    history.mark_infused.return_value = 0
+    history.mark_infused_ids.return_value = 0
     history.trim.return_value = None
     history.clear.return_value = None
     history.load_state.return_value = ConversationState()
     history.save_state.return_value = None
+    # Sin esto un AsyncMock devuelve un MagicMock truthy como "identidad guardada".
+    history.load_identity.return_value = None
+    history.save_identity.return_value = None
     # Cursor de drainage in-flight: sin filas nuevas por default.
     history.last_row_id.return_value = 0
     history.load_user_messages_since.return_value = (0, [])

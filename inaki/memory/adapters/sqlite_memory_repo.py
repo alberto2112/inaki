@@ -22,6 +22,7 @@ import sqlite_vec
 from inaki.kernel.domain.memory import MemoryEntry
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.memory_port import IMemoryRepository
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -403,6 +404,49 @@ class SQLiteMemoryRepository(IMemoryRepository):
             "Memoria actualizada: %s (campos=%s)", memory_id, [s.split(" =")[0] for s in sets]
         )
         return self._row_to_entry(row)
+
+    async def list_scopes(self, agent_id: str) -> list[tuple[str, str]]:
+        """``(channel, chat_id)`` distintos con recuerdos vivos de ``agent_id``."""
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            cursor = await conn.execute(
+                "SELECT DISTINCT channel, chat_id FROM memories "
+                "WHERE deleted = 0 AND agent_id = ? "
+                "AND channel IS NOT NULL AND chat_id IS NOT NULL "
+                "ORDER BY channel, chat_id",
+                (agent_id,),
+            )
+            filas = await cursor.fetchall()
+        return [(fila[0], fila[1]) for fila in filas]
+
+    async def relabel_scope(
+        self,
+        agent_id: str,
+        origen: IdentityScope,
+        destino: IdentityScope,
+    ) -> int:
+        """Mueve los recuerdos de ``origen`` a ``destino``, solo del agente ``agent_id``.
+
+        Match exacto por ``(agent_id, channel, chat_id)``; incluye soft-deleted.
+        Idempotente: tras mover, ``origen`` queda vacío y la segunda llamada devuelve 0.
+        """
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            cursor = await conn.execute(
+                "UPDATE memories SET channel = ?, chat_id = ? "
+                "WHERE agent_id = ? AND channel = ? AND chat_id = ?",
+                (destino.channel, destino.chat_id, agent_id, origen.channel, origen.chat_id),
+            )
+            await conn.commit()
+            movidos = cursor.rowcount
+        logger.info(
+            "Memoria reetiquetada agente=%s %s → %s (%d recuerdos)",
+            agent_id,
+            tuple(origen),
+            tuple(destino),
+            movidos,
+        )
+        return movidos
 
     def _row_to_entry(self, row) -> MemoryEntry:
         # `channel`, `chat_id`, `deleted`, `reconciled` pueden no existir en

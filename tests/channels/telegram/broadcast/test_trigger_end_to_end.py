@@ -49,7 +49,6 @@ def _agent_cfg(agent_id: str, bot_username: str) -> MagicMock:
     cfg.description = ""
     cfg.telegram = TelegramChannelSettings(
         token="fake-token",
-        allowed_user_ids=(),
         # El grupo de los broadcasts debe estar autorizado, o el guard de
         # ``_on_broadcast_received`` los descarta (ver ``telegram-group-auth``).
         allowed_chat_ids=(CHAT_ID,),

@@ -12,11 +12,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from inaki.kernel.domain.agent_settings import CaptureSettings
+from inaki.app.assembly import contexto_del_turno
+from inaki.kernel.domain.agent_settings import CaptureSettings, MemorySettings
 from inaki.kernel.domain.memory import MemoryEntry
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.tools.memory_tool import MemoryTool
-from inaki.shared.channel_context import ChannelContext
+from inaki.memory.use_cases.digest import DigestWriter
+from inaki.shared.channel_context import (
+    TurnScope,
+    reset_current_turn_scope,
+    set_current_turn_scope,
+)
+from inaki.shared.identity import IdentityScope
 
 
 def _entry(
@@ -49,7 +56,7 @@ def _make_tool(
     memory=None,
     embedder=None,
     agent_id: str = "test",
-    get_channel_context=None,
+    get_identidad=None,
     digest=None,
     capture: CaptureSettings | None = None,
 ) -> MemoryTool:
@@ -57,7 +64,7 @@ def _make_tool(
         memory=memory,
         embedder=embedder,
         agent_id=agent_id,
-        get_channel_context=get_channel_context or (lambda: None),
+        get_identidad=get_identidad or (lambda: None),
         digest=digest if digest is not None else AsyncMock(),
         capture=capture if capture is not None else CaptureSettings(),
     )
@@ -117,8 +124,11 @@ async def test_search_caps_top_k_at_max(mock_memory, mock_embedder):
 
 async def test_list_uses_turn_scope(mock_memory, mock_embedder):
     mock_memory.get_recent.return_value = [_entry("recuerdo 1")]
-    ctx = ChannelContext(channel_type="telegram", user_id="99", chat_id="-500")
-    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_channel_context=lambda: ctx)
+    tool = _make_tool(
+        memory=mock_memory,
+        embedder=mock_embedder,
+        get_identidad=lambda: IdentityScope("telegram", "-500"),
+    )
 
     result = await tool.execute(operation="list")
 
@@ -131,7 +141,7 @@ async def test_list_uses_turn_scope(mock_memory, mock_embedder):
 
 async def test_list_without_context_uses_none_none_scope(mock_memory, mock_embedder):
     mock_memory.get_recent.return_value = []
-    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_channel_context=lambda: None)
+    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identidad=lambda: None)
 
     result = await tool.execute(operation="list")
 
@@ -318,10 +328,12 @@ async def test_delete_repo_exception_returned_as_error(mock_memory, mock_embedde
 
 async def test_create_with_turn_scope(mock_memory, mock_embedder):
     mock_memory.search_with_scores.return_value = []
-    ctx = ChannelContext(channel_type="telegram", user_id="99", chat_id="-500")
     digest = AsyncMock()
     tool = _make_tool(
-        memory=mock_memory, embedder=mock_embedder, get_channel_context=lambda: ctx, digest=digest
+        memory=mock_memory,
+        embedder=mock_embedder,
+        get_identidad=lambda: IdentityScope("telegram", "-500"),
+        digest=digest,
     )
 
     result = await tool.execute(operation="create", content="le gusta el mate")
@@ -339,7 +351,7 @@ async def test_create_with_turn_scope(mock_memory, mock_embedder):
 
 async def test_create_without_context_creates_global_scope(mock_memory, mock_embedder):
     mock_memory.search_with_scores.return_value = []
-    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_channel_context=lambda: None)
+    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identidad=lambda: None)
 
     result = await tool.execute(operation="create", content="dato global")
 
@@ -570,3 +582,66 @@ def test_tool_has_no_history_reference():
 
     source = inspect.getsource(MemoryTool)
     assert "history" not in source.lower()
+
+
+# ---------------------------------------------------------------------------
+# identidad del turno (ISM-3, CI-10)
+# ---------------------------------------------------------------------------
+
+
+async def test_create_usa_identidad_del_turno(mock_memory, mock_embedder):
+    mock_memory.search_with_scores.return_value = []
+    digest = AsyncMock()
+    tool = _make_tool(
+        memory=mock_memory,
+        embedder=mock_embedder,
+        get_identidad=lambda: IdentityScope("user", "alberto"),
+        digest=digest,
+    )
+
+    result = await tool.execute(operation="create", content="le gusta el mate")
+
+    assert result.success is True
+    stored: MemoryEntry = mock_memory.store.call_args.args[0]
+    assert (stored.channel, stored.chat_id) == ("user", "alberto")
+    digest.write.assert_awaited_once_with("user", "alberto")
+
+
+async def test_list_usa_identidad_del_turno(mock_memory, mock_embedder):
+    mock_memory.get_recent.return_value = []
+    tool = _make_tool(
+        memory=mock_memory,
+        embedder=mock_embedder,
+        get_identidad=lambda: IdentityScope("user", "alberto"),
+    )
+
+    await tool.execute(operation="list")
+
+    mock_memory.get_recent.assert_awaited_once_with(
+        10, agent_id="test", channel="user", chat_id="alberto"
+    )
+
+
+async def test_tool_y_turno_leen_mismo_digest(mock_memory, mock_embedder, tmp_path):
+    """CI-10: el digest que escribe la tool es el que lee el turno con la identidad."""
+    settings = MemorySettings(digest_template=str(tmp_path / "d_{agent_id}_{channel}_{chat_id}.md"))
+    mock_memory.search_with_scores.return_value = []
+    mock_memory.get_recent.return_value = []
+    digest = DigestWriter(mock_memory, agent_id="test", settings=settings)
+    scope = TurnScope("telegram", "-500", IdentityScope("user", "alberto"))
+    token = set_current_turn_scope(scope)
+    try:
+        tool = _make_tool(
+            memory=mock_memory,
+            embedder=mock_embedder,
+            get_identidad=contexto_del_turno.get_identidad,
+            digest=digest,
+        )
+        await tool.execute(operation="create", content="dato")
+    finally:
+        reset_current_turn_scope(token)
+
+    clave = scope.clave_de_identidad
+    # Misma ruta que resuelve el turno (`run_agent._read_digest`) con la identidad.
+    assert settings.resolved_digest_path("test", clave.channel, clave.chat_id).exists()
+    assert not settings.resolved_digest_path("test", "telegram", "-500").exists()

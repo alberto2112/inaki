@@ -81,7 +81,7 @@ def test_default_digest_filename_resolves_to_inaki_home() -> None:
     # aislar el digest por scope (channel, chat_id). La resolución de
     # ``RuntimePath`` solo expande ``~`` y ancla el path bajo ~/.inaki/;
     # los placeholders se sustituyen al usar ``resolved_digest_path``.
-    assert cfg.digest_filename == f"{INAKI_HOME}/mem/digest_{{channel}}_{{chat_id}}.md"
+    assert cfg.digest_filename == f"{INAKI_HOME}/mem/digest_{{agent_id}}_{{channel}}_{{chat_id}}.md"
 
 
 def test_default_chat_history_db_filename_resolves_to_inaki_home() -> None:

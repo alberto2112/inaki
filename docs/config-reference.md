@@ -21,7 +21,7 @@ Cumple dos roles que conviene no confundir:
    ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
    campos que declara.
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-   ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
+   ``identity``, ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
    escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
@@ -40,6 +40,7 @@ Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.au
 | `tools` | `ToolsConfig` | _(sub-config)_ |  |
 | `semantic_routing` | `SemanticRoutingConfig` | _(sub-config)_ |  |
 | `scheduler` | `SchedulerConfig` | _(default factory)_ |  |
+| `identity` | `IdentityConfig` | _(default factory)_ |  |
 | `workspace` | `WorkspaceConfig` | _(sub-config)_ |  |
 | `delegation` | `DelegationConfig` | _(sub-config)_ |  |
 | `admin` | `AdminConfig` | _(sub-config)_ |  |
@@ -76,6 +77,10 @@ No se cambia en runtime con ``config set``: es la misma superficie de canales qu
 **`scheduler`** — Motor de tareas programadas. Recurso HARNESS-GLOBAL: una sola instancia, sin per-agente.
 
 Solo corre bajo ``inaki daemon``. Para aislar agendas hay que levantar otra instancia del arnés con su propio ``--home`` / ``INAKI_HOME``.
+
+**`identity`** — Identidad de usuario: TTL de los tokens de registro y límite de canjes fallidos.
+
+Recurso HARNESS-GLOBAL: una sola ``identity.db`` para todos los agentes. Bloque nuevo con defaults: una instalación que no lo declara sigue arrancando igual.
 
 **`workspace`** — Sandbox de filesystem por DEFECTO para las tools. Heredable por agente.
 
@@ -248,7 +253,7 @@ Estructura:
 | Field | Type | Default | Secret |
 |---|---|---|---|
 | `db_filename` | `str` | `'data/inaki.db'` |  |
-| `digest_filename` | `str` | `'mem/digest_{channel}_{chat_id}.md'` |  |
+| `digest_filename` | `str` | `'mem/digest_{agent_id}_{channel}_{chat_id}.md'` |  |
 | `digest_size` | `int` | `14` |  |
 | `llm` | `MemoryLLMConfig \| None` | `null` |  |
 | `consolidation` | `ConsolidationConfig` | _(sub-config)_ |  |
@@ -259,9 +264,9 @@ Estructura:
 
 Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un ``db_filename`` distinto.
 
-**`digest_filename`** — Template del fichero markdown del digest, con los placeholders ``{channel}`` y ``{chat_id}``.
+**`digest_filename`** — Template del fichero markdown del digest, con los placeholders ``{agent_id}``, ``{channel}`` y ``{chat_id}``.
 
-El digest es el resumen de recuerdos que ``RunAgentUseCase`` inyecta en el prompt y que la consolidación regenera. Se aísla por scope: los placeholders se sustituyen sanitizados (todo lo que no sea ``[a-zA-Z0-9_-]`` pasa a ``_``, vacío a ``default``), así que los recuerdos de un grupo no se filtran a otro. Un template SIN placeholders devuelve la misma ruta para todos los scopes. Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``.
+El digest es el resumen de recuerdos que ``RunAgentUseCase`` inyecta en el prompt y que la consolidación regenera. Se aísla por agente y por scope: los placeholders se sustituyen sanitizados (todo lo que no sea ``[a-zA-Z0-9_-]`` pasa a ``_``, vacío a ``default``), así que los recuerdos de un grupo no se filtran a otro ni un agente lee el digest de otro. ``{agent_id}`` es necesario porque los agentes comparten fichero de memoria y este template: sin él, dos agentes con el mismo scope (un chat privado de Telegram tiene el mismo ``chat_id`` en todos los bots; la identidad de usuario es la misma para todos) se pisan el digest. Un template SIN ``{agent_id}`` se respeta, pero el arranque avisa con un WARNING por agente. Un template SIN placeholders devuelve la misma ruta para todos los scopes. El literal del default anterior (``mem/digest_{channel}_{chat_id}.md``) se migra solo al nuevo. Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``.
 
 **`digest_size`** — Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
 
@@ -626,6 +631,31 @@ Es un target string con prefijo: ``"telegram:12345"``, ``"file:///var/log/x.log"
 **`overrides`** — Redirecciones ``channel_type → target string``, evaluadas antes que ``default``.
 
 Solo se consultan para prefijos SIN sink nativo registrado — un target de un canal vivo nunca se redirige. Ejemplo: ``{"cli": "telegram:123"}`` manda a ese chat las salidas de tareas que nacieron en la CLI, que si no nadie leería.
+
+### `IdentityConfig`
+
+Identidad de usuario: quién es cada persona y por qué puertas (canales) entra.
+
+Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y todos los agentes comparten una única ``identity.db``. Un usuario se da de alta con ``inaki users add`` y vincula cada puerta (por ejemplo su chat de Telegram) canjeando un token de registro de un solo uso.
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `db_filename` | `str` | `'data/identity.db'` |  |
+| `token_ttl_invitacion_hours` | `int` | `24` |  |
+| `token_ttl_autoservicio_minutes` | `int` | `15` |  |
+| `canjes_fallidos_por_hora` | `int` | `5` |  |
+
+**`db_filename`** — Fichero SQLite con usuarios, tokens de registro y vínculos.
+
+Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Es el mismo fichero que usa ``inaki users`` desde la CLI, así que una revocación hecha ahí rige en el mensaje siguiente.
+
+**`token_ttl_invitacion_hours`** — Vida, en horas, de un token emitido por un operador (``inaki users add`` o ``token``) para invitar a alguien o sumar una puerta. Es larga porque el token se le pasa a otra persona. Debe ser mayor que 0.
+
+**`token_ttl_autoservicio_minutes`** — Vida, en minutos, de un token que un usuario pide para sí mismo desde una conversación privada. Es corta porque se usa enseguida. Emitir uno nuevo invalida el pendiente anterior. Debe ser mayor que 0.
+
+**`canjes_fallidos_por_hora`** — Canjes fallidos tolerados por ``(canal, id_externo)`` y por hora.
+
+Superado el límite, el intento siguiente no se valida y no recibe respuesta durante el resto de la hora. El contador vive en memoria del proceso: un reinicio lo resetea. Debe ser mayor que 0.
 
 ### `WorkspaceConfig`
 
@@ -1014,7 +1044,7 @@ Si un canal del agente tiene ``voice_enabled: true`` y no hay bloque ni acá ni 
 
 Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá **ya validados y coercionados a su modelo Pydantic** por ``_validar_channels``. Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para iterar o preguntar qué canales declaró el agente.
 
-No se cambia en runtime con ``config set``: acá viven el token y ``allowed_user_ids``, y cambiarlos desde un chat sería escalar privilegios.
+No se cambia en runtime con ``config set``: acá viven el token y los chats permitidos, y cambiarlos desde un chat sería escalar privilegios.
 
 **`providers`** — Registry de proveedores post-merge. Heredado del global + overrides del agente.
 
@@ -1093,8 +1123,6 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 | Field | Type | Default | Secret |
 |---|---|---|---|
 | `token` | `str` | `''` | 🔒 |
-| `allowed_user_ids` | `list[int]` | _(default factory)_ |  |
-| `operator_user_ids` | `list[int]` | _(default factory)_ |  |
 | `allowed_chat_ids` | `list[int]` | _(default factory)_ |  |
 | `reactions` | `bool` | `False` |  |
 | `voice_enabled` | `bool` | `True` |  |
@@ -1104,21 +1132,7 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 
 **`token`** — Token del bot de Telegram (BotFather). Requerido para que el canal levante.
 
-**`allowed_user_ids`** — IDs de usuarios autorizados en CHATS PRIVADOS. Lista vacía = sin restricción. NO aplica en grupos (los grupos se controlan solo por ``allowed_chat_ids``).
-
-**`operator_user_ids`** — IDs de los OPERADORES: quienes, en un chat privado, pueden disparar las tools privilegiadas (``requires_operator``, p. ej. la operación ``set`` de la tool ``config``). Es una lista aparte de ``allowed_user_ids`` porque son dos preguntas distintas —quién puede HABLAR y quién manda— y con una sola lista no se podía expresar "bot abierto para hablar, solo el dueño como operador".
-
-**Herencia**: lista vacía = los operadores son los de ``allowed_user_ids`` (el comportamiento de siempre, no hay que migrar nada). Con la lista declarada, solo esos ids son operadores y el resto de ``allowed_user_ids`` habla sin privilegio.
-
-Con las dos listas vacías nadie es operador: abrir el bot a todos no vuelve operador a nadie. En grupos nunca hay operador, con cualquier valor de esta lista (un turno de grupo no se puede atribuir a una persona).
-
-**Validación al cargar**: si ``allowed_user_ids`` no está vacía, todo id de esta lista tiene que estar en ella; un operador que no puede ni hablar por privado es una config contradictoria y el arranque aborta nombrando los ids sobrantes. Con ``allowed_user_ids`` vacía (habla cualquiera) no hay restricción.
-
-Combinaciones (chat privado), como ``allowed_user_ids`` / ``operator_user_ids`` → quién habla, quién es operador: vacía / vacía → todos, nadie; vacía / ``[yo]`` → todos, yo; ``[a, b]`` / vacía → a y b, a y b; ``[a, b]`` / ``[a]`` → a y b, solo a; ``[a]`` / ``[c]`` → error al cargar.
-
-Los slash commands del bot NO usan esta lista: siguen gobernados por ``allowed_user_ids``.
-
-**`allowed_chat_ids`** — IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo chats privados). En un grupo autorizado cualquier usuario puede interactuar: ``allowed_user_ids`` no se evalúa en grupos.
+**`allowed_chat_ids`** — IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo chats privados). En un grupo autorizado cualquier usuario puede interactuar: quién habla por privado lo decide el vínculo de identidad (``inaki users``).
 
 **`reactions`** — Si True, el bot envía una reacción emoji tras procesar un mensaje.
 

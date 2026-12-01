@@ -17,19 +17,20 @@ from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.shared.channel_context import current_channel_context
+from tests.channels.telegram.conftest import GateAbierto
 
 
-def _bot(tools, *, operadores: tuple[str, ...] = ()) -> TelegramBot:
+def _bot(tools, *, operadores: tuple[str, ...] = ("12345",)) -> TelegramBot:
     cfg = MagicMock()
     cfg.id = "dev"
     cfg.telegram = TelegramChannelSettings(
         token="dummy-token",
-        allowed_user_ids=("12345", "777"),
-        operator_user_ids=operadores,
+        allowed_chat_ids=("-100",),
         reactions=False,
     )
     ports = MagicMock()
     ports.tools = tools
+    ports.identity_gate = GateAbierto(operadores=operadores, desvinculados=("999",))
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app
@@ -92,8 +93,8 @@ async def test_model_sin_argumento_muestra_provider_y_modelo_en_un_mensaje(tools
     update.message.reply_text.assert_awaited_once_with("llm.provider = x\nllm.model = x")
 
 
-async def test_leer_no_exige_operador(tools):
-    """Leer está abierto a quien usa los slash: en un grupo también responde."""
+async def test_leer_en_grupo_lo_hace_el_operador(tools):
+    """Leer es del operador, también en un grupo (no cambia nada)."""
     update = _update(chat_type="group", chat_id=-100)
 
     await _bot(tools)._commands.cmd_temperature(update, _context())
@@ -192,17 +193,17 @@ async def test_set_en_grupo_se_rechaza(tools):
     await _bot(tools)._commands.cmd_model(update, _context("otro-modelo"))
 
     tools.execute.assert_not_awaited()
-    assert "solo para el operador" in update.message.reply_text.await_args.args[0]
+    assert "solo por privado" in update.message.reply_text.await_args.args[0]
 
 
-async def test_set_de_quien_habla_pero_no_es_operador_se_rechaza(tools):
-    """777 está en allowed_user_ids (usa los slash) pero no en operator_user_ids."""
+async def test_set_de_un_invitado_vinculado_es_silencio(tools):
+    """777 está vinculado (invitado) pero no es operador: silencio, sin tocar la tool."""
     update = _update(user_id=777, chat_id=777)
 
     await _bot(tools, operadores=("12345",))._commands.cmd_model(update, _context("otro"))
 
     tools.execute.assert_not_awaited()
-    assert "solo para el operador" in update.message.reply_text.await_args.args[0]
+    update.message.reply_text.assert_not_awaited()
 
 
 async def test_usuario_no_listado_no_hace_nada(tools):

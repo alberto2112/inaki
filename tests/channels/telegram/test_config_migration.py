@@ -180,3 +180,32 @@ def test_layout_real_agents_sibling_de_config(tmp_path):
     telegram = doc["channels"]["telegram"]
     assert telegram["groups"] == {"behavior": "autonomous", "rate_limiter": 3}
     assert "broadcast" not in telegram, "el bloque vacío debe eliminarse (guard port-XOR-remote)"
+
+
+def test_campos_desconocidos_no_abortan_tras_migracion(tmp_path):
+    """``allowed_user_ids`` / ``operator_user_ids`` ya no existen en el schema (una clave
+    desconocida aborta el arranque): el camino REAL de arranque (``ensure_user_config``)
+    los migra y la config carga."""
+    from inaki.config import ensure_user_config, load_agent_config, load_global_config
+
+    cfg_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
+    cfg_dir.mkdir()
+    agents_dir.mkdir()
+    (cfg_dir / "global.yaml").write_text(
+        "app: {name: Test}\n"
+        "llm: {provider: groq, model: m}\n"
+        "embedding: {provider: e5_onnx, model_dirname: /tmp/m}\n"
+        "memories: {db_filename: ':memory:'}\n"
+        "chat_history: {db_filename: /tmp/h.db}\n",
+        encoding="utf-8",
+    )
+    (agents_dir / "dev.yaml").write_text(
+        "id: dev\nname: Dev\ndescription: d\nchannels:\n  telegram:\n    token: T\n"
+        "    allowed_user_ids: [11]\n    operator_user_ids: [11]\n",
+        encoding="utf-8",
+    )
+
+    ensure_user_config(cfg_dir, agents_dir)
+
+    _, global_raw = load_global_config(cfg_dir)
+    assert load_agent_config("dev", agents_dir, global_raw) is not None

@@ -19,9 +19,9 @@ from telegram import Update
 from telegram.error import BadRequest, NetworkError
 from telegram.ext import Application
 
-from inaki.channels.telegram.auth import TelegramAuth
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.port import BroadcastReceiver
+from inaki.channels.telegram.compuerta import Admision
 from inaki.channels.telegram.message_mapper import (
     _TIPOS_GRUPO,
     _safe_optional_str,
@@ -52,7 +52,6 @@ class TurnRunner:
         *,
         ports: TelegramBotPorts,
         app: Application,
-        auth: TelegramAuth,
         agent_id: str,
         behavior: str,
         broadcast_receiver: BroadcastReceiver | None,
@@ -61,7 +60,6 @@ class TurnRunner:
     ) -> None:
         self._ports = ports
         self._app = app
-        self._auth = auth
         self._agent_id = agent_id
         self._behavior = behavior
         self._receiver = broadcast_receiver
@@ -80,6 +78,7 @@ class TurnRunner:
         self,
         update: Update,
         user_input: str | None,
+        admision: Admision,
         chat_type: str = "private",
         extra_sections: list[str] | None = None,
     ) -> None:
@@ -87,6 +86,8 @@ class TurnRunner:
 
         Args:
             update: Update de Telegram.
+            admision: Veredicto de la compuerta de identidad: con quién se etiqueta el turno y
+                si el remitente es operador. Sale de ``CompuertaTelegram.admitir``.
             user_input: Texto ya formateado para el LLM (con prefijo de usuario si es grupo).
                 Si es ``None``, ``run_agent.execute`` deriva la query del trailing batch
                 ``role=user`` del historial (modo history-derived). Usado por el handler
@@ -102,10 +103,10 @@ class TurnRunner:
             return
         chat_id = chat.id
         es_grupo = chat_type in _TIPOS_GRUPO
-        # Veredicto de privilegio (``operator_user_ids``, o ``allowed_user_ids`` si aquella
-        # está vacía): el canal DECIDE, el kernel hace cumplir. Entra por
-        # ``execute()`` (no por ``ChannelContext``) para que un hijo delegado no lo herede.
-        es_operador = self._auth.is_operator(user.id, chat_type)
+        # Veredicto de privilegio (privado ∧ vinculado ∧ rol operador): la compuerta
+        # DECIDE, el kernel hace cumplir. Entra por ``execute()`` (no por
+        # ``ChannelContext``) para que un hijo delegado no lo herede.
+        es_operador = admision.es_operador
         secciones: list[str] = list(extra_sections or [])
 
         # Inyectar contexto de broadcast si hay receiver y es un grupo.
@@ -174,6 +175,7 @@ class TurnRunner:
                 ctx=turn_ctx,
                 skip_marker=skip_marker_value,
                 es_operador=es_operador,
+                identidad=admision.identidad,
             )
 
         try:

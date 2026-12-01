@@ -26,6 +26,7 @@ inaki config show --origin       # config efectiva con la capa de cada valor
 inaki init                       # primer arranque: provider, agente, Telegram, modelo de embeddings
 inaki service install            # unidad systemd generada desde el paquete (sin root, dicta los sudo)
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
+inaki users add <id> --operador  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
 inaki                            # interactive chat (default agent)
 inaki --debug daemon             # modo diagnóstico: nivel DEBUG + trazas de turno en <home>/debug/turns/
@@ -82,7 +83,7 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
 
 2. **Tiers de recursos** (antes de agregar un recurso con estado) — Decidí el tier ANTES
    de escribir código, y nunca inventes un tercero:
-   - **Harness-global** (`knowledge`, `scheduler`, `faces`/`photos`): singleton pesado,
+   - **Harness-global** (`knowledge`, `scheduler`, `identity`, `faces`/`photos`): singleton pesado,
      config solo en `GlobalConfig`, construido una vez en el ensamblador (vive en el `HarnessRuntime`). **No hay
      aislamiento per-agente — es por diseño.** ¿Hay que aislar? → otra instancia del
      arnés como proceso aparte, con `--home` / `INAKI_HOME` propio. Excepción acotada:
@@ -232,12 +233,23 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** decidir un privilegio dentro de una tool ni por `ContextVar`: la tool declara
   `requires_operator`, el canal decide `es_operador` y el kernel lo hace cumplir en
   `run_tool_loop`. Una delegación o un one-shot nunca hereda el privilegio. → `config-set-efimero`
-- **NUNCA** atar el privilegio de operador a la lista de quién puede hablar: en Telegram son dos
-  (`allowed_user_ids` = quién habla por privado y usa los slash; `operator_user_ids` = quién es
-  operador, y si está vacía hereda `allowed_user_ids`). Operador = privado ∧ operadores efectivos NO
-  vacíos ∧ usuario entre ellos: con las dos vacías habla cualquiera y nadie es operador, y en
-  grupos nunca. Un operador fuera de una `allowed_user_ids` no vacía aborta la carga.
-  → `operator-user-ids`
+- **NUNCA** volver a decidir quién habla o quién es operador con listas de ids en la config de un
+  canal: `allowed_user_ids` y `operator_user_ids` ya no existen. Operador = privado ∧ usuario
+  vinculado ∧ `rol == operador` ∧ no revocado; en grupos nunca. Los slash commands se autorizan por
+  el remitente exacto con `IIdentityGate.resolver`, no por turno. → `identidad-de-usuario`
+- **NUNCA** un token de registro por el LLM, `history.db` ni un `ToolResult`: lo entrega el canal
+  directo (`record_history=False`) y el modelo solo ve "token enviado". El texto de un token no se
+  loguea, y la compuerta lo intercepta ANTES de persistir el mensaje. → `identidad-de-usuario`
+- **NUNCA** guardar la identidad de una conversación por fila de historial: vive UNA vez en
+  `conversation_identity` (por conversación). El historial se lee por conversación; el digest, el
+  contexto por entidad y los recuerdos, por identidad. → `identidad-de-usuario`
+- **NUNCA** un reetiquetado de identidad que no sea idempotente, ni sin reintento al arrancar:
+  `memories` y `history` son ficheros distintos sin transacción común, y el vínculo guarda
+  `reetiquetado_en` hasta que ambos terminan. → `identidad-de-usuario`
+- **NUNCA** un canal llamado `user`: es el canal reservado de la identidad de una persona
+  (`registrar_canal("user", …)` falla). → `identidad-de-usuario`
+- **NUNCA** que un canal importe `inaki.identity`: `identity` es harness-global y el canal consume
+  el port del kernel `IIdentityGate` (import-linter lo prohíbe). → `identidad-de-usuario`
 - **NUNCA** proteger una tool entera cuando solo una operación escribe (declará
   `unlocked_operations` + `operation_param`; `config`: `get`/`list` libres, `set` del operador),
   ni despachar la operación con una función distinta de la que la autoriza: se despacha con
@@ -345,6 +357,8 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** reintentar un envío de media sin rebobinar el handle: ptb lo lee al
   CONSTRUIR el envío, así que el reintento sube un fichero vacío.
   → `formato-en-el-borde-del-transporte`
+- **NUNCA** un fichero derivado por agente sin el agente en la ruta: si el almacén de origen se
+  comparte entre agentes, el último en escribir pisa al otro. → `digest-por-agente`
 
 ## Git workflow
 

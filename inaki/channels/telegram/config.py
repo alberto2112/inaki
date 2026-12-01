@@ -238,42 +238,10 @@ class TelegramChannelConfig(_ConfigBaseModel):
     token: str = Field(default="", json_schema_extra={"secret": True})
     """Token del bot de Telegram (BotFather). Requerido para que el canal levante."""
 
-    allowed_user_ids: list[int] = Field(default_factory=list)
-    """IDs de usuarios autorizados en CHATS PRIVADOS. Lista vacía = sin restricción.
-    NO aplica en grupos (los grupos se controlan solo por ``allowed_chat_ids``)."""
-
-    operator_user_ids: list[int] = Field(default_factory=list)
-    """IDs de los OPERADORES: quienes, en un chat privado, pueden disparar las tools
-    privilegiadas (``requires_operator``, p. ej. la operación ``set`` de la tool ``config``). Es una lista aparte de
-    ``allowed_user_ids`` porque son dos preguntas distintas —quién puede HABLAR y quién
-    manda— y con una sola lista no se podía expresar "bot abierto para hablar, solo el
-    dueño como operador".
-
-    **Herencia**: lista vacía = los operadores son los de ``allowed_user_ids`` (el
-    comportamiento de siempre, no hay que migrar nada). Con la lista declarada, solo
-    esos ids son operadores y el resto de ``allowed_user_ids`` habla sin privilegio.
-
-    Con las dos listas vacías nadie es operador: abrir el bot a todos no vuelve
-    operador a nadie. En grupos nunca hay operador, con cualquier valor de esta lista
-    (un turno de grupo no se puede atribuir a una persona).
-
-    **Validación al cargar**: si ``allowed_user_ids`` no está vacía, todo id de esta
-    lista tiene que estar en ella; un operador que no puede ni hablar por privado es
-    una config contradictoria y el arranque aborta nombrando los ids sobrantes. Con
-    ``allowed_user_ids`` vacía (habla cualquiera) no hay restricción.
-
-    Combinaciones (chat privado), como ``allowed_user_ids`` / ``operator_user_ids`` →
-    quién habla, quién es operador: vacía / vacía → todos, nadie; vacía / ``[yo]`` →
-    todos, yo; ``[a, b]`` / vacía → a y b, a y b; ``[a, b]`` / ``[a]`` → a y b, solo a;
-    ``[a]`` / ``[c]`` → error al cargar.
-
-    Los slash commands del bot NO usan esta lista: siguen gobernados por
-    ``allowed_user_ids``."""
-
     allowed_chat_ids: list[int] = Field(default_factory=list)
     """IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo
     chats privados). En un grupo autorizado cualquier usuario puede interactuar:
-    ``allowed_user_ids`` no se evalúa en grupos."""
+    quién habla por privado lo decide el vínculo de identidad (``inaki users``)."""
 
     reactions: bool = False
     """Si True, el bot envía una reacción emoji tras procesar un mensaje."""
@@ -295,25 +263,6 @@ class TelegramChannelConfig(_ConfigBaseModel):
 
     groups: TelegramGroupsConfig | None = None
     """Config específica para chats grupales (delays, override de reactions). None = todos los defaults."""
-
-    @model_validator(mode="after")
-    def _validar_operadores(self) -> "TelegramChannelConfig":
-        """Un operador tiene que poder hablar: ``operator_user_ids`` ⊆ ``allowed_user_ids``.
-
-        Solo si ``allowed_user_ids`` restringe (no vacía): vacía significa que habla
-        cualquiera y ningún operador queda afuera.
-        """
-        if not self.allowed_user_ids:
-            return self
-        sobrantes = [uid for uid in self.operator_user_ids if uid not in self.allowed_user_ids]
-        if sobrantes:
-            raise ValueError(
-                f"channels.telegram: operator_user_ids {sobrantes} no está(n) en "
-                f"allowed_user_ids {self.allowed_user_ids}: un operador que no puede hablar "
-                "por privado no sirve. Agregá esos ids a allowed_user_ids, sacalos de "
-                "operator_user_ids, o vaciá allowed_user_ids para que hable cualquiera."
-            )
-        return self
 
 
 # ---------------------------------------------------------------------------
@@ -425,6 +374,78 @@ def _move_group_fields_broadcast_to_groups(doc: dict) -> bool:
         del telegram["broadcast"]
 
     return True
+
+
+# Campos de identidad que retiró el vínculo de usuarios (``inaki users``): quién habla y quién
+# es operador ya no se declara en el YAML. Son ids numéricos de Telegram, no secretos.
+_CAMPOS_IDENTIDAD = ("allowed_user_ids", "operator_user_ids")
+
+
+def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None:
+    """Migración one-shot: quita ``allowed_user_ids`` / ``operator_user_ids`` de
+    ``channels.telegram`` en TODAS las capas.
+
+    Una clave desconocida aborta el arranque, así que dejar las listas en un YAML
+    existente lo rompería. Quién habla y quién es operador lo decide ahora el vínculo
+    de identidad: la migración NO crea usuarios (``inaki users add`` es del operador), solo
+    deja el valor viejo en el log (un INFO por fichero) para que pueda recrearlos.
+
+    Procesa ``global.yaml``, ``global.secrets.yaml`` (si sobrevive) y todos los YAML de
+    ``agents_dir`` y su ``sub-agents/``. Idempotente: sin los campos no toca el fichero
+    ni loguea. Preserva comentarios (ruamel).
+    """
+    from ruamel.yaml import YAML
+
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+
+    archivos = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
+    for directorio in (agents_dir, agents_dir / "sub-agents"):
+        if directorio.is_dir():
+            archivos.extend(sorted(directorio.glob("*.yaml")))
+
+    for path in archivos:
+        if not path.exists():
+            continue
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                doc = yaml_rt.load(f)
+        except OSError as exc:
+            logger.error("Migración identidad: no se pudo leer %s (%s)", path, exc)
+            continue
+        quitados = _quitar_campos_identidad(doc)
+        if not quitados:
+            continue
+        try:
+            with path.open("w", encoding="utf-8") as f:
+                yaml_rt.dump(doc, f)
+        except OSError as exc:
+            logger.error("Migración identidad: no se pudo escribir %s (%s)", path, exc)
+            continue
+        logger.info(
+            "Migración identidad: quitados de %s %s. Ya no se leen: recreá quién habla y "
+            "quién opera con `inaki users add <id> [--operador]`.",
+            path,
+            ", ".join(f"{campo}={valor}" for campo, valor in quitados.items()),
+        )
+
+
+def _quitar_campos_identidad(doc: object) -> dict[str, list]:
+    """Quita los campos de identidad de ``channels.telegram`` (in-place sobre un doc
+    ruamel ya cargado). Devuelve ``{campo: valor}`` de lo quitado; vacío = sin cambios."""
+    if not isinstance(doc, dict):
+        return {}
+    channels = doc.get("channels")
+    telegram = channels.get("telegram") if isinstance(channels, dict) else None
+    if not isinstance(telegram, dict):
+        return {}
+    return {
+        campo: list(telegram.pop(campo))
+        if isinstance(telegram[campo], list)
+        else telegram.pop(campo)
+        for campo in _CAMPOS_IDENTIDAD
+        if campo in telegram
+    }
 
 
 # Único path donde el wiring LEE el bloque de broadcast. Cualquier otro lugar
@@ -539,7 +560,7 @@ def registrar() -> None:
     registrar_canal(
         "telegram",
         TelegramChannelConfig,
-        migraciones=(migrate_telegram_group_fields,),
+        migraciones=(migrate_telegram_group_fields, migrate_telegram_identity_fields),
         validar_raw=avisar_broadcast_extraviado,
         validar_agentes=validar_unicidad,
     )

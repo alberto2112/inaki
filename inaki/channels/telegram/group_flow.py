@@ -137,7 +137,7 @@ class GroupFlow:
         chat_id_str = str(chat.id)
 
         # La autorización del grupo (allowed_chat_ids) ya se resolvió upstream en
-        # ``TelegramAuth.is_authorized`` — todos los handlers de mensaje la
+        # ``CompuertaTelegram.admitir`` — todos los handlers de mensaje la
         # chequean antes de llegar acá. No se repite el check.
         if self.es_para_otro(update.message):
             return

@@ -5,6 +5,8 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, computed_field, field_validator
 
+from inaki.shared.identity import IdentityScope
+
 
 class ChannelContext(BaseModel, frozen=True):
     """Value object que identifica el canal y usuario de una conversación.
@@ -147,10 +149,19 @@ def reset_current_channel_context(token: Token) -> None:
 
 
 class TurnScope(NamedTuple):
-    """Scope de historial de un turno: ``(channel, chat_id)``."""
+    """Scope de historial de un turno: ``(channel, chat_id)`` + identidad opcional.
+
+    Leer SIEMPRE por atributo (``scope.channel``), nunca desempaquetando la tupla.
+    """
 
     channel: str
     chat_id: str
+    identidad: IdentityScope | None = None
+
+    @property
+    def clave_de_identidad(self) -> IdentityScope:
+        """La identidad del turno, o la propia conversación si no hay usuario."""
+        return self.identidad or IdentityScope(self.channel, self.chat_id)
 
 
 _current_turn_scope: ContextVar[TurnScope | None] = ContextVar("current_turn_scope", default=None)

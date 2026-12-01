@@ -13,18 +13,23 @@ import pytest
 
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
+from tests.channels.telegram.conftest import GateAbierto
+
+
+def _ports() -> MagicMock:
+    ports = MagicMock()
+    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    return ports
 
 
 def _bot(reloader) -> TelegramBot:
     cfg = MagicMock()
     cfg.id = "dev"
-    cfg.telegram = TelegramChannelSettings(
-        token="dummy-token", allowed_user_ids=("12345",), reactions=False
-    )
+    cfg.telegram = TelegramChannelSettings(token="dummy-token", reactions=False)
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app
-        return TelegramBot(settings=cfg, ports=MagicMock(), reloader=reloader)
+        return TelegramBot(settings=cfg, ports=_ports(), reloader=reloader)
 
 
 def _update(user_id: int = 12345) -> MagicMock:

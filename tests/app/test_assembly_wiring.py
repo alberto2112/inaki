@@ -32,9 +32,13 @@ from inaki.memory.wiring import MemoryJobs
 from inaki.scheduler.tools.scheduler_tool import SchedulerTool
 from inaki.shared.channel_context import (
     ChannelContext,
+    TurnScope,
     reset_current_channel_context,
+    reset_current_turn_scope,
     set_current_channel_context,
+    set_current_turn_scope,
 )
+from inaki.shared.identity import IdentityScope
 from inaki.tools.registry import ToolRegistry
 from tests.app.conftest import FakeEmbedder, RegistryFalso, agent_cfg, global_cfg
 
@@ -72,6 +76,7 @@ def borrador(cfg: AgentConfig, *, tools: tuple[str, ...] = ("dummy_tool",)) -> _
         jobs=MemoryJobs(None, None),
         scope_registry=MagicMock(),
         tracer=NullTurnTracer(),
+        digest=MagicMock(),
         workspace=Path("workspace-falso"),
     )
 
@@ -296,3 +301,35 @@ def test_con_token_hay_outbound_y_las_tres_tools_resuelven_el_bot_tarde() -> Non
     bot = MagicMock()
     registros.bots["a"] = bot
     assert cast(TelegramFileDownloader, b.telegram_file_downloader)._get_telegram_bot() is bot
+
+
+# --- get_identidad: scope de la tool memory (judgment-day PR1, W2) ------------
+
+
+def _identidad_con(ctx: ChannelContext | None, scope: TurnScope | None) -> IdentityScope | None:
+    token_ctx = set_current_channel_context(ctx)
+    token_scope = set_current_turn_scope(scope)
+    try:
+        return contexto_del_turno.get_identidad()
+    finally:
+        reset_current_turn_scope(token_scope)
+        reset_current_channel_context(token_ctx)
+
+
+def test_get_identidad_con_identidad_del_turno_la_devuelve() -> None:
+    ctx = ChannelContext(channel_type="telegram", user_id="7", chat_id="42")
+    identidad = IdentityScope("user", "alberto")
+
+    assert _identidad_con(ctx, TurnScope("telegram", "42", identidad)) == identidad
+
+
+def test_get_identidad_sin_identidad_y_con_ctx_es_la_conversacion_del_ctx() -> None:
+    ctx = ChannelContext(channel_type="telegram", user_id="7", chat_id="42")
+
+    assert _identidad_con(ctx, TurnScope("telegram", "42")) == IdentityScope("telegram", "42")
+
+
+def test_get_identidad_sin_identidad_ni_ctx_es_global() -> None:
+    """Scheduler / ``[bg-N]`` sin identidad: ``None`` = recuerdo global (como antes)."""
+    assert _identidad_con(None, TurnScope("", "")) is None
+    assert _identidad_con(None, TurnScope("telegram", "42")) is None

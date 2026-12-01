@@ -18,7 +18,7 @@ import pytest
 
 from inaki.kernel.domain.conversation_state import ConversationState
 from inaki.kernel.domain.llm_response import LLMResponse
-from inaki.kernel.ports.history_port import IHistoryStore
+from inaki.kernel.ports.history_port import IHistoryStore, LotePendiente
 from inaki.kernel.ports.scope_registry_port import Scope
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.kernel._tool_loop import run_tool_loop
@@ -97,10 +97,10 @@ class _FakeHistoryStore(IHistoryStore):
     async def search(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
         return list(self.messages)
 
-    async def load_uninfused(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
+    async def load_uninfused_por_identidad(self, *args, **kwargs) -> list[LotePendiente]:  # noqa: ARG002
         return []
 
-    async def mark_infused(self, *args, **kwargs) -> int:  # noqa: ARG002
+    async def mark_infused_ids(self, *args, **kwargs) -> int:  # noqa: ARG002
         return 0
 
     async def trim(self, *args, **kwargs) -> None:  # noqa: ARG002
@@ -113,6 +113,12 @@ class _FakeHistoryStore(IHistoryStore):
         return ConversationState(sticky_skills={}, sticky_tools={})
 
     async def save_state(self, *args, **kwargs) -> None:  # noqa: ARG002
+        return None
+
+    async def load_identity(self, *args, **kwargs) -> None:  # noqa: ARG002
+        return None
+
+    async def save_identity(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 
 

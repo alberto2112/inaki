@@ -17,7 +17,25 @@ from inaki.kernel.domain.agent_settings import ConsolidationSettings, MemorySett
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.shared.errors import ConsolidationError
+from inaki.kernel.ports.history_port import LotePendiente
+from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, Role
+
+
+def _lotes(*mensajes: Message) -> list[LotePendiente]:
+    """Arma lotes pendientes agrupando por ``(channel, chat_id)`` (sin identidades guardadas)."""
+    grupos: dict[IdentityScope, list[tuple[int, Message]]] = {}
+    for n, m in enumerate(mensajes, start=1):
+        clave = IdentityScope(m.channel or "", m.chat_id or "")
+        grupos.setdefault(clave, []).append((n, m))
+    return [
+        LotePendiente(
+            identidad=clave,
+            ids=tuple(n for n, _ in filas),
+            mensajes=tuple(m for _, m in filas),
+        )
+        for clave, filas in grupos.items()
+    ]
 
 
 @pytest.fixture
@@ -44,10 +62,10 @@ def use_case(mock_llm, mock_memory, mock_embedder, mock_history, memory_config):
 
 @pytest.fixture
 def messages_in_history(mock_history):
-    mock_history.load_uninfused.return_value = [
+    mock_history.load_uninfused_por_identidad.return_value = _lotes(
         Message(role=Role.USER, content="me gusta el café"),
         Message(role=Role.ASSISTANT, content="Anotado."),
-    ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -199,8 +217,7 @@ async def test_set_extractor_empty_response_no_op(
     result = await use_case.execute()
 
     mock_memory.store.assert_not_called()
-    # Pero el flujo completa (mark_infused por-scope + trim).
-    # messages_in_history no tiene channel/chat_id → scope (None, None).
-    mock_history.mark_infused.assert_awaited_once_with("test", channel=None, chat_id=None)
+    # Pero el flujo completa (mark_infused_ids del lote + trim).
+    mock_history.mark_infused_ids.assert_awaited_once_with("test", (1, 2))
     mock_history.trim.assert_awaited_once()
     assert "0 recuerdo" in result

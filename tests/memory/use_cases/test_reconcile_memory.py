@@ -544,3 +544,40 @@ async def test_resumen_contiene_contadores(mock_llm, mock_memory, mock_embedder)
 
     assert "1" in result  # merges
     assert "merge" in result.lower()
+
+
+# ---------------------------------------------------------------------------
+# 10. Caracterización (ISM-7): los recuerdos de scope ``user`` se reconcilian igual
+# ---------------------------------------------------------------------------
+
+
+async def test_reconcilia_recuerdos_de_scope_user(mock_llm, mock_memory, mock_embedder):
+    """El scope ``("user", slug)`` es un scope como cualquier otro: no hace falta cambio.
+
+    Reconcilia dentro del mismo scope, ignora vecinos de otro scope y el recuerdo nuevo
+    conserva el scope del seed.
+    """
+    from inaki.kernel.domain.llm_response import LLMResponse
+
+    seed = _entry("seed-1", "estoy enfermo", channel="user", chat_id="alberto")
+    vecino = _entry("vecino-1", "me recuperé", channel="user", chat_id="alberto")
+    ajeno = _entry("ajeno-1", "me recuperé", channel="telegram", chat_id="100")
+    mock_memory.load_unreconciled.return_value = [seed]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.92), (ajeno, 0.95)]
+    mock_memory.delete.return_value = vecino
+    accion = {
+        "action": "merge",
+        "target_ids": ["vecino-1"],
+        "new_content": "Tuvo gripe y se recuperó",
+        "new_relevance": 0.9,
+        "new_tags": [],
+    }
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_embedder.embed_passage.return_value = [0.2] * 384
+
+    uc = _make_uc(mock_llm, mock_memory, mock_embedder)
+    await uc.execute()
+
+    nuevo = mock_memory.store.call_args.args[0]
+    assert (nuevo.channel, nuevo.chat_id) == ("user", "alberto")
+    mock_memory.delete.assert_called_once_with("vecino-1")

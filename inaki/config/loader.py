@@ -34,6 +34,7 @@ from inaki.config.schema import (
     EmbeddingConfig,
     FacesConfig,
     GlobalConfig,
+    IdentityConfig,
     KnowledgeConfig,
     KnowledgeSourceConfig,
     LLMConfig,
@@ -171,6 +172,7 @@ def _render_default_global_yaml() -> str:
         "skills": SkillsConfig().model_dump(),
         "tools": ToolsConfig().model_dump(),
         "scheduler": SchedulerConfig().model_dump(),
+        "identity": IdentityConfig().model_dump(),
         "workspace": WorkspaceConfig().model_dump(),
         "transcription": TranscriptionConfig().model_dump(),
         "user": UserConfig().model_dump(),
@@ -215,6 +217,7 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     migrate_photos_debug(config_dir)
     migrate_photos_enrollment_chats(config_dir)
     migrate_knowledge_token_budget(config_dir)
+    migrate_digest_filename_agent_id(config_dir, agents_dir)
 
 
 def migrate_photos_debug(config_dir: Path) -> None:
@@ -332,6 +335,54 @@ def migrate_knowledge_token_budget(config_dir: Path) -> None:
         "El umbral solo avisaba (nunca recortaba) y estimaba una parte del contexto.",
         global_yaml,
     )
+
+
+_DIGEST_FILENAME_VIEJO = "mem/digest_{channel}_{chat_id}.md"
+_DIGEST_FILENAME_NUEVO = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
+
+
+def migrate_digest_filename_agent_id(config_dir: Path, agents_dir: Path) -> None:
+    """Migración one-shot: el default de ``memories.digest_filename`` ganó ``{agent_id}``.
+
+    Los agentes comparten fichero de memoria y template global, así que dos agentes con
+    el mismo scope (el mismo chat privado, o la identidad de usuario) se pisaban el
+    digest y uno leía recuerdos del otro (2026-11, ``digest-por-agente``). Solo se
+    reescribe un valor IGUAL al literal del viejo default, en ``global.yaml`` y en cada
+    capa de agente (incluidos los sub-agentes): un template propio puede ser deliberado
+    y no se toca (el arranque avisa si carece de ``{agent_id}``). Un INFO por fichero.
+    Idempotente; ruamel preserva los comentarios.
+    """
+    from ruamel.yaml import YAML
+
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+    yaml_rt.width = 4096
+
+    capas: list[Path] = [config_dir / "global.yaml"]
+    for directorio in (agents_dir, agents_dir / "sub-agents"):
+        if directorio.is_dir():
+            capas.extend(
+                p for p in sorted(directorio.glob("*.yaml")) if not p.name.endswith(".secrets.yaml")
+            )
+    for capa in capas:
+        if not capa.is_file():
+            continue
+        data = yaml_rt.load(capa.read_text(encoding="utf-8")) or {}
+        memories = data.get("memories") if isinstance(data, dict) else None
+        if (
+            not isinstance(memories, dict)
+            or memories.get("digest_filename") != _DIGEST_FILENAME_VIEJO
+        ):
+            continue
+        memories["digest_filename"] = _DIGEST_FILENAME_NUEVO
+        with capa.open("w", encoding="utf-8") as fh:
+            yaml_rt.dump(data, fh)
+        logger.info(
+            "Migración memories.digest_filename: %s → %s en %s (el digest ahora es por agente).",
+            _DIGEST_FILENAME_VIEJO,
+            _DIGEST_FILENAME_NUEVO,
+            capa,
+        )
 
 
 def migrate_tool_config_to_own_file(config_dir: Path) -> None:
@@ -835,6 +886,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     tools = ToolsConfig(**merged.get("tools", {}))
     semantic_routing = SemanticRoutingConfig(**merged.get("semantic_routing", {}))
     scheduler = SchedulerConfig(**merged.get("scheduler", {}))
+    identity = IdentityConfig(**merged.get("identity", {}))
     workspace = WorkspaceConfig(**merged.get("workspace", {}))
     delegation = DelegationConfig(**merged.get("delegation", {}))
     admin = AdminConfig(**merged.get("admin", {}))
@@ -894,6 +946,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
         tools=tools,
         semantic_routing=semantic_routing,
         scheduler=scheduler,
+        identity=identity,
         workspace=workspace,
         delegation=delegation,
         admin=admin,

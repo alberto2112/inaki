@@ -2,10 +2,11 @@
 TelegramBot — adaptador inbound para Telegram.
 
 Un bot por agente. Se levanta solo si el agente tiene channels.telegram.token en su config.
-Autorización por contexto (``TelegramAuth.is_authorized``):
-- Privados: el user_id debe estar en allowed_user_ids (lista vacía = todos).
+Admisión por contexto (``CompuertaTelegram.admitir``, ANTES de persistir nada):
+- Privados: el remitente debe estar vinculado a un usuario (``IIdentityGate``); si no,
+  "No te conozco" / canje de token. La identidad del turno es ``("user", id)``.
 - Grupos: el chat_id debe estar en allowed_chat_ids (lista vacía = no responde en
-  grupos); allowed_user_ids NO aplica en grupos.
+  grupos); la identidad es la del grupo y nunca hay operador.
 Despacha según el behavior configurado (listen / mention / autonomous).
 """
 
@@ -24,6 +25,7 @@ from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.ingress import BroadcastIngress
 from inaki.channels.telegram.broadcast.port import BroadcastEmitter, BroadcastReceiver
 from inaki.channels.telegram.commands import SlashCommands
+from inaki.channels.telegram.compuerta import CompuertaTelegram
 from inaki.channels.telegram.group_flow import GroupFlow
 from inaki.channels.telegram.media import MediaHandlers
 from inaki.channels.telegram.message_mapper import (
@@ -67,7 +69,8 @@ class TelegramBot:
     vuelta online. Todo lo demás son objetos con constructor explícito, cada
     uno recibiendo SOLO lo que usa (grafo acíclico, en orden de construcción):
 
-    - ``TelegramAuth`` (``auth.py``) — la matriz de autorización.
+    - ``TelegramAuth`` (``auth.py``) — la autorización de chats (``allowed_chat_ids``).
+    - ``CompuertaTelegram`` (``compuerta.py``) — quién habla: identidad y operador.
     - ``Reactions`` (``reactions.py``) — 👀/👎 opcionales.
     - ``GroupRateLimit`` (``rate_limit.py``) — la política de rate limit: el único
       estado que ``/ratelimit`` muta en runtime.
@@ -127,8 +130,9 @@ class TelegramBot:
         )
 
         # --- colaboradores, en orden de dependencia ---
-        self._auth = TelegramAuth(
-            tg_cfg.allowed_user_ids, tg_cfg.allowed_chat_ids, tg_cfg.operator_user_ids
+        self._auth = TelegramAuth(tg_cfg.allowed_chat_ids)
+        self._compuerta = CompuertaTelegram(
+            gate=ports.identity_gate, auth=self._auth, agent_id=settings.id
         )
         self._reactions = Reactions(private=tg_cfg.reactions, groups=grupos.reactions)
         # La política la construye el ``wiring`` (sabe si el agente es autónomo);
@@ -145,7 +149,6 @@ class TelegramBot:
         self._turns = TurnRunner(
             ports=ports,
             app=self._app,
-            auth=self._auth,
             agent_id=settings.id,
             behavior=self._behavior,
             broadcast_receiver=broadcast_receiver,
@@ -175,7 +178,7 @@ class TelegramBot:
         self._media = MediaHandlers(
             ports=ports,
             settings=settings,
-            auth=self._auth,
+            compuerta=self._compuerta,
             reactions=self._reactions,
             turns=self._turns,
             groups=self._groups,
@@ -186,6 +189,7 @@ class TelegramBot:
             settings=settings,
             app=self._app,
             auth=self._auth,
+            compuerta=self._compuerta,
             rate_limit=self._rate_limit,
             reloader=reloader,
         )
@@ -287,12 +291,9 @@ class TelegramBot:
         message = update.message
         if user is None or message is None:
             return
-        if not self._auth.is_authorized(update):
-            logger.warning(
-                "Mensaje rechazado de user_id=%s chat_id=%s (no autorizado)",
-                user.id,
-                message.chat.id,
-            )
+        # La compuerta corre ANTES de persistir o disparar nada.
+        admision = await self._compuerta.admitir(update)
+        if admision is None:
             return
 
         user_input = telegram_update_to_input(update)
@@ -304,7 +305,7 @@ class TelegramBot:
             await self._groups.handle_message(update, user_input, chat_type)
         else:
             await self._reactions.react(update, "👀")
-            await self._turns.run(update, user_input, chat_type=chat_type)
+            await self._turns.run(update, user_input, admision, chat_type=chat_type)
 
     # --- fachada de salida: el BORDE del transporte ---
 
@@ -429,14 +430,28 @@ class TelegramBot:
         # updater lo procesará normalmente — no se pierde.
         await app.bot.get_updates(offset=pending[-1].update_id + 1, timeout=0)
 
-        # Solo chats PRIVADOS autorizados. ``is_authorized`` ya distingue grupo
-        # vs privado y aplica ``allowed_user_ids``; acá además exigimos privado.
+        # Solo chats PRIVADOS de un usuario vinculado (no revocado) cuyos agentes permitidos
+        # incluyen a este: la misma regla que la compuerta, resuelta por el remitente exacto.
         chats_a_avisar: set[int] = set()
         for upd in pending:
             chat = upd.effective_chat
             if chat is None or chat.type in _TIPOS_GRUPO:
                 continue
-            if not self._auth.is_authorized(upd):
+            user = upd.effective_user
+            if user is None or chat.id in chats_a_avisar:
+                continue
+            try:
+                usuario = await self._ports.identity_gate.resolver("telegram", str(user.id))
+            except Exception:
+                # El backlog ya está confirmado: un fallo de identity.db no puede tumbar el
+                # arranque del bot. Ese chat se queda sin aviso; los demás lo reciben.
+                logger.exception(
+                    "No se pudo resolver la identidad del chat_id=%s: ese chat se queda sin "
+                    "el aviso de vuelta online",
+                    chat.id,
+                )
+                continue
+            if usuario is None or not usuario.permite(self._settings.id):
                 continue
             chats_a_avisar.add(chat.id)
 

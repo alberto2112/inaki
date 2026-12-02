@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 from pathlib import Path
@@ -91,3 +92,57 @@ async def test_bind_loopback_no_avisa(caplog: pytest.LogCaptureFixture) -> None:
         assert not any("CF-Connecting-IP" in r.getMessage() for r in caplog.records)
     finally:
         await canal.stop()
+
+
+async def test_stop_avisa_server_restarting_y_cierra_el_sse_sin_colgar_el_apagado(
+    tmp_path: Path,
+) -> None:
+    from inaki.channels.android.auth import hash_token
+    from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+
+    puerto = _puerto_libre()
+    gate = FakeIdentityGate()
+    cfg = AndroidListenerConfig(host="127.0.0.1", port=puerto, sse_heartbeat_seconds=1)
+    canal = AndroidChannel(cfg, {"dev": agente_falso("dev")}, gate)
+    await canal.start()
+    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+    await canal._store.crear("d1", "Pixel", hash_token("tok"))  # noqa: SLF001
+    gate.registrar("android", "d1", marta)
+
+    lineas: list[str] = []
+    async with httpx.AsyncClient(timeout=10) as c:
+        async with c.stream(
+            "GET",
+            f"http://127.0.0.1:{puerto}/v1/events",
+            headers={"Authorization": "Bearer tok"},
+        ) as r:
+            assert r.status_code == 200
+            await canal.hub.publicar("marta", "turn.started", {"session_id": "s1"}, False)
+            parada = asyncio.create_task(canal.stop())
+            async for linea in r.aiter_lines():
+                lineas.append(linea)
+            await asyncio.wait_for(parada, timeout=10)
+
+    assert "event: turn.started" in lineas
+    assert "event: server.restarting" in lineas
+    assert not any(linea.startswith("id:") for linea in lineas)
+
+
+async def test_start_purga_los_eventos_vencidos_y_stop_cancela_la_purga(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    cfg = AndroidListenerConfig(host="127.0.0.1", port=_puerto_libre(), event_retention_hours=1)
+    canal = AndroidChannel(cfg, {"dev": agente_falso("dev")}, FakeIdentityGate())
+    viejo = datetime.now(timezone.utc) - timedelta(hours=5)
+    await canal._sesiones.agregar_evento("marta", "session.created", {}, viejo)  # noqa: SLF001
+
+    await canal.start()
+    try:
+        for _ in range(100):  # la purga inicial corre en una tarea de fondo
+            if not await canal._sesiones.eventos_desde("marta", 0):  # noqa: SLF001
+                break
+            await asyncio.sleep(0.02)
+        assert await canal._sesiones.eventos_desde("marta", 0) == []  # noqa: SLF001
+    finally:
+        await canal.stop()
+    assert canal._purga is None  # noqa: SLF001

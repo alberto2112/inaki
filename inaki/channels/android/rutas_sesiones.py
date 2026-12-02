@@ -1,0 +1,175 @@
+"""Rutas ``/v1/sessions*`` y ``/v1/events`` (SSE). Todas con bearer de dispositivo."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
+
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from inaki.channels.android.auth import CANAL, Autenticado
+from inaki.channels.android.errores import ErrorApi
+from inaki.channels.android.hub import HubEventos
+from inaki.channels.android.ports import AgenteAlcanzable
+from inaki.channels.android.servicio import (
+    BandejaNoRenombrableError,
+    ServicioSesiones,
+    SesionNoEncontradaError,
+    sesion_a_json,
+)
+from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.shared.message import Message
+
+LIMITE_MAXIMO = 100
+LIMITE_POR_DEFECTO = 50
+"""Tope y default de ``GET /v1/sessions/{id}/messages``: un ``limit`` mayor se acota."""
+
+
+class CrearSesionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(min_length=1, max_length=100)
+
+
+class RenombrarRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    titulo: str = Field(max_length=200)
+
+    @field_validator("titulo")
+    @classmethod
+    def _no_vacio(cls, valor: str) -> str:
+        valor = valor.strip()
+        if not valor:
+            raise ValueError("el título no puede estar vacío")
+        return valor
+
+
+class LeidoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int = Field(ge=0)
+
+
+def _mensaje_json(id_fila: int, mensaje: Message) -> dict[str, Any]:
+    salida: dict[str, Any] = {
+        "id": id_fila,
+        "role": mensaje.role.value,
+        "content": mensaje.content,
+        "timestamp": mensaje.timestamp.isoformat() if mensaje.timestamp else None,
+    }
+    if mensaje.tool_calls:
+        salida["tool_calls"] = mensaje.tool_calls
+    if mensaje.tool_call_id:
+        salida["tool_call_id"] = mensaje.tool_call_id
+    return salida
+
+
+def _last_event_id(cabecera: str | None) -> tuple[int | None, bool]:
+    """``(id, invalido)``: ausente → ``(None, False)``; no numérico o negativo → resync."""
+    if cabecera is None:
+        return None, False
+    try:
+        valor = int(cabecera.strip())
+    except ValueError:
+        return None, True
+    return (valor, False) if valor >= 0 else (None, True)
+
+
+def registrar_rutas_sesiones(
+    app: FastAPI,
+    *,
+    autenticado: Callable[[Request], Awaitable[Autenticado]],
+    identity_gate: IIdentityGate,
+    agentes: Mapping[str, AgenteAlcanzable],
+    servicio: ServicioSesiones,
+    hub: HubEventos,
+    sse_heartbeat_seconds: float,
+) -> None:
+    def _permitidos(auth: Autenticado) -> list[str]:
+        return [a for a in agentes if auth.usuario.permite(a)]
+
+    def _no_encontrada() -> ErrorApi:
+        return ErrorApi(404, "sesion_no_encontrada", "La sesión no existe.")
+
+    @app.get("/v1/sessions")
+    async def listar(auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:
+        filas = await servicio.listar(auth.usuario.usuario_id, _permitidos(auth))
+        return {"sesiones": [sesion_a_json(s, n) for s, n in filas]}
+
+    @app.post("/v1/sessions", status_code=201)
+    async def crear(
+        cuerpo: CrearSesionRequest, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        if cuerpo.agent_id not in agentes or not auth.usuario.permite(cuerpo.agent_id):
+            raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
+        sesion = await servicio.crear(auth.usuario.usuario_id, cuerpo.agent_id)
+        return {"sesion": sesion_a_json(sesion)}
+
+    @app.patch("/v1/sessions/{session_id}")
+    async def renombrar(
+        session_id: str, cuerpo: RenombrarRequest, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        try:
+            sesion = await servicio.renombrar(auth.usuario.usuario_id, session_id, cuerpo.titulo)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        except BandejaNoRenombrableError:
+            raise ErrorApi(
+                409, "bandeja_no_renombrable", "La Bandeja tiene un título fijo."
+            ) from None
+        return {"sesion": sesion_a_json(sesion)}
+
+    @app.get("/v1/sessions/{session_id}/messages")
+    async def mensajes(
+        session_id: str,
+        before: int | None = Query(default=None, ge=1),
+        limit: int = Query(default=LIMITE_POR_DEFECTO, ge=1),
+        auth: Autenticado = Depends(autenticado),
+    ) -> dict[str, Any]:
+        try:
+            sesion = await servicio.obtener(auth.usuario.usuario_id, session_id)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        agente = agentes.get(sesion.agent_id)
+        if agente is None or not auth.usuario.permite(sesion.agent_id):
+            raise _no_encontrada()
+        tope = min(limit, LIMITE_MAXIMO)
+        pagina = await agente.history_store.load_page(
+            sesion.agent_id, CANAL, sesion.session_id, before, tope
+        )
+        return {
+            "mensajes": [_mensaje_json(i, m) for i, m in pagina],
+            # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
+            "siguiente": pagina[-1][0] if len(pagina) == tope else None,
+        }
+
+    @app.post("/v1/sessions/{session_id}/read")
+    async def leido(
+        session_id: str, cuerpo: LeidoRequest, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        try:
+            no_leidos = await servicio.marcar_leido(auth.usuario.usuario_id, session_id, cuerpo.seq)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        return {"session_id": session_id, "no_leidos": no_leidos}
+
+    @app.get("/v1/events")
+    async def eventos(request: Request, auth: Autenticado = Depends(autenticado)) -> Any:
+        device_id = auth.dispositivo.device_id
+
+        async def vigente() -> bool:
+            # ``unlink``/``revoke`` desde el CLI cortan el flujo en el siguiente latido.
+            return await identity_gate.resolver(CANAL, device_id) is not None
+
+        ultimo_id, invalido = _last_event_id(request.headers.get("Last-Event-ID"))
+        flujo = hub.abrir_flujo(
+            auth.usuario.usuario_id, ultimo_id, vigente, sse_heartbeat_seconds, resync=invalido
+        )
+        return StreamingResponse(
+            flujo,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )

@@ -12,15 +12,18 @@ from fastapi.testclient import TestClient
 from inaki.channels.android.app import create_app
 from inaki.channels.android.store import SqliteDispositivos
 from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.memory.adapters.sqlite_history_store import HistoryStoreSettings, SQLiteHistoryStore
 from tests.conftest import FakeIdentityGate
 
 
-def agente_falso(agent_id: str) -> SimpleNamespace:
-    """Lo mínimo que el canal lee de un ``AgentRuntime``: ``agent_config.{id,name,description}``."""
+def agente_falso(agent_id: str, history_store: object | None = None) -> SimpleNamespace:
+    """Lo mínimo que el canal lee de un ``AgentRuntime``: ``agent_config.{id,name,description}``
+    y ``history_store``."""
     return SimpleNamespace(
         agent_config=SimpleNamespace(
             id=agent_id, name=agent_id.capitalize(), description=f"Agente {agent_id}"
-        )
+        ),
+        history_store=history_store,
     )
 
 
@@ -30,19 +33,30 @@ def store(tmp_path: Path) -> SqliteDispositivos:
 
 
 @pytest.fixture
+def historial(tmp_path: Path) -> SQLiteHistoryStore:
+    """``history.db`` real: las páginas del canal se prueban contra el adapter de verdad."""
+    return SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(tmp_path / "history.db")))
+
+
+@pytest.fixture
 def marta() -> UsuarioResuelto:
     return UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
 
 
 @pytest.fixture
 def hacer_cliente(
-    store: SqliteDispositivos, fake_identity_gate: FakeIdentityGate
+    store: SqliteDispositivos,
+    fake_identity_gate: FakeIdentityGate,
+    historial: SQLiteHistoryStore,
 ) -> Callable[..., TestClient]:
     def _hacer(**kwargs: object) -> TestClient:
         params: dict[str, object] = {
             "store": store,
             "identity_gate": fake_identity_gate,
-            "agentes": {"dev": agente_falso("dev"), "ana": agente_falso("ana")},
+            "agentes": {
+                "dev": agente_falso("dev", historial),
+                "ana": agente_falso("ana", historial),
+            },
             "rate_limit_per_minute": 1000,
             "pair_limit_per_minute": 1000,
         }
@@ -55,3 +69,20 @@ def hacer_cliente(
 @pytest.fixture
 def cliente(hacer_cliente: Callable[..., TestClient]) -> TestClient:
     return hacer_cliente()
+
+
+def vincular(
+    store: SqliteDispositivos,
+    gate: FakeIdentityGate,
+    usuario: UsuarioResuelto,
+    device_id: str,
+    token: str,
+) -> dict[str, str]:
+    """Deja un dispositivo emparejado a mano (sin pasar por ``/v1/pair``) y da su cabecera."""
+    import asyncio
+
+    from inaki.channels.android.auth import hash_token
+
+    asyncio.run(store.crear(device_id, f"Tel-{device_id}", hash_token(token)))
+    gate.registrar("android", device_id, usuario)
+    return {"Authorization": f"Bearer {token}"}

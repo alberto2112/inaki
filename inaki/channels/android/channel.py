@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import socket
@@ -12,7 +13,9 @@ import uvicorn
 
 from inaki.channels.android.app import create_app
 from inaki.channels.android.config import AndroidListenerConfig
+from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.ports import AgenteAlcanzable
+from inaki.channels.android.sesiones import SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.identity_port import IIdentityGate
@@ -42,12 +45,19 @@ class AndroidChannel(IChannel):
     ) -> None:
         self._cfg = config
         self._store = SqliteDispositivos(config.db_filename)
+        self._sesiones = SqliteSesiones(config.db_filename)
+        self.hub = HubEventos(self._sesiones, retencion_horas=config.event_retention_hours)
+        """Hub SSE del canal: el turno (T12) publica por acá."""
         self._app = create_app(
             store=self._store,
             identity_gate=identity_gate,
             agentes=agentes,
             rate_limit_per_minute=config.rate_limit_per_minute,
+            sesiones=self._sesiones,
+            hub=self.hub,
+            sse_heartbeat_seconds=config.sse_heartbeat_seconds,
         )
+        self._purga: asyncio.Task[None] | None = None
         self._server: uvicorn.Server | None = None
         self._tarea: asyncio.Task[None] | None = None
         self._sock: socket.socket | None = None
@@ -64,6 +74,8 @@ class AndroidChannel(IChannel):
                 cfg.host,
             )
         await self._store.ensure_schema()
+        await self._sesiones.ensure_schema()
+        self.hub.reabrir()
         # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene
         # que romper start() (``broadcast-arranque-observable``), no morir en una task de
         # fondo mientras se loguea éxito.
@@ -80,6 +92,8 @@ class AndroidChannel(IChannel):
         except BaseException:
             await self.stop()
             raise
+        # Purga de eventos vencidos: al arrancar y luego cada hora (tarea de fondo).
+        self._purga = asyncio.create_task(self.hub.bucle_purga(), name="android-purga")
         logger.info("Canal Android escuchando en %s:%d", cfg.host, self._sock.getsockname()[1])
 
     @staticmethod
@@ -110,8 +124,15 @@ class AndroidChannel(IChannel):
             await asyncio.sleep(0.02)
 
     async def stop(self) -> None:
-        server, tarea, sock = self._server, self._tarea, self._sock
-        self._server = self._tarea = self._sock = None
+        server, tarea, sock, purga = self._server, self._tarea, self._sock, self._purga
+        self._server = self._tarea = self._sock = self._purga = None
+        if purga is not None:
+            purga.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purga
+        # ``server.restarting`` y cierre de los SSE ANTES de pedirle a uvicorn que salga:
+        # una conexión larga abierta le impediría terminar (``IChannel.stop`` drena).
+        await self.hub.cerrar()
         if server is not None:
             server.should_exit = True
         if tarea is not None:

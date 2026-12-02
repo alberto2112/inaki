@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from inaki.shared.message import Message
+
 
 class ConfigDeAgente(Protocol):
     """Subset de ``AgentConfig`` que el canal expone a la app."""
@@ -27,3 +29,19 @@ class AgenteAlcanzable(Protocol):
 
     @property
     def agent_config(self) -> ConfigDeAgente: ...
+
+    @property
+    def history_store(self) -> HistorialPaginable: ...
+
+
+class HistorialPaginable(Protocol):
+    """Lectura paginada del historial de una conversación (``IHistoryStore.load_page``)."""
+
+    async def load_page(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        before_id: int | None,
+        limit: int,
+    ) -> list[tuple[int, Message]]: ...

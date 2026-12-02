@@ -25,8 +25,13 @@ from inaki.channels.android.auth import (
     generar_token_dispositivo,
     hash_token,
 )
+from inaki.channels.android.errores import ErrorApi
+from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.ratelimit import LimitadorPorIp
+from inaki.channels.android.rutas_sesiones import registrar_rutas_sesiones
+from inaki.channels.android.servicio import ServicioSesiones
+from inaki.channels.android.sesiones import SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
 from inaki.kernel.domain.identity import UsuarioResuelto
 from inaki.kernel.ports.identity_port import IIdentityGate
@@ -42,16 +47,6 @@ PAIR_FALLIDOS_GLOBAL = 30
 """Canjes fallidos por hora en TOTAL: frena a quien rota de IP. Emparejar es raro; un
 ataque deja el emparejamiento en pausa una hora, no expone tokens."""
 """Tope fijo de ``/v1/pair`` por IP: encima del límite de canjes fallidos de la identidad."""
-
-
-class ErrorApi(Exception):
-    """Error de la API con clase estable; el handler lo vuelve ``{error, detalle}``."""
-
-    def __init__(self, status: int, error: str, detalle: str) -> None:
-        super().__init__(detalle)
-        self.status = status
-        self.error = error
-        self.detalle = detalle
 
 
 def _error(status: int, error: str, detalle: str, **headers: str) -> JSONResponse:
@@ -105,6 +100,9 @@ def create_app(
     pair_limit_per_minute: int = PAIR_LIMIT_POR_MINUTO,
     pair_fallidos_por_ip: int = PAIR_FALLIDOS_POR_IP,
     pair_fallidos_global: int = PAIR_FALLIDOS_GLOBAL,
+    sesiones: SqliteSesiones | None = None,
+    hub: HubEventos | None = None,
+    sse_heartbeat_seconds: float = 20,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.android``."""
     if not agentes:
@@ -112,6 +110,12 @@ def create_app(
 
     app = FastAPI(title="Inaki Android", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
+    # Por defecto comparten ``android.db`` con los dispositivos; el canal inyecta los suyos
+    # para poder parar el hub y su purga en ``stop()``.
+    sesiones = sesiones or SqliteSesiones(store.ruta)
+    hub = hub or HubEventos(sesiones, retencion_horas=72)
+    app.state.sesiones = sesiones
+    app.state.hub = hub
     autenticador = Autenticador(store, identity_gate)
     limite_global = LimitadorPorIp(rate_limit_per_minute)
     limite_pair = LimitadorPorIp(pair_limit_per_minute)
@@ -240,4 +244,13 @@ def create_app(
             "agentes": _agentes_json(auth.usuario, agentes),
         }
 
+    registrar_rutas_sesiones(
+        app,
+        autenticado=autenticado,
+        identity_gate=identity_gate,
+        agentes=agentes,
+        servicio=ServicioSesiones(sesiones, hub),
+        hub=hub,
+        sse_heartbeat_seconds=sse_heartbeat_seconds,
+    )
     return app

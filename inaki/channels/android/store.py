@@ -46,6 +46,11 @@ class SqliteDispositivos:
         self._db_path = str(Path(db_path).expanduser())
         self._schema_ready = False
 
+    @property
+    def ruta(self) -> str:
+        """Fichero de ``android.db`` (lo comparten ``dispositivos``, ``sesiones`` y ``eventos``)."""
+        return self._db_path
+
     def _connect(self) -> aiosqlite.Connection:
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
         return aiosqlite.connect(self._db_path)

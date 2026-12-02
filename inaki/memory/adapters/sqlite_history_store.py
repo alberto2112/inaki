@@ -346,6 +346,28 @@ class SQLiteHistoryStore(IHistoryStore):
             msgs = [self._row_to_message(r) for r in rows]
         return normalizar_grupos_protocolares(msgs)
 
+    async def load_page(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        before_id: int | None,
+        limit: int,
+    ) -> list[tuple[int, Message]]:
+        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        if before_id is not None:
+            filtros += " AND id < ?"
+            params = (*params, before_id)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            rows = list(
+                await conn.execute_fetchall(
+                    f"SELECT id, {_COLS} FROM history WHERE {filtros} ORDER BY id DESC LIMIT ?",
+                    (*params, max(limit, 0)),
+                )
+            )
+        return [(int(r["id"]), self._row_to_message(r)) for r in rows]
+
     async def load_full(self, agent_id: str) -> list[Message]:
         async with self._conn() as conn:
             await self._ensure_schema(conn)

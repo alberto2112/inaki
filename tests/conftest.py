@@ -156,6 +156,7 @@ def mock_history() -> AsyncMock:
     # Cursor de drainage in-flight: sin filas nuevas por default.
     history.last_row_id.return_value = 0
     history.load_user_messages_since.return_value = (0, [])
+    history.load_page.return_value = []
     return history
 
 

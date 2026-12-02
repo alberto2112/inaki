@@ -103,6 +103,9 @@ class _FakeHistoryStore(IHistoryStore):
     async def mark_infused_ids(self, *args, **kwargs) -> int:  # noqa: ARG002
         return 0
 
+    async def count_uninfused(self, *args, **kwargs) -> int:  # noqa: ARG002
+        return 0
+
     async def trim(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 

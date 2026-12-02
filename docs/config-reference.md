@@ -21,7 +21,7 @@ Cumple dos roles que conviene no confundir:
    ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
    campos que declara.
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-   ``identity``, ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
+   ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
    escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
@@ -49,6 +49,7 @@ Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.au
 | `knowledge` | `KnowledgeConfig` | _(default factory)_ |  |
 | `photos` | `PhotosConfig \| None` | `null` |  |
 | `providers` | `dict[str, ProviderConfig]` | `{}` |  |
+| `listeners` | `dict[str, Any]` | `{}` |  |
 
 **`app`** — Arranque del proceso: logging, agente por defecto y extensiones. Sin override per-agente.
 
@@ -109,6 +110,12 @@ Recurso HARNESS-GLOBAL: se declara SOLO acá — no existe ``knowledge`` en ``Ag
 **`providers`** — Registry top-level de proveedores — credenciales compartidas por vendor.
 
 No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la ``api_key`` a otro host.
+
+**`listeners`** — Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
+
+Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/{id}.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
+
+No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios.
 
 ### `AppConfig`
 

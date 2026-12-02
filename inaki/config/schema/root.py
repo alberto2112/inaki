@@ -237,7 +237,7 @@ class GlobalConfig(_ConfigBaseModel):
        ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
        campos que declara.
     2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-       ``identity``, ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
+       ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
        contraparte per-agente. Son recursos del arnés o políticas del proceso;
        escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
        rechaza como clave desconocida o se filtra.
@@ -350,3 +350,66 @@ class GlobalConfig(_ConfigBaseModel):
 
     No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la
     ``api_key`` a otro host."""
+
+    listeners: dict[str, Any] = Field(default={}, json_schema_extra={"fijo_en_runtime": True})
+    """Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
+
+    Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config
+    vive solo acá y un ``listeners:`` en ``agents/{id}.yaml`` aborta la carga. Cada
+    clave debe ser un canal registrado QUE declare un modelo global
+    (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y
+    coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo
+    global, aborta la carga nombrando los válidos. Para acceso tipado usá
+    ``listener(nombre, Modelo)``.
+
+    No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales
+    de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios."""
+
+    @field_validator("listeners", mode="before")
+    @classmethod
+    def _validar_listeners(cls, value: Any) -> Any:
+        """Valida cada bloque de ``listeners`` contra el ``modelo_global`` de su canal.
+
+        Misma forma que ``AgentConfig._validar_channels``, y por la misma razón es la
+        única puerta: cubre el loader, el admin server y los tests. El módulo config
+        no conoce ningún canal; lo que sabe lo trae el registro.
+        """
+        if not isinstance(value, dict):
+            return value
+
+        resultado: dict[str, Any] = {}
+        for nombre, bloque in value.items():
+            registrado = canal_registrado(nombre)
+            schema = registrado.modelo_global if registrado is not None else None
+            if schema is None:
+                validos = ", ".join(
+                    n for n, c in canales_registrados().items() if c.modelo_global is not None
+                )
+                raise ValueError(
+                    f"listeners.{nombre}: no es un canal con listener. "
+                    f"Listeners soportados: {validos or '(ninguno registrado)'}."
+                )
+            if isinstance(bloque, schema):
+                resultado[nombre] = bloque
+                continue
+            if bloque is None:
+                bloque = {}
+            if not isinstance(bloque, dict):
+                raise ValueError(
+                    f"listeners.{nombre}: se esperaba un bloque de config (mapa), "
+                    f"recibido {type(bloque).__name__}."
+                )
+            try:
+                resultado[nombre] = schema.model_validate(bloque)
+            except ValidationError as exc:
+                raise ValueError(f"listeners.{nombre}: {exc}") from exc
+        return resultado
+
+    def listener(self, nombre: str, modelo: type[_ModeloCanal]) -> _ModeloCanal | None:
+        """Bloque ``listeners.<nombre>`` tipado como ``modelo``, o ``None`` si no lo declara.
+
+        Gemelo de ``AgentConfig.canal``: cada canal con listener expone su accesor
+        sobre este método.
+        """
+        bloque = self.listeners.get(nombre)
+        return bloque if isinstance(bloque, modelo) else None

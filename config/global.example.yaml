@@ -572,3 +572,9 @@ providers:
   # api_key: null
   # # Endpoint del vendor. ``null`` → el default hardcodeado del adapter.
   # base_url: null
+
+# -----------------------------------------------------------------------------
+# [listeners]
+# -----------------------------------------------------------------------------
+
+listeners:

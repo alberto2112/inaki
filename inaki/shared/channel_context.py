@@ -32,7 +32,11 @@ class ChannelContext(BaseModel, frozen=True):
             que no lo distinguen.
         last_name: Apellido del remitente. ``None`` cuando el usuario no lo configuró
             o el canal no lo provee.
-        routing_key: Clave compuesta ``"{channel_type}:{user_id}"`` para enrutamiento.
+        reply_to: Destino dentro del canal adonde vuelve un aviso agendado desde esta
+            conversación, si no es el usuario. Lo fija el canal: Android pone
+            ``"<usuario>/<sesion>"`` para que un recordatorio vuelva a su sesión y no a
+            la Bandeja. ``None`` (Telegram y el resto): se usa ``user_id``.
+        routing_key: Clave ``"{channel_type}:{reply_to or user_id}"`` para enrutamiento.
         context_id: Identidad estable de la ENTIDAD de contexto (``chat_id or user_id``).
             Clave del fichero de memoria caliente per-entidad; fuente ÚNICA para la
             lectura (``_read_user_context``) y la escritura (variable ``{{CHANNEL.CONTEXTID}}``).
@@ -45,6 +49,7 @@ class ChannelContext(BaseModel, frozen=True):
     username: str | None = None
     first_name: str | None = None
     last_name: str | None = None
+    reply_to: str | None = None
 
     @field_validator("channel_type", "user_id", mode="before")
     @classmethod
@@ -54,7 +59,9 @@ class ChannelContext(BaseModel, frozen=True):
             raise ValueError("no puede ser vacío ni contener solo espacios en blanco")
         return v
 
-    @field_validator("chat_id", "sender_name", "username", "first_name", "last_name", mode="before")
+    @field_validator(
+        "chat_id", "sender_name", "username", "first_name", "last_name", "reply_to", mode="before"
+    )
     @classmethod
     def _opcional_normalizar(cls, v: str | None) -> str | None:
         """Permite ``None`` pero rechaza strings vacíos/blancos para evitar ambigüedad.
@@ -73,8 +80,10 @@ class ChannelContext(BaseModel, frozen=True):
     @computed_field  # type: ignore[misc]
     @property
     def routing_key(self) -> str:
-        """Clave de enrutamiento en formato ``channel_type:user_id``."""
-        return f"{self.channel_type}:{self.user_id}"
+        """Clave de enrutamiento: ``channel_type:reply_to`` si el canal lo fijó, si no
+        ``channel_type:user_id``. Es el destino por defecto de lo que se agenda desde
+        esta conversación (``channel_send`` / ``agent_send``)."""
+        return f"{self.channel_type}:{self.reply_to or self.user_id}"
 
     @computed_field  # type: ignore[misc]
     @property

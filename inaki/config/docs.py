@@ -278,6 +278,20 @@ def generate_config_reference() -> str:
         lines.append("")
         documented.add(registrado.modelo)
         _emit_model(registrado.modelo, lines, documented)
+
+    # Igual que los canales: ``GlobalConfig.listeners`` es un ``dict[str, Any]`` y
+    # cada canal con listener registra su modelo global. Sin la sección no se emite
+    # nada (ningún canal lo declara).
+    con_listener = [(n, c) for n, c in canales_registrados().items() if c.modelo_global]
+    if con_listener:
+        lines.append("## Listeners — `config/global.yaml` → `listeners.<nombre>`")
+        lines.append("")
+        for nombre, registrado in con_listener:
+            lines.append(f"### `listeners.{nombre}`")
+            lines.append("")
+            assert registrado.modelo_global is not None
+            documented.add(registrado.modelo_global)
+            _emit_model(registrado.modelo_global, lines, documented)
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -838,3 +838,62 @@ async def test_lote_de_usuario_no_relee_identidad(use_case, mock_llm, mock_histo
     await use_case.execute()
 
     mock_history.load_identity.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Una sola conversación: "aprender y borrar" una sesión Android
+# ---------------------------------------------------------------------------
+
+
+async def test_consolidar_una_conversacion_filtra_y_no_trunca(
+    use_case, mock_llm, mock_history, messages_in_history
+):
+    """El trim es global por agente y borra por antigüedad, consolidado o no: correrlo
+    al consolidar UNA sesión podría borrar lo pendiente de otras conversaciones."""
+    mock_llm.complete.return_value = LLMResponse.of_text("[]")
+    conversacion = IdentityScope("android", "s1")
+
+    await use_case.execute(conversacion=conversacion)
+
+    kwargs = mock_history.load_uninfused_por_identidad.await_args.kwargs
+    assert kwargs["conversacion"] == conversacion
+    mock_history.mark_infused_ids.assert_awaited()
+    mock_history.trim.assert_not_called()
+
+
+async def test_la_consolidacion_completa_sigue_sin_filtro_de_conversacion(
+    use_case, mock_llm, mock_history, messages_in_history
+):
+    mock_llm.complete.return_value = LLMResponse.of_text("[]")
+    await use_case.execute()
+    assert mock_history.load_uninfused_por_identidad.await_args.kwargs["conversacion"] is None
+    mock_history.trim.assert_called_once()
+
+
+async def test_pendientes_de_una_conversacion(use_case, mock_history):
+    mock_history.count_uninfused.return_value = 6
+    assert await use_case.pendientes(IdentityScope("android", "s1")) == 6
+    mock_history.count_uninfused.assert_awaited_once_with("test", IdentityScope("android", "s1"))
+
+
+async def test_pendientes_respeta_channels_infused(
+    mock_llm, mock_memory, mock_embedder, mock_history, tmp_path
+):
+    """Si el canal no se consolida por config, no hay nada que "aprender": 0, y el
+    borrado de la sesión no pregunta."""
+    settings = MemorySettings(
+        digest_template=str(tmp_path / "d.md"),
+        consolidation=ConsolidationSettings(channels_infused=("telegram",)),
+    )
+    uc = ConsolidateMemoryUseCase(
+        llm=mock_llm,
+        memory=mock_memory,
+        embedder=mock_embedder,
+        history=mock_history,
+        agent_id="test",
+        memory_config=settings,
+    )
+    mock_history.count_uninfused.return_value = 6
+
+    assert await uc.pendientes(IdentityScope("android", "s1")) == 0
+    mock_history.count_uninfused.assert_not_awaited()

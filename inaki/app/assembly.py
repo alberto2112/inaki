@@ -37,8 +37,9 @@ sobrevive al ensamblado, y está acotada a esos dos dicts.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 from inaki.agents.dispatcher import LLMDispatcherAdapter
@@ -67,6 +68,7 @@ from inaki.channels.telegram.wiring import (
     build_telegram_outbound,
     build_telegram_tools,
 )
+from inaki.config.channels import canal_registrado
 from inaki.config import AgentConfig, AgentRegistry, GlobalConfig, migrate_tool_config_to_own_file
 from inaki.config.home import get_inaki_home
 from inaki.config.runtime_overrides import OverridesDeRuntime
@@ -130,6 +132,7 @@ from inaki.scheduler.wiring import (
     build_scheduler,
     build_scheduler_tool,
 )
+from inaki.shared.channel_capacidades import ConVoz
 from inaki.shared.channel_context import (
     ChannelContext,
     TurnScope,
@@ -224,6 +227,10 @@ class _Registros:
 
     agentes: dict[str, AgentRuntime] = field(default_factory=dict)
     bots: dict[str, TelegramBot] = field(default_factory=dict)
+    enlaces: dict[str, object] = field(default_factory=dict)
+    """Enlace tardío genérico, por NOMBRE de canal: lo que un canal global (uno por
+    proceso) entrega al construirse y las tools/outbounds por agente resuelven en
+    runtime. Telegram sigue en ``bots`` (un bot por agente, campo de su runtime)."""
     outbounds: dict[str, ChannelOutboundRegistry] = field(default_factory=dict)
 
 
@@ -345,7 +352,9 @@ def ensamblar(
         _wire_scheduler(borrador, global_config, harness)
         _wire_broadcast(borrador)
         _wire_photos(borrador, global_config, harness)
-        _wire_telegram_tools(borrador, global_config, harness, registros)
+        for canal in _CANALES_POR_AGENTE:
+            if canal.nombre in borrador.cfg.channels:
+                canal.cablear(borrador, global_config, harness, registros)
     _wire_memory_sub_agents(global_config, registry, borradores)
     reetiquetar_vinculo = _wire_identity(registry, borradores, harness)
 
@@ -357,6 +366,11 @@ def ensamblar(
     # 5. Ensamblar
     for agent_id, borrador in borradores.items():
         registros.agentes[agent_id] = _congelar(borrador)
+    channels.extend(
+        _construir_canales_globales(
+            global_config, registry, registros, harness.identity.identificar
+        )
+    )
     return HarnessRuntime(
         global_config=global_config,
         registry=registry,
@@ -523,23 +537,29 @@ def _construir_agente(
 
 
 def resolver_transcripcion(cfg: AgentConfig) -> ITranscriptionProvider | None:
-    """Si el agente tiene voz lo decide el CANAL (``channels.telegram.voice_enabled``);
-    por eso la decisión vive en el composition root y no en ``perception``.
+    """Si el agente tiene voz lo deciden sus CANALES: alguno cuyo bloque declare
+    ``voice_enabled=True`` (``ConVoz``); por eso la decisión vive en el composition
+    root y no en ``perception``.
 
-    - Sin canal telegram → ``None`` (no hay voz posible).
-    - ``voice_enabled=False`` explícito → ``None``.
+    - Ningún canal con voz (o ``voice_enabled=False``) → ``None``.
     - Voz activa sin bloque ``transcription:`` → error claro en el arranque: no
       se degrada en silencio.
     """
-    tg_cfg = telegram_config(cfg)
-    if tg_cfg is None or tg_cfg.voice_enabled is False:
+    con_voz = [
+        nombre
+        for nombre, bloque in cfg.channels.items()
+        if isinstance(bloque, ConVoz) and bloque.voice_enabled
+    ]
+    if not con_voz:
         return None
     if cfg.transcription is None:
+        activos = ", ".join(f"channels.{n}.voice_enabled=True" for n in con_voz)
+        apagar = ", ".join(f"channels.{n}.voice_enabled=false" for n in con_voz)
         raise InakiError(
-            f"Agent '{cfg.id}': channels.telegram.voice_enabled=True requiere "
+            f"Agent '{cfg.id}': {activos} requiere "
             "un bloque 'transcription:' en la config (del agente o global). "
             "Agregá `transcription:` con provider y api_key, o poné "
-            "channels.telegram.voice_enabled=false para deshabilitar voz."
+            f"{apagar} para deshabilitar voz."
         )
     return TranscriptionProviderFactory.create(cfg.transcription, cfg.providers)
 
@@ -825,6 +845,27 @@ def _wire_photos(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -> N
     )
 
 
+@dataclass(frozen=True)
+class _CanalPorAgente:
+    """Cableado de la pasada 3 de un canal que vive POR AGENTE: registra su outbound
+    y sus tools en el borrador. Corre solo para los agentes que declaran el canal en
+    ``channels``; la firma es la de ``_wire_telegram_tools``."""
+
+    nombre: str
+    cablear: Callable[["_Borrador", GlobalConfig, "_Harness", _Registros], None]
+
+
+@dataclass(frozen=True)
+class _CanalGlobal:
+    """Constructor de un canal GLOBAL (un listener por proceso, config en
+    ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate)`` recibe
+    el bloque del listener, SOLO los agentes regulares que declaran el canal y la
+    compuerta de identidad; devuelve el ``IChannel`` que el daemon arranca."""
+
+    nombre: str
+    construir: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate], IChannel]
+
+
 def _wire_telegram_tools(
     b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
 ) -> None:
@@ -873,6 +914,15 @@ def _wire_telegram_tools(
         "Agente '%s': send_to_telegram + send_telegram_message + download_from_telegram registradas",
         agent_id,
     )
+
+
+_CANALES_POR_AGENTE: tuple[_CanalPorAgente, ...] = (
+    _CanalPorAgente("telegram", _wire_telegram_tools),
+)
+"""Canales con cableado por agente (pasada 3). Un canal nuevo agrega UNA entrada."""
+
+_CANALES_GLOBALES: tuple[_CanalGlobal, ...] = ()
+"""Canales globales (pasada 5, tras congelar los agentes). Un canal nuevo agrega UNA entrada."""
 
 
 def _wire_memory_sub_agents(
@@ -974,6 +1024,50 @@ def _construir_canales(
             )
             continue
         registros.bots[agent_cfg.id] = bot
+        channels.append(channel)
+    return channels
+
+
+def _construir_canales_globales(
+    global_config: GlobalConfig,
+    registry: AgentRegistry,
+    registros: _Registros,
+    identity_gate: IIdentityGate,
+) -> list[IChannel]:
+    """Un ``IChannel`` por canal global, construido UNA vez por proceso. Un canal
+    que ningún agente declara no se construye; uno que no se puede construir se
+    reporta como ``startup.resource`` con ``status=error`` y no tumba al daemon."""
+    channels: list[IChannel] = []
+    for canal in _CANALES_GLOBALES:
+        agentes = {
+            cfg.id: registros.agentes[cfg.id]
+            for cfg in registry.list_regular()
+            if canal.nombre in cfg.channels and cfg.id in registros.agentes
+        }
+        if not agentes:
+            startup_event(
+                logger,
+                canal.nombre,
+                status="skip",
+                reason=f"ningún agente declara channels.{canal.nombre}",
+            )
+            continue
+        registrado = canal_registrado(canal.nombre)
+        if registrado is None or registrado.modelo_global is None:
+            raise ConfigError(
+                f"Canal global '{canal.nombre}': no registró un modelo_global. "
+                f"Los agentes {sorted(agentes)} lo declaran pero no habría dónde leer "
+                f"su listener (listeners.{canal.nombre})."
+            )
+        try:
+            listener = global_config.listener(canal.nombre, registrado.modelo_global)
+            if listener is None:
+                listener = registrado.modelo_global()
+            channel = canal.construir(listener, agentes, identity_gate)
+        except ValueError as exc:
+            startup_event(logger, canal.nombre, status="error", reason=str(exc))
+            continue
+        registros.enlaces[canal.nombre] = channel
         channels.append(channel)
     return channels
 

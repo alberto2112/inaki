@@ -100,6 +100,8 @@ def campos_del_schema() -> list[CampoDelSchema]:
     _recorrer(ProviderConfig, "providers.*.", ())
     for canal, registrado in canales_registrados().items():
         _recorrer(registrado.modelo, f"channels.{canal}.", ())
+        if registrado.modelo_global is not None:
+            _recorrer(registrado.modelo_global, f"listeners.{canal}.", ())
     return sorted(salida.values(), key=lambda c: c.path)
 
 
@@ -179,6 +181,10 @@ def paths_secretos() -> frozenset[str]:
 
     for canal, registrado in canales_registrados().items():
         _recolectar_secretos_anidados(registrado.modelo, f"channels.{canal}.", encontrados)
+        if registrado.modelo_global is not None:
+            _recolectar_secretos_anidados(
+                registrado.modelo_global, f"listeners.{canal}.", encontrados
+            )
 
     return frozenset(encontrados)
 
@@ -254,6 +260,13 @@ def paths_fijos_en_runtime() -> frozenset[str]:
         for canal, registrado in canales_registrados().items():
             encontrados.add(f"channels.{canal}")
             _recorrer(registrado.modelo, f"channels.{canal}.", (), True)
+
+    # ``GlobalConfig.listeners`` es un ``dict[str, Any]``: mismo caso que ``channels``.
+    if "listeners" in encontrados:
+        for canal, registrado in canales_registrados().items():
+            if registrado.modelo_global is not None:
+                encontrados.add(f"listeners.{canal}")
+                _recorrer(registrado.modelo_global, f"listeners.{canal}.", (), True)
 
     return frozenset(encontrados)
 

@@ -835,3 +835,77 @@ async def test_load_user_messages_since_inmune_a_ventana_llena(history_store_lim
     # El cursor lo ve igual.
     _, msgs = await history_store_limited.load_user_messages_since("agent1", cursor)
     assert [m.content for m in msgs] == ["para"]
+
+
+# ---------------------------------------------------------------------------
+# Una sola conversación pendiente (borrar una sesión Android: "aprender y borrar")
+# ---------------------------------------------------------------------------
+
+
+async def _sembrar_dos_conversaciones(store) -> None:
+    from inaki.shared.identity import IdentityScope
+
+    tc = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
+    for chat in ("s1", "s2"):
+        await store.save_identity(
+            "agent1", IdentityScope("android", chat), IdentityScope("user", "alberto")
+        )
+        await store.append(
+            "agent1", Message(role=Role.USER, content=f"u-{chat}"), channel="android", chat_id=chat
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.ASSISTANT, content="", tool_calls=tc),
+            channel="android",
+            chat_id=chat,
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.TOOL, content="r", tool_call_id="call_1"),
+            channel="android",
+            chat_id=chat,
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.ASSISTANT, content=f"a-{chat}"),
+            channel="android",
+            chat_id=chat,
+        )
+
+
+async def test_uninfused_de_una_sola_conversacion(history_store):
+    """Las dos sesiones son de la misma persona (un lote sin filtro), pero con
+    ``conversacion`` sale solo la pedida, con la identidad de la persona."""
+    from inaki.shared.identity import IdentityScope
+
+    await _sembrar_dos_conversaciones(history_store)
+
+    todos = await history_store.load_uninfused_por_identidad("agent1")
+    assert len(todos) == 1 and len(todos[0].ids) == 8
+
+    lotes = await history_store.load_uninfused_por_identidad(
+        "agent1", conversacion=IdentityScope("android", "s1")
+    )
+    assert len(lotes) == 1
+    assert lotes[0].identidad == IdentityScope("user", "alberto")
+    assert [m.content for m in lotes[0].mensajes if m.role != Role.TOOL and m.content] == [
+        "u-s1",
+        "a-s1",
+    ]
+    assert len(lotes[0].ids) == 4
+
+
+async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store):
+    from inaki.shared.identity import IdentityScope
+
+    await _sembrar_dos_conversaciones(history_store)
+    s1 = IdentityScope("android", "s1")
+
+    # user + assistant final; el rastro (assistant con tool_calls y tool) no cuenta.
+    assert await history_store.count_uninfused("agent1", s1) == 2
+
+    lotes = await history_store.load_uninfused_por_identidad("agent1", conversacion=s1)
+    await history_store.mark_infused_ids("agent1", lotes[0].ids)
+    assert await history_store.count_uninfused("agent1", s1) == 0
+    assert await history_store.count_uninfused("agent1", IdentityScope("android", "s2")) == 2
+    assert await history_store.count_uninfused("otro", s1) == 0

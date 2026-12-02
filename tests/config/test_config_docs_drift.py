@@ -52,6 +52,7 @@ def _modelos_del_schema() -> list[type[BaseModel]]:
         GlobalConfig,
         AgentConfig,
         *(c.modelo for c in canales_registrados().values()),
+        *(c.modelo_global for c in canales_registrados().values() if c.modelo_global),
     ]
     for raiz in raices:
         recorrer(raiz)

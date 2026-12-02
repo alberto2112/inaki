@@ -53,7 +53,7 @@ from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.shared.errors import ConsolidationError
-from inaki.shared.identity import CANAL_USUARIO
+from inaki.shared.identity import CANAL_USUARIO, IdentityScope
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
@@ -165,21 +165,40 @@ class ConsolidateMemoryUseCase:
         self._extractor_max_iterations = max_iterations
         self._extractor_timeout_seconds = timeout_seconds
 
-    async def execute(self) -> str:
+    def _canales_infused(self) -> list[str] | None:
+        # tuple inmutable del VO → list para el contrato del port de history.
+        cfg_channels = self._memory_cfg.consolidation.channels_infused
+        return list(cfg_channels) if cfg_channels else None
+
+    async def pendientes(self, conversacion: IdentityScope) -> int:
+        """Mensajes de ``conversacion`` que una consolidación aprendería hoy.
+
+        Respeta ``channels_infused``: si el canal no se consolida por config, no hay
+        nada que aprender y devuelve 0 (borrar esa conversación no pregunta).
         """
-        Ejecuta la consolidación completa.
+        canales = self._canales_infused()
+        if canales is not None and conversacion.channel not in canales:
+            return 0
+        return await self._history.count_uninfused(self._agent_id, conversacion)
+
+    async def execute(self, conversacion: IdentityScope | None = None) -> str:
+        """
+        Ejecuta la consolidación completa o la de UNA conversación.
         Retorna un mensaje descriptivo del resultado.
         Lanza ConsolidationError si falla (historial intacto).
+
+        Con ``conversacion`` solo se extrae de sus filas pendientes (con su identidad
+        efectiva) y NO se trunca: el trim es global por agente y borra por
+        antigüedad, consolidado o no, así que podría llevarse lo pendiente de otras
+        conversaciones. Es lo que usa "aprender y borrar" antes de borrar una sesión.
         """
         # 1. Cargar solo los mensajes NO procesados aún por el extractor.
         # Si channels_infused está configurado, se filtran los canales para que
         # la consolidación solo incluya mensajes de esos canales (p. ej. solo
         # "telegram" y no mensajes de CLI o daemon que no aportan recuerdos relevantes).
         # tuple inmutable del VO → list para el contrato del port de history.
-        cfg_channels = self._memory_cfg.consolidation.channels_infused
-        channels_infused = list(cfg_channels) if cfg_channels else None
         lotes = await self._history.load_uninfused_por_identidad(
-            self._agent_id, channels=channels_infused
+            self._agent_id, channels=self._canales_infused(), conversacion=conversacion
         )
         if not lotes:
             return "No hay mensajes nuevos para consolidar."
@@ -211,10 +230,8 @@ class ConsolidateMemoryUseCase:
         total_stored = 0
         for idx, lote in enumerate(lotes):
             identidad = lote.identidad
-            conversacion = [m for m in lote.mensajes if m.role in (Role.USER, Role.ASSISTANT)]
-            stored = await self._consolidate_scope(
-                identidad.channel, identidad.chat_id, conversacion
-            )
+            dialogo = [m for m in lote.mensajes if m.role in (Role.USER, Role.ASSISTANT)]
+            stored = await self._consolidate_scope(identidad.channel, identidad.chat_id, dialogo)
             total_stored += stored
 
             # Marcar por IDS de fila (no por scope): un lote de identidad cruza
@@ -237,6 +254,15 @@ class ConsolidateMemoryUseCase:
                     self._delay_seconds,
                 )
                 await asyncio.sleep(self._delay_seconds)
+
+        if conversacion is not None:
+            logger.info(
+                "Consolidación de %r para '%s': %d recuerdo(s) extraído(s), sin truncar",
+                tuple(conversacion),
+                self._agent_id,
+                total_stored,
+            )
+            return f"✓ {total_stored} recuerdo(s) extraído(s) de la conversación."
 
         # 4. Truncar historial (solo si llegamos hasta aquí sin errores).
         keep_last = self._memory_cfg.consolidation.resolved_keep_last_messages()

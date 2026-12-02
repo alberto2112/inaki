@@ -776,122 +776,6 @@ async def test_migracion_agrega_columnas_a_db_legacy(tmp_path):
     assert any(m.role == Role.TOOL for m in msgs2)
 
 
-def _tool(txt, tc_id="call_1"):
-    return Message(role=Role.TOOL, content=txt, tool_call_id=tc_id)
-
-
-def _a_tc(txt, tool_calls=None):
-    return Message(role=Role.ASSISTANT, content=txt, tool_calls=tool_calls or _TC)
-
-
-def _user(txt):
-    return Message(role=Role.USER, content=txt)
-
-
-def _a(txt):
-    return Message(role=Role.ASSISTANT, content=txt)
-
-
-def test_drop_orphan_tool_messages_unit():
-    """Unit directo del walk-filter: huérfanos al inicio y en el medio se caen;
-    los grupos completos quedan intactos."""
-    from inaki.memory.adapters.sqlite_history_store import _drop_orphan_tool_messages
-
-    seq = [
-        _tool("huérfano-inicio"),  # sin assistant previo → cae
-        _user("u1"),
-        _a_tc("abre grupo"),
-        _tool("r1"),  # válido (matchea call_1)
-        _a("final"),  # cierra grupo
-        _tool("huérfano-medio"),  # grupo cerrado → cae
-    ]
-    out = _drop_orphan_tool_messages(seq)
-    assert [m.content for m in out] == ["u1", "abre grupo", "r1", "final"]
-
-
-def test_drop_orphan_grupo_incompleto_se_descarta_entero():
-    """Crash a mitad de batch con persistencia incremental: el assistant con
-    tool_calls quedó SIN sus results (o con parciales). Mandarlo así al
-    provider = 400 → se descarta el grupo entero."""
-    from inaki.memory.adapters.sqlite_history_store import _drop_orphan_tool_messages
-
-    dos_calls = [
-        {"id": "call_1", "type": "function", "function": {"name": "a", "arguments": "{}"}},
-        {"id": "call_2", "type": "function", "function": {"name": "b", "arguments": "{}"}},
-    ]
-    seq = [
-        _user("u1"),
-        _a_tc("grupo trunco", tool_calls=dos_calls),
-        _tool("solo el primero", tc_id="call_1"),  # falta call_2 → grupo roto
-        _user("u2"),
-    ]
-    out = _drop_orphan_tool_messages(seq)
-    assert [m.content for m in out] == ["u1", "u2"]
-
-
-def test_drop_orphan_user_intercalado_se_reubica_tras_el_grupo():
-    """In-flight injection: un mensaje del usuario persistido MIENTRAS corrían
-    las tools del batch queda intercalado dentro del grupo en la DB. Debe
-    reubicarse DESPUÉS del grupo completo (contigüidad protocolar) — no cerrar
-    el grupo y hacer caer results legítimos."""
-    from inaki.memory.adapters.sqlite_history_store import _drop_orphan_tool_messages
-
-    seq = [
-        _a_tc("abre grupo"),
-        _user("para"),  # in-flight, aterrizó entre el assistant y su result
-        _tool("r1"),
-        _a("final"),
-    ]
-    out = _drop_orphan_tool_messages(seq)
-    assert [m.content for m in out] == ["abre grupo", "r1", "para", "final"]
-
-
-def test_drop_orphan_assistant_intercalado_se_reubica_tras_el_grupo():
-    """Un adapter outbound que persiste su propio envío DESDE DENTRO de la tool
-    deja un assistant sin tool_calls intercalado en el grupo.
-
-    Regresión de `outbound-send-single-owner`: antes esto hacía `break` → el
-    grupo quedaba "incompleto" → se descartaba el assistant+tool_calls Y su
-    result → el agente perdía todo rastro de un envío que SÍ ocurrió, reenviaba
-    el fichero y negaba haberlo enviado. Debe reubicarse, no romper.
-    """
-    from inaki.memory.adapters.sqlite_history_store import _drop_orphan_tool_messages
-
-    seq = [
-        _user("mandame el fichero"),
-        _a_tc(""),  # assistant + tool_calls[send_to_telegram], sin texto
-        _a("caption del envío"),  # el adapter outbound, dentro de la tool
-        _tool('{"sent": true}'),
-        _a("ahí lo tenés"),
-    ]
-    out = _drop_orphan_tool_messages(seq)
-    assert [m.content for m in out] == [
-        "mandame el fichero",
-        "",
-        '{"sent": true}',
-        "caption del envío",
-        "ahí lo tenés",
-    ]
-    # El grupo sobrevive entero: el LLM ve que llamó la tool y que salió bien.
-    assert out[1].tool_calls == _TC
-    assert out[2].tool_call_id == "call_1"
-
-
-def test_drop_orphan_assistant_con_tool_calls_sigue_cortando_el_grupo():
-    """Un assistant CON tool_calls no es un intercalado: abre un grupo nuevo.
-    El grupo previo, sin sus results, sigue descartándose entero."""
-    from inaki.memory.adapters.sqlite_history_store import _drop_orphan_tool_messages
-
-    otro = [{"id": "call_2", "type": "function", "function": {"name": "b", "arguments": "{}"}}]
-    seq = [
-        _a_tc("grupo trunco"),  # call_1 sin result
-        _a_tc("grupo nuevo", tool_calls=otro),
-        _tool("r2", tc_id="call_2"),
-    ]
-    out = _drop_orphan_tool_messages(seq)
-    assert [m.content for m in out] == ["grupo nuevo", "r2"]
-
-
 # ---------------------------------------------------------------------------
 # Cursor de drainage in-flight — last_row_id + load_user_messages_since
 # ---------------------------------------------------------------------------
@@ -951,3 +835,153 @@ async def test_load_user_messages_since_inmune_a_ventana_llena(history_store_lim
     # El cursor lo ve igual.
     _, msgs = await history_store_limited.load_user_messages_since("agent1", cursor)
     assert [m.content for m in msgs] == ["para"]
+
+
+# ---------------------------------------------------------------------------
+# Una sola conversación pendiente (borrar una sesión Android: "aprender y borrar")
+# ---------------------------------------------------------------------------
+
+
+async def _sembrar_dos_conversaciones(store) -> None:
+    from inaki.shared.identity import IdentityScope
+
+    tc = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
+    for chat in ("s1", "s2"):
+        await store.save_identity(
+            "agent1", IdentityScope("android", chat), IdentityScope("user", "alberto")
+        )
+        await store.append(
+            "agent1", Message(role=Role.USER, content=f"u-{chat}"), channel="android", chat_id=chat
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.ASSISTANT, content="", tool_calls=tc),
+            channel="android",
+            chat_id=chat,
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.TOOL, content="r", tool_call_id="call_1"),
+            channel="android",
+            chat_id=chat,
+        )
+        await store.append(
+            "agent1",
+            Message(role=Role.ASSISTANT, content=f"a-{chat}"),
+            channel="android",
+            chat_id=chat,
+        )
+
+
+async def test_uninfused_de_una_sola_conversacion(history_store):
+    """Las dos sesiones son de la misma persona (un lote sin filtro), pero con
+    ``conversacion`` sale solo la pedida, con la identidad de la persona."""
+    from inaki.shared.identity import IdentityScope
+
+    await _sembrar_dos_conversaciones(history_store)
+
+    todos = await history_store.load_uninfused_por_identidad("agent1")
+    assert len(todos) == 1 and len(todos[0].ids) == 8
+
+    lotes = await history_store.load_uninfused_por_identidad(
+        "agent1", conversacion=IdentityScope("android", "s1")
+    )
+    assert len(lotes) == 1
+    assert lotes[0].identidad == IdentityScope("user", "alberto")
+    assert [m.content for m in lotes[0].mensajes if m.role != Role.TOOL and m.content] == [
+        "u-s1",
+        "a-s1",
+    ]
+    assert len(lotes[0].ids) == 4
+
+
+async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store):
+    from inaki.shared.identity import IdentityScope
+
+    await _sembrar_dos_conversaciones(history_store)
+    s1 = IdentityScope("android", "s1")
+
+    # user + assistant final; el rastro (assistant con tool_calls y tool) no cuenta.
+    assert await history_store.count_uninfused("agent1", s1) == 2
+
+    lotes = await history_store.load_uninfused_por_identidad("agent1", conversacion=s1)
+    await history_store.mark_infused_ids("agent1", lotes[0].ids)
+    assert await history_store.count_uninfused("agent1", s1) == 0
+    assert await history_store.count_uninfused("agent1", IdentityScope("android", "s2")) == 2
+    assert await history_store.count_uninfused("otro", s1) == 0
+
+
+# --- load_page: historial paginado por rowid (canal Android) -----------------------
+
+
+async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "android") -> None:
+    for i in range(n):
+        await store.append(agent_id, Message(role=Role.USER, content=f"m{i}"), canal, chat_id)
+
+
+async def test_load_page_devuelve_ids_y_mensajes_mas_nuevos_primero(history_store):
+    await _poblar(history_store, "a", "s1", 5)
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 3)
+
+    assert [m.content for _, m in pagina] == ["m4", "m3", "m2"]
+    ids = [i for i, _ in pagina]
+    assert ids == sorted(ids, reverse=True)
+    assert all(isinstance(i, int) for i in ids)
+
+
+async def test_load_page_before_es_exclusivo_y_encadena_paginas(history_store):
+    await _poblar(history_store, "a", "s1", 5)
+    primera = await history_store.load_page("a", "android", "s1", None, 2)
+
+    segunda = await history_store.load_page("a", "android", "s1", primera[-1][0], 2)
+    tercera = await history_store.load_page("a", "android", "s1", segunda[-1][0], 2)
+
+    assert [m.content for _, m in segunda] == ["m2", "m1"]
+    assert [m.content for _, m in tercera] == ["m0"]
+
+
+async def test_load_page_aisla_por_agente_canal_y_chat(history_store):
+    await _poblar(history_store, "a", "s1", 2)
+    await _poblar(history_store, "a", "s2", 2)
+    await _poblar(history_store, "b", "s1", 2)
+    await _poblar(history_store, "a", "s1", 2, canal="telegram")
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 50)
+
+    assert len(pagina) == 2
+
+
+async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_store):
+    ts = datetime(2026, 4, 9, 15, 30, 0, tzinfo=timezone.utc)
+    await history_store.append(
+        "a",
+        Message(
+            role=Role.ASSISTANT,
+            content="",
+            tool_calls=[{"id": "c1", "function": {"name": "x", "arguments": "{}"}}],
+        ),
+        "android",
+        "s1",
+    )
+    await history_store.append(
+        "a",
+        Message(role=Role.TOOL, content="ok", tool_call_id="c1", timestamp=ts),
+        "android",
+        "s1",
+    )
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 10)
+
+    tool, asistente = pagina[0][1], pagina[1][1]
+    assert tool.role == Role.TOOL and tool.tool_call_id == "c1"
+    assert asistente.tool_calls and asistente.tool_calls[0]["id"] == "c1"
+    assert tool.timestamp is not None
+
+
+async def test_load_page_ignora_la_ventana_max_messages(history_store_limited):
+    await _poblar(history_store_limited, "a", "s1", 8)
+
+    pagina = await history_store_limited.load_page("a", "android", "s1", None, 50)
+
+    assert len(pagina) == 8

@@ -19,6 +19,7 @@ dependencies = [
     "markdown-it-py>=3.0",
     "fastapi>=0.111",
     "uvicorn>=0.30",
+    "python-multipart>=0.0.18",
     "croniter>=2.0",
     "exchangelib>=5.0",
     "cryptography>=42.0",
@@ -233,7 +234,9 @@ forbidden_modules = ["inaki.cli", "inaki.app", "inaki.identity"]
 [[tool.importlinter.contracts]]
 name = "los canales son independientes entre sí"
 type = "independence"
-modules = ["inaki.channels.telegram", "inaki.channels.rest", "inaki.channels.cli"]
+modules = [
+    "inaki.channels.telegram", "inaki.channels.rest", "inaki.channels.cli", "inaki.channels.android",
+]
 
 # Un módulo de feature conoce el kernel (core) y shared; recibe su config como
 # Settings VO desde el composition root. Nunca a un canal, al wiring ni a config.

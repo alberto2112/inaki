@@ -125,6 +125,26 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
+    async def load_page(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        before_id: int | None,
+        limit: int,
+    ) -> list[tuple[int, Message]]:
+        """Una página del historial de UNA conversación, del mensaje más nuevo al más viejo.
+
+        Devuelve ``(id_de_fila, mensaje)`` de hasta ``limit`` filas con id
+        ESTRICTAMENTE menor que ``before_id`` (``None`` → desde el final). Consulta por
+        rowid, sin la ventana ``max_messages``: es para que un cliente recorra el
+        pasado, no para armar el contexto del LLM. Incluye el rastro protocolar
+        (``tool`` y assistant con ``tool_calls``) tal cual: quien muestra decide qué ocultar.
+        El id de la última fila sirve de ``before_id`` de la página siguiente.
+        """
+        ...
+
+    @abstractmethod
     async def load_full(self, agent_id: str) -> list[Message]:
         """Retorna el historial completo activo."""
         ...
@@ -226,6 +246,7 @@ class IHistoryStore(ABC):
         self,
         agent_id: str,
         channels: list[str] | None = None,
+        conversacion: IdentityScope | None = None,
     ) -> list[LotePendiente]:
         """
         Retorna los mensajes que aún no han pasado por el extractor de recuerdos
@@ -244,6 +265,20 @@ class IHistoryStore(ABC):
             agent_id: Identificador del agente.
             channels: Si es una lista no vacía, solo retorna filas cuyo ``channel``
                 (de la conversación) esté en esa lista. ``None`` o vacía → sin filtro.
+            conversacion: Si se informa, solo las filas de ESA conversación
+                ``(channel, chat_id)``, en un lote con su identidad efectiva. Para
+                consolidar una sola conversación antes de borrarla.
+        """
+        ...
+
+    @abstractmethod
+    async def count_uninfused(self, agent_id: str, conversacion: IdentityScope) -> int:
+        """
+        Cuántos mensajes CONVERSACIONALES de ``conversacion`` siguen sin consolidar.
+
+        Cuenta user y assistant de texto (lo que el extractor lee); el rastro
+        protocolar (``tool`` y assistant con ``tool_calls``) no cuenta. Es lo que se
+        le pregunta al usuario antes de borrar una conversación.
         """
         ...
 

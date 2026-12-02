@@ -477,9 +477,7 @@ class AnthropicProvider(BaseLLMProvider):
         text_blocks, tool_calls, thinking, provider_content = self._parse_content(content, huella)
         self._check_stop_reason(data, text_blocks, tool_calls)
         self._log_usage(data.get("usage") or {})
-        logger.info(
-            "%s", self._format_response_log("Anthropic", "\n".join(text_blocks), tool_calls)
-        )
+        self._log_response("Anthropic", "\n".join(text_blocks), tool_calls)
         return LLMResponse(
             text_blocks=text_blocks,
             tool_calls=tool_calls,

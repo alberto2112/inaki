@@ -139,6 +139,13 @@ class MemoryTool(ITool):
         if capture.enabled:
             operaciones.append("create")
         self._operaciones_validas = tuple(operaciones)
+        # Escribir memoria deja rastro fuera de la conversación: en un turno efímero
+        # el kernel lo rechaza (la lectura sigue libre). Solo se nombran operaciones
+        # del enum: sin `capture`, `create` no existe.
+        self.operation_param = "operation"
+        self.trace_operations = frozenset(
+            op for op in ("create", "update", "delete") if op in self._operaciones_validas
+        )
 
         self.description = _build_description(capture.enabled)
         self.parameters_schema = _build_parameters_schema(self._operaciones_validas)

@@ -21,7 +21,7 @@ Cumple dos roles que conviene no confundir:
    ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
    campos que declara.
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-   ``identity``, ``photos``, ``admin``, ``user``, ``channels`` y ``providers`` no tienen
+   ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
    escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
@@ -49,6 +49,7 @@ Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.au
 | `knowledge` | `KnowledgeConfig` | _(default factory)_ |  |
 | `photos` | `PhotosConfig \| None` | `null` |  |
 | `providers` | `dict[str, ProviderConfig]` | `{}` |  |
+| `listeners` | `dict[str, Any]` | `{}` |  |
 
 **`app`** — Arranque del proceso: logging, agente por defecto y extensiones. Sin override per-agente.
 
@@ -109,6 +110,12 @@ Recurso HARNESS-GLOBAL: se declara SOLO acá — no existe ``knowledge`` en ``Ag
 **`providers`** — Registry top-level de proveedores — credenciales compartidas por vendor.
 
 No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la ``api_key`` a otro host.
+
+**`listeners`** — Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
+
+Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/{id}.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
+
+No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios.
 
 ### `AppConfig`
 
@@ -1102,6 +1109,21 @@ El resto del bloque es del tier harness-global y no tiene campo acá a propósit
 
 ## Channels — `agents/{id}.yaml` → `channels.<nombre>`
 
+### `channels.android`
+
+Bloque ``channels.android`` de un agente.
+
+Su sola presencia hace al agente alcanzable desde la app Android: aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente no existe para la app. Declararlo en al menos un agente abre además el listener HTTP global (``listeners.android``).
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `voice_enabled` | `bool` | `True` |  |
+| `add_llm_timestamp` | `bool` | `False` |  |
+
+**`voice_enabled`** — Si el agente acepta notas de voz de la app. Con ``True`` se construye el transcriptor del agente, y entonces hace falta un bloque ``transcription:`` (del agente o global): sin él el arranque falla con un mensaje claro en vez de degradar la voz en silencio. Con ``False`` la app no debe ofrecer grabar audio.
+
+**`add_llm_timestamp`** — Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que llega por este canal, para que el modelo razone sobre el tiempo. Apagado por defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens.
+
 ### `channels.cli`
 
 Config tipada del canal CLI/REST.
@@ -1272,3 +1294,42 @@ Cuenta lo que el agente EMITE, no lo que le llega: un turno que termina en ``__S
 **`rate_limiter_window`** — Duración del cooldown en segundos, contado desde la última intervención. Default 30s.
 
 No es una ventana de pared: el reloj lo arranca el agente al agotar sus ``rate_limiter`` intervenciones seguidas, no el primer mensaje que le llegue. Es el único re-armado que no necesita un humano, así que fija el caudal máximo de un intercambio bot-a-bot sin nadie presente: ``rate_limiter`` respuestas por cada ``rate_limiter_window``. Para grupos con ``behavior='autonomous'`` se recomienda 300s (5min) o más.
+
+## Listeners — `config/global.yaml` → `listeners.<nombre>`
+
+### `listeners.android`
+
+Bloque ``listeners.android`` de ``global.yaml``: el servidor HTTP de la app Android.
+
+Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los agentes que declaran ``channels.android``. El bloque entero es opcional: si algún agente declara el canal y este bloque falta, el listener arranca con estos defaults. El servidor no conoce su propia URL pública: la app guarda la dirección que el usuario escribe a mano, así que no hay ``public_url``.
+
+Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `host` | `str` | `'127.0.0.1'` |  |
+| `port` | `int` | `6510` |  |
+| `max_upload_mb` | `int` | `50` |  |
+| `rate_limit_per_minute` | `int` | `60` |  |
+| `sse_heartbeat_seconds` | `int` | `20` |  |
+| `event_retention_hours` | `int` | `72` |  |
+| `ephemeral_attachment_ttl_hours` | `int` | `24` |  |
+| `db_filename` | `str` | `'data/android.db'` |  |
+
+**`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente y deja de ser confiable la cabecera ``CF-Connecting-IP`` en la que se apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un WARNING.
+
+**`port`** — Puerto TCP del listener (1..65535). El default no choca con el admin del daemon (6497), con ``inaki config web`` (6498) ni con el puerto de ejemplo del broadcast de Telegram (6499). Si está ocupado el arranque del canal falla con un error que lo nombra: no se degrada a otro puerto.
+
+**`max_upload_mb`** — Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio, documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a cada petición. Debe ser mayor que 0.
+
+**`rate_limit_per_minute`** — Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket. Superado el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un límite propio más estricto y fijo. Debe ser mayor que 0.
+
+**`sse_heartbeat_seconds`** — Cada cuántos segundos se envía un latido por la conexión de eventos (SSE) para que el túnel y los proxies no la cierren por inactividad. Debe ser mayor que 0.
+
+**`event_retention_hours`** — Horas que se conservan los eventos durables para que una app reconectada los recupere con ``Last-Event-ID``. Pasado ese plazo la app recibe un ``resync`` y vuelve a leer el estado completo. Debe ser mayor que 0.
+
+**`ephemeral_attachment_ttl_hours`** — Horas de vida de un adjunto subido en un chat efímero. Pasado el plazo se borra del disco: el contexto efímero solo existe en el dispositivo. Debe ser mayor que 0.
+
+**`db_filename`** — Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).
+
+Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Del token de cada dispositivo solo se guarda su hash.

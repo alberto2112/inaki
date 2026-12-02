@@ -194,6 +194,14 @@ Cada una salió de un fallo en producción. El caso completo está en
   tampoco recibe texto sin acotar. → `bg-delivery-sin-routing`
 - **NUNCA** descartar el return del `dispatch()`: es la única vía por la que un resultado
   `bg-N` llega al usuario. → `background-delegation`
+- **NUNCA** descartar un mensaje en vuelo que ya se confirmó (`inflight.ack`) cuando el turno
+  falla o se cancela: el texto vuelve al cliente (`no_incorporados` en el `turn.failed`).
+  Lo aceptado y perdido es peor que lo rechazado. → `canal-android`
+- **NUNCA** soltar la marca "trabajando" de una sesión desde otra tarea que la que la puso: una
+  tarea vieja que termina no libera la ficha de la nueva (la ficha es por tarea). → `canal-android`
+- **NUNCA** borrar una conversación sin marcarla "borrándose" y re-chequear al lanzar un
+  turno: un POST en vuelo resucita la sesión recién borrada y deja filas huérfanas. Y tras
+  esperar al turno, vuelve a medir lo pendiente antes de borrar. → `canal-android`
 - **NUNCA** presentar como `running` una delegación cuyo hijo ya terminó, ni dejar su
   resultado solo en una variable local de un camino que puede fallar: una entrega fallida
   es `delivery_failed`, con el resultado guardado y cancelable. → `bg-stuck-task`
@@ -227,6 +235,12 @@ Cada una salió de un fallo en producción. El caso completo está en
   dirigido al bot (`execute(query=...)`). → `grupos-persisten-sin-turno`
 - **NUNCA** cobrarle presupuesto a un silencio: si el modelo eligió `__SKIP__`, gastar cupo
   castiga justo la conducta que se quiere premiar. → `rate-limit-por-intervenciones`
+- **NUNCA** acotar los fallos de autenticación solo POR PUERTA cuando cada intento puede
+  estrenar una puerta nueva (un `device_id` por canje): el tope no salta jamás. Se acota
+  además por IP y en total, y el cupo se reserva ANTES del `await`. → `canal-android`
+- **NUNCA** loguear a INFO (ni más arriba) texto del usuario ni del modelo: args y salida de
+  tools, respuestas de providers, el `str(exc)` de un provider. INFO lleva nombres, tamaños,
+  tiempos y éxito; el contenido, a DEBUG. → `logs-sin-contenido`
 
 **Tools**
 
@@ -275,6 +289,11 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 **Datos y dominio**
 
+- **NUNCA** separar el dedup de un almacén por hash del `unlink` de sus huérfanos: ambos
+  corren bajo el MISMO candado, o un borrado concurrente elimina el fichero que otra fila
+  acaba de reutilizar. → `canal-android`
+- **NUNCA** servir un SVG inline (ni un tipo que pueda llevar script): sale como adjunto, con
+  `nosniff` y `Content-Security-Policy: sandbox`. → `canal-android`
 - **NUNCA** llamar `croniter` directo para calcular `next_run`: todo pasa por
   `inaki/scheduler/domain/cron.py::next_cron_occurrence()`. Evaluar cron en dos lugares con tz
   distintas causó el bug de doble ejecución por DST.
@@ -391,6 +410,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/workspace-containment.md`](docs/workspace-containment.md) | `workspace.containment`: qué paths ven las file tools |
 | [`docs/transcripcion.md`](docs/transcripcion.md) | Transcripción de voz en Telegram: providers, flags, flujo del handler |
 | [`docs/admin-api.md`](docs/admin-api.md) | Endpoints HTTP del daemon, bodies y códigos de error |
+| [`docs/canal-android.md`](docs/canal-android.md) | Canal Android: listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones |
 | [`docs/prompt_builder.md`](docs/prompt_builder.md) | Construcción del prompt y tabla de variables `{{CHANNEL.*}}` |
 | [`docs/semantic-routing.md`](docs/semantic-routing.md) | Selección RAG de tools, `tools.pinned` y page-in |
 | [`docs/scheduler-spec.md`](docs/scheduler-spec.md) | Spec del scheduler: triggers, task kinds, dispatch |

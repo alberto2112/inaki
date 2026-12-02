@@ -158,7 +158,7 @@ def test_el_registry_cubre_los_canales_que_el_schema_expone() -> None:
     """Si alguien agrega un canal, tiene que estar en el registry: es lo que
     validan el loader, el setup TUI y el generador de la referencia."""
     registro = canales_registrados()
-    assert set(registro) == {"telegram", "cli"}
+    assert set(registro) == {"telegram", "cli", "android"}
     assert registro["telegram"].modelo is TelegramChannelConfig
     assert registro["cli"].modelo is CliChannelConfig
 

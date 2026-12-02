@@ -35,6 +35,7 @@ class ToolRegistry(IToolExecutor):
     def register(self, tool: ITool) -> None:
         # Ruidoso y al registrar: una declaración incoherente no puede llegar a ejecutarse.
         _validar_privilegio(tool)
+        _validar_rastro(tool)
         previa = self._tools.get(tool.name)
         if previa is not None and previa.requires_operator:
             # Una extensión (se registran DESPUÉS de los builtins) puede pisar por nombre.
@@ -67,6 +68,11 @@ class ToolRegistry(IToolExecutor):
             return False
         # `None` (operación ausente) no está en el set: falla cerrado.
         return tool.operation_of(kwargs) not in tool.unlocked_operations
+
+    def leaves_trace(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        tool = self._tools.get(tool_name)
+        # Una tool inexistente no deja rastro: el rechazo de "no encontrada" ya la corta.
+        return tool.leaves_trace(kwargs) if tool is not None else False
 
     def operation_of(self, tool_name: str, kwargs: Mapping[str, Any]) -> str | None:
         tool = self._tools.get(tool_name)
@@ -248,6 +254,33 @@ def _validar_privilegio(tool: ITool) -> None:
     if sobrantes:
         raise ValueError(
             f"Tool '{tool.name}': unlocked_operations incluye {', '.join(sobrantes)}, que no "
+            f"está en el enum del parámetro '{param}' de parameters_schema "
+            f"({', '.join(map(str, declaradas)) or 'sin enum'})."
+        )
+
+
+def _validar_rastro(tool: ITool) -> None:
+    """Rechaza al REGISTRAR una declaración de ``trace_operations`` incoherente.
+
+    Mismas reglas que ``unlocked_operations``: sin ``operation_param`` no hay operación
+    que leer, y una operación fuera del ``enum`` nunca se despacharía.
+    """
+    con_rastro = tool.trace_operations
+    if not con_rastro:
+        return
+    nombradas = ", ".join(sorted(con_rastro))
+    param = tool.operation_param
+    if param is None:
+        raise ValueError(
+            f"Tool '{tool.name}': declara trace_operations ({nombradas}) pero "
+            "operation_param es None. Sin el parámetro que despacha no hay operación que leer."
+        )
+    propiedades = (tool.parameters_schema or {}).get("properties", {})
+    declaradas = (propiedades.get(param) or {}).get("enum") or []
+    sobrantes = sorted(con_rastro - set(declaradas))
+    if sobrantes:
+        raise ValueError(
+            f"Tool '{tool.name}': trace_operations incluye {', '.join(sobrantes)}, que no "
             f"está en el enum del parámetro '{param}' de parameters_schema "
             f"({', '.join(map(str, declaradas)) or 'sin enum'})."
         )

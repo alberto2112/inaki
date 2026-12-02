@@ -156,6 +156,19 @@ class IIntermediateSink(ABC):
         """
         return None
 
+    async def tool_started(self, name: str) -> None:
+        """Empieza a correr la tool ``name``: feedback EFÍMERO, como ``thinking``.
+
+        El kernel AVISA alrededor de cada ejecución real (no de una llamada que la
+        guarda de privilegio o de rastro rechazó); el canal decide si lo muestra
+        (invariante ``kernel-limpio``). Default: nada.
+        """
+        return None
+
+    async def tool_finished(self, name: str, ok: bool) -> None:
+        """Terminó la tool ``name``; ``ok`` es ``ToolResult.success``. Default: nada."""
+        return None
+
 
 class NullIntermediateSink(IIntermediateSink):
     """Sink que descarta los mensajes intermedios.

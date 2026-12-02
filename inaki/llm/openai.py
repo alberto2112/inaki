@@ -96,14 +96,7 @@ class OpenAIProvider(BaseLLMProvider):
 
         output = data.get("output", [])
         text_blocks, tool_calls = self._parse_output(output)
-        logger.info(
-            "%s",
-            self._format_response_log(
-                "OpenAI Responses",
-                "\n".join(text_blocks),
-                tool_calls,
-            ),
-        )
+        self._log_response("OpenAI Responses", "\n".join(text_blocks), tool_calls)
 
         return LLMResponse(
             text_blocks=text_blocks,

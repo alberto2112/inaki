@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from inaki.channels.telegram.config import telegram_config
 from inaki.config import AgentConfig
 from inaki.config.home import get_inaki_home
 from inaki.kernel.domain.agent_settings import OneShotSettings, RunAgentSettings
 from inaki.memory.wiring import build_memory_settings
+from inaki.shared.channel_capacidades import ConTimestamp
 
 
 def build_run_agent_settings(
@@ -22,9 +22,10 @@ def build_run_agent_settings(
 ) -> RunAgentSettings:
     """``user_timezone`` viene del bloque GLOBAL ``user`` (no existe en ``AgentConfig``):
     el ensamblador lo pasa; los tests que construyen el VO sin él caen a la TZ local."""
-    tg_cfg = telegram_config(cfg)
-    timestamp_channels = (
-        frozenset({"telegram"}) if tg_cfg is not None and tg_cfg.add_llm_timestamp else frozenset()
+    timestamp_channels = frozenset(
+        nombre
+        for nombre, bloque in cfg.channels.items()
+        if isinstance(bloque, ConTimestamp) and bloque.add_llm_timestamp
     )
     return RunAgentSettings(
         agent_id=cfg.id,
@@ -35,6 +36,7 @@ def build_run_agent_settings(
         users_dir=str(get_inaki_home() / "users"),
         include_base_dir=str(get_inaki_home()),
         merge_chats=cfg.chat_history.merge_chats,
+        historial_max_mensajes=cfg.chat_history.max_messages,
         min_words_threshold=cfg.semantic_routing.min_words_threshold,
         skills_min_skills=cfg.skills.semantic_routing_min_skills,
         skills_top_k=cfg.skills.semantic_routing_top_k,

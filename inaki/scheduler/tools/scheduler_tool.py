@@ -59,6 +59,10 @@ class SchedulerTool(ITool):
     """
 
     name = "scheduler"
+    # Agendar, cambiar o correr una tarea deja rastro fuera de la conversación: en un
+    # turno efímero el kernel lo rechaza. Consultar (list/get/logs) sigue libre.
+    operation_param = "operation"
+    trace_operations = frozenset({"create", "update", "delete", "enable", "disable", "run"})
     description = (
         "Set reminders, alarms, and recurring or one-time scheduled tasks. "
         "Use this whenever the user wants something to happen later or on a repeating basis: "

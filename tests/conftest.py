@@ -156,6 +156,7 @@ def mock_history() -> AsyncMock:
     # Cursor de drainage in-flight: sin filas nuevas por default.
     history.last_row_id.return_value = 0
     history.load_user_messages_since.return_value = (0, [])
+    history.load_page.return_value = []
     return history
 
 
@@ -166,6 +167,8 @@ def mock_tools() -> MagicMock:
     # Sin esto `tools.requires_operator(x)` devuelve un MagicMock (truthy) y el
     # tool loop rechazaría TODAS las tools en turnos sin operador.
     tools.requires_operator.return_value = False
+    # Ídem `leaves_trace`: truthy por default rechazaría todo en un turno efímero.
+    tools.leaves_trace.return_value = False
     tools.get_schemas_relevant = AsyncMock(return_value=[])
     tools.get_schemas_relevant_with_scores = AsyncMock(return_value=[])
     return tools

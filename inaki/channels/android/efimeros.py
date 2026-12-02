@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -37,7 +37,7 @@ from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import tipo_de_adjunto
 from inaki.channels.android.titulos import generar_titulo
 from inaki.channels.android.hub import formatear_evento
-from inaki.channels.android.mensajes import mensaje_json
+from inaki.channels.android.mensajes import mensaje_json, reescribir_rutas
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.subidas import Subida
 from inaki.channels.android.turnos import clasificar_error
@@ -232,6 +232,10 @@ def validar_eph_id(valor: object) -> str:
     return valor
 
 
+def _sin_referencias() -> Mapping[str, str]:
+    return {}
+
+
 @dataclass
 class _Turno:
     """Un turno efímero en curso: su cola in-flight, su cola de salida y su tarea."""
@@ -240,6 +244,11 @@ class _Turno:
     cola: ColaInflight = field(default_factory=ColaInflight)
     salida: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
     tarea: asyncio.Task[None] | None = None
+    referencias: Callable[[], Mapping[str, str]] = field(default=_sin_referencias)
+    """``ruta → file:<id>`` de los adjuntos del chat: el borde hacia la app (``reescribir``)."""
+
+    def reescribir(self, texto: str) -> str:
+        return reescribir_rutas(texto, self.referencias())
 
     def emitir(self, tipo: str, payload: dict[str, Any]) -> None:
         self.salida.put_nowait(formatear_evento(tipo, payload, None))
@@ -259,7 +268,7 @@ class SinkEfimero(IIntermediateSink):
         self._turno.emitir(tipo, {"eph_id": self._eph_id, **(extra or {})})
 
     async def emit(self, text: str) -> None:
-        self._emitir("turn.intermediate", {"text": text})
+        self._emitir("turn.intermediate", {"text": self._turno.reescribir(text)})
 
     async def thinking(self) -> None:
         self._emitir("turn.thinking")
@@ -543,6 +552,8 @@ class GestorEfimeros:
         """
         uid = usuario.usuario_id
         chat_id = f"eph:{eph_id}"
+        workspace = agente.agent_config.workspace.path
+        turno.referencias = lambda: self.almacen.referencias(workspace, eph_id)
         base = getattr(agente, "tracer", None)
         tracer = TracerSinContenido(base if isinstance(base, ITurnTracer) else None)
         nuevos: list[Message] = []
@@ -578,12 +589,14 @@ class GestorEfimeros:
                 self._soltar(turno)
                 break
             payload: dict[str, Any] = {
-                "respuesta": resultado.respuesta,
-                "mensajes_nuevos": [mensaje_json(None, m) for m in nuevos],
+                "respuesta": turno.reescribir(resultado.respuesta),
+                "mensajes_nuevos": [
+                    mensaje_json(None, m, None, turno.referencias()) for m in nuevos
+                ],
                 "estado": estado_json(resultado.estado),
             }
             if tardios:
-                payload["no_incorporados"] = "\n".join(m.content for m in tardios)
+                payload["no_incorporados"] = turno.reescribir("\n".join(m.content for m in tardios))
             if not historial and resultado.respuesta.strip():
                 # El primer turno de la conversación: el título viaja en el ``final`` y el
                 # servidor no lo guarda (ni lo loguea). Sin título si el LLM falla.
@@ -591,7 +604,7 @@ class GestorEfimeros:
                     getattr(agente, "llm", None), user_input, resultado.respuesta
                 )
                 if titulo:
-                    payload["titulo"] = titulo
+                    payload["titulo"] = turno.reescribir(titulo)
             turno.emitir("final", payload)
         except asyncio.CancelledError:
             await self._fallo(turno, "cancelado")
@@ -615,7 +628,7 @@ class GestorEfimeros:
         self._soltar(turno)
         payload: dict[str, Any] = {"error_clase": error_clase}
         if pendientes:
-            payload["no_incorporados"] = "\n".join(m.content for m in pendientes)
+            payload["no_incorporados"] = turno.reescribir("\n".join(m.content for m in pendientes))
         turno.emitir("turn.failed", payload)
 
     def _soltar(self, turno: _Turno) -> None:

@@ -19,7 +19,12 @@ from pathlib import Path
 from inaki.channels.android.auth import CANAL
 from inaki.channels.android.ficheros import AlmacenFicheros, Fichero, tipo_de_adjunto
 from inaki.channels.android.hub import HubEventos
-from inaki.channels.android.mensajes import buscar_id_reciente, mensaje_json
+from inaki.channels.android.mensajes import (
+    buscar_id_reciente,
+    mensaje_json,
+    referencias_de,
+    referencias_de_sesion,
+)
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import Sesion, SqliteSesiones
@@ -123,12 +128,22 @@ class EntregaProactiva:
                 history, agent_id, sesion.session_id, Role.ASSISTANT, contenido
             )
         await self._sesiones.tocar(usuario_id, sesion.session_id, self._reloj())
+        referencias: dict[str, str] = {}
+        if self._almacen is not None:
+            if adjuntos and id_fila is not None:
+                await self._almacen.ficheros.asociar([f.file_id for f in adjuntos], id_fila)
+            referencias = await referencias_de_sesion(
+                self._almacen.ficheros, usuario_id, sesion.session_id
+            )
+            referencias.update(referencias_de(adjuntos))
         await self._hub.publicar(
             usuario_id,
             "message.created",
             {
                 "session_id": sesion.session_id,
-                "message": mensaje_json(id_fila, mensaje, [f.a_json() for f in adjuntos]),
+                "message": mensaje_json(
+                    id_fila, mensaje, [f.a_json() for f in adjuntos], referencias
+                ),
             },
             True,
         )

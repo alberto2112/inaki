@@ -24,7 +24,14 @@ from typing import Any
 from inaki.channels.android.auth import CANAL
 from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.hub import HubEventos
-from inaki.channels.android.mensajes import buscar_id_reciente, mensaje_json
+from inaki.channels.android.ficheros import SqliteFicheros
+from inaki.channels.android.mensajes import (
+    buscar_id_reciente,
+    mensaje_json,
+    reescribir_rutas,
+    referencias_de,
+    referencias_de_sesion,
+)
 from inaki.channels.android.ports import AgenteAlcanzable, ProcesadorDeFotos
 from inaki.channels.android.servicio import sesion_a_json
 from inaki.channels.android.sesiones import TIPO_PERSISTENTE, Sesion, SqliteSesiones
@@ -86,10 +93,17 @@ class SinkSse(IIntermediateSink):
     intermedios, el razonamiento y las tools. Un fallo al publicar nunca rompe el turno.
     """
 
-    def __init__(self, hub: HubEventos, usuario_id: str, session_id: str) -> None:
+    def __init__(
+        self,
+        hub: HubEventos,
+        usuario_id: str,
+        session_id: str,
+        referencias: Callable[[], Awaitable[Mapping[str, str]]] | None = None,
+    ) -> None:
         self._hub = hub
         self._usuario_id = usuario_id
         self._session_id = session_id
+        self._referencias = referencias
 
     async def _publicar(self, tipo: str, extra: dict[str, object] | None = None) -> None:
         try:
@@ -102,6 +116,14 @@ class SinkSse(IIntermediateSink):
             )
 
     async def emit(self, text: str) -> None:
+        if self._referencias is not None:
+            try:
+                text = reescribir_rutas(text, await self._referencias())
+            except Exception:  # noqa: BLE001 — sin la tabla no se anuncia una ruta del servidor
+                logger.warning(
+                    "Android: no se pudo reescribir un intermedio de la sesión %s", self._session_id
+                )
+                return
         await self._publicar("turn.intermediate", {"text": text})
 
     async def thinking(self) -> None:
@@ -123,11 +145,15 @@ class GestorTurnos:
         sesiones: SqliteSesiones,
         hub: HubEventos,
         agentes: Mapping[str, AgenteAlcanzable],
+        ficheros: SqliteFicheros,
         reloj: Callable[[], datetime] | None = None,
     ) -> None:
+        """``ficheros`` es la misma tabla que sirve las descargas: con ella se reescriben las
+        rutas del servidor hacia la app y se asocia cada fichero a su mensaje."""
         self._sesiones = sesiones
         self._hub = hub
         self._agentes = agentes
+        self._ficheros = ficheros
         self._reloj = reloj or (lambda: datetime.now(timezone.utc))
         self._tareas: set[asyncio.Task[None]] = set()
         # (agente, sesión) -> sus tareas de TURNO (no las del título): el borrado espera a estas.
@@ -137,6 +163,49 @@ class GestorTurnos:
         # clave -> cuántos borrados la tienen marcada: mientras exista, nadie lanza trabajo.
         self._borrando: dict[tuple[str, str], int] = {}
         self._cerrado = False
+
+    # --- ficheros hacia la app ----------------------------------------------------
+
+    async def _referencias(
+        self, usuario_id: str, session_id: str, adjuntos: Adjuntos | None = None
+    ) -> dict[str, str]:
+        """``ruta → file:<id>`` de la sesión; los ``adjuntos`` del mensaje mandan sobre los
+        demás (dos subidas de los mismos bytes comparten ruta y cada mensaje usa la suya)."""
+        referencias = await referencias_de_sesion(self._ficheros, usuario_id, session_id)
+        for adj in adjuntos or ():
+            propio = await self._ficheros.obtener(str(adj.get("file_id")))
+            if propio is not None:
+                referencias.update(referencias_de([propio]))
+        return referencias
+
+    async def _anclar(
+        self,
+        agente: AgenteAlcanzable,
+        usuario: UsuarioResuelto,
+        sid: str,
+        texto: str,
+        adjuntos: Adjuntos,
+    ) -> None:
+        """Asocia los ficheros del mensaje a su fila de ``history.db`` cuando el kernel ya la
+        escribió (un turno de texto no conoce su id al anunciarlo). Nunca rompe el turno: sin
+        asociación el historial cae en la ruta (ver ``rutas_sesiones``)."""
+        if not adjuntos:
+            return
+        try:
+            tomadas = await self._ficheros.mensajes_asociados(usuario.usuario_id, sid)
+            id_fila = await buscar_id_reciente(
+                agente.history_store,
+                agente.agent_config.id,
+                sid,
+                Role.USER,
+                texto,
+                limite=200,
+                excluir=tomadas,
+            )
+            if id_fila is not None:
+                await self._ficheros.asociar([str(a["file_id"]) for a in adjuntos], id_fila)
+        except Exception:  # noqa: BLE001 — la asociación es una mejora del historial, no del turno
+            logger.warning("Android: no se pudo asociar los ficheros de la sesión %s", sid)
 
     # --- consultas ----------------------------------------------------------------
 
@@ -426,10 +495,16 @@ class GestorTurnos:
         persiste el canal antes de anunciarla y pasa el suyo.
         """
         mensaje = Message(role=Role.USER, content=texto, timestamp=self._reloj())
+        if adjuntos and id_fila is not None:
+            await self._ficheros.asociar([str(a["file_id"]) for a in adjuntos], id_fila)
+        referencias = await self._referencias(usuario_id, session_id, adjuntos)
         await self._hub.publicar(
             usuario_id,
             "message.created",
-            {"session_id": session_id, "message": mensaje_json(id_fila, mensaje, adjuntos)},
+            {
+                "session_id": session_id,
+                "message": mensaje_json(id_fila, mensaje, adjuntos, referencias),
+            },
             True,
         )
         await self._tocar(usuario_id, session_id)
@@ -466,7 +541,7 @@ class GestorTurnos:
                 chat_id=sid,
                 identidad=IdentityScope(CANAL_USUARIO, uid),
                 es_operador=usuario.rol == Rol.OPERADOR,
-                intermediate_sink=SinkSse(self._hub, uid, sid),
+                intermediate_sink=SinkSse(self._hub, uid, sid, lambda: self._referencias(uid, sid)),
             )
         except asyncio.CancelledError:
             raise
@@ -503,6 +578,8 @@ class GestorTurnos:
             await self._mensaje_usuario(uid, sid, texto, None, adjuntos)
             await self._hub.publicar(uid, "turn.started", {"session_id": sid})
             respuesta, clase_fallo = await self._ejecutar_turno(usuario, sesion, texto)
+            if adjuntos:
+                await self._anclar(agente, usuario, sid, texto, adjuntos)
             return respuesta
 
         try:
@@ -517,6 +594,8 @@ class GestorTurnos:
                 # Scope ocupado: el mensaje ya quedó en history.db para el loop vivo.
                 self._fijar(estado, ESTADO_ENCOLADO)
                 await self._mensaje_usuario(uid, sid, texto, None, adjuntos)
+                if adjuntos:
+                    await self._anclar(agente, usuario, sid, texto, adjuntos)
                 await self._hub.publicar(uid, "inflight.ack", {"session_id": sid})
             elif clase_fallo is not None:
                 await self._publicar_fallo(uid, sid, clase_fallo)
@@ -626,10 +705,11 @@ class GestorTurnos:
                 agente.history_store, sesion.agent_id, sid, Role.ASSISTANT, respuesta
             )
             mensaje = Message(role=Role.ASSISTANT, content=respuesta, timestamp=self._reloj())
+            referencias = await self._referencias(uid, sid)
             await self._hub.publicar(
                 uid,
                 "message.created",
-                {"session_id": sid, "message": mensaje_json(id_fila, mensaje)},
+                {"session_id": sid, "message": mensaje_json(id_fila, mensaje, None, referencias)},
                 True,
             )
             await self._tocar(uid, sid)
@@ -669,6 +749,9 @@ class GestorTurnos:
             titulo = await generar_titulo(llm, primero, respuesta)
             if titulo is None:
                 return
+            # El título sale hacia la app (``session.updated``, ``GET /v1/sessions``): pasa por
+            # el mismo borde que el contenido, porque el LLM puede repetir una ruta del servidor.
+            titulo = reescribir_rutas(titulo, await self._referencias(uid, sid))
             # Condicional en el UPDATE: un renombrado que llegó mientras el LLM pensaba gana.
             nueva = await self._sesiones.titular_si_vacio(uid, sid, titulo)
             if nueva is None:

@@ -1036,3 +1036,67 @@ async def test_el_fallo_del_turno_loguea_solo_la_clase_a_info_y_la_traza_a_debug
         for r in caplog.records
         if r.levelno == logging.DEBUG
     )
+
+
+# --- las rutas del servidor no salen hacia la app -----------------------------------
+
+
+def _adjunto_en_disco(entorno: Entorno) -> Path:
+    (ruta,) = [p for p in (entorno.raiz / EPH).iterdir() if not p.name.startswith(".")]
+    return ruta
+
+
+async def test_el_final_y_los_intermedios_no_llevan_la_ruta_de_un_adjunto_efimero(
+    entorno: Entorno,
+) -> None:
+    async def pasos(sink: Any) -> None:
+        await sink.emit(f"leyendo {_adjunto_en_disco(entorno)}")
+
+    entorno.run_agent.pasos = pasos
+    entorno.run_agent.respuesta = "ya lo leí"
+    r = await entorno.turno_multipart(
+        [("files[]", ("informe.pdf", b"%PDF-1.4", "application/pdf"))], texto="leelo"
+    )
+
+    ruta = _adjunto_en_disco(entorno)
+    ref = f"file:{ruta.name}"
+    assert str(ruta) not in r.text
+    eventos = sse(r.text)
+    assert [p["text"] for t, p in eventos if t == "turn.intermediate"] == [f"leyendo {ref}"]
+    final = eventos[-1][1]
+    # el kernel devuelve el mensaje del usuario (con la ruta real) entre los nuevos
+    assert final["mensajes_nuevos"][0]["content"] == (
+        f"@file informe.pdf (application/pdf) at {ref}\n@caption: leelo"
+    )
+    # lo que ve el agente sigue siendo la ruta real
+    assert str(ruta) in entorno.run_agent.llamadas[0]["user_input"]
+
+
+async def test_no_incorporados_de_un_efimero_no_lleva_la_ruta(entorno: Entorno) -> None:
+    entorno.run_agent.espera = asyncio.Event()
+    entorno.run_agent.error = RuntimeError("boom")
+    primero = asyncio.create_task(entorno.turno(texto="primero"))
+    await asyncio.wait_for(entorno.run_agent.arranco.wait(), 2)
+    ack = await entorno.turno_multipart(
+        [("files[]", ("informe.pdf", b"%PDF-1.4", "application/pdf"))], texto="tomá"
+    )
+    assert tipos(ack.text) == ["inflight.ack"]
+
+    entorno.run_agent.espera.set()
+    r = await primero
+
+    ruta = _adjunto_en_disco(entorno)
+    fallo = sse(r.text)[-1][1]
+    assert str(ruta) not in r.text
+    assert fallo["no_incorporados"] == (
+        f"@file informe.pdf (application/pdf) at file:{ruta.name}\n@caption: tomá"
+    )
+
+
+async def test_un_efimero_sin_adjuntos_sale_igual_que_antes(entorno: Entorno) -> None:
+    entorno.run_agent.respuesta = "mirá /tmp/algo.txt"
+    r = await entorno.turno(texto="hola /tmp/otro.txt")
+
+    final = sse(r.text)[-1][1]
+    assert final["respuesta"] == "mirá /tmp/algo.txt"
+    assert final["mensajes_nuevos"][0]["content"] == "hola /tmp/otro.txt"

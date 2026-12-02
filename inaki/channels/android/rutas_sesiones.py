@@ -12,10 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from inaki.channels.android.auth import CANAL, Autenticado
 from inaki.channels.android.borrado import ServicioBorrado
 from inaki.channels.android.errores import ErrorApi
-from inaki.channels.android.ficheros import SqliteFicheros
+from inaki.channels.android.ficheros import Fichero, SqliteFicheros
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.media import ServicioMedia
-from inaki.channels.android.mensajes import mensaje_json
+from inaki.channels.android.mensajes import mensaje_json, referencias_de
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import (
     BandejaNoRenombrableError,
@@ -142,17 +142,35 @@ def registrar_rutas_sesiones(
         pagina = await agente.history_store.load_page(
             sesion.agent_id, CANAL, sesion.session_id, before, tope
         )
-        # Los adjuntos de cada fila salen de buscar, en su contenido, la ruta de un fichero
-        # YA registrado de la sesión: no se re-parsea la gramática (``attachment.py`` no
-        # tiene parser) y el contenido crudo sigue viajando tal cual.
-        registrados = {
-            f.ruta: f
-            for f in await ficheros.listar_por_sesion(auth.usuario.usuario_id, sesion.session_id)
-        }
+        # Los adjuntos de cada fila salen de la asociación guardada al escribir el mensaje
+        # (``ficheros.mensaje_id``). Los ficheros sin asociación conocida (el mensaje no se
+        # encontró en ``history.db``, o son anteriores a la columna) se reparten por ruta:
+        # el más viejo de cada ruta va al mensaje MÁS VIEJO de la página que la nombra.
+        # El contenido crudo no se toca, salvo las rutas del servidor, que salen como
+        # ``file:<file_id>`` (el del propio mensaje).
+        de_sesion = await ficheros.listar_por_sesion(auth.usuario.usuario_id, sesion.session_id)
+        sesion_refs = referencias_de(de_sesion)
+        propios: dict[int, list[Fichero]] = {}
+        for f in de_sesion:
+            if f.mensaje_id is not None:
+                propios.setdefault(f.mensaje_id, []).append(f)
+        sueltos = [f for f in de_sesion if f.mensaje_id is None]
+        for i, m in sorted(pagina, key=lambda par: par[0]):
+            if i in propios:
+                continue
+            vistas: set[str] = set()
+            for f in list(sueltos):
+                if f.ruta in (m.content or "") and f.ruta not in vistas:
+                    vistas.add(f.ruta)
+                    propios.setdefault(i, []).append(f)
+                    sueltos.remove(f)
         return {
             "mensajes": [
                 mensaje_json(
-                    i, m, [f.a_json() for r, f in registrados.items() if r in (m.content or "")]
+                    i,
+                    m,
+                    [f.a_json() for f in propios.get(i, [])],
+                    {**sesion_refs, **referencias_de(propios.get(i, []))},
                 )
                 for i, m in pagina
             ],

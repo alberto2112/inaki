@@ -17,7 +17,7 @@ import os
 import re
 import secrets
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,7 +45,8 @@ _ESQUEMA = (
         mime       TEXT NOT NULL,
         sha256     TEXT NOT NULL,
         tamano     INTEGER NOT NULL,
-        creado     TEXT NOT NULL
+        creado     TEXT NOT NULL,
+        mensaje_id INTEGER
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
@@ -109,6 +110,8 @@ class Fichero:
     sha256: str
     tamano: int
     creado: datetime
+    mensaje_id: int | None = None
+    """Fila de ``history.db`` del mensaje que lo trae; ``None`` si todavía (o ya) no se sabe."""
 
     def a_json(self) -> dict[str, object]:
         """Lo que la app necesita para listar y bajar el adjunto."""
@@ -132,10 +135,14 @@ def _fila(f: Any) -> Fichero:
         sha256=str(f[7]),
         tamano=int(f[8]),
         creado=datetime.fromisoformat(str(f[9])),
+        mensaje_id=int(f[10]) if f[10] is not None else None,
     )
 
 
-_COLUMNAS = "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado"
+_COLUMNAS = (
+    "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
+    "mensaje_id"
+)
 
 
 class SqliteFicheros:
@@ -159,6 +166,11 @@ class SqliteFicheros:
         async with self._connect() as db:
             for sentencia in _ESQUEMA:
                 await db.execute(sentencia)
+            # Una ``android.db`` anterior a la asociación fichero→mensaje no trae la columna.
+            async with db.execute("PRAGMA table_info(ficheros)") as cur:
+                columnas = {str(fila[1]) for fila in await cur.fetchall()}
+            if "mensaje_id" not in columnas:
+                await db.execute("ALTER TABLE ficheros ADD COLUMN mensaje_id INTEGER")
             await db.commit()
         self._schema_ready = True
 
@@ -166,7 +178,7 @@ class SqliteFicheros:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
-                f"INSERT INTO ficheros ({_COLUMNAS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO ficheros ({_COLUMNAS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     fichero.file_id,
                     fichero.usuario_id,
@@ -178,6 +190,7 @@ class SqliteFicheros:
                     fichero.sha256,
                     fichero.tamano,
                     fichero.creado.isoformat(),
+                    fichero.mensaje_id,
                 ),
             )
             await db.commit()
@@ -202,6 +215,30 @@ class SqliteFicheros:
             ) as cur:
                 filas = await cur.fetchall()
         return [_fila(f) for f in filas]
+
+    async def asociar(self, file_ids: Sequence[str], mensaje_id: int) -> None:
+        """Guarda a qué fila de ``history.db`` pertenecen estos ficheros (al escribir el mensaje)."""
+        if not file_ids:
+            return
+        await self.ensure_schema()
+        marcas = ", ".join("?" for _ in file_ids)
+        async with self._connect() as db:
+            await db.execute(
+                f"UPDATE ficheros SET mensaje_id = ? WHERE file_id IN ({marcas})",
+                (mensaje_id, *file_ids),
+            )
+            await db.commit()
+
+    async def mensajes_asociados(self, usuario_id: str, session_id: str) -> set[int]:
+        """Las filas de ``history.db`` de la sesión que ya tienen ficheros asociados."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT DISTINCT mensaje_id FROM ficheros "
+                "WHERE usuario_id = ? AND session_id = ? AND mensaje_id IS NOT NULL",
+                (usuario_id, session_id),
+            ) as cur:
+                return {int(f[0]) for f in await cur.fetchall()}
 
     async def _borrar_filas(self, donde: str, parametros: tuple[object, ...]) -> list[str]:
         """Borra las filas que cumplen ``donde`` y devuelve las rutas que quedaron HUÉRFANAS.

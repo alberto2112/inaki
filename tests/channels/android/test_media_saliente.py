@@ -130,11 +130,15 @@ async def test_una_foto_se_copia_al_almacen_y_se_anuncia_con_adjuntos(entorno: E
         "tamano": len(b"\x89PNG-datos"),
     }
     esperado = f"@photo grafico.png (image/png) at {fila.ruta}\n@caption: el gráfico de hoy"
-    assert mensaje["content"] == esperado
+    # hacia la app la ruta del servidor sale como ``file:<file_id>``; ``history.db`` la conserva
+    assert mensaje["content"] == (
+        f"@photo grafico.png (image/png) at file:{fila.file_id}\n@caption: el gráfico de hoy"
+    )
     assert mensaje["role"] == "assistant"
     pagina = await entorno.historial.load_page("dev", "android", entorno.session_id, None, 10)
     assert [(m.role, m.content) for _, m in pagina] == [(Role.ASSISTANT, esperado)]
     assert mensaje["id"] == pagina[0][0]
+    assert fila.mensaje_id == mensaje["id"]  # la asociación se guarda al escribir
 
 
 async def test_con_record_history_false_se_anuncia_pero_no_se_escribe_el_historial(
@@ -187,8 +191,8 @@ async def test_un_album_lleva_todas_las_fuentes(entorno: Entorno) -> None:
     filas = [await entorno.ficheros.obtener(x["file_id"]) for x in mensaje["adjuntos"]]
     assert mensaje["content"] == (
         "@album (2 items):\n"
-        f"@photo a.jpg (image/jpeg) at {filas[0].ruta}\n"  # type: ignore[union-attr]
-        f"@photo b.jpg (image/jpeg) at {filas[1].ruta}\n"  # type: ignore[union-attr]
+        f"@photo a.jpg (image/jpeg) at file:{filas[0].file_id}\n"  # type: ignore[union-attr]
+        f"@photo b.jpg (image/jpeg) at file:{filas[1].file_id}\n"  # type: ignore[union-attr]
         "@caption: las dos"
     )
 

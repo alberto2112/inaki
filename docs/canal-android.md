@@ -167,6 +167,22 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
 - **Almacén**: `<workspace>/android/<sha256>.<ext>`; un fichero en disco, una fila por
   (usuario, sesión) con un `file_id` aleatorio, que es lo único que sale al cliente. El
   nombre declarado es solo una etiqueta: nunca decide la ruta.
+- **Referencias `file:<file_id>`**: la ruta del servidor NUNCA sale hacia la app. Todo texto
+  que le llega (`message.created` y su replay, `GET .../messages`, `turn.intermediate`, la
+  respuesta del asistente) trae cada ruta de un fichero que guardó el canal como
+  `file:<file_id>`, el mismo id que sirve `GET /v1/files/{file_id}` (p. ej.
+  `@photo gato.jpg (image/jpeg) at file:Xy3...`; `@analysis (for file:Xy3...): ...`). Una sola
+  función (`mensajes.reescribir_rutas`) hace la reescritura en el borde; `history.db`
+  conserva la ruta real porque la necesita el agente.
+- **`adjuntos` por mensaje**: la asociación fichero→mensaje se guarda al escribir el mensaje
+  (`ficheros.mensaje_id`, la fila de `history.db`). Dos subidas de los mismos bytes en una
+  sesión son dos adjuntos: cada mensaje lista en `adjuntos` su propio `file_id` y su
+  `file:<file_id>` es el suyo (comparten fichero en disco, no id). Si la asociación no se
+  conoce (el mensaje no se encontró al escribirlo, o la fila es anterior a la columna), el
+  historial reparte esos ficheros por ruta: el más viejo de cada ruta al mensaje más viejo de
+  la página que la nombra, uno por mensaje. Una fila que solo REFERENCIA un fichero (el
+  `@analysis` de una foto con el turno ocupado) no lo lista en `adjuntos` y usa el id más
+  nuevo de esa ruta.
 - **Voz**: se transcribe con `TranscribeAudioUseCase` (`voice_enabled`). El bloque `@audio`
   de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).
 - **Foto**: con `process_photo` y el slot de turno ya tomado antes del análisis, como en
@@ -203,6 +219,9 @@ guarda nada de él.
   en el `final` como `no_incorporados` (**cadena**, no lista). Si el turno falla o se cancela,
   `turn.failed` devuelve ese texto igual: un mensaje con `inflight.ack` nunca se pierde.
 - **`final`**: `{respuesta, mensajes_nuevos, estado, no_incorporados?, titulo?}`.
+- **Rutas en un efímero**: tampoco salen (`final`, `mensajes_nuevos`, `no_incorporados`,
+  `turn.failed`, `turn.intermediate`). Un adjunto efímero no tiene `file_id` ni se descarga:
+  su ruta sale como `file:<nombre en disco>` (`<hex>-<nombre>.<ext>`, único por subida).
 - **Adjuntos temporales**: `<workspace>/android/efimeras/<eph_id>/`, sin dedupe ni fila. Se
   borran con `DELETE /v1/ephemeral/{eph_id}` o por el barrido de TTL
   (`ephemeral_attachment_ttl_hours`, default 24). Todo borrado pasa por una compuerta

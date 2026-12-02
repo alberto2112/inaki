@@ -180,6 +180,25 @@ class AlmacenEfimero:
         tipo = mime_seguro(mime, limpio)
         return await asyncio.to_thread(_escribir, raiz, eph_id, usuario_id, limpio, tipo, datos)
 
+    def referencias(self, workspace: str, eph_id: str) -> dict[str, str]:
+        """``ruta → file:<nombre en disco>`` de los adjuntos del chat ``eph_id``.
+
+        Un adjunto efímero no tiene ``file_id`` ni se descarga: lo único que lo identifica es
+        su nombre en disco (único: lleva un prefijo aleatorio). Es lo que sale hacia la app
+        en lugar de la ruta del servidor. Sin carpeta o sin workspace, no hay nada.
+        """
+        raiz = _raiz(workspace)
+        if raiz is None or not EPH_ID.match(eph_id):
+            return {}
+        try:
+            return {
+                str(p): f"file:{p.name}"
+                for p in (raiz / eph_id).iterdir()
+                if p.name != DUENO and p.is_file()
+            }
+        except OSError:
+            return {}
+
     async def borrar(self, workspaces: Iterable[str], eph_id: str, usuario_id: str) -> bool:
         """Borra la carpeta de ``eph_id`` si es de ``usuario_id``; ``False`` si no hay nada
         suyo que borrar (desconocida o ajena: indistinguibles a propósito)."""

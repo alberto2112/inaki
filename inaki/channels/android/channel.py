@@ -62,7 +62,9 @@ class AndroidChannel(IChannel):
         servicio = ServicioSesiones(self._sesiones, self.hub)
         self._ficheros = SqliteFicheros(config.db_filename)
         almacen = AlmacenFicheros(self._ficheros)
-        self.turnos = GestorTurnos(sesiones=self._sesiones, hub=self.hub, agentes=agentes)
+        self.turnos = GestorTurnos(
+            sesiones=self._sesiones, hub=self.hub, agentes=agentes, ficheros=self._ficheros
+        )
         """Los turnos persistentes en curso: ``stop()`` los drena."""
         self.efimeros = GestorEfimeros(
             agentes=agentes,

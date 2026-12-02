@@ -129,8 +129,10 @@ def create_app(
     sesiones = sesiones or SqliteSesiones(store.ruta)
     hub = hub or HubEventos(sesiones, retencion_horas=72)
     servicio = servicio or ServicioSesiones(sesiones, hub)
-    turnos = turnos or GestorTurnos(sesiones=sesiones, hub=hub, agentes=agentes)
     almacen = almacen or AlmacenFicheros(SqliteFicheros(store.ruta))
+    turnos = turnos or GestorTurnos(
+        sesiones=sesiones, hub=hub, agentes=agentes, ficheros=almacen.ficheros
+    )
     efimeros = efimeros or GestorEfimeros(
         agentes=agentes, almacen=AlmacenEfimero(), sse_heartbeat_seconds=sse_heartbeat_seconds
     )

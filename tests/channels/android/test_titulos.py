@@ -309,3 +309,34 @@ async def test_si_el_llm_falla_el_final_efimero_sale_sin_titulo(entorno: Entorno
 
     assert r.status_code == 200
     assert "titulo" not in _final(r.text)
+
+
+async def test_el_titulo_no_lleva_rutas_del_servidor(entorno: Entorno) -> None:
+    from datetime import datetime, timezone
+
+    from inaki.channels.android.ficheros import Fichero
+
+    sid = await entorno.crear_sesion()
+    ruta = "/ws/android/abc123.png"
+    await entorno.app.state.ficheros.registrar(
+        Fichero(
+            file_id="f1",
+            usuario_id="marta",
+            session_id=sid,
+            agent_id="dev",
+            ruta=ruta,
+            nombre="foto.png",
+            mime="image/png",
+            sha256="abc123",
+            tamano=3,
+            creado=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+    )
+    entorno.llm.texto = f"Foto {ruta}"  # un LLM de títulos que repite la ruta
+
+    assert (await entorno.enviar(sid, "mirá esto")).status_code == 202
+    await entorno.esperar()
+
+    assert await _titulo(entorno, sid) == "Foto file:f1"
+    actualizado = next(p for t, p in entorno.eventos if t == "session.updated")
+    assert "/ws/" not in actualizado["session"]["titulo"]

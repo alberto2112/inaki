@@ -1,0 +1,131 @@
+"""``AndroidChannel``: el ``IChannel`` que levanta el listener ``/v1`` con uvicorn."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import socket
+from collections.abc import Mapping
+
+import uvicorn
+
+from inaki.channels.android.app import create_app
+from inaki.channels.android.config import AndroidListenerConfig
+from inaki.channels.android.ports import AgenteAlcanzable
+from inaki.channels.android.store import SqliteDispositivos
+from inaki.kernel.ports.channel_port import IChannel
+from inaki.kernel.ports.identity_port import IIdentityGate
+
+logger = logging.getLogger(__name__)
+
+_ESPERA_ARRANQUE_SEGUNDOS = 10.0
+
+
+def _es_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class AndroidChannel(IChannel):
+    name = "android"
+
+    def __init__(
+        self,
+        config: AndroidListenerConfig,
+        agentes: Mapping[str, AgenteAlcanzable],
+        identity_gate: IIdentityGate,
+    ) -> None:
+        self._cfg = config
+        self._store = SqliteDispositivos(config.db_filename)
+        self._app = create_app(
+            store=self._store,
+            identity_gate=identity_gate,
+            agentes=agentes,
+            rate_limit_per_minute=config.rate_limit_per_minute,
+        )
+        self._server: uvicorn.Server | None = None
+        self._tarea: asyncio.Task[None] | None = None
+        self._sock: socket.socket | None = None
+
+    async def start(self) -> None:
+        if self._tarea is not None:
+            return
+        cfg = self._cfg
+        if not _es_loopback(cfg.host):
+            logger.warning(
+                "listeners.android.host=%s no es loopback: el listener queda expuesto y "
+                "CF-Connecting-IP (base del rate limit) solo es confiable detrás de "
+                "cloudflared en localhost; cualquiera podría falsearla.",
+                cfg.host,
+            )
+        await self._store.ensure_schema()
+        # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene
+        # que romper start() (``broadcast-arranque-observable``), no morir en una task de
+        # fondo mientras se loguea éxito.
+        self._sock = self._bind(cfg.host, cfg.port)
+        server = uvicorn.Server(
+            uvicorn.Config(self._app, log_level="info", access_log=False, lifespan="off")
+        )
+        # Los signals los maneja el daemon (``should_exit``), igual que el admin server.
+        server.capture_signals = _sin_signals  # type: ignore[method-assign,assignment]
+        self._server = server
+        self._tarea = asyncio.create_task(server.serve(sockets=[self._sock]), name="android-http")
+        try:
+            await self._esperar_arranque(server, self._tarea)
+        except BaseException:
+            await self.stop()
+            raise
+        logger.info("Canal Android escuchando en %s:%d", cfg.host, self._sock.getsockname()[1])
+
+    @staticmethod
+    def _bind(host: str, port: int) -> socket.socket:
+        familia = socket.AF_INET6 if ":" in host else socket.AF_INET
+        sock = socket.socket(familia, socket.SOCK_STREAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+        except OSError as exc:
+            sock.close()
+            raise OSError(
+                f"Canal Android: no se pudo escuchar en {host}:{port} "
+                f"(listeners.android.host/port): {exc.strerror or type(exc).__name__}"
+            ) from exc
+        sock.set_inheritable(True)
+        return sock
+
+    @staticmethod
+    async def _esperar_arranque(server: uvicorn.Server, tarea: asyncio.Task[None]) -> None:
+        limite = asyncio.get_running_loop().time() + _ESPERA_ARRANQUE_SEGUNDOS
+        while not server.started:
+            if tarea.done():
+                tarea.result()  # propaga la causa real
+                raise RuntimeError("Canal Android: el servidor HTTP terminó sin arrancar.")
+            if asyncio.get_running_loop().time() > limite:
+                raise TimeoutError("Canal Android: el servidor HTTP no arrancó a tiempo.")
+            await asyncio.sleep(0.02)
+
+    async def stop(self) -> None:
+        server, tarea, sock = self._server, self._tarea, self._sock
+        self._server = self._tarea = self._sock = None
+        if server is not None:
+            server.should_exit = True
+        if tarea is not None:
+            try:
+                await tarea
+            except Exception:  # noqa: BLE001 — un fallo al parar no debe tumbar el apagado
+                logger.exception("Canal Android: error al detener el servidor HTTP")
+        if sock is not None:
+            sock.close()
+
+
+class _sin_signals:  # noqa: N801 — sustituto de ``capture_signals`` (context manager no-op)
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_: object) -> None:
+        return None

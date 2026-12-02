@@ -1,0 +1,102 @@
+"""Config del canal Android: ``channels.android`` (por agente) y ``listeners.android`` (global).
+
+El módulo ``inaki.config`` NO conoce este canal: el composition root lo registra con
+``registrar()`` y el loader, la introspección y ``config-reference.md`` lo descubren por
+el registro. Declarar ``channels.android`` en un agente lo hace alcanzable desde la app Y
+abre el listener (no hay ``enabled``): quien configura el bloque quiere usar el agente
+desde Android.
+"""
+
+from __future__ import annotations
+
+from pydantic import ConfigDict, Field
+
+from inaki.config.channels import registrar_canal
+from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+
+
+class AndroidAgentConfig(_ConfigBaseModel):
+    """
+    Bloque ``channels.android`` de un agente.
+
+    Su sola presencia hace al agente alcanzable desde la app Android: aparece en
+    ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente
+    no existe para la app. Declararlo en al menos un agente abre además el listener
+    HTTP global (``listeners.android``).
+    """
+
+    voice_enabled: bool = True
+    """Si el agente acepta notas de voz de la app. Con ``True`` se construye el
+    transcriptor del agente, y entonces hace falta un bloque ``transcription:`` (del
+    agente o global): sin él el arranque falla con un mensaje claro en vez de
+    degradar la voz en silencio. Con ``False`` la app no debe ofrecer grabar audio."""
+
+    add_llm_timestamp: bool = False
+    """Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que
+    llega por este canal, para que el modelo razone sobre el tiempo. Apagado por
+    defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens."""
+
+
+class AndroidListenerConfig(_ConfigBaseModel):
+    """
+    Bloque ``listeners.android`` de ``global.yaml``: el servidor HTTP de la app Android.
+
+    Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los
+    agentes que declaran ``channels.android``. El bloque entero es opcional: si algún
+    agente declara el canal y este bloque falta, el listener arranca con estos
+    defaults. El servidor no conoce su propia URL pública: la app guarda la dirección
+    que el usuario escribe a mano, así que no hay ``public_url``.
+
+    Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
+    """
+
+    model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
+
+    host: str = "127.0.0.1"
+    """Dirección en la que escucha el listener. El default es el loopback: el túnel
+    (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al
+    puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio
+    directamente y deja de ser confiable la cabecera ``CF-Connecting-IP`` en la que se
+    apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un
+    WARNING."""
+
+    port: int = Field(default=6498, ge=1, le=65535)
+    """Puerto TCP del listener (1..65535). Si está ocupado el arranque del canal
+    falla con un error que lo nombra: no se degrada a otro puerto."""
+
+    max_upload_mb: int = Field(default=50, gt=0)
+    """Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio,
+    documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a
+    cada petición. Debe ser mayor que 0."""
+
+    rate_limit_per_minute: int = Field(default=60, gt=0)
+    """Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP
+    sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket. Superado
+    el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un
+    límite propio más estricto y fijo. Debe ser mayor que 0."""
+
+    sse_heartbeat_seconds: int = Field(default=20, gt=0)
+    """Cada cuántos segundos se envía un latido por la conexión de eventos (SSE) para
+    que el túnel y los proxies no la cierren por inactividad. Debe ser mayor que 0."""
+
+    event_retention_hours: int = Field(default=72, gt=0)
+    """Horas que se conservan los eventos durables para que una app reconectada los
+    recupere con ``Last-Event-ID``. Pasado ese plazo la app recibe un ``resync`` y
+    vuelve a leer el estado completo. Debe ser mayor que 0."""
+
+    ephemeral_attachment_ttl_hours: int = Field(default=24, gt=0)
+    """Horas de vida de un adjunto subido en un chat efímero. Pasado el plazo se borra
+    del disco: el contexto efímero solo existe en el dispositivo. Debe ser mayor
+    que 0."""
+
+    db_filename: RuntimePath = "data/android.db"
+    """Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).
+
+    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
+    path absoluto se usa tal cual. Del token de cada dispositivo solo se guarda su
+    hash."""
+
+
+def registrar() -> None:
+    """Registra ``channels.android`` y ``listeners.android`` en el módulo de config."""
+    registrar_canal("android", AndroidAgentConfig, modelo_global=AndroidListenerConfig)

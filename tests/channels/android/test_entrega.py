@@ -170,6 +170,49 @@ async def test_una_session_id_pelada_borrada_cae_en_la_bandeja_de_su_dueno(
     assert mensaje["message"]["content"] == f"{NOTA_SESION_PERDIDA}\n\n[bg-1] listo"
 
 
+async def test_un_bg_n_a_una_sesion_borrada_queda_en_la_bandeja_y_limpia_el_scope_muerto(
+    entorno: Entorno,
+) -> None:
+    from inaki.shared.identity import CANAL_USUARIO, IdentityScope
+    from inaki.shared.message import Message
+
+    borrada = "00000000000000deadbeef"
+    await entorno.historial.save_identity(
+        "dev", IdentityScope("android", borrada), IdentityScope(CANAL_USUARIO, "marta")
+    )
+    # El turno de entrega del bg-N persiste su rastro bajo el scope de la sesión borrada.
+    for rol, texto in ((Role.USER, "[bg-1] resultado"), (Role.ASSISTANT, "[bg-1] listo")):
+        await entorno.historial.append("dev", Message(role=rol, content=texto), "android", borrada)
+
+    await _texto(entorno, borrada, "[bg-1] listo", record_history=False)
+
+    assert await entorno.historial.load_page("dev", "android", borrada, None, 10) == []
+    bandeja, _ = await entorno.sesiones.asegurar_bandeja("marta", "dev", AHORA)
+    pagina = await entorno.historial.load_page("dev", "android", bandeja.session_id, None, 10)
+    contenido = f"{NOTA_SESION_PERDIDA}\n\n[bg-1] listo"
+    assert [(m.role, m.content) for _, m in pagina] == [(Role.ASSISTANT, contenido)]
+    (mensaje,) = [p for t, p in entorno.eventos if t == "message.created"]
+    assert mensaje["message"]["id"] == pagina[0][0]
+    # El dueño sigue recuperable para la próxima entrega de esa sesión.
+    assert await entorno.historial.load_identity("dev", "android", borrada) is not None
+
+
+async def test_un_destino_con_la_sesion_de_otro_usuario_no_toca_su_historial(
+    entorno: Entorno,
+) -> None:
+    from inaki.shared.message import Message
+
+    ajena = await _persistente(entorno, usuario="luis")
+    await entorno.historial.append(
+        "dev", Message(role=Role.USER, content="de luis"), "android", ajena.session_id
+    )
+
+    await _texto(entorno, f"marta/{ajena.session_id}", "x", record_history=False)
+
+    pagina = await entorno.historial.load_page("dev", "android", ajena.session_id, None, 10)
+    assert [m.content for _, m in pagina] == ["de luis"]
+
+
 async def test_una_session_id_pelada_sin_identidad_sigue_siendo_un_error(
     entorno: Entorno,
 ) -> None:

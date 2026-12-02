@@ -96,7 +96,7 @@ class EntregaProactiva:
         """
         if agent_id not in self._agentes:
             raise ValueError(f"El agente '{agent_id}' no declara channels.android.")
-        usuario_id, session_id = await self._partir(agent_id, history, chat_id)
+        usuario_id, session_id, borrada = await self._partir(agent_id, history, chat_id)
         usuario = await self._buscar_usuario(usuario_id)
         if usuario is None:
             raise ValueError(
@@ -119,7 +119,16 @@ class EntregaProactiva:
 
         mensaje = Message(role=Role.ASSISTANT, content=contenido, timestamp=self._reloj())
         id_fila: int | None
-        if record_history:
+        if borrada:
+            # Un ``bg-N`` a una sesión ya borrada: su turno de entrega dejó el rastro bajo el
+            # scope muerto, que nadie ve. El texto queda en la Bandeja (aparece al recargar) y
+            # el scope muerto se limpia. ``conversation_identity`` se conserva: de ahí sale el
+            # dueño de la próxima entrega de esa sesión.
+            id_fila = await history.append(
+                agent_id, mensaje, channel=CANAL, chat_id=sesion.session_id
+            )
+            await history.clear(agent_id, CANAL, session_id)
+        elif record_history:
             id_fila = await history.append(
                 agent_id, mensaje, channel=CANAL, chat_id=sesion.session_id
             )
@@ -188,8 +197,13 @@ class EntregaProactiva:
 
     async def _partir(
         self, agent_id: str, history: IHistoryStore, chat_id: str
-    ) -> tuple[str, str | None]:
-        """``(usuario, sesion | None)`` del destino; ``ValueError`` si no tiene forma."""
+    ) -> tuple[str, str | None, bool]:
+        """``(usuario, sesion | None, borrada)`` del destino; ``ValueError`` si no tiene forma.
+
+        ``borrada`` solo vale ``True`` para una ``session_id`` pelada sin fila en ``android.db``
+        cuyo dueño se recuperó de ``conversation_identity``: es el único caso en que el scope
+        es de una sesión muerta y se puede limpiar sin tocar la de nadie.
+        """
         destino = chat_id.strip()
         if not destino:
             raise ValueError("El destino de Android no puede ser vacío.")
@@ -200,18 +214,18 @@ class EntregaProactiva:
                     f"Destino de Android inválido: '{destino}'. "
                     "Usá '<usuario>' o '<usuario>/<sesion>'."
                 )
-            return usuario_id, session_id
+            return usuario_id, session_id, False
         # Sin barra: ``bg-N`` manda la session_id pelada; si no es una sesión de este
         # agente, es el id del usuario (Bandeja).
         sesion = await self._sesiones.obtener_por_id(destino)
         if sesion is not None and sesion.agent_id == agent_id:
-            return sesion.usuario_id, sesion.session_id
+            return sesion.usuario_id, sesion.session_id, False
         # Sin sesión viva: ¿era una sesión borrada? Su dueño sigue guardado en
         # ``conversation_identity`` (borrar la sesión no lo toca) y el aviso va a su Bandeja.
         identidad = await history.load_identity(agent_id, CANAL, destino)
         if identidad is not None and identidad.channel == CANAL_USUARIO:
-            return identidad.chat_id, destino
-        return destino, None
+            return identidad.chat_id, destino, sesion is None
+        return destino, None, False
 
     async def _sesion_destino(
         self, usuario_id: str, agent_id: str, session_id: str | None

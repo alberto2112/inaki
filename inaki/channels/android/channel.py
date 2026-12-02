@@ -13,16 +13,21 @@ import uvicorn
 
 from inaki.channels.android.app import create_app
 from inaki.channels.android.config import AndroidListenerConfig
+from inaki.channels.android.entrega import EntregaProactiva
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.ports import AgenteAlcanzable
+from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
+from inaki.channels.android.turnos import GestorTurnos
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.identity_port import IIdentityGate
 
 logger = logging.getLogger(__name__)
 
 _ESPERA_ARRANQUE_SEGUNDOS = 10.0
+ESPERA_DRENAJE_SEGUNDOS = 30.0
+"""Cuánto espera ``stop()`` a los turnos en vuelo antes de cancelarlos."""
 
 
 def _es_loopback(host: str) -> bool:
@@ -42,12 +47,27 @@ class AndroidChannel(IChannel):
         config: AndroidListenerConfig,
         agentes: Mapping[str, AgenteAlcanzable],
         identity_gate: IIdentityGate,
+        *,
+        espera_drenaje: float = ESPERA_DRENAJE_SEGUNDOS,
     ) -> None:
         self._cfg = config
+        self._espera_drenaje = espera_drenaje
         self._store = SqliteDispositivos(config.db_filename)
         self._sesiones = SqliteSesiones(config.db_filename)
         self.hub = HubEventos(self._sesiones, retencion_horas=config.event_retention_hours)
-        """Hub SSE del canal: el turno (T12) publica por acá."""
+        """Hub SSE del canal: el turno y la entrega proactiva publican por acá."""
+        servicio = ServicioSesiones(self._sesiones, self.hub)
+        self.turnos = GestorTurnos(sesiones=self._sesiones, hub=self.hub, agentes=agentes)
+        """Los turnos persistentes en curso: ``stop()`` los drena."""
+        self.entrega = EntregaProactiva(
+            sesiones=self._sesiones,
+            servicio=servicio,
+            hub=self.hub,
+            store=self._store,
+            identity_gate=identity_gate,
+            agentes=agentes,
+        )
+        """Destinos proactivos: la usa el outbound de cada agente (enlace tardío)."""
         self._app = create_app(
             store=self._store,
             identity_gate=identity_gate,
@@ -55,6 +75,8 @@ class AndroidChannel(IChannel):
             rate_limit_per_minute=config.rate_limit_per_minute,
             sesiones=self._sesiones,
             hub=self.hub,
+            servicio=servicio,
+            turnos=self.turnos,
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
         )
         self._purga: asyncio.Task[None] | None = None
@@ -76,6 +98,7 @@ class AndroidChannel(IChannel):
         await self._store.ensure_schema()
         await self._sesiones.ensure_schema()
         self.hub.reabrir()
+        self.turnos.reabrir()
         # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene
         # que romper start() (``broadcast-arranque-observable``), no morir en una task de
         # fondo mientras se loguea éxito.
@@ -130,6 +153,9 @@ class AndroidChannel(IChannel):
             purga.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await purga
+        # Drenaje: ya no entran turnos nuevos y los vivos terminan (o se cancelan) con los
+        # SSE todavía abiertos, para que la app reciba la respuesta que se le debe.
+        await self.turnos.drenar(self._espera_drenaje)
         # ``server.restarting`` y cierre de los SSE ANTES de pedirle a uvicorn que salga:
         # una conexión larga abierta le impediría terminar (``IChannel.stop`` drena).
         await self.hub.cerrar()

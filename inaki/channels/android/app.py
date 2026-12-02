@@ -33,6 +33,7 @@ from inaki.channels.android.rutas_sesiones import registrar_rutas_sesiones
 from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
+from inaki.channels.android.turnos import GestorTurnos
 from inaki.kernel.domain.identity import UsuarioResuelto
 from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.shared.errors import CanjesAgotadosError, TokenInvalidoError
@@ -102,6 +103,8 @@ def create_app(
     pair_fallidos_global: int = PAIR_FALLIDOS_GLOBAL,
     sesiones: SqliteSesiones | None = None,
     hub: HubEventos | None = None,
+    servicio: ServicioSesiones | None = None,
+    turnos: GestorTurnos | None = None,
     sse_heartbeat_seconds: float = 20,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.android``."""
@@ -114,8 +117,11 @@ def create_app(
     # para poder parar el hub y su purga en ``stop()``.
     sesiones = sesiones or SqliteSesiones(store.ruta)
     hub = hub or HubEventos(sesiones, retencion_horas=72)
+    servicio = servicio or ServicioSesiones(sesiones, hub)
+    turnos = turnos or GestorTurnos(sesiones=sesiones, hub=hub, agentes=agentes)
     app.state.sesiones = sesiones
     app.state.hub = hub
+    app.state.turnos = turnos
     autenticador = Autenticador(store, identity_gate)
     limite_global = LimitadorPorIp(rate_limit_per_minute)
     limite_pair = LimitadorPorIp(pair_limit_per_minute)
@@ -249,7 +255,8 @@ def create_app(
         autenticado=autenticado,
         identity_gate=identity_gate,
         agentes=agentes,
-        servicio=ServicioSesiones(sesiones, hub),
+        servicio=servicio,
+        turnos=turnos,
         hub=hub,
         sse_heartbeat_seconds=sse_heartbeat_seconds,
     )

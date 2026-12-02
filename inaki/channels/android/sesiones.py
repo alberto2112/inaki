@@ -181,6 +181,31 @@ class SqliteSesiones:
                 fila = await cur.fetchone()
         return _sesion(fila) if fila else None
 
+    async def obtener_por_id(self, session_id: str) -> Sesion | None:
+        """La sesión por su id SIN mirar de quién es (``session_id`` es único en la tabla).
+
+        Solo para el camino proactivo, que llega con la ``session_id`` pelada (``bg-N``):
+        el llamador decide después si el dueño y el agente corresponden.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT {_COLS_SESION} FROM sesiones WHERE session_id = ?", (session_id,)
+            ) as cur:
+                fila = await cur.fetchone()
+        return _sesion(fila) if fila else None
+
+    async def tocar(self, usuario_id: str, session_id: str, ahora: datetime) -> None:
+        """Marca ``actualizada`` = ``ahora`` (nunca retrocede): ordena la lista de sesiones."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                "UPDATE sesiones SET actualizada = ? "
+                "WHERE usuario_id = ? AND session_id = ? AND actualizada < ?",
+                (_iso(ahora), usuario_id, session_id, _iso(ahora)),
+            )
+            await db.commit()
+
     async def listar(self, usuario_id: str) -> list[Sesion]:
         await self.ensure_schema()
         async with self._connect() as db:

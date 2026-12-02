@@ -44,3 +44,42 @@ def test_se_construye_solo_si_un_agente_declara_channels_android(home, bordes_fa
     assert not [c for c in sin.channels if isinstance(c, AndroidChannel)]
     androids = [c for c in con.channels if isinstance(c, AndroidChannel)]
     assert len(androids) == 1
+
+
+def test_el_outbound_de_android_se_registra_solo_para_quien_declara_el_canal(
+    home, bordes_falsos
+) -> None:
+    from inaki.channels.android.outbound import AndroidChannelOutbound
+    from tests.app.conftest import agent_cfg
+    from tests.app.test_assembly_canales_genericos import _ensamblar
+
+    h = _ensamblar(
+        home, agent_cfg("a1"), agent_cfg("a2", channels={"android": {"voice_enabled": False}})
+    )
+
+    outbound = h.agents["a2"].channel_outbound_registry.get("android")
+    assert isinstance(outbound, AndroidChannelOutbound)
+    assert "android" not in h.agents["a1"].channel_outbound_registry.list_channels()
+    # bg-N vuelve a su sesión solo si el router ve un canal conversacional vivo.
+    assert h.router.is_conversational("android", "a2") is True
+    assert h.router.is_conversational("android", "a1") is False
+
+
+async def test_el_outbound_resuelve_el_canal_global_por_enlace_tardio(home, bordes_falsos) -> None:
+    """Se registra en la pasada 3, pero apunta al ``AndroidChannel`` que nace en la 5."""
+    import pytest
+
+    from tests.app.conftest import agent_cfg
+    from tests.app.test_assembly_canales_genericos import _ensamblar
+
+    h = _ensamblar(home, agent_cfg("a2", channels={"android": {"voice_enabled": False}}))
+    canal = next(c for c in h.channels if isinstance(c, AndroidChannel))
+    outbound = h.agents["a2"].channel_outbound_registry.get("android")
+
+    # Llega a ``EntregaProactiva`` del canal real (no un RuntimeError de "canal no disponible"):
+    # el usuario no existe, y eso solo lo sabe la entrega.
+    from inaki.kernel.domain.outbound_kind import OutboundKind
+
+    assert canal.entrega is not None
+    with pytest.raises(ValueError, match="fantasma"):
+        await outbound.send(chat_id="fantasma", kind=OutboundKind.TEXT, text="hola")

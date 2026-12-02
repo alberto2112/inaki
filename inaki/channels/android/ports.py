@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from inaki.kernel.conversation_history import ConversationHistory
+from inaki.kernel.run_agent import RunAgentUseCase
+from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.shared.message import Message
 
 
@@ -32,6 +35,15 @@ class AgenteAlcanzable(Protocol):
 
     @property
     def history_store(self) -> HistorialPaginable: ...
+
+    @property
+    def run_agent(self) -> RunAgentUseCase: ...
+
+    @property
+    def scope_registry(self) -> IScopeRegistry: ...
+
+    @property
+    def history(self) -> ConversationHistory: ...
 
 
 class HistorialPaginable(Protocol):

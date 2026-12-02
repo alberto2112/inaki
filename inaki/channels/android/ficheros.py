@@ -144,6 +144,10 @@ class SqliteFicheros:
     def __init__(self, db_path: str | Path) -> None:
         self._db_path = str(Path(db_path).expanduser())
         self._schema_ready = False
+        self.candado = asyncio.Lock()
+        """Serializa "escribir el fichero + registrar su fila" (guardar) contra "contar
+        referencias + desvincular huérfanos" (borrar): sin él, un borrado que cuenta 0 entre
+        las dos mitades de un guardado deduplicado borra el fichero al que la fila va a apuntar."""
 
     def _connect(self) -> aiosqlite.Connection:
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -198,6 +202,78 @@ class SqliteFicheros:
             ) as cur:
                 filas = await cur.fetchall()
         return [_fila(f) for f in filas]
+
+    async def _borrar_filas(self, donde: str, parametros: tuple[object, ...]) -> list[str]:
+        """Borra las filas que cumplen ``donde`` y devuelve las rutas que quedaron HUÉRFANAS.
+
+        El disco es por contenido y se comparte entre filas, sesiones y usuarios: una ruta
+        solo es huérfana si, tras borrar, NINGUNA fila (de nadie) la sigue referenciando.
+        Todo en una transacción, así que el conteo ve el estado ya borrado.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT DISTINCT ruta FROM ficheros WHERE {donde}", parametros
+            ) as cur:
+                rutas = [str(fila[0]) for fila in await cur.fetchall()]
+            await db.execute(f"DELETE FROM ficheros WHERE {donde}", parametros)
+            huerfanas = []
+            for ruta in rutas:
+                async with db.execute(
+                    "SELECT COUNT(*) FROM ficheros WHERE ruta = ?", (ruta,)
+                ) as cur2:
+                    fila = await cur2.fetchone()
+                if fila is not None and int(fila[0]) == 0:
+                    huerfanas.append(ruta)
+            await db.commit()
+        return huerfanas
+
+    async def borrar_por_sesion(self, usuario_id: str, session_id: str) -> list[str]:
+        """Borra las filas de ``ficheros`` de la sesión y devuelve las rutas HUÉRFANAS."""
+        return await self._borrar_filas(
+            "usuario_id = ? AND session_id = ?", (usuario_id, session_id)
+        )
+
+    async def _borrar_y_desvincular(
+        self, donde: str, parametros: tuple[object, ...], directorio: Path
+    ) -> None:
+        async with self.candado:
+            huerfanas = await self._borrar_filas(donde, parametros)
+            for ruta in huerfanas:
+                await asyncio.to_thread(desvincular, ruta, directorio)
+
+    async def borrar_sesion_con_disco(
+        self, usuario_id: str, session_id: str, directorio: Path
+    ) -> None:
+        """Borra las filas de la sesión y desvincula del disco las rutas que quedaron huérfanas."""
+        await self._borrar_y_desvincular(
+            "usuario_id = ? AND session_id = ?", (usuario_id, session_id), directorio
+        )
+
+    async def descartar(self, file_ids: list[str], directorio: Path) -> None:
+        """Descarta ficheros recién guardados que nunca llegaron a un mensaje (misma regla)."""
+        if not file_ids:
+            return
+        marcas = ", ".join("?" for _ in file_ids)
+        await self._borrar_y_desvincular(f"file_id IN ({marcas})", tuple(file_ids), directorio)
+
+
+def desvincular(ruta: str, directorio: Path) -> None:
+    """Borra ``ruta`` del disco SOLO si es un fichero real dentro de ``directorio``.
+
+    La ruta sale de la base de datos: una fila vieja o corrupta no puede apuntar el borrado
+    a otro lado. Sin enlaces simbólicos y con el padre exacto ``<workspace>/android``.
+    """
+    candidato = Path(ruta)
+    try:
+        if candidato.is_symlink() or not candidato.is_file():
+            return
+        if candidato.resolve().parent != directorio:
+            logger.warning("Android: se omite borrar un fichero fuera de %s", directorio)
+            return
+        os.unlink(candidato)
+    except OSError as exc:
+        logger.warning("Android: no se pudo borrar un fichero (%s)", type(exc).__name__)
 
 
 def _volcar(destino: Path, trozos: Iterator[bytes], ext: str) -> tuple[str, int, Path]:
@@ -279,6 +355,10 @@ class AlmacenFicheros:
     def _destino(workspace: str) -> Path:
         return Path(workspace).expanduser().resolve() / "android"
 
+    async def descartar(self, workspace: str, guardados: list[Fichero]) -> None:
+        """Quita filas y huérfanos de ficheros guardados para un mensaje que no se lanzó."""
+        await self.ficheros.descartar([f.file_id for f in guardados], self._destino(workspace))
+
     async def guardar(
         self,
         *,
@@ -293,19 +373,20 @@ class AlmacenFicheros:
         """Guarda los bytes de un adjunto subido por la app."""
         limpio = nombre_seguro(nombre)
         tipo = mime_seguro(mime, limpio)
-        sha, tamano, ruta = await asyncio.to_thread(
-            _volcar, self._destino(workspace), iter((datos,)), _extension(limpio, tipo)
-        )
-        return await self._registrar(
-            sha=sha,
-            tamano=tamano,
-            ruta=ruta,
-            usuario_id=usuario_id,
-            session_id=session_id,
-            agent_id=agent_id,
-            nombre=limpio,
-            mime=tipo,
-        )
+        async with self.ficheros.candado:
+            sha, tamano, ruta = await asyncio.to_thread(
+                _volcar, self._destino(workspace), iter((datos,)), _extension(limpio, tipo)
+            )
+            return await self._registrar(
+                sha=sha,
+                tamano=tamano,
+                ruta=ruta,
+                usuario_id=usuario_id,
+                session_id=session_id,
+                agent_id=agent_id,
+                nombre=limpio,
+                mime=tipo,
+            )
 
     async def copiar(
         self,
@@ -325,18 +406,19 @@ class AlmacenFicheros:
             raise FileNotFoundError(f"El fichero no existe: {origen}")
         limpio = nombre_seguro(origen.name)
         tipo = mime_seguro(None, limpio)
-        sha, tamano, ruta = await asyncio.to_thread(
-            lambda: _volcar(
-                self._destino(workspace), _leer_trozos(origen), _extension(limpio, tipo)
+        async with self.ficheros.candado:
+            sha, tamano, ruta = await asyncio.to_thread(
+                lambda: _volcar(
+                    self._destino(workspace), _leer_trozos(origen), _extension(limpio, tipo)
+                )
             )
-        )
-        return await self._registrar(
-            sha=sha,
-            tamano=tamano,
-            ruta=ruta,
-            usuario_id=usuario_id,
-            session_id=session_id,
-            agent_id=agent_id,
-            nombre=limpio,
-            mime=tipo,
-        )
+            return await self._registrar(
+                sha=sha,
+                tamano=tamano,
+                ruta=ruta,
+                usuario_id=usuario_id,
+                session_id=session_id,
+                agent_id=agent_id,
+                nombre=limpio,
+                mime=tipo,
+            )

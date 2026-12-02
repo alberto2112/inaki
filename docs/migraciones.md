@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`canal-android`](#canal-android) | Para usar la app: **reinstalar el paquete** en cada máquina (dependencia nueva `python-multipart`), declarar `channels.android` en algún agente y apuntar cloudflared a `127.0.0.1:6510`. Sin esa declaración no cambia nada |
 | [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operador` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
 | [`service-install-bajo-sudo`](#service-install-bajo-sudo) | Si instalaste la unidad con `sudo inaki service install`, mirá `systemctl cat inaki`: si dice `/root/.inaki`, re-correr `inaki service install` (con o sin sudo) con esta versión — la unidad vieja no arranca (`200/CHDIR`) |
 | [`config-rota-no-reinicia`](#config-rota-no-reinicia) | Re-correr `inaki service install` en cada máquina para que la unidad tenga `RestartPreventExitStatus=78` (sin eso, una config rota sigue en loop de reinicios) |
@@ -76,6 +77,8 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`logs-sin-contenido`](#logs-sin-contenido) | Los logs INFO ya no llevan fragmentos del texto del usuario ni del modelo (args y salida de tools, respuestas de los providers): pasaron a DEBUG, y se ven con `inaki --debug daemon`. Afecta a TODOS los canales |
+| [`kernel-para-turnos-sin-historia`](#kernel-para-turnos-sin-historia) | Sin cambios de comportamiento para los canales existentes: el kernel suma `execute_inyectado`, `ITool.trace_operations`/`leaves_trace`, `IIntermediateSink.tool_started/tool_finished`, `ChannelContext.reply_to`, `IHistoryStore.load_page`/`count_uninfused` y la consolidación de UNA conversación |
 | [`photos-scene-por-agente`](#photos-scene-por-agente) | `photos.scene` se puede pisar en `agents/{id}.yaml` (antes abortaba la carga como "config de nivel GLOBAL"); `photos.faces`/`dedup`/`enabled` en un agente siguen abortando, ahora nombrando el campo. `photos.enrollment_chats` pasa a `photos.faces.enrollment_chats`: el arranque lo migra solo en `global.yaml` |
 | [`delegation-resume`](#delegation-resume) | Un hijo background puede pausar con UNA pregunta (`[bg-N] needs_input`, estado nuevo `awaiting_input`, no terminal, sobrevive al reinicio) y el padre la reanuda con `delegate(resume="bg-N", task=<respuesta>)` sobre la MISMA fila y transcript. `agent_id` deja de ser `required` en el schema de `delegate`; `background_tasks` muestra la pregunta pendiente. Sin migración ni config; rollback: `DELETE FROM bg_tasks WHERE status='awaiting_input'` (ver la nota) |
 | [`bg-delivery-sin-routing`](#bg-delivery-sin-routing) | El turno que entrega un `[bg-N]` (o el aviso de interrupción) ya no hace semantic routing ni pre-fetch de knowledge: ve las tools/skills sticky de la conversación más `tools.pinned`, en vez de las que matchean el tema del resultado. El provider de embeddings `openai` recorta la entrada a 24.000 chars y el error de OpenAI ahora trae el cuerpo de la respuesta |
@@ -135,7 +138,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -160,6 +163,108 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `canal-android`
+
+**El caso (2026-12)**: Inaki solo hablaba por Telegram, REST y CLI. Hacía falta un canal
+para una app móvil con varias sesiones simultáneas (una sesión = un contexto), notas de voz,
+ficheros, un chat efímero cuyo contexto vive solo en el dispositivo y entrega proactiva.
+Ningún canal anterior tenía un listener propio con SSE, ni una sección de config global.
+
+**Cambio**: nace `inaki/channels/android/` (referencia completa en
+[`canal-android.md`](canal-android.md)). Es un canal GLOBAL: un listener `/v1` por proceso
+(default `127.0.0.1:6510`, nunca `/admin`) más un bloque por agente.
+
+- **Config**: `GlobalConfig.listeners` es una sección nueva y `registrar_canal(...,
+  modelo_global=)` deja que un canal registre la suya sin que `inaki.config` lo conozca;
+  `inaki gen-docs` la publica en `config-reference.md`. Declarar `channels.android` en un
+  agente lo hace alcanzable desde la app Y abre el listener (no hay `enabled`); sin
+  `listeners.android` rigen los defaults del modelo.
+- **Ensamblado**: los canales se cablean por tablas genéricas (`_CANALES_POR_AGENTE` en la
+  pasada 3, `_CANALES_GLOBALES` en la pasada 5, construido UNA vez). Las capacidades que un
+  bloque de canal declara por estructura (`ConVoz`, `ConTimestamp` en
+  `inaki/shared/channel_capacidades.py`) las lee el ensamblador sin conocer el canal.
+- **Datos**: `android.db` nuevo (dispositivos con el token guardado como sha256, sesiones,
+  eventos durables, cursores de leído, ficheros). Sin migración de bases existentes.
+- **Identidad**: emparejar es canjear un token de registro (`inaki users add|token`); el
+  vínculo es `("android", device_id)` y `inaki users unlink` o `revoke` cortan el acceso en
+  la petición siguiente.
+
+**Acción del operador** (solo si se va a usar la app):
+
+1. **Reinstalar el paquete** en cada máquina (`pip install -e .`): la dependencia nueva
+   `python-multipart` es la que parsea las subidas. FastAPI no la trae sin su extra
+   `[standard]`.
+2. Declarar `channels.android: {}` en el agente (o agentes) que se quieran ver desde la app.
+3. Apuntar el túnel (cloudflared) a `127.0.0.1:6510`. Un `host` distinto de loopback expone
+   el servicio y deja de ser confiable la cabecera en la que se apoya el rate limit.
+4. `inaki users add <id> --operador` y pasar el token a la app (el QR lleva solo el token; la
+   dirección del servidor se escribe a mano en la app).
+
+**Invariantes que dejó** (en `CLAUDE.md`): un tope de fallos por puerta no frena a quien
+estrena una puerta en cada intento (`canal-android`, rate limit de canjes por IP y global);
+un mensaje con `inflight.ack` nunca se pierde si el turno falla; la marca "trabajando" la
+suelta solo la tarea que la puso; una conversación en borrado rechaza a los escritores
+tardíos; el almacén de ficheros por sha256 y el `unlink` de huérfanos comparten un candado;
+un SVG nunca se sirve inline. → `canal-android`, `logs-sin-contenido`
+
+### `logs-sin-contenido`
+
+**El caso (2026-12)**: el diseño del chat efímero prometía "el servidor no guarda ni loguea
+el contenido". El verificador mostró que era falso: el tool loop y los providers LLM
+escribían a INFO fragmentos de 200 caracteres de los args y la salida de cada tool y de la
+respuesta del modelo, en TODOS los turnos y TODOS los canales. Un `journalctl` con nivel
+INFO era una copia parcial de las conversaciones.
+
+**Cambio**: esos fragmentos pasan a DEBUG (`inaki/kernel/_tool_loop.py`, `inaki/llm/*`);
+INFO conserva nombres, tiempos, tamaños y éxito. Los WARNING que imprimían el texto de una
+excepción imprimen su clase, con el texto a DEBUG: el mensaje de un provider puede traer
+contenido del usuario.
+
+**Acción del operador**: ninguna. Para ver los textos al diagnosticar, `inaki --debug daemon`
+(nivel DEBUG y trazas de turno en `<home>/debug/turns/`).
+
+**Invariante que dejó**: **NUNCA** loguear contenido del usuario ni del modelo a INFO o
+superior. → `logs-sin-contenido`
+
+### `kernel-para-turnos-sin-historia`
+
+**El caso (2026-12)**: el canal Android necesitaba cosas que el kernel no podía dar: un turno
+sobre un historial que el cliente manda (el efímero), rechazar en ejecución lo que deja
+rastro, avisar cuándo arranca y termina una tool, volver a la sesión de origen al entregar
+un recordatorio y operar sobre UNA conversación (paginar, contar pendientes, consolidar,
+borrar). Todo se resolvió en el kernel y no en el canal.
+
+**Cambio** (ninguno altera a Telegram, REST ni CLI):
+
+- `RunAgentUseCase.execute_inyectado(historial=, estado=, ...)`: un turno sobre un historial
+  inyectado. Comparte `_execute_turn` con `execute()` mediante una fuente de historia
+  (`_HistoriaPersistida` / `_HistoriaInyectada`): un solo camino. No toca `history.db`, la
+  memoria queda de solo lectura y el LLM ve el grupo protocolar recortado (`ventana_por_conversacion`).
+- `normalizar_grupos_protocolares` y `_drop_orphan_tool_messages` se movieron al kernel
+  (`inaki/kernel/domain/historial_protocolar.py`); el adapter SQLite los importa de ahí.
+- `ITool.trace_operations` / `ITool.leaves_trace(kwargs)` y `run_tool_loop(sin_rastro=)`: el
+  gemelo de `requires_operator`. La tool declara qué deja rastro (`memory` create/update/delete;
+  `scheduler` create/update/delete/enable/disable/run; `delegate` siempre) y el kernel lo
+  rechaza al ejecutar, no al ofrecer la tool.
+- `IIntermediateSink.tool_started(name)` / `tool_finished(name, ok)`, con implementación por
+  defecto vacía; los wrappers del turno los reenvían solo alrededor de ejecuciones reales.
+- `IInflightSource` (`ColaInflight`, `InflightDesdeHistorial`) y `run_tool_loop(inflight=)`: el
+  drenaje in-flight es inyectable.
+- `ChannelContext.reply_to`: destino dentro del canal adonde vuelve un aviso agendado;
+  `routing_key` lo usa (`{canal}:{reply_to or user_id}`).
+- `IHistoryStore.load_page` (paginación hacia atrás), `count_uninfused(agent_id, conversacion)`
+  y el filtro por conversación en la lectura de pendientes.
+- `ConsolidateMemoryUseCase.execute(conversacion=)` consolida UNA conversación SIN trim (el
+  trim es de la consolidación general) y `pendientes()` respeta `channels_infused`.
+
+**Acción del operador**: ninguna. Un `IHistoryStore` o `IIntermediateSink` propio (una
+extensión) debe implementar los métodos nuevos del port, salvo los del sink, que tienen
+default.
+
+**Invariante que dejó**: la capacidad "no dejar rastro" se declara en la tool y la hace
+cumplir el kernel en ejecución, igual que `requires_operator`: **NUNCA** decidirla en el
+canal. → `canal-android`
 
 ### `identidad-de-usuario`
 

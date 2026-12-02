@@ -12,6 +12,9 @@ mismo stream antes del ``final`` (hasta ``MAX_ENCADENADOS``); el resto vuelve en
 ``final`` como ``no_incorporados`` (cadena). Si el turno falla o se cancela, lo encolado
 vuelve igual en el ``turn.failed``: un mensaje con ``inflight.ack`` nunca se pierde.
 
+Si el ``historial`` entrante está vacío (el primer turno) el ``final`` suma ``titulo``: lo
+calcula el LLM del agente y el servidor no lo guarda (``titulos.generar_titulo``).
+
 El turno corre en una tarea que POSEE el gestor (como los persistentes): ``stop()`` la
 cancela y la cuenta, y una petición cortada la cancela (nadie recibiría la respuesta).
 """
@@ -32,6 +35,7 @@ from inaki.channels.android.adjuntos_efimeros import EPH_ID, AlmacenEfimero, Gua
 from inaki.channels.android.auth import CANAL
 from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import tipo_de_adjunto
+from inaki.channels.android.titulos import generar_titulo
 from inaki.channels.android.hub import formatear_evento
 from inaki.channels.android.mensajes import mensaje_json
 from inaki.channels.android.ports import AgenteAlcanzable
@@ -580,6 +584,14 @@ class GestorEfimeros:
             }
             if tardios:
                 payload["no_incorporados"] = "\n".join(m.content for m in tardios)
+            if not historial and resultado.respuesta.strip():
+                # El primer turno de la conversación: el título viaja en el ``final`` y el
+                # servidor no lo guarda (ni lo loguea). Sin título si el LLM falla.
+                titulo = await generar_titulo(
+                    getattr(agente, "llm", None), user_input, resultado.respuesta
+                )
+                if titulo:
+                    payload["titulo"] = titulo
             turno.emitir("final", payload)
         except asyncio.CancelledError:
             await self._fallo(turno, "cancelado")

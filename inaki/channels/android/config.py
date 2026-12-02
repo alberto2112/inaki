@@ -60,8 +60,10 @@ class AndroidListenerConfig(_ConfigBaseModel):
     apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un
     WARNING."""
 
-    port: int = Field(default=6498, ge=1, le=65535)
-    """Puerto TCP del listener (1..65535). Si está ocupado el arranque del canal
+    port: int = Field(default=6510, ge=1, le=65535)
+    """Puerto TCP del listener (1..65535). El default no choca con el admin del daemon
+    (6497), con ``inaki config web`` (6498) ni con el puerto de ejemplo del broadcast
+    de Telegram (6499). Si está ocupado el arranque del canal
     falla con un error que lo nombra: no se degrada a otro puerto."""
 
     max_upload_mb: int = Field(default=50, gt=0)

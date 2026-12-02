@@ -26,6 +26,7 @@ from inaki.channels.android.auth import (
     hash_token,
 )
 from inaki.channels.android.adjuntos_efimeros import AlmacenEfimero
+from inaki.channels.android.borrado import ESPERA_TURNO_SEGUNDOS, ServicioBorrado
 from inaki.channels.android.efimeros import GestorEfimeros
 from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import AlmacenFicheros, SqliteFicheros
@@ -115,6 +116,7 @@ def create_app(
     sse_heartbeat_seconds: float = 20,
     almacen: AlmacenFicheros | None = None,
     max_upload_mb: int = 50,
+    espera_borrado: float = ESPERA_TURNO_SEGUNDOS,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.android``."""
     if not agentes:
@@ -171,7 +173,10 @@ def create_app(
 
     @app.exception_handler(ErrorApi)
     async def _h_error_api(_: Request, exc: ErrorApi) -> JSONResponse:
-        return _error(exc.status, exc.error, exc.detalle)
+        # La forma estable ``{error, detalle}`` más los campos extra del error (``pendientes``).
+        return JSONResponse(
+            {"error": exc.error, "detalle": exc.detalle, **exc.extra}, status_code=exc.status
+        )
 
     @app.exception_handler(NoAutenticadoError)
     async def _h_no_autenticado(_: Request, exc: NoAutenticadoError) -> JSONResponse:
@@ -278,6 +283,14 @@ def create_app(
         media=ServicioMedia(agentes=agentes, almacen=almacen, turnos=turnos),
         ficheros=almacen.ficheros,
         max_upload_mb=max_upload_mb,
+        borrado=ServicioBorrado(
+            sesiones=sesiones,
+            ficheros=almacen.ficheros,
+            hub=hub,
+            turnos=turnos,
+            agentes=agentes,
+            espera_turno=espera_borrado,
+        ),
     )
     registrar_rutas_ficheros(app, autenticado=autenticado, ficheros=almacen.ficheros)
     registrar_rutas_efimeras(

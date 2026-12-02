@@ -232,6 +232,54 @@ class SqliteSesiones:
                 return None
         return await self.obtener(usuario_id, session_id)
 
+    async def titular_si_vacio(
+        self, usuario_id: str, session_id: str, titulo: str
+    ) -> Sesion | None:
+        """Pone el título automático SOLO si la sesión persistente aún no tiene ninguno.
+
+        Es el único camino del título automático y es atómico: un renombrado que llegó
+        mientras el LLM pensaba gana siempre (la condición vive en el ``UPDATE``). No toca
+        ``actualizada``. ``None`` si no se escribió (borrada, renombrada, Bandeja).
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            cur = await db.execute(
+                "UPDATE sesiones SET titulo = ? "
+                "WHERE usuario_id = ? AND session_id = ? AND tipo = ? AND titulo IS NULL",
+                (titulo, usuario_id, session_id, TIPO_PERSISTENTE),
+            )
+            await db.commit()
+            if cur.rowcount != 1:
+                return None
+        return await self.obtener(usuario_id, session_id)
+
+    async def borrar(self, usuario_id: str, session_id: str) -> bool:
+        """Borra la sesión, sus eventos durables y su cursor de leído, en UNA transacción.
+
+        Los eventos llevan el contenido de la sesión (``message.created``): S2 pide que el
+        contexto desaparezca de la base de datos. Algunos cargan el id en ``$.session_id`` y
+        otros (``session.created``/``session.updated``) en ``$.session.session_id``.
+        ``True`` si la fila existía.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                "DELETE FROM eventos WHERE usuario_id = ? AND COALESCE("
+                "json_extract(payload, '$.session_id'), "
+                "json_extract(payload, '$.session.session_id')) = ?",
+                (usuario_id, session_id),
+            )
+            await db.execute(
+                "DELETE FROM leidos WHERE usuario_id = ? AND session_id = ?",
+                (usuario_id, session_id),
+            )
+            cur = await db.execute(
+                "DELETE FROM sesiones WHERE usuario_id = ? AND session_id = ?",
+                (usuario_id, session_id),
+            )
+            await db.commit()
+            return cur.rowcount == 1
+
     # --- eventos durables ---------------------------------------------------------
 
     async def agregar_evento(

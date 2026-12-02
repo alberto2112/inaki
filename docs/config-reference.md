@@ -1308,7 +1308,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | Field | Type | Default | Secret |
 |---|---|---|---|
 | `host` | `str` | `'127.0.0.1'` |  |
-| `port` | `int` | `6498` |  |
+| `port` | `int` | `6510` |  |
 | `max_upload_mb` | `int` | `50` |  |
 | `rate_limit_per_minute` | `int` | `60` |  |
 | `sse_heartbeat_seconds` | `int` | `20` |  |
@@ -1318,7 +1318,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 
 **`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente y deja de ser confiable la cabecera ``CF-Connecting-IP`` en la que se apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un WARNING.
 
-**`port`** — Puerto TCP del listener (1..65535). Si está ocupado el arranque del canal falla con un error que lo nombra: no se degrada a otro puerto.
+**`port`** — Puerto TCP del listener (1..65535). El default no choca con el admin del daemon (6497), con ``inaki config web`` (6498) ni con el puerto de ejemplo del broadcast de Telegram (6499). Si está ocupado el arranque del canal falla con un error que lo nombra: no se degrada a otro puerto.
 
 **`max_upload_mb`** — Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio, documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a cada petición. Debe ser mayor que 0.
 

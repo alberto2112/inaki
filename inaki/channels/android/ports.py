@@ -9,8 +9,10 @@ from __future__ import annotations
 from typing import Protocol
 
 from inaki.kernel.conversation_history import ConversationHistory
-from inaki.kernel.run_agent import RunAgentUseCase
+from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
+from inaki.kernel.run_agent import RunAgentUseCase
+from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message
 
 
@@ -73,6 +75,14 @@ class ProcesadorDeFotos(Protocol):
     ) -> ResultadoDeFoto: ...
 
 
+class Consolidador(Protocol):
+    """``ConsolidateMemoryUseCase``: lo que el canal usa para "aprender y borrar" una sesión."""
+
+    async def pendientes(self, conversacion: IdentityScope) -> int: ...
+
+    async def execute(self, conversacion: IdentityScope | None = None) -> str: ...
+
+
 class AgenteAlcanzable(Protocol):
     """Lo que el canal lee de un ``AgentRuntime`` que declara ``channels.android``."""
 
@@ -90,6 +100,16 @@ class AgenteAlcanzable(Protocol):
 
     @property
     def history(self) -> ConversationHistory: ...
+
+    @property
+    def llm(self) -> ILLMProvider: ...
+
+    """El LLM del agente: de ahí sale el título automático de una conversación."""
+
+    @property
+    def consolidate_memory(self) -> Consolidador | None: ...
+
+    """``None`` si el agente no consolida memoria: no hay nada que aprender al borrar."""
 
     @property
     def transcribe_audio(self) -> Transcriptor | None: ...

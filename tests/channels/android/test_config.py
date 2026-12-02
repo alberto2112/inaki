@@ -36,7 +36,9 @@ def test_defaults_del_agente_y_capacidades() -> None:
 
 def test_defaults_del_listener(tmp_path: Path) -> None:
     cfg = AndroidListenerConfig()
-    assert (cfg.host, cfg.port) == ("127.0.0.1", 6498)
+    # 6497 es el admin, 6498 `inaki config web` y 6499 el ejemplo documentado del
+    # broadcast de Telegram: el listener no choca con ninguno.
+    assert (cfg.host, cfg.port) == ("127.0.0.1", 6510)
     assert cfg.max_upload_mb == 50
     assert cfg.rate_limit_per_minute == 60
     assert cfg.sse_heartbeat_seconds == 20

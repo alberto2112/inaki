@@ -1,0 +1,241 @@
+# Canal Android
+
+Referencia del canal `android`: la API `/v1` (REST + SSE) que sirve a la app móvil. Una
+sesión de la app = un contexto; hay sesiones persistentes, una Bandeja para lo proactivo y
+chats efímeros cuyo contexto solo vive en el dispositivo. La app vive en otro repo: acá
+está lo que el servidor garantiza.
+
+Código: `inaki/channels/android/` (el docstring de cada módulo resume su pieza). Config:
+[`config-reference.md`](config-reference.md) (`channels.android` y `listeners.android`).
+
+## Lo esencial
+
+| Tema | Decisión |
+|---|---|
+| Tier | **Listener global** (`listeners.android`, un puerto por proceso) + **config por agente** (`channels.android`) |
+| Quién abre el puerto | Cualquier agente que declare `channels.android`. No hay `enabled`: sin `listeners.android` rigen los defaults del modelo |
+| Exposición | Listener propio en `127.0.0.1:6510` detrás de Cloudflare Tunnel. NUNCA monta `/admin` |
+| Identidad | Se empareja canjeando un token de registro de identidad; el canal no importa `inaki.identity` (usa `IIdentityGate`) |
+| Servidores | La app los guarda a mano. El servidor no conoce su URL pública; no hay `public_url` |
+| Errores | Siempre `{"error": "<clase>", "detalle": "<texto>"}`, clase estable, nunca `str(exc)` |
+
+## Tiers
+
+- **Global**: el listener HTTP, el hub SSE, `android.db` y el gestor de turnos se construyen
+  UNA vez (`_CANALES_GLOBALES` en `inaki/app/assembly.py`, pasada 5), con los agentes que
+  declaran el canal. Su config está en `GlobalConfig.listeners.android`.
+- **Por agente**: `channels.android` (`voice_enabled`, `add_llm_timestamp`). Su sola presencia
+  hace al agente alcanzable desde la app (aparece en `GET /v1/me` de los usuarios que lo
+  tienen permitido). El outbound de cada agente se registra en la pasada 3.
+- Un agente sin el bloque no existe para la app; un usuario solo ve los agentes que
+  `UsuarioResuelto.permite`.
+
+## Seguridad
+
+- **Listener propio** (`host:port`, default `127.0.0.1:6510`). Un `host` no loopback expone el
+  servicio directo y la cabecera `CF-Connecting-IP`, de la que depende el rate limit, deja de
+  ser confiable: el arranque lo avisa con un WARNING. Si el `bind()` falla, el arranque falla
+  y lo nombra.
+- **Bearer de dispositivo.** El emparejamiento entrega un `token_dispositivo`; el servidor
+  guarda solo su sha256 (`android.db`, tabla `dispositivos`). El dueño sale del vínculo
+  `("android", device_id)` en `identity.db`: con `inaki users unlink` o `inaki users revoke`
+  el token deja de servir en la petición siguiente, y el flujo SSE abierto se corta en el
+  siguiente latido.
+- **Rate limit por IP** (`CF-Connecting-IP`, si no el peer del socket):
+  - cualquier ruta: `rate_limit_per_minute` (default 60);
+  - `/v1/pair`: además 10 por minuto;
+  - **canjes fallidos**: 5 por IP y hora, y 30 en total por hora (frena la rotación de IP).
+    Hace falta el tope propio porque la identidad cuenta los fallos por *puerta* y cada
+    intento de `/v1/pair` estrena un `device_id`: sin él su contador nunca subiría. El cupo
+    se reserva antes de canjear y se libera si el canje no fue un fallo.
+- **Descargas** (`GET /v1/files/{id}`) solo para el dueño; un fichero ajeno o inexistente es
+  un 404 indistinguible.
+- **Logs**: INFO no lleva texto del usuario ni del modelo (ver `logs-sin-contenido` en
+  [`migraciones.md`](migraciones.md)). `inaki --debug daemon` los muestra.
+
+## Emparejar un dispositivo
+
+1. El operador da de alta al usuario y emite un token: `inaki users add <id>` /
+   `inaki users token <id>` (imprime el token; el QR de la app lleva **solo el token**).
+2. En la app, el usuario escribe a mano la dirección del servidor y escanea o pega el token.
+3. `POST /v1/pair` canjea el token (`IIdentityGate.canjear`), crea el vínculo
+   `("android", device_id)` y devuelve el bearer de dispositivo.
+
+Administración (sin daemon, no hay UI de admin en la app): `inaki users add|token|links|unlink|revoke`.
+`inaki users links <id>` lista las puertas; `inaki users unlink android <device_id>`
+corta un dispositivo.
+
+## API `/v1`
+
+Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositivo>`
+(401 `no_autenticado`).
+
+| Método y ruta | Cuerpo / query | Éxito | Errores propios |
+|---|---|---|---|
+| `POST /v1/pair` | `{token_registro, nombre_dispositivo}` | 200 `{token_dispositivo, device_id, usuario, agentes}` | 401 `token_invalido`, 429 `canjes_agotados` |
+| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion}]}` | |
+| `GET /v1/sessions` | | 200 `{sesiones: [...]}` (cada una con `trabajando`) | |
+| `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
+| `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
+| `GET /v1/sessions/{id}/messages` | `?before=<id>&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente}` | 404 `sesion_no_encontrada` / `agente_no_disponible` |
+| `POST /v1/sessions/{id}/messages` | JSON `{texto}` o multipart (`texto`, `files[]`, `voz`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 413 `adjunto_demasiado_grande`, 422, 503 `servidor_reiniciando` |
+| `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
+| `POST /v1/sessions/{id}/read` | `{seq}` | 200 `{session_id, no_leidos}` | 404 |
+| `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
+| `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
+| `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
+| `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
+| `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
+
+Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
+`solicitud_invalida` (campo y motivo, sin echar el valor), 429 `limite_excedido` (con
+`Retry-After`), 500 `error_interno` (solo la clase va al log). Un error puede traer campos
+extra además de `{error, detalle}` (hoy: `pendientes` en `sin_consolidar`).
+
+Notas de forma:
+
+- `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
+  hay más). Los mensajes tienen la misma forma que el evento `message.created`, para que el
+  cliente deduplique por `id`.
+- `POST .../messages` responde 202 al instante: el turno corre en una tarea que posee el
+  canal, no la petición. `estado` dice qué pasó con el mensaje (turno lanzado, en vuelo,
+  depositado sin turno). Con voz sin transcripción hay `aviso`.
+
+## SSE: `GET /v1/events`
+
+Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
+
+| Tipo | Durable |
+|---|---|
+| `message.created`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
+| `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
+
+- **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
+  inválido o cayó fuera de lo retenido (`event_retention_hours`, default 72), envía `resync`:
+  la app vuelve a leer el estado completo.
+- **Heartbeat**: un comentario `: ping` cada `sse_heartbeat_seconds` (default 20). En ese
+  latido también se verifica que el vínculo siga vigente.
+- **`server.restarting`** lo emite `stop()` antes de cerrar los flujos.
+- **Backpressure**: un cliente que no consume (1000 eventos sin leer) se corta; al reconectar
+  recupera lo durable.
+- Formato: `event: <tipo>\ndata: <json>\nid: <seq>\n\n` (el `id` solo en durables).
+
+## Turno persistente
+
+Scope de conversación `(agent_id, "android", session_id)`, identidad `("user", usuario_id)`,
+`es_operador = rol == operador`. El routing "scope ocupado / libre" es el del kernel
+(`dispatch_inbound_turn`), el mismo que usa Telegram.
+
+Orden de eventos de un turno que corre:
+
+```
+message.created (usuario) · turn.started · [turn.thinking · tool.* · turn.intermediate]*
+· message.created (asistente) · turn.finished        (o turn.failed en vez del cierre)
+```
+
+- **Ocupado**: un mensaje con el scope ocupado se persiste y se incorpora al turno en curso
+  (`message.created` del usuario + `inflight.ack`). `GET /v1/sessions` marca `trabajando`.
+- **Cancelar**: `POST .../cancel` cancela el turno vivo de esa sesión.
+- **`trabajando`** lo suelta solo la tarea que lo puso: una tarea vieja que termina no libera
+  la marca de la nueva.
+- **Fallo**: `turn.failed` lleva `error_clase` (clasificada, nunca el texto de la excepción).
+- **Reinicio**: durante `stop()` un mensaje nuevo recibe 503 `servidor_reiniciando`; el
+  drenaje espera los turnos en vuelo y su entrega.
+
+## Entrega proactiva
+
+Lo que el agente dice por su cuenta (recordatorios, `bg-N`, `channel_send`) llega por
+`AndroidChannelOutbound` + `EntregaProactiva`. El `chat_id` del destino es:
+
+| Destino | Dónde cae |
+|---|---|
+| `android:<usuario>/<sesion>` | esa sesión (el recordatorio agendado desde ella vuelve vía `ChannelContext.reply_to`) |
+| `android:<usuario>` | la **Bandeja** del agente para ese usuario (sesión fija, título no editable, se recrea sola) |
+| `<sesion>` pelada | lo que manda la cola de `bg-N` (`task.chat_id` es la sesión) |
+
+Una sesión borrada, ajena o de otro agente no se pierde ni se filtra: cae en la Bandeja con
+una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
+`conversation_identity`, que el borrado no toca.
+
+## Media
+
+- `POST .../messages` acepta JSON `{texto}` o `multipart/form-data` con `texto`, `files` /
+  `files[]` (hasta 10) y `voz` (0..1). El tope `max_upload_mb` (default 50, por debajo de
+  los 100 MB de Cloudflare) se hace cumplir dos veces: con `Content-Length` antes de leer y
+  mientras se lee (un cliente puede mentir o mandar `chunked`). Pasado el tope, 413.
+  Texto: máximo 20 000 caracteres.
+- **Almacén**: `<workspace>/android/<sha256>.<ext>`; un fichero en disco, una fila por
+  (usuario, sesión) con un `file_id` aleatorio, que es lo único que sale al cliente. El
+  nombre declarado es solo una etiqueta: nunca decide la ruta.
+- **Voz**: se transcribe con `TranscribeAudioUseCase` (`voice_enabled`). El bloque `@audio`
+  de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).
+- **Foto**: con `process_photo` y el slot de turno ya tomado antes del análisis, como en
+  Telegram. **Varios ficheros**: un `@album` sin análisis. **Un fichero**: con caption corre
+  el turno; sin caption se deposita sin turno.
+- **Descarga**: `GET /v1/files/{file_id}`. Audio, vídeo e imagen salen `inline`; el resto,
+  `attachment`. **Un SVG nunca sale inline** (puede llevar script) y todas las respuestas
+  llevan `X-Content-Type-Options: nosniff` y `Content-Security-Policy: sandbox; default-src 'none'`.
+- Salidas del agente: todos los `OutboundKind`.
+
+## Chat efímero
+
+El contexto vive en el dispositivo: la app manda el historial en cada turno y el servidor no
+guarda nada de él.
+
+- `POST /v1/ephemeral/turn`: `datos` = `{agent_id, eph_id, historial, estado, texto}`. Corre
+  `execute_inyectado` (comparte `_execute_turn` con el turno persistente) y cuenta el turno
+  por el stream de la PROPIA petición: `turn.started · [turn.thinking · tool.* ·
+  turn.intermediate]* · final` (o `turn.failed`), sin `id:` y sin pasar por el hub.
+- **Nada persiste**: ni `history.db`, ni la respuesta, ni logs con contenido. La memoria es de
+  solo lectura. El tracer es una lista de permitidos (`TracerSinContenido`): nombres de
+  tool, contadores y banderas, nunca texto.
+- **Validación del historial** (422 explícito, el servidor no recorta en silencio):
+  `historial_demasiado_grande` (más de 500 mensajes o `datos` sobre 2 MB) o
+  `solicitud_invalida` (forma, rol `system`, campos `thinking`/`provider_content`, texto
+  sobre 20 000). Los roles admitidos son `user`, `assistant`, `tool` y `tool_result`.
+- **Lo que deja rastro se rechaza al ejecutar** (`sin_rastro`): `memory` create/update/delete,
+  `scheduler` create/update/delete/enable/disable/run y `delegate` en TODOS sus modos (un hijo
+  correría con las tools del padre sin la restricción). Sigue libre, por decisión: `background_tasks(cancel)`,
+  `write_file` y los envíos a otros canales.
+- **Mensajes en vuelo**: lo que llega a tiempo se incorpora en el mismo turno (checkpoints del
+  kernel) y recibe `inflight.ack`. Lo que llega cuando el turno ya cierra se une con `\n` y
+  corre otro turno en el MISMO stream antes del `final` (hasta 3 encadenados). El resto vuelve
+  en el `final` como `no_incorporados` (**cadena**, no lista). Si el turno falla o se cancela,
+  `turn.failed` devuelve ese texto igual: un mensaje con `inflight.ack` nunca se pierde.
+- **`final`**: `{respuesta, mensajes_nuevos, estado, no_incorporados?, titulo?}`.
+- **Adjuntos temporales**: `<workspace>/android/efimeras/<eph_id>/`, sin dedupe ni fila. Se
+  borran con `DELETE /v1/ephemeral/{eph_id}` o por el barrido de TTL
+  (`ephemeral_attachment_ttl_hours`, default 24). Todo borrado pasa por una compuerta
+  (hijo directo de la raíz, nombre con forma de `eph_id`, ni la ruta ni su padre symlink).
+
+## Borrar una sesión
+
+`DELETE /v1/sessions/{id}?consolidar=si|no`:
+
+1. La sesión se marca "borrándose": un mensaje que llegue durante el borrado recibe 409
+   `sesion_borrandose`, y uno que llegue después, 404.
+2. Se cancela el turno vivo de ESA sesión y se espera (409 `turno_en_curso` si no termina).
+3. Sin `consolidar` y con datos sin consolidar: **409 `sin_consolidar`** con `pendientes: N`
+   y no se borra nada (la app pregunta). `consolidar=si` consolida solo esa conversación y
+   borra; `consolidar=no` borra sin aprender. Si consolidar falla: 502
+   `consolidacion_fallida` y no se borra.
+4. Se borran `history.db` (el scope), las filas de ficheros (el fichero en disco solo si
+   ninguna otra fila lo usa: el almacén es por sha256), los eventos durables, el cursor de
+   leído y la fila de la sesión, y se emite `session.deleted`.
+
+Se conservan los recuerdos ya consolidados y `conversation_identity`. Las delegaciones `bg-N`
+en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una nota.
+
+## Títulos
+
+Una llamada corta al `llm` del agente, sin tools, sobre el primer intercambio. En una sesión
+persistente corre en segundo plano y llega como `session.updated`; en un efímero viaja en el
+`final` y el servidor no lo guarda. Un fallo no rompe el turno: no hay título y se loguea solo
+la clase de la excepción.
+
+## Para extender el canal
+
+- Los errores se levantan como `ErrorApi(status, error, detalle, **extra)`; la app decide por
+  `error`. Una clase nueva es parte del contrato con la app.
+- Todo evento nuevo declara si es durable o transitorio en `hub.py` (`publicar` lo valida).
+- Un fichero que sale al cliente pasa por `GET /v1/files`: no sirvas rutas del disco.

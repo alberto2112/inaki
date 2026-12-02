@@ -67,6 +67,9 @@ class Autenticador:
             raise NoAutenticadoError("Token de dispositivo desconocido.")
         usuario = await self._gate.resolver(CANAL, dispositivo.device_id)
         if usuario is None:
+            # Desvincular y revocar no tienen vuelta atrás: la fila se purga para que el
+            # token no reviva si alguien re-vincula a mano el mismo ``device_id``.
+            await self._store.borrar(dispositivo.device_id)
             raise NoAutenticadoError("El dispositivo ya no está vinculado a un usuario.")
         await self._store.tocar(dispositivo.device_id)
         return Autenticado(dispositivo=dispositivo, usuario=usuario)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import sqlite3
@@ -166,6 +167,28 @@ def test_dispositivo_desvinculado_es_401(
     # `inaki users unlink android <id>` / `revoke`: la compuerta ya no resuelve la puerta.
     fake_identity_gate._puertas.clear()  # noqa: SLF001
 
+    assert cliente.get("/v1/me", headers=headers).status_code == 401
+
+
+def test_dispositivo_desvinculado_se_purga_y_su_token_no_revive(
+    cliente: TestClient,
+    fake_identity_gate: FakeIdentityGate,
+    marta: UsuarioResuelto,
+    store: SqliteDispositivos,
+) -> None:
+    fake_identity_gate.registrar_token("t", marta)
+    cuerpo = _emparejar(cliente, "t")
+    headers = {"Authorization": f"Bearer {cuerpo['token_dispositivo']}"}
+    device_id = cuerpo["device_id"]
+    puertas = dict(fake_identity_gate._puertas)  # noqa: SLF001
+
+    # Desvincular o revocar no tiene vuelta atrás: el primer 401 borra la fila.
+    fake_identity_gate._puertas.clear()  # noqa: SLF001
+    assert cliente.get("/v1/me", headers=headers).status_code == 401
+    assert device_id not in asyncio.run(store.listar_ids())
+
+    # Re-vincular a mano el mismo device_id no revive el token viejo.
+    fake_identity_gate._puertas.update(puertas)  # noqa: SLF001
     assert cliente.get("/v1/me", headers=headers).status_code == 401
 
 

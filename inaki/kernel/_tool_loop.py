@@ -191,7 +191,10 @@ async def _reroute_visible_tools(
     try:
         candidatos = await reroute_tools(texto)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[in-flight] reroute de tools falló (agent=%s): %s", agent_id, exc)
+        logger.warning(
+            "[in-flight] reroute de tools falló (agent=%s): %s", agent_id, type(exc).__name__
+        )
+        logger.debug("[in-flight] reroute de tools falló: %s", exc)
         return 0
 
     agregadas = 0
@@ -682,10 +685,11 @@ async def run_tool_loop(
                 tool_trace.append(result_msg)
             if persist_message is not None:
                 await persist_message(result_msg)
-            logger.info(
-                "Tool '%s' ejecutada: success=%s, kwargs=%.200s, output=%.200s",
+            # INFO sin contenido: los args y la salida llevan texto del usuario y del modelo.
+            logger.info("Tool '%s' ejecutada: success=%s", tool_name, result.success)
+            logger.debug(
+                "Tool '%s' contenido: kwargs=%.200s, output=%.200s",
                 tool_name,
-                result.success,
                 str(kwargs),
                 result.output or "",
             )
@@ -760,8 +764,9 @@ async def run_tool_loop(
             logger.warning(
                 "[kill-switch] wrap-up LLM call falló para '%s': %s — cierro con texto fijo",
                 agent_id,
-                exc,
+                type(exc).__name__,
             )
+            logger.debug("[kill-switch] wrap-up LLM call falló: %s", exc)
         return "🛑 Tarea detenida a pedido del usuario."
 
     logger.warning("Máximo de iteraciones de tool calls alcanzado para '%s'", agent_id)
@@ -788,7 +793,8 @@ async def run_tool_loop(
             logger.warning(
                 "Fallback LLM call tras max_iterations falló para '%s': %s",
                 agent_id,
-                exc,
+                type(exc).__name__,
             )
+            logger.debug("Fallback LLM call tras max_iterations falló: %s", exc)
 
     raise ToolLoopMaxIterationsError(last_response=last_text)

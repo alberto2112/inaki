@@ -149,7 +149,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         message = data["choices"][0]["message"]
         content = message.get("content") or ""
         tool_calls = message.get("tool_calls") or []
-        logger.info("%s", self._format_response_log(self._provider_label, content, tool_calls))
+        self._log_response(self._provider_label, content, tool_calls)
         return LLMResponse(
             text_blocks=[content] if content else [],
             tool_calls=tool_calls,

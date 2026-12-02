@@ -27,6 +27,9 @@ MAX_FICHEROS = 10
 JSON_MAXIMO = 256 * 1024
 """Bytes máximos de un cuerpo JSON: es solo texto."""
 _CAMPOS_FICHERO = ("files", "files[]")
+DATOS_MAXIMO = 4 * 1024 * 1024
+"""Bytes máximos de la parte ``datos`` (el historial del turno efímero). El tope con motivo
+explícito (422) lo pone el turno efímero; este solo evita que el parser lea sin límite."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ class Entrada:
     texto: str | None = None
     ficheros: list[Subida] = field(default_factory=list)
     voz: Subida | None = None
+    datos: str | None = None
+    """El JSON de la parte ``datos`` (solo en el turno efímero; el resto lo ignora)."""
 
 
 def _demasiado_grande(max_bytes: int) -> ErrorApi:
@@ -122,13 +127,41 @@ async def _leer_json(request: Request, max_bytes: int) -> Entrada:
     return Entrada(texto=texto)
 
 
-async def _leer_multipart(request: Request, max_bytes: int) -> Entrada:
+async def leer_entrada_efimera(request: Request, max_upload_mb: int) -> Entrada:
+    """Como ``leer_entrada`` pero para el turno efímero: el JSON viaja en ``datos``.
+
+    Multipart: una parte ``datos`` (JSON) más ``files[]`` / ``voz`` opcionales. JSON puro:
+    el cuerpo ES ``datos``. Lo que traiga ``datos`` lo valida el turno efímero.
+    """
+    max_bytes = max_upload_mb * 1024 * 1024
+    declarado = request.headers.get("content-length")
+    if declarado is not None and declarado.isdigit() and int(declarado) > max_bytes:
+        raise _demasiado_grande(max_bytes)
+    tipo = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if tipo == "multipart/form-data":
+        entrada = await _leer_multipart(request, max_bytes, con_datos=True)
+    elif tipo == "application/json":
+        cuerpo = bytearray()
+        async for trozo in _flujo_acotado(request, min(max_bytes, DATOS_MAXIMO)):
+            cuerpo += trozo
+        entrada = Entrada(datos=bytes(cuerpo).decode("utf-8", errors="replace"))
+    else:
+        raise _invalida("El cuerpo debe ser application/json o multipart/form-data.")
+    if entrada.datos is None:
+        raise _invalida("Falta la parte datos.")
+    if entrada.voz is not None and entrada.ficheros:
+        raise _invalida("Una nota de voz no se combina con ficheros en el mismo mensaje.")
+    return entrada
+
+
+async def _leer_multipart(request: Request, max_bytes: int, *, con_datos: bool = False) -> Entrada:
     parser = MultiPartParser(
         request.headers,
         _flujo_acotado(request, max_bytes),
         max_files=MAX_FICHEROS + 1,
         max_fields=8,
-        max_part_size=TEXTO_MAXIMO * 4 + 1024,  # el texto en UTF-8; el resto son ficheros
+        # el texto en UTF-8; el resto son ficheros (y, en el efímero, el historial)
+        max_part_size=DATOS_MAXIMO if con_datos else TEXTO_MAXIMO * 4 + 1024,
     )
     try:
         formulario = await parser.parse()
@@ -139,7 +172,11 @@ async def _leer_multipart(request: Request, max_bytes: int) -> Entrada:
 
     entrada = Entrada()
     try:
-        entrada.texto = _validar_texto(formulario.get("texto"))
+        if con_datos:
+            datos = formulario.get("datos")
+            entrada.datos = datos if isinstance(datos, str) else None
+        else:
+            entrada.texto = _validar_texto(formulario.get("texto"))
         for campo, valor in formulario.multi_items():
             if not isinstance(valor, UploadFile):
                 continue

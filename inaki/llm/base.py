@@ -1,3 +1,4 @@
+import logging
 from abc import abstractmethod
 from collections.abc import AsyncIterator
 
@@ -6,6 +7,8 @@ from pydantic import BaseModel
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.shared.message import Message, Role
+
+logger = logging.getLogger(__name__)
 
 
 class ResolvedLLMConfig(BaseModel):
@@ -61,10 +64,11 @@ class BaseLLMProvider(ILLMProvider):
 
     @staticmethod
     def _format_response_log(provider: str, content: str, tool_calls: list[dict]) -> str:
-        """Formato unificado del log INFO por cada respuesta del LLM.
+        """Línea de DEBUG con el contenido de la respuesta del LLM.
 
         Si hay tool_calls → enumera nombre(args_truncados) de cada call.
-        Si no → preview del contenido textual.
+        Si no → preview del contenido textual. Lleva texto del usuario y del modelo: nunca
+        va a INFO (ver ``_log_response``).
         """
         if tool_calls:
             summary = ", ".join(
@@ -74,6 +78,16 @@ class BaseLLMProvider(ILLMProvider):
             )
             return f"{provider} response: tool_calls=[{summary}]"
         return f"{provider} response: content_preview={content[:200]}"
+
+    @classmethod
+    def _log_response(cls, provider: str, content: str, tool_calls: list[dict]) -> None:
+        """Loguea una respuesta del LLM: INFO sin contenido, el contenido a DEBUG."""
+        nombres = ", ".join(str(tc.get("function", {}).get("name", "?")) for tc in tool_calls)
+        logger.info(
+            "%s response: content_chars=%d, tool_calls=[%s]", provider, len(content), nombres
+        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("%s", cls._format_response_log(provider, content, tool_calls))
 
     @staticmethod
     def _build_messages(messages: list[Message], system_prompt: str) -> list[dict]:

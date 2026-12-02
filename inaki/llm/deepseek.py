@@ -239,7 +239,7 @@ class DeepSeekProvider(OpenAICompatibleProvider):
             content, tool_calls, message = await self._recover_dsml(content, message, payload)
 
         reasoning = message.get("reasoning_content") or None
-        logger.info("%s", self._format_response_log("DeepSeek", content, tool_calls))
+        self._log_response("DeepSeek", content, tool_calls)
 
         return LLMResponse(
             text_blocks=[content] if content else [],

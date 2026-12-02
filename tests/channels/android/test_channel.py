@@ -189,3 +189,69 @@ async def test_stop_drena_el_turno_en_vuelo_antes_de_cerrar_los_flujos(
     eventos = await canal._sesiones.eventos_desde("marta", 0)
     assert [e.tipo for e in eventos][-2:] == ["message.created", "turn.finished"]
     assert eventos[-2].payload["message"]["content"] == "respuesta tardía"
+
+
+async def test_stop_cancela_los_turnos_efimeros_y_el_barrido() -> None:
+    """``stop()`` drena los efímeros (cancelando los que no terminan) y para el barrido."""
+    entrada = asyncio.Event()
+    liberar = asyncio.Event()
+
+    class _Agente:
+        async def execute_inyectado(self, **_: object) -> object:
+            entrada.set()
+            await liberar.wait()
+            raise AssertionError("no debió terminar")
+
+    from tests.channels.android.test_efimeros import MARTA
+
+    cfg = AndroidListenerConfig(host="127.0.0.1", port=_puerto_libre())
+    canal = AndroidChannel(
+        cfg,
+        {"dev": agente_falso("dev", run_agent=_Agente())},
+        FakeIdentityGate(),  # type: ignore[arg-type]
+    )
+    await canal.start()
+    assert canal._barrido is not None and not canal._barrido.done()
+    barrido = canal._barrido
+
+    flujo = await canal.efimeros.iniciar(
+        MARTA, "dev", "eph-0123456789", historial=[], estado=None, tamano_datos=2, texto="hola"
+    )
+    eventos: list[str] = []
+
+    async def leer() -> None:
+        async for trozo in flujo:
+            eventos.append(trozo)
+
+    lector = asyncio.create_task(leer())
+    await asyncio.wait_for(entrada.wait(), 2)
+
+    canal._espera_drenaje = 0.05
+    await canal.stop()
+    await asyncio.wait_for(lector, 2)
+    await canal.stop()  # idempotente
+
+    assert barrido.done()
+    assert any("turn.failed" in e and "cancelado" in e for e in eventos)
+
+
+async def test_stop_drena_persistentes_y_efimeros_a_la_vez() -> None:
+    """El peor caso de ``stop()`` es UNA espera de drenaje, no la suma de las dos."""
+    arrancaron: list[str] = []
+    ambos = asyncio.Event()
+
+    def _falso(nombre: str):
+        async def drenar(_: float) -> None:
+            arrancaron.append(nombre)
+            if len(arrancaron) == 2:
+                ambos.set()
+            await asyncio.wait_for(ambos.wait(), 1)  # solo sale si el otro también arrancó
+
+        return drenar
+
+    canal = _canal(_puerto_libre())
+    canal.turnos.drenar = _falso("turnos")  # type: ignore[method-assign]
+    canal.efimeros.drenar = _falso("efimeros")  # type: ignore[method-assign]
+    await canal.start()
+    await canal.stop()
+    assert sorted(arrancaron) == ["efimeros", "turnos"]

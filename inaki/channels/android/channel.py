@@ -12,7 +12,9 @@ from collections.abc import Mapping
 import uvicorn
 
 from inaki.channels.android.app import create_app
+from inaki.channels.android.adjuntos_efimeros import AlmacenEfimero
 from inaki.channels.android.config import AndroidListenerConfig
+from inaki.channels.android.efimeros import GestorEfimeros
 from inaki.channels.android.entrega import EntregaProactiva
 from inaki.channels.android.ficheros import AlmacenFicheros, SqliteFicheros
 from inaki.channels.android.hub import HubEventos
@@ -62,6 +64,12 @@ class AndroidChannel(IChannel):
         almacen = AlmacenFicheros(self._ficheros)
         self.turnos = GestorTurnos(sesiones=self._sesiones, hub=self.hub, agentes=agentes)
         """Los turnos persistentes en curso: ``stop()`` los drena."""
+        self.efimeros = GestorEfimeros(
+            agentes=agentes,
+            almacen=AlmacenEfimero(),
+            sse_heartbeat_seconds=config.sse_heartbeat_seconds,
+        )
+        """Los turnos efímeros en curso y sus adjuntos temporales: ``stop()`` los cancela."""
         self.entrega = EntregaProactiva(
             sesiones=self._sesiones,
             servicio=servicio,
@@ -81,11 +89,13 @@ class AndroidChannel(IChannel):
             hub=self.hub,
             servicio=servicio,
             turnos=self.turnos,
+            efimeros=self.efimeros,
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
             almacen=almacen,
             max_upload_mb=config.max_upload_mb,
         )
         self._purga: asyncio.Task[None] | None = None
+        self._barrido: asyncio.Task[None] | None = None
         self._server: uvicorn.Server | None = None
         self._tarea: asyncio.Task[None] | None = None
         self._sock: socket.socket | None = None
@@ -106,6 +116,7 @@ class AndroidChannel(IChannel):
         await self._ficheros.ensure_schema()
         self.hub.reabrir()
         self.turnos.reabrir()
+        self.efimeros.reabrir()
         # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene
         # que romper start() (``broadcast-arranque-observable``), no morir en una task de
         # fondo mientras se loguea éxito.
@@ -124,6 +135,13 @@ class AndroidChannel(IChannel):
             raise
         # Purga de eventos vencidos: al arrancar y luego cada hora (tarea de fondo).
         self._purga = asyncio.create_task(self.hub.bucle_purga(), name="android-purga")
+        # Barrido de adjuntos efímeros vencidos: al arrancar y luego cada hora.
+        self._barrido = asyncio.create_task(
+            self.efimeros.almacen.bucle_barrido(
+                self.efimeros.workspaces(), self._cfg.ephemeral_attachment_ttl_hours
+            ),
+            name="android-barrido-efimeras",
+        )
         logger.info("Canal Android escuchando en %s:%d", cfg.host, self._sock.getsockname()[1])
 
     @staticmethod
@@ -155,14 +173,20 @@ class AndroidChannel(IChannel):
 
     async def stop(self) -> None:
         server, tarea, sock, purga = self._server, self._tarea, self._sock, self._purga
-        self._server = self._tarea = self._sock = self._purga = None
-        if purga is not None:
-            purga.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await purga
+        barrido = self._barrido
+        self._server = self._tarea = self._sock = self._purga = self._barrido = None
+        for fondo in (purga, barrido):
+            if fondo is not None:
+                fondo.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await fondo
         # Drenaje: ya no entran turnos nuevos y los vivos terminan (o se cancelan) con los
         # SSE todavía abiertos, para que la app reciba la respuesta que se le debe.
-        await self.turnos.drenar(self._espera_drenaje)
+        # A la vez: el peor caso es UNA espera de drenaje, no la suma de las dos.
+        await asyncio.gather(
+            self.turnos.drenar(self._espera_drenaje),
+            self.efimeros.drenar(self._espera_drenaje),
+        )
         # ``server.restarting`` y cierre de los SSE ANTES de pedirle a uvicorn que salga:
         # una conexión larga abierta le impediría terminar (``IChannel.stop`` drena).
         await self.hub.cerrar()

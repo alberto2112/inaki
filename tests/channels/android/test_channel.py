@@ -146,3 +146,46 @@ async def test_start_purga_los_eventos_vencidos_y_stop_cancela_la_purga(tmp_path
     finally:
         await canal.stop()
     assert canal._purga is None  # noqa: SLF001
+
+
+async def test_stop_drena_el_turno_en_vuelo_antes_de_cerrar_los_flujos(
+    tmp_path: Path, historial
+) -> None:
+    """Contrato de ``IChannel.stop``: la respuesta que se le debe al usuario sale antes."""
+    from inaki.agents.scope_registry import InMemoryScopeRegistryAdapter
+    from inaki.kernel.conversation_history import ConversationHistory
+    from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+
+    liberar = asyncio.Event()
+    arranco = asyncio.Event()
+
+    class _RunAgent:
+        async def execute(self, **kw: object) -> str:
+            arranco.set()
+            await liberar.wait()
+            return "respuesta tardía"
+
+    agente = agente_falso(
+        "dev",
+        historial,
+        run_agent=_RunAgent(),
+        scope_registry=InMemoryScopeRegistryAdapter(),
+        history=ConversationHistory(historial, "dev"),
+    )
+    canal = AndroidChannel(
+        AndroidListenerConfig(port=_puerto_libre()),
+        {"dev": agente},  # type: ignore[dict-item]
+        FakeIdentityGate(),
+        espera_drenaje=5.0,
+    )
+    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+    sesion = await canal.entrega._servicio.crear("marta", "dev")
+    await canal.turnos.iniciar(marta, sesion, "hola")
+    await asyncio.wait_for(arranco.wait(), 2)
+
+    asyncio.get_running_loop().call_later(0.05, liberar.set)
+    await canal.stop()
+
+    eventos = await canal._sesiones.eventos_desde("marta", 0)
+    assert [e.tipo for e in eventos][-2:] == ["message.created", "turn.finished"]
+    assert eventos[-2].payload["message"]["content"] == "respuesta tardía"

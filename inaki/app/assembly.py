@@ -59,7 +59,7 @@ from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.config import telegram_config
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
-from inaki.channels.android.wiring import build_android_channel
+from inaki.channels.android.wiring import build_android_channel, build_android_outbound
 from inaki.channels.telegram.wiring import (
     TelegramAgentResources,
     build_broadcast,
@@ -917,8 +917,21 @@ def _wire_telegram_tools(
     )
 
 
+def _wire_android_outbound(
+    b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
+) -> None:
+    """El egress de Android del agente (destinos proactivos). El canal global se resuelve
+    por enlace tardío: existe recién en la pasada 5."""
+    b.outbounds.register(
+        build_android_outbound(
+            lambda: registros.enlaces.get("android"), history=b.history, agent_id=b.cfg.id
+        )
+    )
+
+
 _CANALES_POR_AGENTE: tuple[_CanalPorAgente, ...] = (
     _CanalPorAgente("telegram", _wire_telegram_tools),
+    _CanalPorAgente("android", _wire_android_outbound),
 )
 """Canales con cableado por agente (pasada 3). Un canal nuevo agrega UNA entrada."""
 

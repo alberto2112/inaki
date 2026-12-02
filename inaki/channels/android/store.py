@@ -108,3 +108,15 @@ class SqliteDispositivos:
         async with self._connect() as db:
             await db.execute("DELETE FROM dispositivos WHERE device_id = ?", (device_id,))
             await db.commit()
+
+    async def listar_ids(self) -> list[str]:
+        """Los ``device_id`` emparejados: la forma de llegar a un usuario sin un lookup por id.
+
+        La compuerta de identidad resuelve ``(canal, id_externo)``, no usuarios; el camino
+        proactivo recorre estas puertas para encontrar al dueño de un ``<usuario>``.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute("SELECT device_id FROM dispositivos ORDER BY creado") as cur:
+                filas = await cur.fetchall()
+        return [f[0] for f in filas]

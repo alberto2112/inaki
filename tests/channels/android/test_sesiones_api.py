@@ -96,7 +96,7 @@ def test_listar_crea_la_bandeja_una_sola_vez_por_agente_permitido(
     # Luis solo tiene permitido ``dev``.
     suyas = cliente.get("/v1/sessions", headers=h_luis).json()["sesiones"]
     assert [(s["agent_id"], s["tipo"]) for s in suyas] == [("dev", "bandeja")]
-    assert not any("trabajando" in s for s in primera)
+    assert all(s["trabajando"] is False for s in primera)  # sin turnos corriendo
 
 
 def test_la_lista_trae_persistentes_y_bandejas_con_su_forma(

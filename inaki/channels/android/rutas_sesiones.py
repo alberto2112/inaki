@@ -11,7 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from inaki.channels.android.auth import CANAL, Autenticado
 from inaki.channels.android.errores import ErrorApi
+from inaki.channels.android.ficheros import SqliteFicheros
 from inaki.channels.android.hub import HubEventos
+from inaki.channels.android.media import ServicioMedia
+from inaki.channels.android.mensajes import mensaje_json
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import (
     BandejaNoRenombrableError,
@@ -19,8 +22,10 @@ from inaki.channels.android.servicio import (
     SesionNoEncontradaError,
     sesion_a_json,
 )
+from inaki.channels.android.sesiones import Sesion
+from inaki.channels.android.subidas import leer_entrada
+from inaki.channels.android.turnos import GestorTurnos
 from inaki.kernel.ports.identity_port import IIdentityGate
-from inaki.shared.message import Message
 
 LIMITE_MAXIMO = 100
 LIMITE_POR_DEFECTO = 50
@@ -53,20 +58,6 @@ class LeidoRequest(BaseModel):
     seq: int = Field(ge=0)
 
 
-def _mensaje_json(id_fila: int, mensaje: Message) -> dict[str, Any]:
-    salida: dict[str, Any] = {
-        "id": id_fila,
-        "role": mensaje.role.value,
-        "content": mensaje.content,
-        "timestamp": mensaje.timestamp.isoformat() if mensaje.timestamp else None,
-    }
-    if mensaje.tool_calls:
-        salida["tool_calls"] = mensaje.tool_calls
-    if mensaje.tool_call_id:
-        salida["tool_call_id"] = mensaje.tool_call_id
-    return salida
-
-
 def _last_event_id(cabecera: str | None) -> tuple[int | None, bool]:
     """``(id, invalido)``: ausente → ``(None, False)``; no numérico o negativo → resync."""
     if cabecera is None:
@@ -85,8 +76,12 @@ def registrar_rutas_sesiones(
     identity_gate: IIdentityGate,
     agentes: Mapping[str, AgenteAlcanzable],
     servicio: ServicioSesiones,
+    turnos: GestorTurnos,
     hub: HubEventos,
     sse_heartbeat_seconds: float,
+    media: ServicioMedia,
+    ficheros: SqliteFicheros,
+    max_upload_mb: int,
 ) -> None:
     def _permitidos(auth: Autenticado) -> list[str]:
         return [a for a in agentes if auth.usuario.permite(a)]
@@ -97,7 +92,12 @@ def registrar_rutas_sesiones(
     @app.get("/v1/sessions")
     async def listar(auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:
         filas = await servicio.listar(auth.usuario.usuario_id, _permitidos(auth))
-        return {"sesiones": [sesion_a_json(s, n) for s, n in filas]}
+        return {
+            "sesiones": [
+                {**sesion_a_json(s, n), "trabajando": turnos.trabajando(s.agent_id, s.session_id)}
+                for s, n in filas
+            ]
+        }
 
     @app.post("/v1/sessions", status_code=201)
     async def crear(
@@ -140,11 +140,47 @@ def registrar_rutas_sesiones(
         pagina = await agente.history_store.load_page(
             sesion.agent_id, CANAL, sesion.session_id, before, tope
         )
+        # Los adjuntos de cada fila salen de buscar, en su contenido, la ruta de un fichero
+        # YA registrado de la sesión: no se re-parsea la gramática (``attachment.py`` no
+        # tiene parser) y el contenido crudo sigue viajando tal cual.
+        registrados = {
+            f.ruta: f
+            for f in await ficheros.listar_por_sesion(auth.usuario.usuario_id, sesion.session_id)
+        }
         return {
-            "mensajes": [_mensaje_json(i, m) for i, m in pagina],
+            "mensajes": [
+                mensaje_json(
+                    i, m, [f.a_json() for r, f in registrados.items() if r in (m.content or "")]
+                )
+                for i, m in pagina
+            ],
             # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
             "siguiente": pagina[-1][0] if len(pagina) == tope else None,
         }
+
+    async def _sesion_del_turno(auth: Autenticado, session_id: str) -> Sesion:
+        """La sesión del usuario cuyo agente sigue alcanzable y permitido; si no, 404."""
+        try:
+            sesion = await servicio.obtener(auth.usuario.usuario_id, session_id)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        if sesion.agent_id not in agentes or not auth.usuario.permite(sesion.agent_id):
+            raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
+        return sesion
+
+    @app.post("/v1/sessions/{session_id}/messages", status_code=202)
+    async def enviar(
+        session_id: str, request: Request, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        """Un mensaje: JSON ``{texto}`` o ``multipart/form-data`` (``texto``, ``files[]``, ``voz``)."""
+        sesion = await _sesion_del_turno(auth, session_id)
+        entrada = await leer_entrada(request, max_upload_mb)
+        return (await media.recibir(auth.usuario, sesion, entrada)).a_json()
+
+    @app.post("/v1/sessions/{session_id}/cancel")
+    async def cancelar(session_id: str, auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:
+        sesion = await _sesion_del_turno(auth, session_id)
+        return {"cancelado": await turnos.cancelar(sesion)}
 
     @app.post("/v1/sessions/{session_id}/read")
     async def leido(

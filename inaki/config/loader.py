@@ -935,27 +935,36 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     else:
         photos = None
 
-    global_cfg = GlobalConfig(
-        channels=channels_global,
-        app=app,
-        llm=llm,
-        embedding=embedding,
-        memories=memories,
-        chat_history=chat_history,
-        skills=skills,
-        tools=tools,
-        semantic_routing=semantic_routing,
-        scheduler=scheduler,
-        identity=identity,
-        workspace=workspace,
-        delegation=delegation,
-        admin=admin,
-        user=user,
-        transcription=transcription,
-        knowledge=knowledge,
-        photos=photos,
-        providers=providers,
-    )
+    # `listeners` va entero al validador del schema (valida cada bloque contra el
+    # `modelo_global` que registró su canal). No pasa por `_filter_channel_adapters`
+    # ni llega a los agentes: `assemble_agent_config` no lo lee.
+    try:
+        global_cfg = GlobalConfig(
+            listeners={} if merged.get("listeners") is None else merged["listeners"],
+            channels=channels_global,
+            app=app,
+            llm=llm,
+            embedding=embedding,
+            memories=memories,
+            chat_history=chat_history,
+            skills=skills,
+            tools=tools,
+            semantic_routing=semantic_routing,
+            scheduler=scheduler,
+            identity=identity,
+            workspace=workspace,
+            delegation=delegation,
+            admin=admin,
+            user=user,
+            transcription=transcription,
+            knowledge=knowledge,
+            photos=photos,
+            providers=providers,
+        )
+    except ValueError as exc:
+        from inaki.shared.errors import ConfigError
+
+        raise ConfigError(f"config/global.yaml: {exc}") from exc
     return global_cfg, merged
 
 

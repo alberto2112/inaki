@@ -1,14 +1,16 @@
 """Registro de canales — el CONTRATO que ``inaki.config`` conoce de un canal, sin conocer ninguno.
 
-Un canal aporta: su **modelo** Pydantic (la sección ``channels.<nombre>``), sus
-**migraciones** automáticas sobre los YAML del operador, un **aviso sobre el YAML
+Un canal aporta: su **modelo** Pydantic (la sección ``channels.<nombre>``), opcionalmente
+su **modelo global** (la sección ``listeners.<nombre>`` de ``global.yaml``, para los
+canales que escuchan en el proceso y no son per-agente), sus **migraciones** automáticas sobre los YAML del operador, un **aviso sobre el YAML
 crudo** de cada agente (paths equivocados) y una **validación cruzada** entre
 agentes (identidades de canal repetidas). Lo registra el composition root con los
 canales INSTALADOS (``inaki.channels.registrar_canales_instalados``); con cien
 canales publicados y dos instalados, el schema conoce dos.
 
-Consumidores: ``AgentConfig._validar_channels`` (validación), ``loader`` (migraciones
-y hooks), ``introspection`` (secretos) y ``docs`` (``config-reference.md``).
+Consumidores: ``AgentConfig._validar_channels`` y ``GlobalConfig._validar_listeners``
+(validación), ``loader`` (migraciones y hooks), ``introspection`` (secretos) y ``docs``
+(``config-reference.md``).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ ValidacionAgentes = Callable[[dict[str, Any]], None]
 class CanalRegistrado:
     nombre: str
     modelo: type[BaseModel]
+    modelo_global: type[BaseModel] | None = None
     migraciones: tuple[Migracion, ...] = ()
     validar_raw: ValidacionRaw | None = None
     validar_agentes: ValidacionAgentes | None = None
@@ -46,16 +49,24 @@ def registrar_canal(
     nombre: str,
     modelo: type[BaseModel],
     *,
+    modelo_global: type[BaseModel] | None = None,
     migraciones: tuple[Migracion, ...] = (),
     validar_raw: ValidacionRaw | None = None,
     validar_agentes: ValidacionAgentes | None = None,
 ) -> None:
-    """Registra (o reemplaza) el canal ``nombre``. Idempotente."""
+    """Registra (o reemplaza) el canal ``nombre``. Idempotente.
+
+    ``modelo_global`` es opcional: lo declaran solo los canales con un recurso de
+    nivel proceso (un listener HTTP) cuya config vive en ``listeners.<nombre>`` de
+    ``global.yaml``. Sin él, ``listeners.<nombre>`` se rechaza.
+    """
     if nombre == CANAL_USUARIO:
         raise ValueError(
             f"El nombre de canal '{CANAL_USUARIO}' está reservado para la identidad de usuario."
         )
-    _registro[nombre] = CanalRegistrado(nombre, modelo, migraciones, validar_raw, validar_agentes)
+    _registro[nombre] = CanalRegistrado(
+        nombre, modelo, modelo_global, migraciones, validar_raw, validar_agentes
+    )
 
 
 def canal_registrado(nombre: str) -> CanalRegistrado | None:

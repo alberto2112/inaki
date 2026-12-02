@@ -233,7 +233,9 @@ forbidden_modules = ["inaki.cli", "inaki.app", "inaki.identity"]
 [[tool.importlinter.contracts]]
 name = "los canales son independientes entre sí"
 type = "independence"
-modules = ["inaki.channels.telegram", "inaki.channels.rest", "inaki.channels.cli"]
+modules = [
+    "inaki.channels.telegram", "inaki.channels.rest", "inaki.channels.cli", "inaki.channels.android",
+]
 
 # Un módulo de feature conoce el kernel (core) y shared; recibe su config como
 # Settings VO desde el composition root. Nunca a un canal, al wiring ni a config.

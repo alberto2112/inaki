@@ -197,10 +197,10 @@ def test_canal_global_sin_agentes_que_lo_declaren_no_se_construye(
     assert h.channels == ()
 
 
-def test_sin_canales_globales_registrados_no_se_construye_nada(
+def test_sin_agentes_que_declaren_un_canal_global_no_se_construye_nada(
     home: Path, bordes_falsos: AsyncMock
 ) -> None:
-    assert assembly._CANALES_GLOBALES == ()
+    assert [c.nombre for c in assembly._CANALES_GLOBALES] == ["android"]
     assert _ensamblar(home, agent_cfg("a1")).channels == ()
 
 

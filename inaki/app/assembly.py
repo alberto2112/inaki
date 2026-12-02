@@ -59,6 +59,7 @@ from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.config import telegram_config
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
+from inaki.channels.android.wiring import build_android_channel
 from inaki.channels.telegram.wiring import (
     TelegramAgentResources,
     build_broadcast,
@@ -921,7 +922,7 @@ _CANALES_POR_AGENTE: tuple[_CanalPorAgente, ...] = (
 )
 """Canales con cableado por agente (pasada 3). Un canal nuevo agrega UNA entrada."""
 
-_CANALES_GLOBALES: tuple[_CanalGlobal, ...] = ()
+_CANALES_GLOBALES: tuple[_CanalGlobal, ...] = (_CanalGlobal("android", build_android_channel),)
 """Canales globales (pasada 5, tras congelar los agentes). Un canal nuevo agrega UNA entrada."""
 
 

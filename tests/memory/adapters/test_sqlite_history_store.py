@@ -909,3 +909,79 @@ async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store)
     assert await history_store.count_uninfused("agent1", s1) == 0
     assert await history_store.count_uninfused("agent1", IdentityScope("android", "s2")) == 2
     assert await history_store.count_uninfused("otro", s1) == 0
+
+
+# --- load_page: historial paginado por rowid (canal Android) -----------------------
+
+
+async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "android") -> None:
+    for i in range(n):
+        await store.append(agent_id, Message(role=Role.USER, content=f"m{i}"), canal, chat_id)
+
+
+async def test_load_page_devuelve_ids_y_mensajes_mas_nuevos_primero(history_store):
+    await _poblar(history_store, "a", "s1", 5)
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 3)
+
+    assert [m.content for _, m in pagina] == ["m4", "m3", "m2"]
+    ids = [i for i, _ in pagina]
+    assert ids == sorted(ids, reverse=True)
+    assert all(isinstance(i, int) for i in ids)
+
+
+async def test_load_page_before_es_exclusivo_y_encadena_paginas(history_store):
+    await _poblar(history_store, "a", "s1", 5)
+    primera = await history_store.load_page("a", "android", "s1", None, 2)
+
+    segunda = await history_store.load_page("a", "android", "s1", primera[-1][0], 2)
+    tercera = await history_store.load_page("a", "android", "s1", segunda[-1][0], 2)
+
+    assert [m.content for _, m in segunda] == ["m2", "m1"]
+    assert [m.content for _, m in tercera] == ["m0"]
+
+
+async def test_load_page_aisla_por_agente_canal_y_chat(history_store):
+    await _poblar(history_store, "a", "s1", 2)
+    await _poblar(history_store, "a", "s2", 2)
+    await _poblar(history_store, "b", "s1", 2)
+    await _poblar(history_store, "a", "s1", 2, canal="telegram")
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 50)
+
+    assert len(pagina) == 2
+
+
+async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_store):
+    ts = datetime(2026, 4, 9, 15, 30, 0, tzinfo=timezone.utc)
+    await history_store.append(
+        "a",
+        Message(
+            role=Role.ASSISTANT,
+            content="",
+            tool_calls=[{"id": "c1", "function": {"name": "x", "arguments": "{}"}}],
+        ),
+        "android",
+        "s1",
+    )
+    await history_store.append(
+        "a",
+        Message(role=Role.TOOL, content="ok", tool_call_id="c1", timestamp=ts),
+        "android",
+        "s1",
+    )
+
+    pagina = await history_store.load_page("a", "android", "s1", None, 10)
+
+    tool, asistente = pagina[0][1], pagina[1][1]
+    assert tool.role == Role.TOOL and tool.tool_call_id == "c1"
+    assert asistente.tool_calls and asistente.tool_calls[0]["id"] == "c1"
+    assert tool.timestamp is not None
+
+
+async def test_load_page_ignora_la_ventana_max_messages(history_store_limited):
+    await _poblar(history_store_limited, "a", "s1", 8)
+
+    pagina = await history_store_limited.load_page("a", "android", "s1", None, 50)
+
+    assert len(pagina) == 8

@@ -94,6 +94,9 @@ class _FakeHistoryStore(IHistoryStore):
     async def load_full(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
         return list(self.messages)
 
+    async def load_page(self, *args, **kwargs) -> list[tuple[int, Message]]:  # noqa: ARG002
+        return []
+
     async def search(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
         return list(self.messages)
 

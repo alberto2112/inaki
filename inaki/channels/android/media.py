@@ -19,11 +19,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import AlmacenFicheros, Fichero, tipo_de_adjunto
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.sesiones import Sesion
 from inaki.channels.android.subidas import Entrada, Subida
-from inaki.channels.android.turnos import GestorTurnos
+from inaki.channels.android.turnos import (
+    ERROR_SESION_BORRANDOSE,
+    ERROR_SESION_NO_ENCONTRADA,
+    GestorTurnos,
+)
 from inaki.kernel.domain.identity import UsuarioResuelto
 from inaki.shared.attachment import IncomingAttachment, format_album, format_attachment
 from inaki.shared.errors import TranscriptionError, TranscriptionFileTooLargeError
@@ -78,9 +83,15 @@ class ServicioMedia:
         self._almacen = almacen
         self._turnos = turnos
 
-    async def _guardar(self, usuario: UsuarioResuelto, sesion: Sesion, subida: Subida) -> Fichero:
+    async def _guardar(
+        self,
+        usuario: UsuarioResuelto,
+        sesion: Sesion,
+        subida: Subida,
+        guardados: list[Fichero],
+    ) -> Fichero:
         agente = self._agentes[sesion.agent_id]
-        return await self._almacen.guardar(
+        fichero = await self._almacen.guardar(
             workspace=agente.agent_config.workspace.path,
             usuario_id=usuario.usuario_id,
             session_id=sesion.session_id,
@@ -89,20 +100,43 @@ class ServicioMedia:
             mime=subida.mime,
             datos=subida.datos,
         )
+        guardados.append(fichero)
+        return fichero
 
     async def recibir(
         self, usuario: UsuarioResuelto, sesion: Sesion, entrada: Entrada
     ) -> Resultado:
-        """Despacha un mensaje ya leído y validado (texto, ficheros o voz)."""
+        """Despacha un mensaje ya leído y validado (texto, ficheros o voz).
+
+        Si el lanzamiento se rechaza porque la sesión ya no existe o se está borrando, los
+        ficheros que este mensaje ya había guardado se descartan (fila y, si quedan huérfanos,
+        disco): nadie los referencia y el borrado de la sesión ya pasó por delante.
+        """
+        guardados: list[Fichero] = []
+        try:
+            return await self._recibir(usuario, sesion, entrada, guardados)
+        except ErrorApi as exc:
+            if guardados and exc.error in (ERROR_SESION_NO_ENCONTRADA, ERROR_SESION_BORRANDOSE):
+                workspace = self._agentes[sesion.agent_id].agent_config.workspace.path
+                await self._almacen.descartar(workspace, guardados)
+            raise
+
+    async def _recibir(
+        self,
+        usuario: UsuarioResuelto,
+        sesion: Sesion,
+        entrada: Entrada,
+        guardados: list[Fichero],
+    ) -> Resultado:
         if entrada.voz is not None:
-            return await self._voz(usuario, sesion, entrada.voz, entrada.texto)
+            return await self._voz(usuario, sesion, entrada.voz, entrada.texto, guardados)
         if not entrada.ficheros:
             assert entrada.texto is not None  # leer_entrada exige texto, ficheros o voz
             return Resultado(await self._turnos.iniciar(usuario, sesion, entrada.texto))
 
-        guardados = [await self._guardar(usuario, sesion, s) for s in entrada.ficheros]
-        adjuntos = [f.a_json() for f in guardados]
-        atts = [_adjunto(f) for f in guardados]
+        subidos = [await self._guardar(usuario, sesion, s, guardados) for s in entrada.ficheros]
+        adjuntos = [f.a_json() for f in subidos]
+        atts = [_adjunto(f) for f in subidos]
         caption = entrada.texto or ""
 
         if len(atts) > 1:
@@ -135,7 +169,12 @@ class ServicioMedia:
         return Resultado(await self._turnos.iniciar(usuario, sesion, bloque, adjuntos), adjuntos)
 
     async def _voz(
-        self, usuario: UsuarioResuelto, sesion: Sesion, voz: Subida, texto: str | None
+        self,
+        usuario: UsuarioResuelto,
+        sesion: Sesion,
+        voz: Subida,
+        texto: str | None,
+        guardados: list[Fichero],
     ) -> Resultado:
         """Pipeline de voz: guardar → ``check_size`` → transcribir → turno con ``@audio``.
 
@@ -143,7 +182,7 @@ class ServicioMedia:
         (persistencia simétrica): sin él el agente no tendría forma de saber qué le mandaron.
         """
         subida = Subida(voz.nombre, voz.mime or MIME_VOZ_POR_DEFECTO, voz.datos)
-        fichero = await self._guardar(usuario, sesion, subida)
+        fichero = await self._guardar(usuario, sesion, subida, guardados)
         adjuntos = [fichero.a_json()]
         att = _adjunto(fichero, "audio")
         marcador = format_attachment(att, caption=texto or "")

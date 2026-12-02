@@ -26,7 +26,9 @@ from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.mensajes import buscar_id_reciente, mensaje_json
 from inaki.channels.android.ports import AgenteAlcanzable, ProcesadorDeFotos
-from inaki.channels.android.sesiones import Sesion, SqliteSesiones
+from inaki.channels.android.servicio import sesion_a_json
+from inaki.channels.android.sesiones import TIPO_PERSISTENTE, Sesion, SqliteSesiones
+from inaki.channels.android.titulos import generar_titulo
 from inaki.kernel.domain.identity import Rol, UsuarioResuelto
 from inaki.kernel.ports.channel_port import IIntermediateSink
 from inaki.kernel.turn_dispatch import dispatch_inbound_turn
@@ -37,6 +39,11 @@ from inaki.shared.identity import CANAL_USUARIO, IdentityScope
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
+
+ERROR_SESION_NO_ENCONTRADA = "sesion_no_encontrada"
+ERROR_SESION_BORRANDOSE = "sesion_borrandose"
+"""Los dos rechazos de un lanzamiento sobre una sesión que se va: el llamador que ya guardó
+ficheros para ese mensaje los descarta."""
 
 ESTADO_INICIADO = "iniciado"
 ESTADO_ENCOLADO = "encolado"
@@ -123,8 +130,12 @@ class GestorTurnos:
         self._agentes = agentes
         self._reloj = reloj or (lambda: datetime.now(timezone.utc))
         self._tareas: set[asyncio.Task[None]] = set()
+        # (agente, sesión) -> sus tareas de TURNO (no las del título): el borrado espera a estas.
+        self._por_sesion: dict[tuple[str, str], set[asyncio.Task[None]]] = {}
         # clave -> ficha del turno que la marcó: solo esa tarea puede desmarcarla.
         self._trabajando: dict[tuple[str, str], object] = {}
+        # clave -> cuántos borrados la tienen marcada: mientras exista, nadie lanza trabajo.
+        self._borrando: dict[tuple[str, str], int] = {}
         self._cerrado = False
 
     # --- consultas ----------------------------------------------------------------
@@ -132,6 +143,49 @@ class GestorTurnos:
     def trabajando(self, agent_id: str, session_id: str) -> bool:
         """``True`` si esta sesión tiene un turno corriendo ahora (los de este canal)."""
         return (agent_id, session_id) in self._trabajando
+
+    def borrando(self, agent_id: str, session_id: str) -> bool:
+        """``True`` si un borrado de esta sesión está en marcha (no admite trabajo nuevo)."""
+        return (agent_id, session_id) in self._borrando
+
+    def marcar_borrando(self, sesion: Sesion) -> None:
+        """Marca la sesión como "borrándose": síncrono, antes de cancelar nada."""
+        clave = (sesion.agent_id, sesion.session_id)
+        self._borrando[clave] = self._borrando.get(clave, 0) + 1
+
+    def soltar_borrando(self, sesion: Sesion) -> None:
+        """Suelta UNA marca (borrados concurrentes de la misma sesión se cuentan)."""
+        clave = (sesion.agent_id, sesion.session_id)
+        restantes = self._borrando.get(clave, 0) - 1
+        if restantes > 0:
+            self._borrando[clave] = restantes
+        else:
+            self._borrando.pop(clave, None)
+
+    def tiene_turnos(self, sesion: Sesion) -> bool:
+        """``True`` si hay tareas de turno vivas de esta sesión."""
+        return bool(self._por_sesion.get((sesion.agent_id, sesion.session_id)))
+
+    def _comprobar_admision(self, sesion: Sesion) -> None:
+        """Rechaza trabajo nuevo: servidor cerrándose o sesión en pleno borrado."""
+        if self._cerrado:
+            raise ErrorApi(
+                503, "servidor_reiniciando", "El servidor se está reiniciando: reintentá en breve."
+            )
+        if self.borrando(sesion.agent_id, sesion.session_id):
+            raise ErrorApi(409, "sesion_borrandose", "La sesión se está borrando.")
+
+    async def _admitir(self, sesion: Sesion) -> None:
+        """La sesión sigue existiendo y no se está borrando; si no, 409 / 404 y nada se escribe.
+
+        El llamador vuelve a comprobar la marca SIN ``await`` entre medias y registrar su
+        tarea (``_comprobar_admision``): el borrado nunca se cuela entre la comprobación y el
+        arranque. El ``obtener`` cubre el caso de un borrado ya terminado (``Sesion`` rancia
+        leída antes de un cuerpo multipart lento).
+        """
+        self._comprobar_admision(sesion)
+        if await self._sesiones.obtener(sesion.usuario_id, sesion.session_id) is None:
+            raise ErrorApi(404, ERROR_SESION_NO_ENCONTRADA, "La sesión no existe.")
 
     # --- entrada ------------------------------------------------------------------
 
@@ -266,10 +320,8 @@ class GestorTurnos:
         Un fichero sin instrucción o una voz que no se pudo transcribir dejan rastro: el
         agente se entera de que llegó, y el próximo turno del usuario lo ve en su contexto.
         """
-        if self._cerrado:
-            raise ErrorApi(
-                503, "servidor_reiniciando", "El servidor se está reiniciando: reintentá en breve."
-            )
+        await self._admitir(sesion)
+        self._comprobar_admision(sesion)
         agente = self._agentes[sesion.agent_id]
         sid = sesion.session_id
         await agente.history.record_user_message(bloque, channel=CANAL, chat_id=sid)
@@ -283,10 +335,8 @@ class GestorTurnos:
         self, sesion: Sesion, correr: Callable[[asyncio.Future[str]], Coroutine[Any, Any, None]]
     ) -> str:
         """Lanza ``correr(estado)`` como tarea del canal y espera el estado inicial."""
-        if self._cerrado:
-            raise ErrorApi(
-                503, "servidor_reiniciando", "El servidor se está reiniciando: reintentá en breve."
-            )
+        await self._admitir(sesion)
+        self._comprobar_admision(sesion)  # sin ``await`` hasta registrar la tarea
         estado: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         # Recoge la excepción aunque nadie espere ya (petición cortada): sin esto asyncio
         # avisaría "exception was never retrieved".
@@ -294,7 +344,18 @@ class GestorTurnos:
         tarea = asyncio.create_task(correr(estado), name=f"android-turno-{sesion.session_id}")
         self._tareas.add(tarea)
         tarea.add_done_callback(self._tareas.discard)
+        clave = (sesion.agent_id, sesion.session_id)
+        self._por_sesion.setdefault(clave, set()).add(tarea)
+        tarea.add_done_callback(lambda t: self._soltar_tarea(clave, t))
         return await asyncio.shield(estado)
+
+    def _soltar_tarea(self, clave: tuple[str, str], tarea: asyncio.Task[None]) -> None:
+        tareas = self._por_sesion.get(clave)
+        if tareas is None:
+            return
+        tareas.discard(tarea)
+        if not tareas:
+            del self._por_sesion[clave]
 
     async def cancelar(self, sesion: Sesion) -> bool:
         """Kill-switch cooperativo del turno de la sesión; ``False`` si no había uno."""
@@ -302,6 +363,18 @@ class GestorTurnos:
         return await agente.scope_registry.request_cancel(
             (sesion.agent_id, CANAL, sesion.session_id)
         )
+
+    async def esperar_sesion(self, sesion: Sesion, timeout: float) -> bool:
+        """Espera a que terminen los turnos de ESTA sesión; ``False`` si pasa ``timeout`` s.
+
+        No cancela nada (``cancelar`` va antes) y no espera a las demás sesiones ni al
+        título automático: es lo que necesita el borrado para no pisar un turno vivo.
+        """
+        tareas = set(self._por_sesion.get((sesion.agent_id, sesion.session_id), ()))
+        if not tareas:
+            return True
+        _, vivas = await asyncio.wait(tareas, timeout=timeout)
+        return not vivas
 
     # --- ciclo de vida ------------------------------------------------------------
 
@@ -561,3 +634,50 @@ class GestorTurnos:
             )
             await self._tocar(uid, sid)
         await self._hub.publicar(uid, "turn.finished", {"session_id": sid}, True)
+        if respuesta.strip() and sesion.tipo == TIPO_PERSISTENTE and sesion.titulo is None:
+            self._lanzar_titulo(usuario, sesion, respuesta)
+
+    # --- título automático --------------------------------------------------------
+
+    def _lanzar_titulo(self, usuario: UsuarioResuelto, sesion: Sesion, respuesta: str) -> None:
+        """Titula en segundo plano: ``turn.finished`` ya salió y no espera al LLM.
+
+        La tarea cuenta para el drenaje (``esperar``/``drenar``) pero NO como turno de la
+        sesión: borrar la sesión no la espera, y su escritura condicional no la resucita.
+        """
+        if self._cerrado:
+            return
+        tarea = asyncio.create_task(
+            self._titular(usuario, sesion, respuesta), name=f"android-titulo-{sesion.session_id}"
+        )
+        self._tareas.add(tarea)
+        tarea.add_done_callback(self._tareas.discard)
+
+    async def _titular(self, usuario: UsuarioResuelto, sesion: Sesion, respuesta: str) -> None:
+        """Pide el título con el primer mensaje del usuario y la respuesta; sin título si falla."""
+        uid, sid = usuario.usuario_id, sesion.session_id
+        llm = getattr(self._agentes[sesion.agent_id], "llm", None)
+        if llm is None:
+            return
+        try:
+            actual = await self._sesiones.obtener(uid, sid)
+            if actual is None or actual.tipo != TIPO_PERSISTENTE or actual.titulo is not None:
+                return  # borrada, o ya tiene título (la renombró el usuario)
+            agente = self._agentes[sesion.agent_id]
+            pagina = await agente.history_store.load_page(sesion.agent_id, CANAL, sid, None, 50)
+            primero = next((m.content for _, m in reversed(pagina) if m.role == Role.USER), "")
+            titulo = await generar_titulo(llm, primero, respuesta)
+            if titulo is None:
+                return
+            # Condicional en el UPDATE: un renombrado que llegó mientras el LLM pensaba gana.
+            nueva = await self._sesiones.titular_si_vacio(uid, sid, titulo)
+            if nueva is None:
+                return
+            no_leidos = (await self._sesiones.no_leidos(uid)).get(sid, 0)
+            await self._hub.publicar(
+                uid, "session.updated", {"session": sesion_a_json(nueva, no_leidos)}, True
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — un título perdido no vale un error
+            logger.warning("Android: no se pudo titular la sesión %s (%s)", sid, type(exc).__name__)

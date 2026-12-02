@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from inaki.channels.android.auth import CANAL, Autenticado
+from inaki.channels.android.borrado import ServicioBorrado
 from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import SqliteFicheros
 from inaki.channels.android.hub import HubEventos
@@ -82,6 +83,7 @@ def registrar_rutas_sesiones(
     media: ServicioMedia,
     ficheros: SqliteFicheros,
     max_upload_mb: int,
+    borrado: ServicioBorrado,
 ) -> None:
     def _permitidos(auth: Autenticado) -> list[str]:
         return [a for a in agentes if auth.usuario.permite(a)]
@@ -176,6 +178,25 @@ def registrar_rutas_sesiones(
         sesion = await _sesion_del_turno(auth, session_id)
         entrada = await leer_entrada(request, max_upload_mb)
         return (await media.recibir(auth.usuario, sesion, entrada)).a_json()
+
+    @app.delete("/v1/sessions/{session_id}")
+    async def borrar(
+        session_id: str,
+        consolidar: Literal["si", "no"] | None = Query(default=None),
+        auth: Autenticado = Depends(autenticado),
+    ) -> dict[str, Any]:
+        """Borra la sesión y todo lo suyo; responde ``200 {session_id, consolidado}``.
+
+        Sin ``consolidar`` y con datos sin consolidar: ``409 sin_consolidar`` (+ ``pendientes``).
+        ``consolidar=si`` aprende antes de borrar; ``no`` borra sin aprender. Un turno vivo se
+        cancela y se espera (``409 turno_en_curso`` si no termina). La sesión es del usuario o
+        es 404.
+        """
+        sesion = await _sesion_del_turno(auth, session_id)
+        consolidado = await borrado.borrar(
+            sesion, None if consolidar is None else consolidar == "si"
+        )
+        return {"session_id": session_id, "consolidado": consolidado}
 
     @app.post("/v1/sessions/{session_id}/cancel")
     async def cancelar(session_id: str, auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:

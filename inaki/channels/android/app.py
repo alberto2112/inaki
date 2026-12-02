@@ -25,12 +25,15 @@ from inaki.channels.android.auth import (
     generar_token_dispositivo,
     hash_token,
 )
+from inaki.channels.android.adjuntos_efimeros import AlmacenEfimero
+from inaki.channels.android.efimeros import GestorEfimeros
 from inaki.channels.android.errores import ErrorApi
 from inaki.channels.android.ficheros import AlmacenFicheros, SqliteFicheros
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.media import ServicioMedia
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.ratelimit import LimitadorPorIp
+from inaki.channels.android.rutas_efimeras import registrar_rutas_efimeras
 from inaki.channels.android.rutas_ficheros import registrar_rutas_ficheros
 from inaki.channels.android.rutas_sesiones import registrar_rutas_sesiones
 from inaki.channels.android.servicio import ServicioSesiones
@@ -108,6 +111,7 @@ def create_app(
     hub: HubEventos | None = None,
     servicio: ServicioSesiones | None = None,
     turnos: GestorTurnos | None = None,
+    efimeros: GestorEfimeros | None = None,
     sse_heartbeat_seconds: float = 20,
     almacen: AlmacenFicheros | None = None,
     max_upload_mb: int = 50,
@@ -125,6 +129,10 @@ def create_app(
     servicio = servicio or ServicioSesiones(sesiones, hub)
     turnos = turnos or GestorTurnos(sesiones=sesiones, hub=hub, agentes=agentes)
     almacen = almacen or AlmacenFicheros(SqliteFicheros(store.ruta))
+    efimeros = efimeros or GestorEfimeros(
+        agentes=agentes, almacen=AlmacenEfimero(), sse_heartbeat_seconds=sse_heartbeat_seconds
+    )
+    app.state.efimeros = efimeros
     app.state.sesiones = sesiones
     app.state.almacen = almacen
     app.state.ficheros = almacen.ficheros
@@ -272,4 +280,7 @@ def create_app(
         max_upload_mb=max_upload_mb,
     )
     registrar_rutas_ficheros(app, autenticado=autenticado, ficheros=almacen.ficheros)
+    registrar_rutas_efimeras(
+        app, autenticado=autenticado, efimeros=efimeros, max_upload_mb=max_upload_mb
+    )
     return app

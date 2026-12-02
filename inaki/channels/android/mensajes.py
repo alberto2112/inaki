@@ -3,6 +3,7 @@ el evento ``message.created``, para que el cliente deduplique por ``id``."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from inaki.channels.android.auth import CANAL
@@ -10,14 +11,20 @@ from inaki.channels.android.ports import HistorialPaginable
 from inaki.shared.message import Message, Role
 
 
-def mensaje_json(id_fila: int | None, mensaje: Message) -> dict[str, Any]:
-    """``id_fila`` es el rowid de ``history.db``; ``None`` si todavía no se conoce."""
+def mensaje_json(
+    id_fila: int | None, mensaje: Message, adjuntos: Sequence[Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
+    """``id_fila`` es el rowid de ``history.db``; ``None`` si todavía no se conoce.
+
+    ``adjuntos`` (``{file_id, nombre, mime, tamano}``) solo sale si el mensaje trae alguno."""
     salida: dict[str, Any] = {
         "id": id_fila,
         "role": mensaje.role.value,
         "content": mensaje.content,
         "timestamp": mensaje.timestamp.isoformat() if mensaje.timestamp else None,
     }
+    if adjuntos:
+        salida["adjuntos"] = [dict(a) for a in adjuntos]
     if mensaje.tool_calls:
         salida["tool_calls"] = mensaje.tool_calls
     if mensaje.tool_call_id:

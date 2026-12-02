@@ -33,7 +33,7 @@ class AndroidChannelOutbound(IChannelOutbound):
         self._agent_id = agent_id
 
     def capabilities(self) -> set[OutboundKind]:
-        return {OutboundKind.TEXT}
+        return set(OutboundKind)
 
     async def send(
         self,
@@ -50,8 +50,7 @@ class AndroidChannelOutbound(IChannelOutbound):
                 f"El canal 'android' no soporta kind={kind.value!r}. "
                 f"Kinds soportados: {[k.value for k in self.capabilities()]}"
             )
-        if not text or not text.strip():
-            raise ValueError("el texto del mensaje no puede ser vacío para kind=TEXT")
+        self._validar(kind, text, sources)
         entrega = self._get_entrega()
         if entrega is None:
             raise RuntimeError(
@@ -63,4 +62,25 @@ class AndroidChannelOutbound(IChannelOutbound):
             chat_id=chat_id,
             text=text,
             record_history=record_history,
+            kind=kind,
+            sources=sources,
+            caption=caption,
         )
+
+    @staticmethod
+    def _validar(kind: OutboundKind, text: str | None, sources: list[Path] | None) -> None:
+        """Las precondiciones de ``IChannelOutbound.send``, antes de tocar nada."""
+        if kind is OutboundKind.TEXT:
+            if not text or not text.strip():
+                raise ValueError("el texto del mensaje no puede ser vacío para kind=TEXT")
+            return
+        fuentes = sources or []
+        if not fuentes:
+            raise ValueError(f"kind={kind.value!r} requiere al menos 1 source")
+        if kind is not OutboundKind.ALBUM and len(fuentes) != 1:
+            raise ValueError(
+                f"kind={kind.value!r} requiere exactamente 1 source; se recibieron {len(fuentes)}"
+            )
+        for fuente in fuentes:
+            if not fuente.is_file():
+                raise FileNotFoundError(f"El fichero no existe: {fuente}")

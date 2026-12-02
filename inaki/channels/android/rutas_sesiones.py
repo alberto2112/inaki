@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from inaki.channels.android.auth import CANAL, Autenticado
 from inaki.channels.android.errores import ErrorApi
+from inaki.channels.android.ficheros import SqliteFicheros
 from inaki.channels.android.hub import HubEventos
+from inaki.channels.android.media import ServicioMedia
 from inaki.channels.android.mensajes import mensaje_json
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import (
@@ -21,6 +23,7 @@ from inaki.channels.android.servicio import (
     sesion_a_json,
 )
 from inaki.channels.android.sesiones import Sesion
+from inaki.channels.android.subidas import leer_entrada
 from inaki.channels.android.turnos import GestorTurnos
 from inaki.kernel.ports.identity_port import IIdentityGate
 
@@ -46,23 +49,6 @@ class RenombrarRequest(BaseModel):
         valor = valor.strip()
         if not valor:
             raise ValueError("el título no puede estar vacío")
-        return valor
-
-
-TEXTO_MAXIMO = 20_000
-"""Caracteres máximos de un mensaje: un tope sano, muy por encima de lo que se teclea."""
-
-
-class EnviarRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    texto: str = Field(max_length=TEXTO_MAXIMO)
-
-    @field_validator("texto")
-    @classmethod
-    def _no_vacio(cls, valor: str) -> str:
-        if not valor.strip():
-            raise ValueError("el mensaje no puede estar vacío")
         return valor
 
 
@@ -93,6 +79,9 @@ def registrar_rutas_sesiones(
     turnos: GestorTurnos,
     hub: HubEventos,
     sse_heartbeat_seconds: float,
+    media: ServicioMedia,
+    ficheros: SqliteFicheros,
+    max_upload_mb: int,
 ) -> None:
     def _permitidos(auth: Autenticado) -> list[str]:
         return [a for a in agentes if auth.usuario.permite(a)]
@@ -151,8 +140,20 @@ def registrar_rutas_sesiones(
         pagina = await agente.history_store.load_page(
             sesion.agent_id, CANAL, sesion.session_id, before, tope
         )
+        # Los adjuntos de cada fila salen de buscar, en su contenido, la ruta de un fichero
+        # YA registrado de la sesión: no se re-parsea la gramática (``attachment.py`` no
+        # tiene parser) y el contenido crudo sigue viajando tal cual.
+        registrados = {
+            f.ruta: f
+            for f in await ficheros.listar_por_sesion(auth.usuario.usuario_id, sesion.session_id)
+        }
         return {
-            "mensajes": [mensaje_json(i, m) for i, m in pagina],
+            "mensajes": [
+                mensaje_json(
+                    i, m, [f.a_json() for r, f in registrados.items() if r in (m.content or "")]
+                )
+                for i, m in pagina
+            ],
             # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
             "siguiente": pagina[-1][0] if len(pagina) == tope else None,
         }
@@ -169,11 +170,12 @@ def registrar_rutas_sesiones(
 
     @app.post("/v1/sessions/{session_id}/messages", status_code=202)
     async def enviar(
-        session_id: str, cuerpo: EnviarRequest, auth: Autenticado = Depends(autenticado)
+        session_id: str, request: Request, auth: Autenticado = Depends(autenticado)
     ) -> dict[str, Any]:
+        """Un mensaje: JSON ``{texto}`` o ``multipart/form-data`` (``texto``, ``files[]``, ``voz``)."""
         sesion = await _sesion_del_turno(auth, session_id)
-        estado = await turnos.iniciar(auth.usuario, sesion, cuerpo.texto)
-        return {"estado": estado}
+        entrada = await leer_entrada(request, max_upload_mb)
+        return (await media.recibir(auth.usuario, sesion, entrada)).a_json()
 
     @app.post("/v1/sessions/{session_id}/cancel")
     async def cancelar(session_id: str, auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:

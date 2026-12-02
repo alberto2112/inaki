@@ -23,17 +23,27 @@ def agente_falso(
     run_agent: object | None = None,
     scope_registry: object | None = None,
     history: object | None = None,
+    workspace: Path | None = None,
+    transcribe_audio: object | None = None,
+    process_photo: object | None = None,
 ) -> SimpleNamespace:
     """Lo mínimo que el canal lee de un ``AgentRuntime``: ``agent_config.{id,name,description}``,
-    ``history_store`` y, para el turno, ``run_agent``, ``scope_registry`` e ``history``."""
+    ``history_store`` y, para el turno, ``run_agent``, ``scope_registry`` e ``history``.
+    Para la media: ``agent_config.workspace.path`` y las capacidades ``transcribe_audio`` /
+    ``process_photo`` (``None`` = el agente no las tiene)."""
     return SimpleNamespace(
         agent_config=SimpleNamespace(
-            id=agent_id, name=agent_id.capitalize(), description=f"Agente {agent_id}"
+            id=agent_id,
+            name=agent_id.capitalize(),
+            description=f"Agente {agent_id}",
+            workspace=SimpleNamespace(path=str(workspace) if workspace else ""),
         ),
         history_store=history_store,
         run_agent=run_agent,
         scope_registry=scope_registry,
         history=history,
+        transcribe_audio=transcribe_audio,
+        process_photo=process_photo,
     )
 
 

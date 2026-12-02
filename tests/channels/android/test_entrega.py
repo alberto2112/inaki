@@ -86,7 +86,7 @@ async def _persistente(e: Entorno, usuario: str = "marta", agente: str = "dev"):
 def test_declara_texto_y_no_muestra_thinking(entorno: Entorno) -> None:
     assert entorno.outbound.channel_name == "android"
     assert entorno.outbound.shows_thinking is False
-    assert entorno.outbound.capabilities() == {OutboundKind.TEXT}
+    assert entorno.outbound.capabilities() == set(OutboundKind)
 
 
 async def test_usuario_barra_sesion_entrega_a_esa_sesion(entorno: Entorno) -> None:
@@ -243,10 +243,12 @@ async def test_chat_id_vacio_o_malformado(entorno: Entorno) -> None:
             await _texto(entorno, malo)
 
 
-async def test_texto_vacio_y_kinds_no_soportados(entorno: Entorno) -> None:
+async def test_texto_vacio_y_media_sin_fuentes_o_inexistente(entorno: Entorno) -> None:
     with pytest.raises(ValueError, match="texto"):
         await _texto(entorno, "marta", "   ")
     with pytest.raises(ValueError, match="photo"):
+        await entorno.outbound.send(chat_id="marta", kind=OutboundKind.PHOTO)
+    with pytest.raises(FileNotFoundError):
         await entorno.outbound.send(
             chat_id="marta", kind=OutboundKind.PHOTO, sources=[Path("/x.png")]
         )

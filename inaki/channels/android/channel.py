@@ -14,6 +14,7 @@ import uvicorn
 from inaki.channels.android.app import create_app
 from inaki.channels.android.config import AndroidListenerConfig
 from inaki.channels.android.entrega import EntregaProactiva
+from inaki.channels.android.ficheros import AlmacenFicheros, SqliteFicheros
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import ServicioSesiones
@@ -57,6 +58,8 @@ class AndroidChannel(IChannel):
         self.hub = HubEventos(self._sesiones, retencion_horas=config.event_retention_hours)
         """Hub SSE del canal: el turno y la entrega proactiva publican por acá."""
         servicio = ServicioSesiones(self._sesiones, self.hub)
+        self._ficheros = SqliteFicheros(config.db_filename)
+        almacen = AlmacenFicheros(self._ficheros)
         self.turnos = GestorTurnos(sesiones=self._sesiones, hub=self.hub, agentes=agentes)
         """Los turnos persistentes en curso: ``stop()`` los drena."""
         self.entrega = EntregaProactiva(
@@ -66,6 +69,7 @@ class AndroidChannel(IChannel):
             store=self._store,
             identity_gate=identity_gate,
             agentes=agentes,
+            almacen=almacen,
         )
         """Destinos proactivos: la usa el outbound de cada agente (enlace tardío)."""
         self._app = create_app(
@@ -78,6 +82,8 @@ class AndroidChannel(IChannel):
             servicio=servicio,
             turnos=self.turnos,
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
+            almacen=almacen,
+            max_upload_mb=config.max_upload_mb,
         )
         self._purga: asyncio.Task[None] | None = None
         self._server: uvicorn.Server | None = None
@@ -97,6 +103,7 @@ class AndroidChannel(IChannel):
             )
         await self._store.ensure_schema()
         await self._sesiones.ensure_schema()
+        await self._ficheros.ensure_schema()
         self.hub.reabrir()
         self.turnos.reabrir()
         # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene

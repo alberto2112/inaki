@@ -26,9 +26,12 @@ from inaki.channels.android.auth import (
     hash_token,
 )
 from inaki.channels.android.errores import ErrorApi
+from inaki.channels.android.ficheros import AlmacenFicheros, SqliteFicheros
 from inaki.channels.android.hub import HubEventos
+from inaki.channels.android.media import ServicioMedia
 from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.ratelimit import LimitadorPorIp
+from inaki.channels.android.rutas_ficheros import registrar_rutas_ficheros
 from inaki.channels.android.rutas_sesiones import registrar_rutas_sesiones
 from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import SqliteSesiones
@@ -106,6 +109,8 @@ def create_app(
     servicio: ServicioSesiones | None = None,
     turnos: GestorTurnos | None = None,
     sse_heartbeat_seconds: float = 20,
+    almacen: AlmacenFicheros | None = None,
+    max_upload_mb: int = 50,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.android``."""
     if not agentes:
@@ -119,7 +124,10 @@ def create_app(
     hub = hub or HubEventos(sesiones, retencion_horas=72)
     servicio = servicio or ServicioSesiones(sesiones, hub)
     turnos = turnos or GestorTurnos(sesiones=sesiones, hub=hub, agentes=agentes)
+    almacen = almacen or AlmacenFicheros(SqliteFicheros(store.ruta))
     app.state.sesiones = sesiones
+    app.state.almacen = almacen
+    app.state.ficheros = almacen.ficheros
     app.state.hub = hub
     app.state.turnos = turnos
     autenticador = Autenticador(store, identity_gate)
@@ -259,5 +267,9 @@ def create_app(
         turnos=turnos,
         hub=hub,
         sse_heartbeat_seconds=sse_heartbeat_seconds,
+        media=ServicioMedia(agentes=agentes, almacen=almacen, turnos=turnos),
+        ficheros=almacen.ficheros,
+        max_upload_mb=max_upload_mb,
     )
+    registrar_rutas_ficheros(app, autenticado=autenticado, ficheros=almacen.ficheros)
     return app

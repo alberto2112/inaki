@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 
 from inaki.channels.android.auth import CANAL
+from inaki.channels.android.ficheros import AlmacenFicheros, Fichero, tipo_de_adjunto
 from inaki.channels.android.hub import HubEventos
 from inaki.channels.android.mensajes import buscar_id_reciente, mensaje_json
 from inaki.channels.android.ports import AgenteAlcanzable
@@ -23,10 +25,20 @@ from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import Sesion, SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
 from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.history_port import IHistoryStore
 from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.shared.attachment import IncomingAttachment, format_album, format_attachment
 from inaki.shared.identity import CANAL_USUARIO
 from inaki.shared.message import Message, Role
+
+_TIPO = {
+    OutboundKind.PHOTO: "photo",
+    OutboundKind.AUDIO: "audio",
+    OutboundKind.VIDEO: "video",
+    OutboundKind.FILE: "file",
+}
+"""Tipo de la gramática de attachments de cada ``OutboundKind`` de un solo fichero."""
 
 NOTA_SESION_PERDIDA = "(La sesión a la que iba este aviso ya no existe: te lo dejo en la Bandeja.)"
 
@@ -41,6 +53,7 @@ class EntregaProactiva:
         store: SqliteDispositivos,
         identity_gate: IIdentityGate,
         agentes: Mapping[str, AgenteAlcanzable],
+        almacen: AlmacenFicheros | None = None,
         reloj: Callable[[], datetime] | None = None,
     ) -> None:
         self._sesiones = sesiones
@@ -49,6 +62,7 @@ class EntregaProactiva:
         self._store = store
         self._gate = identity_gate
         self._agentes = agentes
+        self._almacen = almacen
         self._reloj = reloj or (lambda: datetime.now(timezone.utc))
 
     async def entregar(
@@ -57,13 +71,19 @@ class EntregaProactiva:
         agent_id: str,
         history: IHistoryStore,
         chat_id: str,
-        text: str,
+        text: str | None = None,
         record_history: bool,
+        kind: OutboundKind = OutboundKind.TEXT,
+        sources: list[Path] | None = None,
+        caption: str | None = None,
     ) -> None:
-        """Deja ``text`` como mensaje del asistente en la sesión destino y avisa por SSE.
+        """Deja ``text`` (o la media de ``sources``) como mensaje del asistente en la sesión
+        destino y avisa por SSE.
 
         Con ``record_history=True`` escribe también en ``history.db`` (el llamador no es
-        dueño del rastro); con ``False`` solo anuncia lo que ya persistió otro.
+        dueño del rastro); con ``False`` solo anuncia lo que ya persistió otro. La media se
+        COPIA al almacén del usuario (``file_id`` nuevos) y el mensaje lleva ``adjuntos``;
+        en el historial queda con la gramática de attachments.
 
         Raises:
             ValueError: ``chat_id`` malformado, agente que no declara el canal, usuario
@@ -84,7 +104,13 @@ class EntregaProactiva:
 
         sesion = await self._sesion_destino(usuario_id, agent_id, session_id)
         perdida = session_id is not None and (sesion.session_id != session_id)
-        contenido = f"{NOTA_SESION_PERDIDA}\n\n{text}" if perdida else text
+        adjuntos: list[Fichero] = []
+        if kind is OutboundKind.TEXT:
+            cuerpo = text or ""
+        else:
+            adjuntos = await self._copiar(agent_id, usuario_id, sesion, sources or [])
+            cuerpo = self._bloque(kind, adjuntos, caption)
+        contenido = f"{NOTA_SESION_PERDIDA}\n\n{cuerpo}" if perdida else cuerpo
 
         mensaje = Message(role=Role.ASSISTANT, content=contenido, timestamp=self._reloj())
         id_fila: int | None
@@ -100,9 +126,50 @@ class EntregaProactiva:
         await self._hub.publicar(
             usuario_id,
             "message.created",
-            {"session_id": sesion.session_id, "message": mensaje_json(id_fila, mensaje)},
+            {
+                "session_id": sesion.session_id,
+                "message": mensaje_json(id_fila, mensaje, [f.a_json() for f in adjuntos]),
+            },
             True,
         )
+
+    async def _copiar(
+        self, agent_id: str, usuario_id: str, sesion: Sesion, sources: list[Path]
+    ) -> list[Fichero]:
+        """Copia cada fuente al almacén del usuario (``FileNotFoundError`` si falta alguna)."""
+        if self._almacen is None:
+            raise RuntimeError("El canal Android no tiene almacén de ficheros configurado.")
+        for fuente in sources:
+            if not fuente.is_file():
+                raise FileNotFoundError(f"El fichero no existe: {fuente}")
+        workspace = self._agentes[agent_id].agent_config.workspace.path
+        return [
+            await self._almacen.copiar(
+                workspace=workspace,
+                usuario_id=usuario_id,
+                session_id=sesion.session_id,
+                agent_id=agent_id,
+                origen=fuente,
+            )
+            for fuente in sources
+        ]
+
+    @staticmethod
+    def _bloque(kind: OutboundKind, ficheros: list[Fichero], caption: str | None) -> str:
+        """El contenido del mensaje con la gramática de attachments (formateo en el borde)."""
+        atts = [
+            IncomingAttachment(
+                type=tipo_de_adjunto(f.mime) if kind is OutboundKind.ALBUM else _TIPO[kind],  # type: ignore[arg-type]
+                path=f.ruta,
+                name=f.nombre,
+                mime=f.mime,
+                file_ref=f.file_id,
+            )
+            for f in ficheros
+        ]
+        if kind is OutboundKind.ALBUM:
+            return format_album(atts, caption=caption)
+        return format_attachment(atts[0], caption=caption)
 
     async def _partir(
         self, agent_id: str, history: IHistoryStore, chat_id: str

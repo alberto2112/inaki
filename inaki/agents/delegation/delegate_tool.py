@@ -25,7 +25,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from typing import TYPE_CHECKING, Callable, Protocol
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 from inaki.agents.delegation.result_contract import con_footer
 from inaki.agents.delegation.sqlite_task_store import RETENCION_DIAS, RETENCION_ULTIMAS
@@ -187,6 +188,20 @@ class DelegateTool(ITool):
     """
 
     name = "delegate"
+    operation_param = None
+
+    def leaves_trace(self, kwargs: Mapping[str, Any]) -> bool:
+        """Delegar SIEMPRE deja rastro, en cualquier modo.
+
+        En background (y al reanudar un ``bg-N``) porque el resultado necesita una
+        conversación donde entregarse, y un turno efímero no la tiene. En sync
+        (``wait=True``) porque el hijo corre con las MISMAS tools del padre y su tool
+        loop no sabe que el turno es efímero: podría escribir memoria o agendar en
+        nombre de una conversación que no se guarda. Decisión del operador
+        (2026-12-01): un chat efímero no es para tareas complejas, así que no delega.
+        """
+        return True
+
     # NOTE: keep this description as plain text — no markdown, no newlines.
     # Structured guidance on when to delegate lives in the agent-discovery
     # section injected by the assembler (_wire_delegation).

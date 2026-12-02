@@ -23,6 +23,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
+from inaki.kernel.domain.inflight import IInflightSource, InflightDesdeHistorial
 from inaki.kernel.ports.channel_port import (
     IIntermediateSink,
     NullIntermediateSink,
@@ -64,15 +65,28 @@ _RECHAZO_PRIVILEGIO = (
 )
 
 
-def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
-    """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
-    parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
-    objetivo = (
+# Rechazo de una operación que deja rastro (`ITool.trace_operations`) en un turno que
+# no puede dejarlo: la conversación efímera no se guarda en el servidor, así que
+# escribir memoria, agendar o delegar en background dejaría algo que no le pertenece.
+_RECHAZO_RASTRO = (
+    "SIN RASTRO — {objetivo} deja rastro fuera de esta conversación, y esta conversación "
+    "es efímera (no se guarda en el servidor): NO la vuelvas a llamar. Decile al usuario "
+    "que para eso abra una sesión persistente."
+)
+
+
+def _objetivo(tool_name: str, operacion: str | None) -> str:
+    return (
         f"la operación '{operacion}' de la tool '{tool_name}'"
         if operacion
         else f"la tool '{tool_name}'"
     )
-    return _RECHAZO_PRIVILEGIO.format(objetivo=objetivo)
+
+
+def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
+    """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
+    parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
+    return _RECHAZO_PRIVILEGIO.format(objetivo=_objetivo(tool_name, operacion))
 
 
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
@@ -85,32 +99,16 @@ def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
 _MAX_INFLIGHT_ITER_RESETS = 3
 
 
-async def _drain_new_user_messages(
-    history_store: IHistoryStore | None,
-    scope: Scope | None,
-    cursor: int | None,
-) -> tuple[int | None, list[Message]]:
-    """Devuelve mensajes ``role=user`` aparecidos en history.db tras el cursor.
+async def _drain_new_user_messages(inflight: IInflightSource | None) -> list[Message]:
+    """Mensajes ``role=user`` llegados desde el último checkpoint.
 
-    Cursor por rowid monotónico (``load_user_messages_since``): toda fila
-    ``role=user`` con id > ``cursor`` es nueva, sin importar la ventana
-    ``max_messages`` del store. El diseño anterior CONTABA users sobre
-    ``load()`` (ventaneado): con la ventana llena, cada mensaje nuevo expulsa
-    uno viejo del borde y el conteo puede no crecer — el drain quedaba ciego en
-    conversaciones largas y un "para" del usuario jamás llegaba al LLM (bug
-    real, 2026-07-12). También rompía con ``merge_chats`` (baseline sin scope
-    vs drain scoped). El cursor elimina la clase entera de errores.
-
-    Si ``history_store``, ``scope`` o ``cursor`` son ``None``, el loop corre en
-    modo legacy (sin in-flight injection) — devuelve ``(cursor, [])`` sin tocar
-    la DB.
+    La fuente decide de dónde salen: ``history.db`` con cursor por rowid
+    monotónico (turno persistente) o una cola en memoria (turno efímero). Sin
+    fuente, el loop corre en modo legacy (sin in-flight injection).
     """
-    if history_store is None or scope is None or cursor is None:
-        return cursor, []
-    agent_id, channel, chat_id = scope
-    return await history_store.load_user_messages_since(
-        agent_id, cursor, channel=channel, chat_id=chat_id
-    )
+    if inflight is None:
+        return []
+    return await inflight.pendientes()
 
 
 async def _cancel_requested(
@@ -236,6 +234,7 @@ async def run_tool_loop(
     history_store: IHistoryStore | None = None,
     scope: Scope | None = None,
     history_cursor: int | None = None,
+    inflight: IInflightSource | None = None,
     tool_trace: list[Message] | None = None,
     page_in_schemas: list[dict] | None = None,
     scope_registry: IScopeRegistry | None = None,
@@ -244,6 +243,7 @@ async def run_tool_loop(
     reroute_max_extra_tools: int = 0,
     tracer: ITurnTracer | None = None,
     turno_de_operador: bool = False,
+    sin_rastro: bool = False,
 ) -> str:
     """
     Ejecuta el loop LLM + tool-dispatch hasta obtener respuesta final o
@@ -278,6 +278,10 @@ async def run_tool_loop(
             ciego con la ventana llena). Default ``None`` → el loop bootstrapea
             el cursor con ``last_row_id`` del scope al arrancar (drainage sigue
             activa si hay ``history_store`` + ``scope``).
+        inflight: Fuente de drain inyectable (``IInflightSource``), para un turno
+            que no persiste en history.db (efímero: ``ColaInflight``). Mismos
+            checkpoints A, B y C que la fuente persistida. Excluyente con
+            ``history_store``: pasar las dos es ``ValueError``. Default ``None``.
         tool_trace: Acumulador opcional (feature persist-tool-calls). Si se provee
             una lista, el loop le appendea —en orden— cada mensaje ``assistant``
             con tool_calls y cada mensaje ``tool`` (resultado o circuit-open) que
@@ -345,6 +349,11 @@ async def run_tool_loop(
             declara ``requires_operator`` se rechaza ANTES de ejecutarse. Default
             ``False`` (falla cerrado): el one-shot de la delegación no lo pasa, así
             que un hijo nunca hereda el privilegio del turno del padre.
+        sin_rastro: True en un turno que no puede dejar rastro fuera de la
+            conversación (el efímero). Una llamada que ``tools.leaves_trace``
+            reporta (escribir memoria, agendar, delegar en background) se rechaza
+            ANTES de ejecutarse, en la misma puerta que el privilegio. Default
+            ``False``: no se consulta.
 
     Returns:
         El texto de respuesta final del LLM (sin tool calls).
@@ -387,9 +396,13 @@ async def run_tool_loop(
     # tiene en contexto (el id del user_msg recién persistido — baseline
     # exacto); si no, se bootstrapea acá con MAX(id) del scope: nada anterior
     # al arranque del loop es "nuevo".
-    cursor = history_cursor
-    if cursor is None and history_store is not None and scope is not None:
-        cursor = await history_store.last_row_id(scope[0], channel=scope[1], chat_id=scope[2])
+    if inflight is not None and history_store is not None:
+        raise ValueError(
+            "run_tool_loop: `inflight` y `history_store` son dos fuentes de drain; pasá una sola"
+        )
+    fuente_inflight: IInflightSource | None = inflight
+    if fuente_inflight is None and history_store is not None and scope is not None:
+        fuente_inflight = await InflightDesdeHistorial.crear(history_store, scope, history_cursor)
     # Cuántas veces ya reseteamos el contador por un drain in-flight. Acotado por
     # _MAX_INFLIGHT_ITER_RESETS para que el turno no viva indefinidamente.
     inflight_resets = 0
@@ -420,7 +433,7 @@ async def run_tool_loop(
         # role=user que el inbound adapter haya persistido en history mientras
         # estábamos ejecutando tools en la iteración previa se incorpora ahora
         # a working_messages y el LLM lo ve en la próxima llamada.
-        cursor, drained = await _drain_new_user_messages(history_store, scope, cursor)
+        drained = await _drain_new_user_messages(fuente_inflight)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(
@@ -477,7 +490,7 @@ async def run_tool_loop(
             # final (segundos con un provider remoto). Con este checkpoint la
             # ventana residual sí es la que CLAUDE.md declara: los pocos ms que
             # van de acá hasta `mark_idle`.
-            cursor, drained = await _drain_new_user_messages(history_store, scope, cursor)
+            drained = await _drain_new_user_messages(fuente_inflight)
             if not drained:
                 return response.text
 
@@ -628,8 +641,30 @@ async def run_tool_loop(
                     f" (operación '{operacion}')" if operacion else "",
                     agent_id,
                 )
+            elif sin_rastro and tools.leaves_trace(tool_name, kwargs):
+                operacion = tools.operation_of(tool_name, kwargs)
+                rechazo = _RECHAZO_RASTRO.format(objetivo=_objetivo(tool_name, operacion))
+                result = ToolResult(
+                    tool_name=tool_name,
+                    output=rechazo,
+                    success=False,
+                    error=rechazo,
+                    retryable=False,
+                )
+                logger.info(
+                    "[sin-rastro] '%s'%s rechazada: turno efímero (agent=%s)",
+                    tool_name,
+                    f" (operación '{operacion}')" if operacion else "",
+                    agent_id,
+                )
             else:
+                # Aviso efímero alrededor de la ejecución REAL: el canal decide si
+                # lo muestra ("process_photo · en curso"). Las rechazadas no corren.
+                if intermediate_sink is not None:
+                    await intermediate_sink.tool_started(tool_name)
                 result = await tools.execute(tool_name, **kwargs)
+                if intermediate_sink is not None:
+                    await intermediate_sink.tool_finished(tool_name, result.success)
             tracer.trace(
                 "tool.result",
                 tool=tool_name,
@@ -681,7 +716,7 @@ async def run_tool_loop(
         # individuales). Eso violaría el contrato de los providers: la API de
         # OpenAI/DeepSeek requiere que todos los tool_result de un mismo
         # assistant(tool_calls) lleguen juntos antes del próximo mensaje.
-        cursor, drained = await _drain_new_user_messages(history_store, scope, cursor)
+        drained = await _drain_new_user_messages(fuente_inflight)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(

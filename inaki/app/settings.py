@@ -35,6 +35,7 @@ def build_run_agent_settings(
         users_dir=str(get_inaki_home() / "users"),
         include_base_dir=str(get_inaki_home()),
         merge_chats=cfg.chat_history.merge_chats,
+        historial_max_mensajes=cfg.chat_history.max_messages,
         min_words_threshold=cfg.semantic_routing.min_words_threshold,
         skills_min_skills=cfg.skills.semantic_routing_min_skills,
         skills_top_k=cfg.skills.semantic_routing_top_k,

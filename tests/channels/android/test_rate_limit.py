@@ -48,3 +48,26 @@ def test_pair_tiene_un_limite_mas_estricto(hacer_cliente: Callable[..., TestClie
 
     assert codigos == [401, 401, 429]
     assert c.get("/v1/me").status_code == 401  # el resto de rutas no se ve afectado
+
+
+def test_las_claves_tienen_tope_y_sale_la_menos_usada() -> None:
+    ahora = [0.0]
+    lim = LimitadorPorIp(1, ventana=3600.0, reloj=lambda: ahora[0], max_claves=2)
+
+    assert lim.permitir("a")
+    assert lim.permitir("b")
+    assert not lim.permitir("a")  # "a" se usó recién: "b" pasa a ser la menos usada
+    assert lim.permitir("c")  # tercera clave dentro de la ventana: sale "b", no "a"
+
+    assert len(lim._eventos) == 2  # noqa: SLF001
+    assert not lim.permitir("a")  # "a" conserva su cuenta
+    assert lim.permitir("b")  # "b" se descartó: vuelve con cupo nuevo
+
+
+def test_reservar_tambien_respeta_el_tope_de_claves() -> None:
+    lim = LimitadorPorIp(5, ventana=3600.0, reloj=lambda: 0.0, max_claves=3)
+
+    for i in range(100):
+        assert lim.reservar(f"ip{i}") is not None
+
+    assert len(lim._eventos) == 3  # noqa: SLF001

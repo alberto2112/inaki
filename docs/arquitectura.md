@@ -164,6 +164,21 @@ regla escrita).
   fichero**; **`db_filename` distinto → aislamiento físico de fichero.** NO agregar una
   abstracción formal de "pools" encima: para 2 recursos es over-engineering.
 
+- **Canales: por agente o globales** — Un canal también cae en uno de los dos tiers.
+  Telegram es **per-agente**: un `IChannel` por agente con la sección configurada (cableado
+  en la pasada 3 por la tabla `_CANALES_POR_AGENTE` de `inaki/app/assembly.py`; su `IChannel`,
+  en la pasada 4). Android es **global**: un listener
+  HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_CANALES_GLOBALES` con
+  los agentes que declaran `channels.android`; su config de servidor vive en
+  `GlobalConfig.listeners.<canal>` (un canal la registra con
+  `registrar_canal(..., modelo_global=)`; `inaki.config` no lo conoce) y la de cada agente en
+  `channels.<canal>`. Un listener que abre un puerto NUNCA es per-agente: dos agentes
+  disputarían el mismo `bind()`. El ensamblador no conoce a ningún canal: recorre las dos
+  tablas, y las capacidades que un bloque de config declara por estructura (`ConVoz`: hay
+  que construir el transcriptor; `ConTimestamp`: el prompt antepone la hora, en
+  `inaki/shared/channel_capacidades.py`) las lee preguntando al bloque, no al canal.
+  → `canal-android`
+
 **Regla al agregar un recurso con estado nuevo:** decidí su tier ANTES de escribir
 código. Singleton pesado compartido → `GlobalConfig` + `HarnessRuntime`. Per-conversación
 o per-agente → `AgentConfig` + `AgentRuntime`, aislable por `agent_id`/fichero. NUNCA
@@ -177,6 +192,25 @@ un `knowledge` o `scheduler` per-agente: rompe el tier y multiplica recursos.
 - **Provider discovery** — LLM, embedding and transcription providers are auto-discovered by scanning modules for a `PROVIDER_NAME` module-level constant. No manual registration needed. Los tres registries son **independientes** (escanean paquetes distintos: `inaki/llm/`, `inaki/embedding/`, `inaki/perception/adapters/transcription/`): que un vendor exista como LLM NO lo hace disponible para transcripción. Transcripción hoy: `groq` y `openai`, ambos OpenAI-compatible (`/audio/transcriptions`), comparten `BaseTranscriptionProvider` — cada concreto solo declara `_DEFAULT_BASE_URL` + `_PROVIDER_LABEL`.
 - **Two-phase agent init** — pass 1 builds every agent draft; pass 3 wires delegation (the `delegate` tool), the scheduler tool, photos and Telegram tools once ALL agents exist. The runtimes are frozen last (pass 5): an `X | None` field means the capability is not configured for that agent, never that a pass is missing.
 - **Delegación — subagente efímero con herencia contra el caller** — El pool de DEFINICIONES de sub-agentes es compartido, pero cada delegación NO usa el `run_agent_one_shot` pre-built del sub: construye una **instancia efímera one-shot resuelta contra el CALLER** vía `inaki.agents.wiring.build_ephemeral_child(definition_raw, caller_cfg=...)`. Resolución: `resolve_inherit(_deep_merge(SUBAGENT_DEFAULTS, definition_raw), parent_raw)` con `parent_raw` = config EFECTIVA del caller. El primitivo `inherit` (directiva de merge por bloque, resuelta en dicts crudos ANTES de pydantic y strippeada — NUNCA un campo de modelo) hace que el hijo herede del padre: `llm` por default (vía `SUBAGENT_DEFAULTS`), el resto opt-in. **Tools/recursos = SIEMPRE del caller** (`caller._tools`: workspace/memory/knowledge del padre); el sub recorta el subset visible con `tools.allowed` (filtro REQ-OS-5 en `RunAgentOneShotUseCase`, junto a la exclusión de `delegate` REQ-DG-9). El LLM se REUSA (misma instancia del caller) si la config llm efectiva coincide; si el sub la overridea → `LLMProviderFactory` con los `providers` heredados del caller. SIN embedder (el one-shot expone el toolkit completo sin RAG, REQ-OS-4). Misma def + caller P/Q distintos → instancias independientes heredando cada una de su padre. Ambos paths resuelven el efímero contra el caller: sync (`wire_delegation` arma el closure `build_child` con `get_sub_agent_raw` + `build_ephemeral_child`) y async (`BackgroundDelegationQueueAdapter`, `one_shot_resolver(caller_id, target_id)`). Scope: SOLO `delegate` — el carril de memoria (extractor/reconciliador) hereda por su cuenta vía `merged_llm_config`.
+
+## Turnos que no pasan por `history.db`
+
+Dos reglas del kernel nacidas del chat efímero del canal Android (referencia en
+[`canal-android.md`](canal-android.md)); valen para cualquier canal que las necesite.
+
+- **Un solo camino de turno.** `execute()` (historial persistido) y `execute_inyectado()`
+  (historial que manda el cliente, memoria de solo lectura, nada se escribe) comparten
+  `_execute_turn`. Lo único que cambia es la **fuente de historia** que reciben
+  (`_HistoriaPersistida` / `_HistoriaInyectada`): qué ve el LLM, qué se persiste y qué cola de
+  mensajes en vuelo drena. **NUNCA** un segundo `_execute_turn` "para el caso efímero": el
+  camino que no usa el turno normal diverge en silencio.
+- **"No deja rastro" es una capacidad de la tool, cumplida por el kernel.** Gemelo de
+  `requires_operator`: la tool declara `leaves_trace(kwargs)` (por operación, con
+  `trace_operations`, como `unlocked_operations`) y el kernel rechaza la llamada en
+  `run_tool_loop(sin_rastro=True)` al EJECUTAR, no al ofrecer la tool. `delegate` deja rastro
+  en todos sus modos: un hijo corre con las tools del padre y no hereda la restricción. Lo
+  que sigue libre (`write_file`, envíos a otros canales, `background_tasks(cancel)`) es una
+  decisión registrada, no un hueco.
 
 ## Cómo agregar un canal
 
@@ -212,6 +246,10 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    la pasada 4 (`_construir_canales`: un `IChannel` por agente con la sección configurada).
    El runner (`inaki/app/runner.py::_start_channels`) arranca cada `IChannel` sin saber
    cuál es; uno que falle al arrancar no tumba a los demás.
+   Un canal que abre un puerto propio (como Android) es **global**: se registra en
+   `_CANALES_GLOBALES` (pasada 5), su config de servidor va en `listeners.<canal>` con
+   `registrar_canal(..., modelo_global=)` y lo arranca cualquier agente que declare
+   `channels.<canal>`.
 6. **La ley**: agregá el paquete al contrato `independence` de los canales en
    `pyproject.toml`. Si el canal necesita algo de otro módulo, lo recibe por constructor
    desde el ensamblador; nunca importa `inaki.app`.

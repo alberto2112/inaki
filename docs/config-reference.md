@@ -1314,21 +1314,24 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `sse_heartbeat_seconds` | `int` | `20` |  |
 | `event_retention_hours` | `int` | `72` |  |
 | `ephemeral_attachment_ttl_hours` | `int` | `24` |  |
+| `tls_dir` | `str` | `'data/android_tls'` |  |
 | `db_filename` | `str` | `'data/android.db'` |  |
 
-**`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente y deja de ser confiable la cabecera ``CF-Connecting-IP`` en la que se apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un WARNING.
+**`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente: la cabecera ``CF-Connecting-IP`` deja de ser confiable (cualquiera podría falsearla), así que el rate limit pasa a usar la IP del socket. El arranque lo avisa con un WARNING.
 
 **`port`** — Puerto TCP del listener (1..65535). El default no choca con el admin del daemon (6497), con ``inaki config web`` (6498) ni con el puerto de ejemplo del broadcast de Telegram (6499). Si está ocupado el arranque del canal falla con un error que lo nombra: no se degrada a otro puerto.
 
 **`max_upload_mb`** — Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio, documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a cada petición. Debe ser mayor que 0.
 
-**`rate_limit_per_minute`** — Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket. Superado el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un límite propio más estricto y fijo. Debe ser mayor que 0.
+**`rate_limit_per_minute`** — Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket; con un ``host`` no loopback la cabecera se ignora y manda siempre el socket. Superado el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un límite propio más estricto y fijo. Debe ser mayor que 0.
 
 **`sse_heartbeat_seconds`** — Cada cuántos segundos se envía un latido por la conexión de eventos (SSE) para que el túnel y los proxies no la cierren por inactividad. Debe ser mayor que 0.
 
 **`event_retention_hours`** — Horas que se conservan los eventos durables para que una app reconectada los recupere con ``Last-Event-ID``. Pasado ese plazo la app recibe un ``resync`` y vuelve a leer el estado completo. Debe ser mayor que 0.
 
 **`ephemeral_attachment_ttl_hours`** — Horas de vida de un adjunto subido en un chat efímero. Pasado el plazo se borra del disco: el contexto efímero solo existe en el dispositivo. Debe ser mayor que 0.
+
+**`tls_dir`** — Directorio del certificado TLS autofirmado del listener (``cert.pem`` y ``key.pem``). Se genera al primer arranque y se reutiliza: el QR de emparejamiento lleva su huella (pin) y la app solo acepta esa clave. Borrarlo cambia la clave y obliga a emparejar otra vez cada dispositivo. Relativo al home de instancia.
 
 **`db_filename`** — Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).
 

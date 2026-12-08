@@ -71,3 +71,18 @@ def test_reservar_tambien_respeta_el_tope_de_claves() -> None:
         assert lim.reservar(f"ip{i}") is not None
 
     assert len(lim._eventos) == 3  # noqa: SLF001
+
+
+def test_ip_del_cliente_ignora_cf_si_no_se_confia() -> None:
+    from starlette.requests import Request
+
+    from inaki.channels.android.app import ip_del_cliente
+
+    scope = {
+        "type": "http",
+        "headers": [(b"cf-connecting-ip", b"203.0.113.9")],
+        "client": ("198.51.100.4", 5555),
+    }
+    request = Request(scope)
+    assert ip_del_cliente(request) == "203.0.113.9"
+    assert ip_del_cliente(request, confiar_cf=False) == "198.51.100.4"

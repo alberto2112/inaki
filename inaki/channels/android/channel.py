@@ -8,6 +8,7 @@ import ipaddress
 import logging
 import socket
 from collections.abc import Mapping
+from pathlib import Path
 
 import uvicorn
 
@@ -22,6 +23,7 @@ from inaki.channels.android.ports import AgenteAlcanzable
 from inaki.channels.android.servicio import ServicioSesiones
 from inaki.channels.android.sesiones import SqliteSesiones
 from inaki.channels.android.store import SqliteDispositivos
+from inaki.channels.android.tls import asegurar_certificado
 from inaki.channels.android.turnos import GestorTurnos
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.identity_port import IIdentityGate
@@ -29,6 +31,8 @@ from inaki.kernel.ports.identity_port import IIdentityGate
 logger = logging.getLogger(__name__)
 
 _ESPERA_ARRANQUE_SEGUNDOS = 10.0
+_GRACIA_CIERRE_SEGUNDOS = 1.0
+"""Cuánto se deja cerrar sola a una conexión ociosa al parar antes de abortarla."""
 ESPERA_DRENAJE_SEGUNDOS = 30.0
 """Cuánto espera ``stop()`` a los turnos en vuelo antes de cancelarlos."""
 
@@ -95,6 +99,7 @@ class AndroidChannel(IChannel):
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
             almacen=almacen,
             max_upload_mb=config.max_upload_mb,
+            confiar_cf_connecting_ip=_es_loopback(config.host),
         )
         self._purga: asyncio.Task[None] | None = None
         self._barrido: asyncio.Task[None] | None = None
@@ -108,9 +113,9 @@ class AndroidChannel(IChannel):
         cfg = self._cfg
         if not _es_loopback(cfg.host):
             logger.warning(
-                "listeners.android.host=%s no es loopback: el listener queda expuesto y "
-                "CF-Connecting-IP (base del rate limit) solo es confiable detrás de "
-                "cloudflared en localhost; cualquiera podría falsearla.",
+                "listeners.android.host=%s no es loopback: el listener queda expuesto. "
+                "Se ignora CF-Connecting-IP (solo es confiable detrás de cloudflared en "
+                "localhost) y el rate limit usa la IP del socket.",
                 cfg.host,
             )
         await self._store.ensure_schema()
@@ -123,8 +128,16 @@ class AndroidChannel(IChannel):
         # que romper start() (``broadcast-arranque-observable``), no morir en una task de
         # fondo mientras se loguea éxito.
         self._sock = self._bind(cfg.host, cfg.port)
+        cert, clave = asegurar_certificado(Path(cfg.tls_dir))
         server = uvicorn.Server(
-            uvicorn.Config(self._app, log_level="info", access_log=False, lifespan="off")
+            uvicorn.Config(
+                self._app,
+                log_level="info",
+                access_log=False,
+                lifespan="off",
+                ssl_certfile=str(cert),
+                ssl_keyfile=str(clave),
+            )
         )
         # Los signals los maneja el daemon (``should_exit``), igual que el admin server.
         server.capture_signals = _sin_signals  # type: ignore[method-assign,assignment]
@@ -144,7 +157,9 @@ class AndroidChannel(IChannel):
             ),
             name="android-barrido-efimeras",
         )
-        logger.info("Canal Android escuchando en %s:%d", cfg.host, self._sock.getsockname()[1])
+        logger.info(
+            "Canal Android escuchando (TLS) en %s:%d", cfg.host, self._sock.getsockname()[1]
+        )
 
     @staticmethod
     def _bind(host: str, port: int) -> socket.socket:
@@ -195,12 +210,32 @@ class AndroidChannel(IChannel):
         if server is not None:
             server.should_exit = True
         if tarea is not None:
+            if server is not None:
+                await self._abortar_conexiones_ociosas(server, tarea)
             try:
                 await tarea
             except Exception:  # noqa: BLE001 — un fallo al parar no debe tumbar el apagado
                 logger.exception("Canal Android: error al detener el servidor HTTP")
         if sock is not None:
             sock.close()
+
+    @staticmethod
+    async def _abortar_conexiones_ociosas(
+        server: uvicorn.Server, tarea: asyncio.Task[None]
+    ) -> None:
+        """Tras una gracia corta, corta las conexiones que siguen abiertas.
+
+        Con TLS, cerrar una conexión keep-alive ociosa espera el ``close_notify`` del
+        cliente (hasta 30 s en asyncio) y uvicorn espera a que se cierren todas. Los
+        turnos y los SSE ya se drenaron antes, así que lo que queda no lleva nada.
+        """
+        await asyncio.wait({tarea}, timeout=_GRACIA_CIERRE_SEGUNDOS)
+        if tarea.done():
+            return
+        for conexion in list(server.server_state.connections):
+            transporte = getattr(conexion, "transport", None)
+            if transporte is not None:
+                transporte.abort()
 
 
 class _sin_signals:  # noqa: N801 — sustituto de ``capture_signals`` (context manager no-op)

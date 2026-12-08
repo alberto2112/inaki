@@ -56,9 +56,9 @@ class AndroidListenerConfig(_ConfigBaseModel):
     """Dirección en la que escucha el listener. El default es el loopback: el túnel
     (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al
     puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio
-    directamente y deja de ser confiable la cabecera ``CF-Connecting-IP`` en la que se
-    apoya el rate limit: cualquiera podría falsearla. El arranque lo avisa con un
-    WARNING."""
+    directamente: la cabecera ``CF-Connecting-IP`` deja de ser confiable (cualquiera
+    podría falsearla), así que el rate limit pasa a usar la IP del socket. El arranque
+    lo avisa con un WARNING."""
 
     port: int = Field(default=6510, ge=1, le=65535)
     """Puerto TCP del listener (1..65535). El default no choca con el admin del daemon
@@ -73,7 +73,8 @@ class AndroidListenerConfig(_ConfigBaseModel):
 
     rate_limit_per_minute: int = Field(default=60, gt=0)
     """Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP
-    sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket. Superado
+    sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket; con un
+    ``host`` no loopback la cabecera se ignora y manda siempre el socket. Superado
     el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un
     límite propio más estricto y fijo. Debe ser mayor que 0."""
 
@@ -90,6 +91,12 @@ class AndroidListenerConfig(_ConfigBaseModel):
     """Horas de vida de un adjunto subido en un chat efímero. Pasado el plazo se borra
     del disco: el contexto efímero solo existe en el dispositivo. Debe ser mayor
     que 0."""
+
+    tls_dir: RuntimePath = "data/android_tls"
+    """Directorio del certificado TLS autofirmado del listener (``cert.pem`` y
+    ``key.pem``). Se genera al primer arranque y se reutiliza: el QR de emparejamiento
+    lleva su huella (pin) y la app solo acepta esa clave. Borrarlo cambia la clave y
+    obliga a emparejar otra vez cada dispositivo. Relativo al home de instancia."""
 
     db_filename: RuntimePath = "data/android.db"
     """Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).

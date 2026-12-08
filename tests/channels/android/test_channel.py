@@ -42,18 +42,18 @@ async def test_arranca_sirve_y_para_idempotente() -> None:
 
     await canal.start()
     try:
-        async with httpx.AsyncClient() as c:
-            r = await c.get(f"http://127.0.0.1:{puerto}/v1/me")
+        async with httpx.AsyncClient(verify=False) as c:
+            r = await c.get(f"https://127.0.0.1:{puerto}/v1/me")
             assert r.status_code == 401
-            r = await c.get(f"http://127.0.0.1:{puerto}/admin")
+            r = await c.get(f"https://127.0.0.1:{puerto}/admin")
             assert r.status_code == 404
     finally:
         await canal.stop()
         await canal.stop()  # idempotente
 
     with pytest.raises(httpx.TransportError):
-        async with httpx.AsyncClient() as c:
-            await c.get(f"http://127.0.0.1:{puerto}/v1/me")
+        async with httpx.AsyncClient(verify=False) as c:
+            await c.get(f"https://127.0.0.1:{puerto}/v1/me")
 
 
 async def test_puerto_ocupado_falla_en_start() -> None:
@@ -110,10 +110,10 @@ async def test_stop_avisa_server_restarting_y_cierra_el_sse_sin_colgar_el_apagad
     gate.registrar("android", "d1", marta)
 
     lineas: list[str] = []
-    async with httpx.AsyncClient(timeout=10) as c:
+    async with httpx.AsyncClient(timeout=10, verify=False) as c:
         async with c.stream(
             "GET",
-            f"http://127.0.0.1:{puerto}/v1/events",
+            f"https://127.0.0.1:{puerto}/v1/events",
             headers={"Authorization": "Bearer tok"},
         ) as r:
             assert r.status_code == 200
@@ -255,3 +255,68 @@ async def test_stop_drena_persistentes_y_efimeros_a_la_vez() -> None:
     await canal.start()
     await canal.stop()
     assert sorted(arrancaron) == ["efimeros", "turnos"]
+
+
+async def test_sirve_tls_con_el_certificado_del_home_y_lo_conserva_al_reiniciar(
+    tmp_path: Path,
+) -> None:
+    import ssl
+
+    from cryptography import x509
+
+    from inaki.channels.android.tls import cargar_certificado, pin
+
+    puerto = _puerto_libre()
+    canal = _canal(puerto)
+    await canal.start()
+    try:
+        servido = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", puerto))
+    finally:
+        await canal.stop()
+    guardado = cargar_certificado(tmp_path / "data" / "android_tls")
+    assert guardado is not None
+    assert pin(x509.load_pem_x509_certificate(servido.encode())) == pin(guardado)
+
+    canal = _canal(puerto)
+    await canal.start()
+    try:
+        otra_vez = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", puerto))
+    finally:
+        await canal.stop()
+    assert otra_vez == servido
+
+
+async def test_en_claro_no_se_atiende() -> None:
+    puerto = _puerto_libre()
+    canal = _canal(puerto)
+    await canal.start()
+    try:
+        with pytest.raises(httpx.TransportError):
+            async with httpx.AsyncClient() as c:
+                await c.get(f"http://127.0.0.1:{puerto}/v1/me")
+    finally:
+        await canal.stop()
+
+
+async def _dos_peticiones_con_cf_distinta(host: str) -> int:
+    """Status de la 2.ª petición desde el mismo socket con otra ``CF-Connecting-IP``."""
+    puerto = _puerto_libre()
+    cfg = AndroidListenerConfig(host=host, port=puerto, rate_limit_per_minute=1)
+    canal = AndroidChannel(cfg, {"dev": agente_falso("dev")}, FakeIdentityGate())
+    await canal.start()
+    try:
+        async with httpx.AsyncClient(verify=False) as c:
+            url = f"https://127.0.0.1:{puerto}/v1/me"
+            await c.get(url, headers={"CF-Connecting-IP": "203.0.113.1"})
+            r = await c.get(url, headers={"CF-Connecting-IP": "203.0.113.2"})
+            return r.status_code
+    finally:
+        await canal.stop()
+
+
+async def test_en_interfaz_publica_el_rate_limit_usa_la_ip_del_socket() -> None:
+    assert await _dos_peticiones_con_cf_distinta("0.0.0.0") == 429  # noqa: S104
+
+
+async def test_en_loopback_el_rate_limit_confia_en_cf_connecting_ip() -> None:
+    assert await _dos_peticiones_con_cf_distinta("127.0.0.1") == 401

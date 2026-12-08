@@ -74,9 +74,13 @@ _TODOS = "*"
 """Clave del contador global de canjes fallidos."""
 
 
-def ip_del_cliente(request: Request) -> str:
-    """``CF-Connecting-IP`` si viene (detrás de cloudflared), si no el peer del socket."""
-    cf = request.headers.get("CF-Connecting-IP")
+def ip_del_cliente(request: Request, *, confiar_cf: bool = True) -> str:
+    """``CF-Connecting-IP`` si viene y se confía en ella (cloudflared local), si no el socket.
+
+    Con el listener en una interfaz pública la cabecera la pone cualquiera:
+    ``confiar_cf=False`` la ignora.
+    """
+    cf = request.headers.get("CF-Connecting-IP") if confiar_cf else None
     if cf and cf.strip():
         return cf.strip()
     return request.client.host if request.client else "desconocida"
@@ -117,6 +121,7 @@ def create_app(
     almacen: AlmacenFicheros | None = None,
     max_upload_mb: int = 50,
     espera_borrado: float = ESPERA_TURNO_SEGUNDOS,
+    confiar_cf_connecting_ip: bool = True,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.android``."""
     if not agentes:
@@ -156,7 +161,7 @@ def create_app(
     async def _rate_limit(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        ip = ip_del_cliente(request)
+        ip = ip_del_cliente(request, confiar_cf=confiar_cf_connecting_ip)
         if not limite_global.permitir(ip):
             return _error(
                 429,
@@ -213,7 +218,7 @@ def create_app(
 
     @app.post("/v1/pair")
     async def pair(cuerpo: PairRequest, request: Request) -> dict[str, Any]:
-        ip = ip_del_cliente(request)
+        ip = ip_del_cliente(request, confiar_cf=confiar_cf_connecting_ip)
         # Reservar el fallo ANTES del await (como la identidad): una ráfaga concurrente
         # no supera el tope mientras espera. Si el canje no fue un fallo, se libera.
         marca_ip = fallos_por_ip.reservar(ip)

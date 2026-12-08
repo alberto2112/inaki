@@ -127,8 +127,9 @@ class AndroidChannel(IChannel):
         # El bind se hace ACÁ y no dentro de la tarea de uvicorn: un puerto ocupado tiene
         # que romper start() (``broadcast-arranque-observable``), no morir en una task de
         # fondo mientras se loguea éxito.
-        self._sock = self._bind(cfg.host, cfg.port)
+        # El certificado antes del bind: si no se puede crear, no queda un socket tomado.
         cert, clave = asegurar_certificado(Path(cfg.tls_dir))
+        self._sock = self._bind(cfg.host, cfg.port)
         server = uvicorn.Server(
             uvicorn.Config(
                 self._app,
@@ -137,6 +138,9 @@ class AndroidChannel(IChannel):
                 lifespan="off",
                 ssl_certfile=str(cert),
                 ssl_keyfile=str(clave),
+                # Expuesto, ninguna cabecera de proxy (``X-Forwarded-For``) puede cambiar la
+                # IP del socket en la que se apoya el rate limit.
+                proxy_headers=_es_loopback(cfg.host),
             )
         )
         # Los signals los maneja el daemon (``should_exit``), igual que el admin server.
@@ -223,19 +227,23 @@ class AndroidChannel(IChannel):
     async def _abortar_conexiones_ociosas(
         server: uvicorn.Server, tarea: asyncio.Task[None]
     ) -> None:
-        """Tras una gracia corta, corta las conexiones que siguen abiertas.
+        """Tras una gracia corta, corta las conexiones OCIOSAS que siguen abiertas.
 
         Con TLS, cerrar una conexión keep-alive ociosa espera el ``close_notify`` del
-        cliente (hasta 30 s en asyncio) y uvicorn espera a que se cierren todas. Los
-        turnos y los SSE ya se drenaron antes, así que lo que queda no lleva nada.
+        cliente (hasta 30 s en asyncio) y uvicorn espera a que se cierren todas. Solo se
+        aborta una conexión sin respuesta en curso: una descarga o subida que sigue
+        termina (y al terminar queda ociosa y se aborta en la vuelta siguiente).
         """
         await asyncio.wait({tarea}, timeout=_GRACIA_CIERRE_SEGUNDOS)
-        if tarea.done():
-            return
-        for conexion in list(server.server_state.connections):
-            transporte = getattr(conexion, "transport", None)
-            if transporte is not None:
-                transporte.abort()
+        while not tarea.done():
+            for conexion in list(server.server_state.connections):
+                ciclo = getattr(conexion, "cycle", None)
+                if ciclo is not None and not ciclo.response_complete:
+                    continue
+                transporte = getattr(conexion, "transport", None)
+                if transporte is not None:
+                    transporte.abort()
+            await asyncio.wait({tarea}, timeout=0.25)
 
 
 class _sin_signals:  # noqa: N801 — sustituto de ``capture_signals`` (context manager no-op)

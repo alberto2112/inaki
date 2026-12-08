@@ -320,3 +320,46 @@ async def test_en_interfaz_publica_el_rate_limit_usa_la_ip_del_socket() -> None:
 
 async def test_en_loopback_el_rate_limit_confia_en_cf_connecting_ip() -> None:
     assert await _dos_peticiones_con_cf_distinta("127.0.0.1") == 401
+
+
+async def test_stop_no_corta_una_descarga_en_curso() -> None:
+    from starlette.responses import StreamingResponse
+
+    puerto = _puerto_libre()
+    canal = _canal(puerto)
+    trozo, trozos = b"x" * 65536, 30
+
+    async def _lento():  # ~2 s: más que la gracia de cierre
+        for _ in range(trozos):
+            yield trozo
+            await asyncio.sleep(0.07)
+
+    canal._app.add_api_route(  # noqa: SLF001
+        "/v1/lento", lambda: StreamingResponse(_lento()), methods=["GET"]
+    )
+    await canal.start()
+    recibido = 0
+    parada: asyncio.Task[None] | None = None
+    try:
+        async with httpx.AsyncClient(verify=False, timeout=20) as c:
+            async with c.stream("GET", f"https://127.0.0.1:{puerto}/v1/lento") as r:
+                async for bloque in r.aiter_bytes():
+                    recibido += len(bloque)
+                    if parada is None:
+                        parada = asyncio.create_task(canal.stop())
+    finally:
+        if parada is not None:
+            await parada
+        await canal.stop()
+
+    assert recibido == len(trozo) * trozos
+
+
+async def test_en_interfaz_publica_uvicorn_no_lee_cabeceras_de_proxy() -> None:
+    canal = _canal(_puerto_libre(), host="0.0.0.0")  # noqa: S104
+    await canal.start()
+    try:
+        assert canal._server is not None  # noqa: SLF001
+        assert canal._server.config.proxy_headers is False  # noqa: SLF001
+    finally:
+        await canal.stop()

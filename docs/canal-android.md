@@ -43,7 +43,9 @@ Código: `inaki/channels/android/` (el docstring de cada módulo resume su pieza
   exactamente esa clave. Borrar el directorio cambia la clave y obliga a re-emparejar cada
   dispositivo. Detrás de `cloudflared`, el túnel llega al origen con `noTLSVerify` y la app ve
   el certificado de Cloudflare (sin pin). Al parar, las conexiones ociosas que no cerraron su
-  TLS en 1 s se abortan (los turnos y los SSE ya se drenaron).
+  TLS en 1 s se abortan; una descarga o subida en curso termina antes. Con un `host` no
+  loopback uvicorn además ignora `X-Forwarded-For`. Un `cert.pem` sin su `key.pem` no cuenta:
+  el arranque regenera los dos (y cambia el pin).
 - **Bearer de dispositivo.** El emparejamiento entrega un `token_dispositivo`; el servidor
   guarda solo su sha256 (`android.db`, tabla `dispositivos`). El dueño sale del vínculo
   `("android", device_id)` en `identity.db`: con `inaki users unlink` o `inaki users revoke`

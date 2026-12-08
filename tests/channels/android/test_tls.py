@@ -79,3 +79,22 @@ def test_huella_es_base32_de_los_primeros_10_bytes_en_grupos_4_4_4_4(tmp_path: P
 def test_contenido_qr_con_pin_y_sin_pin() -> None:
     assert contenido_qr("ABCD-EFGH", "p1n") == "inaki://pair?token=ABCD-EFGH&pin=p1n"
     assert contenido_qr("ABCD-EFGH", None) == "ABCD-EFGH"
+
+
+def test_una_clave_previa_con_permisos_abiertos_queda_en_0600(tmp_path: Path) -> None:
+    import os
+
+    (tmp_path / "key.pem").write_text("vieja")
+    os.chmod(tmp_path / "key.pem", 0o644)
+
+    _, key_path = asegurar_certificado(tmp_path)
+
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+
+
+def test_un_certificado_sin_su_clave_no_cuenta_como_certificado(tmp_path: Path) -> None:
+    asegurar_certificado(tmp_path)
+    (tmp_path / "key.pem").unlink()
+
+    # El próximo arranque regenerará los dos: un pin impreso ahora no serviría.
+    assert cargar_certificado(tmp_path) is None

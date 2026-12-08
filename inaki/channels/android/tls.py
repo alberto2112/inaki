@@ -50,7 +50,10 @@ def asegurar_certificado(directorio: Path) -> tuple[Path, Path]:
         serialization.NoEncryption(),
     )
     # La clave nace 0600: nunca existe legible para otros, ni un instante.
+    # Una clave previa (sin su certificado) se reescribe, y ``open`` solo aplica el modo al
+    # crear: ``fchmod`` lo fija también entonces, antes de escribir la clave nueva.
     fd = os.open(clave_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(pem_clave)
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
@@ -58,9 +61,13 @@ def asegurar_certificado(directorio: Path) -> tuple[Path, Path]:
 
 
 def cargar_certificado(directorio: Path) -> x509.Certificate | None:
-    """El certificado del listener, o ``None`` si el canal todavía no arrancó nunca."""
+    """El certificado del listener, o ``None`` si el canal todavía no arrancó nunca.
+
+    Un certificado sin su clave tampoco cuenta: el próximo arranque regenera los dos y un
+    pin impreso ahora dejaría de servir.
+    """
     cert_path = directorio / CERT
-    if not cert_path.exists():
+    if not (cert_path.exists() and (directorio / CLAVE).exists()):
         return None
     return x509.load_pem_x509_certificate(cert_path.read_bytes())
 

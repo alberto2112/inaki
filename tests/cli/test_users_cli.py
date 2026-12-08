@@ -173,3 +173,78 @@ def test_list_links_unlink_role_agents_rename(runner: CliRunner, home: Path) -> 
     sin_vinculo = _users(runner, home, "unlink", "telegram", "999")
     assert sin_vinculo.exit_code != 0
     assert "telegram" in sin_vinculo.output
+
+
+# --- QR de emparejamiento con pin TLS (tls-pin-contract) ---------------------------
+
+
+def _cert_del_canal(home: Path):
+    from inaki.channels.android.tls import asegurar_certificado, cargar_certificado
+
+    asegurar_certificado(home / "data" / "android_tls")
+    return cargar_certificado(home / "data" / "android_tls")
+
+
+def _qr_capturado(runner: CliRunner, home: Path, *args: str) -> tuple[list[str], str]:
+    capturados: list[str] = []
+    with patch("inaki.cli.users.imprimir_qr", side_effect=capturados.append):
+        result = _users(runner, home, *args)
+    assert result.exit_code == 0, result.output
+    return capturados, result.output
+
+
+@pytest.mark.parametrize("comando", ["add", "token"])
+def test_qr_con_certificado_lleva_token_y_pin_e_imprime_la_huella(
+    runner: CliRunner, home: Path, comando: str
+) -> None:
+    from inaki.channels.android.tls import huella, pin
+
+    cert = _cert_del_canal(home)
+    if comando == "token":
+        assert _users(runner, home, "add", "ana").exit_code == 0
+
+    capturados, salida = _qr_capturado(runner, home, comando, "ana", "--qr")
+
+    token = _TOKEN_RE.search(salida)
+    assert token, salida
+    assert capturados == [f"inaki://pair?token={token.group(0)}&pin={pin(cert)}"]
+    assert huella(cert) in salida
+
+
+def test_qr_sin_certificado_lleva_el_token_pelado(runner: CliRunner, home: Path) -> None:
+    capturados, salida = _qr_capturado(runner, home, "add", "ana", "--qr")
+
+    token = _TOKEN_RE.search(salida)
+    assert token, salida
+    assert capturados == [token.group(0)]
+    assert "Huella" not in salida
+
+
+def test_sin_qr_no_dibuja_qr(runner: CliRunner, home: Path) -> None:
+    _cert_del_canal(home)
+    capturados, _ = _qr_capturado(runner, home, "add", "ana")
+    assert capturados == []
+
+
+def test_android_fingerprint_imprime_solo_la_huella(runner: CliRunner, home: Path) -> None:
+    from inaki.channels.android.tls import huella
+
+    cert = _cert_del_canal(home)
+    result = runner.invoke(app, ["--home", str(home), "android", "fingerprint"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == huella(cert)
+
+
+def test_android_fingerprint_sin_certificado_falla_claro(runner: CliRunner, home: Path) -> None:
+    result = runner.invoke(app, ["--home", str(home), "android", "fingerprint"])
+
+    assert result.exit_code == 1
+    assert "certificado" in result.output
+
+
+def test_imprimir_qr_dibuja_algo_en_la_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+    from inaki.cli.users import imprimir_qr
+
+    imprimir_qr("inaki://pair?token=ABCD-EFGH&pin=x")
+    assert len(capsys.readouterr().out.splitlines()) > 10

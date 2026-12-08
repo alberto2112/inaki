@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional, TypeVar
 
 import typer
@@ -18,6 +19,9 @@ import typer
 from inaki.shared.errors import IdentityError
 
 if TYPE_CHECKING:
+    from cryptography import x509
+
+    from inaki.config.schema.root import GlobalConfig
     from inaki.identity.domain.token import TokenGenerado
     from inaki.identity.domain.usuario import Usuario
     from inaki.identity.use_cases.manage_users import ManageUsersUseCase
@@ -27,18 +31,44 @@ users_app = typer.Typer(help="Alta y administración de usuarios (identity.db, s
 _T = TypeVar("_T")
 
 
-def _manage() -> "ManageUsersUseCase":
-    """El use case sobre ``identity.db`` del home de instancia (sin ensamblar el proceso)."""
+def _global_config() -> "GlobalConfig":
     from inaki.cli._common import resolve_dirs
     from inaki.config import load_global_config
     from inaki.config.boundary import borde_de_config
     from inaki.config.home import get_inaki_home
-    from inaki.identity.wiring import build_identity_cli
 
     config_dir, _ = resolve_dirs()
     with borde_de_config(str(get_inaki_home())):
         global_config, _ = load_global_config(config_dir)
-    return build_identity_cli(global_config.identity)
+    return global_config
+
+
+def _manage() -> "ManageUsersUseCase":
+    """El use case sobre ``identity.db`` del home de instancia (sin ensamblar el proceso)."""
+    from inaki.identity.wiring import build_identity_cli
+
+    return build_identity_cli(_global_config().identity)
+
+
+def certificado_android() -> "x509.Certificate | None":
+    """El certificado TLS del listener Android, o ``None`` si el canal nunca arrancó."""
+    from inaki.channels.android.config import AndroidListenerConfig
+    from inaki.channels.android.tls import cargar_certificado
+    from inaki.config.boundary import borde_de_config
+    from inaki.config.home import get_inaki_home
+
+    cfg = _global_config().listener("android", AndroidListenerConfig)
+    if cfg is None:
+        with borde_de_config(str(get_inaki_home())):
+            cfg = AndroidListenerConfig()
+    return cargar_certificado(Path(cfg.tls_dir))
+
+
+def imprimir_qr(texto: str) -> None:
+    """Dibuja ``texto`` como QR en la terminal (bloques Unicode)."""
+    import segno
+
+    segno.make(texto, error="m").terminal(compact=True)
 
 
 def _correr(coro: Awaitable[_T]) -> _T:
@@ -59,9 +89,30 @@ def _linea(usuario: "Usuario") -> str:
     return f"{usuario.id}  {usuario.rol.value}  agentes={_agentes_txt(usuario)}{estado}"
 
 
-def _imprimir_token(token: "TokenGenerado") -> None:
+def _imprimir_token(token: "TokenGenerado", *, qr: bool = False) -> None:
     typer.echo(f"Token de registro: {token.mostrar()}")
     typer.echo("Mandáselo al bot por privado para vincular esa cuenta.")
+    if qr:
+        _imprimir_qr_de_emparejamiento(token.mostrar())
+
+
+def _imprimir_qr_de_emparejamiento(token: str) -> None:
+    """QR para la app Android: token + pin del certificado, o el token pelado si no hay."""
+    from inaki.channels.android.tls import contenido_qr, huella, pin
+
+    cert = certificado_android()
+    imprimir_qr(contenido_qr(token, pin(cert) if cert is not None else None))
+    if cert is not None:
+        typer.echo(f"Huella del servidor: {huella(cert)}")
+        typer.echo("La app la muestra al emparejar: tiene que coincidir.")
+    else:
+        typer.echo(
+            "El canal Android todavía no generó su certificado (arrancá el daemon): "
+            "el QR lleva solo el token."
+        )
+
+
+_QR = typer.Option(False, "--qr", help="Dibuja además el QR de emparejamiento de la app Android.")
 
 
 @users_app.command("add")
@@ -72,19 +123,20 @@ def add(
     agents: Optional[str] = typer.Option(
         None, "--agents", help="Agentes permitidos, separados por coma (default: todos)."
     ),
+    qr: bool = _QR,
 ) -> None:
     """Da de alta al usuario e imprime su primer token."""
     usuario, token = _correr(
         _manage().add(usuario_id, nombre=nombre, operador=operador, agentes=agents)
     )
     typer.echo(f"Usuario creado: {_linea(usuario)}")
-    _imprimir_token(token)
+    _imprimir_token(token, qr=qr)
 
 
 @users_app.command("token")
-def token(usuario_id: str = typer.Argument(..., metavar="ID")) -> None:
+def token(usuario_id: str = typer.Argument(..., metavar="ID"), qr: bool = _QR) -> None:
     """Emite un token nuevo (invalida el pendiente) y lo imprime."""
-    _imprimir_token(_correr(_manage().token(usuario_id)))
+    _imprimir_token(_correr(_manage().token(usuario_id)), qr=qr)
 
 
 @users_app.command("list")

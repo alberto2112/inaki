@@ -33,15 +33,23 @@ Código: `inaki/channels/android/` (el docstring de cada módulo resume su pieza
 ## Seguridad
 
 - **Listener propio** (`host:port`, default `127.0.0.1:6510`). Un `host` no loopback expone el
-  servicio directo y la cabecera `CF-Connecting-IP`, de la que depende el rate limit, deja de
-  ser confiable: el arranque lo avisa con un WARNING. Si el `bind()` falla, el arranque falla
-  y lo nombra.
+  servicio directo y la cabecera `CF-Connecting-IP` deja de ser confiable: se ignora y el rate
+  limit usa la IP del socket. El arranque lo avisa con un WARNING. Si el `bind()` falla, el
+  arranque falla y lo nombra.
+- **TLS autofirmado + pin.** El listener sirve siempre HTTPS con un certificado EC P-256
+  autofirmado que se genera al primer arranque en `listeners.android.tls_dir` (default
+  `<home>/data/android_tls/`, clave `0600`) y se reutiliza. La app no confía en una CA: el QR
+  de emparejamiento lleva el pin (`base64url` sin relleno del SHA-256 del SPKI) y la app acepta
+  exactamente esa clave. Borrar el directorio cambia la clave y obliga a re-emparejar cada
+  dispositivo. Detrás de `cloudflared`, el túnel llega al origen con `noTLSVerify` y la app ve
+  el certificado de Cloudflare (sin pin). Al parar, las conexiones ociosas que no cerraron su
+  TLS en 1 s se abortan (los turnos y los SSE ya se drenaron).
 - **Bearer de dispositivo.** El emparejamiento entrega un `token_dispositivo`; el servidor
   guarda solo su sha256 (`android.db`, tabla `dispositivos`). El dueño sale del vínculo
   `("android", device_id)` en `identity.db`: con `inaki users unlink` o `inaki users revoke`
   el token deja de servir en la petición siguiente, y el flujo SSE abierto se corta en el
   siguiente latido.
-- **Rate limit por IP** (`CF-Connecting-IP`, si no el peer del socket):
+- **Rate limit por IP** (`CF-Connecting-IP` con el listener en loopback, si no el peer del socket):
   - cualquier ruta: `rate_limit_per_minute` (default 60);
   - `/v1/pair`: además 10 por minuto;
   - **canjes fallidos**: 5 por IP y hora, y 30 en total por hora (frena la rotación de IP).
@@ -55,9 +63,14 @@ Código: `inaki/channels/android/` (el docstring de cada módulo resume su pieza
 
 ## Emparejar un dispositivo
 
-1. El operador da de alta al usuario y emite un token: `inaki users add <id>` /
-   `inaki users token <id>` (imprime el token; el QR de la app lleva **solo el token**).
-2. En la app, el usuario escribe a mano la dirección del servidor y escanea o pega el token.
+1. El operador da de alta al usuario y emite un token: `inaki users add <id> --qr` /
+   `inaki users token <id> --qr`. Imprimen el token, dibujan el QR
+   `inaki://pair?token=<XXXX-XXXX>&pin=<pin>` y la huella para personas (base32 de los 10
+   primeros bytes del SHA-256 del SPKI, `XXXX-XXXX-XXXX-XXXX`). Si el canal todavía no generó
+   su certificado, el QR lleva solo el token. `inaki android fingerprint` imprime solo la huella.
+2. En la app, el usuario escribe a mano la dirección del servidor (`https://`) y escanea el QR
+   o pega el token. Con el token pelado, la app muestra la huella y empareja solo si la
+   persona confirma que coincide con la del servidor.
 3. `POST /v1/pair` canjea el token (`IIdentityGate.canjear`), crea el vínculo
    `("android", device_id)` y devuelve el bearer de dispositivo.
 

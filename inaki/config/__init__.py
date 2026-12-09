@@ -4,7 +4,7 @@ Punto de import único (``from inaki.config import GlobalConfig, load_global_con
 Adentro:
 
 - ``schema/``: modelos Pydantic, una sección por área (``app``, ``llm``, ``telegram``...).
-- ``loader``: lectura de ``global.yaml`` + ``agents/{id}.yaml``, merge, validación,
+- ``loader``: lectura de ``global.yaml`` + ``agents/{main,sub}/<id>/``, merge, validación,
   bootstrap del home y migraciones automáticas.
 - ``merge``: el motor de merge ÚNICO (dict⊕dict funde, lista reemplaza, ``null``
   pisa, sentinel borra) — lo usan carga, edición, config efectiva y sub-agentes.

@@ -15,6 +15,7 @@ from inaki.channels import registrar_canales_instalados
 from inaki.cli import app
 from inaki.cli.config_web import construir_app, es_loopback
 from inaki.config.home import set_inaki_home
+from tests.agentes_en_disco import escribir_agente
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def home(tmp_path: Path) -> Iterator[Path]:
     (h / "config").mkdir(parents=True)
     (h / "agents").mkdir()
     (h / "config" / "global.yaml").write_text("app:\n  default_agent: dev\n")
-    (h / "agents" / "dev.yaml").write_text("id: dev\nname: Dev\ndescription: d\n")
+    escribir_agente(h / "agents", "dev", "id: dev\nname: Dev\ndescription: d\n")
     set_inaki_home(h)
     yield h
     set_inaki_home(None)

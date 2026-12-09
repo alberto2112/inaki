@@ -30,6 +30,7 @@ from typer.testing import CliRunner
 from inaki.config.boundary import EXIT_CONFIG, borde_de_config
 from inaki.config.home import set_inaki_home
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 
 @pytest.fixture
@@ -143,7 +144,7 @@ def test_agrega_el_contexto_cuando_el_error_no_nombra_fichero(
 # Los dos comandos que el operador tipea cuando algo no anda
 # ---------------------------------------------------------------------------
 
-_AGENTE_ROTO = "id: dev\nname: Dev\ndescription: d\nschedulr:\n  enabled: true\n"
+_AGENTE_ROTO = "name: Dev\ndescription: d\nschedulr:\n  enabled: true\n"
 
 
 def test_el_arranque_no_tira_traceback_con_un_agente_roto(
@@ -155,14 +156,14 @@ def test_el_arranque_no_tira_traceback_con_un_agente_roto(
 
     config_dir, agents_dir = home / "config", home / "agents"
     ensure_user_config(config_dir, agents_dir)
-    (agents_dir / "dev.yaml").write_text(_AGENTE_ROTO, encoding="utf-8")
+    escribir_agente(agents_dir, "dev", _AGENTE_ROTO)
 
     with pytest.raises(SystemExit) as exc:
         bootstrap(config_dir, agents_dir)
 
     assert exc.value.code == EXIT_CONFIG
     err = capsys.readouterr().err
-    assert "dev.yaml" in err
+    assert "main/dev" in err
     assert "schedulr" in err
     assert "Traceback" not in err
 
@@ -196,7 +197,7 @@ def test_config_show_no_dice_ok_con_una_config_que_no_arranca(home: Path) -> Non
 
     agents_dir = home / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    (agents_dir / "dev.yaml").write_text(_AGENTE_ROTO, encoding="utf-8")
+    escribir_agente(agents_dir, "dev", _AGENTE_ROTO)
 
     result = CliRunner().invoke(app, ["config", "show"])
 
@@ -212,7 +213,7 @@ def test_config_show_sigue_andando_con_una_config_sana(home: Path) -> None:
 
     agents_dir = home / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    (agents_dir / "dev.yaml").write_text("id: dev\nname: Dev\ndescription: d\n", encoding="utf-8")
+    escribir_agente(agents_dir, "dev", "name: Dev\ndescription: d\n")
 
     result = CliRunner().invoke(app, ["config", "show", "--agent", "dev"])
 

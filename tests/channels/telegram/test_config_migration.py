@@ -187,6 +187,7 @@ def test_campos_desconocidos_no_abortan_tras_migracion(tmp_path):
     desconocida aborta el arranque): el camino REAL de arranque (``ensure_user_config``)
     los migra y la config carga."""
     from inaki.config import ensure_user_config, load_agent_config, load_global_config
+    from tests.agentes_en_disco import escribir_agente
 
     cfg_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
     cfg_dir.mkdir()
@@ -207,5 +208,9 @@ def test_campos_desconocidos_no_abortan_tras_migracion(tmp_path):
 
     ensure_user_config(cfg_dir, agents_dir)
 
+    # La migración trabaja sobre el layout VIEJO (un YAML por agente): el fichero ya
+    # migrado se pasa a carpeta para cargarlo con el loader actual.
+    nuevo = tmp_path / "agents_nuevo"
+    escribir_agente(nuevo, "dev", (agents_dir / "dev.yaml").read_text(encoding="utf-8"))
     _, global_raw = load_global_config(cfg_dir)
-    assert load_agent_config("dev", agents_dir, global_raw) is not None
+    assert load_agent_config("dev", nuevo, global_raw) is not None

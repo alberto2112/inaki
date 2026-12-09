@@ -1,7 +1,7 @@
 """Camino dorado 1: del YAML en disco a un turno persistido.
 
 Protege el contrato que las fases 2 (config), 7 (memory/tools) y 9 (app) van a
-reescribir por dentro: "dado un home con ``global.yaml`` + ``agents/x.yaml``, el
+reescribir por dentro: "dado un home con ``global.yaml`` + ``agents/main/x/``, el
 composition root construye un agente que responde y deja rastro en ``history.db``,
 y el ciclo de vida arranca y se apaga sin error".
 """

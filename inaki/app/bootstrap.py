@@ -64,7 +64,7 @@ def bootstrap(
     if not registry.list_all():
         print(
             f"No hay agentes configurados en {agents_dir}. "
-            "Crea un archivo .yaml de agente para comenzar.",
+            "Crea la carpeta de un agente (agents/main/<id>/ con su SOUL.md) para comenzar.",
             file=sys.stderr,
         )
         # Es config del operador como cualquier otra: un reinicio no crea el agente.

@@ -123,7 +123,7 @@ def init(
             system_prompt=system_prompt,
             template_extra=extra or None,
         )
-        typer.echo(f"  agente '{agent_id}' creado en {agents_dir / (agent_id + '.yaml')}")
+        typer.echo(f"  agente '{agent_id}' creado en {agents_dir / 'main' / agent_id}/")
     else:
         _paso(3, "Telegram (opcional)")
         typer.echo("  sin agente nuevo, no hay nada que conectar")

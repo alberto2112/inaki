@@ -11,6 +11,7 @@ import yaml
 from inaki.config.adapters.yaml_repository import YamlRepository
 from inaki.config.ports import LayerName
 from inaki.config.use_cases.apply_changes import ApplyConfigChangesUseCase, ConfigInvalidaError
+from tests.agentes_en_disco import escribir_agente
 
 
 @pytest.fixture
@@ -20,8 +21,10 @@ def repo(tmp_path: Path) -> YamlRepository:
     (tmp_path / "config" / "global.yaml").write_text(
         "llm:\n  provider: openrouter\n  model: base\n  temperature: 0.7\n"
     )
-    (tmp_path / "agents" / "dev.yaml").write_text(
-        "id: dev\nname: Dev\nllm:\n  model: override\n  temperature: 0.2\n"
+    escribir_agente(
+        tmp_path / "agents",
+        "dev",
+        "id: dev\nname: Dev\nllm:\n  model: override\n  temperature: 0.2\n",
     )
     return YamlRepository(config_dir=tmp_path / "config", agents_dir=tmp_path / "agents")
 
@@ -46,7 +49,7 @@ def test_heredar_borra_la_clave_de_la_capa_de_agente(tmp_path: Path, repo: YamlR
 
     uc.execute(capa=LayerName.AGENT, agent_id="dev", cambios={}, heredar=["llm.temperature"])
 
-    a = _leer(tmp_path, "agents/dev.yaml")
+    a = _leer(tmp_path, "agents/main/dev/config.yaml")
     assert a["llm"] == {"model": "override"}, "temperature vuelve a heredar de global"
 
 

@@ -1,6 +1,6 @@
 """Capa de overrides de runtime en el loader (tarea 5 de ``config-set-efimero``).
 
-Orden efectivo: ``global.yaml → runtime-global → [extra_base] → agents/{id}.yaml →
+Orden efectivo: ``global.yaml → runtime-global → [extra_base] → agents/{main,sub}/<id>/ →
 runtime-agente``. El override se valida con el MISMO schema que el YAML y se
 mergea con el motor único; sin override el comportamiento es idéntico al de antes.
 """
@@ -19,6 +19,7 @@ from inaki.config import AgentRegistry, ensure_user_config, load_agent_config, l
 from inaki.config.home import set_inaki_home
 from inaki.config.runtime_overrides import EntradaOverride, OverridesDeRuntime
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 
 @pytest.fixture
@@ -32,11 +33,11 @@ def dirs(tmp_path: Path) -> Iterator[tuple[Path, Path]]:
 
 
 def _agente(agents_dir: Path, agent_id: str, extra: str = "", *, sub: bool = False) -> None:
-    destino = agents_dir / "sub-agents" if sub else agents_dir
-    destino.mkdir(parents=True, exist_ok=True)
-    (destino / f"{agent_id}.yaml").write_text(
-        f"id: {agent_id}\nname: {agent_id}\ndescription: agente de prueba\n{extra}",
-        encoding="utf-8",
+    escribir_agente(
+        agents_dir,
+        agent_id,
+        f"name: {agent_id}\ndescription: agente de prueba\n{extra}",
+        sub=sub,
     )
 
 

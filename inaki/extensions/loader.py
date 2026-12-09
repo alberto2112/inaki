@@ -82,6 +82,17 @@ def descubrir_extensiones(ext_dirs: Iterable[str]) -> list[Extension]:
     return extensiones
 
 
+def extensiones_en(ext_dir: Path) -> dict[str, Path]:
+    """Nombre → carpeta de cada extensión (subcarpeta con ``manifest.py``) de ``ext_dir``.
+
+    Sin importar nada: sirve para detectar choques de nombre antes de cargar.
+    Vacío si el directorio no existe.
+    """
+    if not ext_dir.is_dir():
+        return {}
+    return {p.parent.name: p.parent for p in sorted(ext_dir.glob("*/manifest.py"))}
+
+
 def _exponer_en_sys_path(ext_dir: Path) -> None:
     parent_str = str(ext_dir.parent)
     if parent_str not in sys.path:

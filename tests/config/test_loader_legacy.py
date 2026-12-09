@@ -9,6 +9,7 @@ import yaml
 
 from inaki.config import load_agent_config, load_global_config
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 
 def _write(path: Path, data: dict) -> None:
@@ -86,10 +87,10 @@ def test_agent_legacy_llm_api_key(tmp_path: Path) -> None:
     _, global_raw = load_global_config(tmp_path)
 
     agent_dir = tmp_path / "agents"
-    _write(
-        agent_dir / "a.yaml",
+    escribir_agente(
+        agent_dir,
+        "a",
         {
-            "id": "a",
             "name": "A",
             "description": "desc",
             "system_prompt": "p",

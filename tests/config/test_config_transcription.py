@@ -19,6 +19,8 @@ from pathlib import Path
 
 import yaml
 
+from tests.agentes_en_disco import escribir_agente
+
 from inaki.config import (
     EmbeddingConfig,
     GlobalConfig,
@@ -123,14 +125,14 @@ def test_load_agent_config_mergea_transcription_y_providers(tmp_path: Path) -> N
     )
     _, global_raw = load_global_config(cfg_dir)
 
-    (agents_dir / "dev.yaml").write_text(
-        "id: dev\n"
+    escribir_agente(
+        agents_dir,
+        "dev",
         "name: Dev\n"
         "description: d\n"
         "system_prompt: p\n"
         "transcription: {model: whisper-large-v3}\n"
         "providers:\n  groq: {api_key: sk-agent}\n",
-        encoding="utf-8",
     )
 
     agent = load_agent_config("dev", agents_dir, global_raw)
@@ -160,10 +162,7 @@ def test_agent_config_sin_transcription_queda_en_none(tmp_path: Path) -> None:
     )
     _, global_raw = load_global_config(cfg_dir)
 
-    (agents_dir / "dev.yaml").write_text(
-        "id: dev\nname: Dev\ndescription: d\nsystem_prompt: p\n",
-        encoding="utf-8",
-    )
+    escribir_agente(agents_dir, "dev", "name: Dev\ndescription: d\nsystem_prompt: p\n")
 
     agent = load_agent_config("dev", agents_dir, global_raw)
     assert agent is not None

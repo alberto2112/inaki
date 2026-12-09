@@ -10,7 +10,7 @@ Tres capas, en el orden del sistema:
 
 1. ``default``  — lo que declara el schema (nunca está escrito en un YAML).
 2. ``global``   — ``config/global.yaml``.
-3. ``agent``    — ``agents/{id}.yaml`` (o el sub-agente).
+3. ``agent``    — la carpeta ``agents/main/<id>/`` (o ``agents/sub/<id>/``).
 
 Los valores marcados como secretos en el schema **se redactan**: el dump sirve
 para diagnosticar y para pegar en un issue, así que nunca debe filtrar una
@@ -163,7 +163,7 @@ class ShowEffectiveConfigUseCase:
                 layer = LayerName.SUB_AGENT
             else:
                 raise AgentNotFoundError(
-                    f"No existe agents/{agent_id}.yaml ni agents/sub-agents/{agent_id}.yaml."
+                    f"No existe agents/main/{agent_id}/ ni agents/sub/{agent_id}/."
                 )
             capas.append(Capa("agent", self._repo.read_layer(layer, agent_id=agent_id)))
 

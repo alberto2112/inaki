@@ -19,7 +19,7 @@ class ListAgentsUseCase:
 
         Args:
             sub_agents: Si es ``True`` lista los sub-agentes
-                (``agents/sub-agents/``) en vez de los agentes regulares.
+                (``agents/sub/``) en vez de los agentes regulares.
         """
         if sub_agents:
             return self._repo.list_sub_agents()

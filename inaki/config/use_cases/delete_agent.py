@@ -1,10 +1,9 @@
 """
-DeleteAgentUseCase — elimina la capa YAML de un agente.
+DeleteAgentUseCase — elimina la capa de un agente.
 
-``execute(agent_id)`` elimina ``agents/{id}.yaml`` (o el equivalente de
-sub-agente), que desde la erradicación de los ``*.secrets.yaml`` es el único
-archivo del agente: se lleva también sus credenciales. La TUI confirma con el
-usuario antes de llamar.
+``execute(agent_id)`` elimina la carpeta ``agents/main/<id>/`` (o
+``agents/sub/<id>/``): ``SOUL.md`` y ``config.yaml``, credenciales incluidas.
+Una carpeta con algo más (un ``ext/``) no se borra: ver ``delete_layer``.
 """
 
 from __future__ import annotations
@@ -19,14 +18,14 @@ if TYPE_CHECKING:
 
 
 class DeleteAgentUseCase:
-    """Elimina el archivo YAML de un agente."""
+    """Elimina la carpeta de config de un agente."""
 
     def __init__(self, repo: "IConfigRepository") -> None:
         self._repo = repo
 
     def execute(self, agent_id: str, layer: LayerName = LayerName.AGENT) -> None:
         """
-        Elimina el YAML del agente (``agents/{id}.yaml``), credenciales incluidas.
+        Elimina la carpeta del agente, credenciales incluidas.
 
         Args:
             agent_id: Id del agente a eliminar.

@@ -2,7 +2,7 @@
 
 La escena (vendor, modelo, prompt, credencial) ya se construía POR AGENTE —
 ``build_photos_for_agent`` arma un describer por agente—, pero se alimentaba solo
-del global: un ``photos.scene`` en ``agents/{id}.yaml`` abortaba la carga como
+del global: un ``photos.scene`` en el ``config.yaml`` de un agente abortaba la carga como
 "config de nivel GLOBAL". ``faces`` (un solo modelo en RAM, un solo ``faces.db``),
 ``dedup`` (un solo job) y ``enabled`` (los singletons se cargan o no) siguen
 siendo del arnés: declararlos en un agente aborta nombrando EL CAMPO, no el bloque.
@@ -21,6 +21,7 @@ from inaki.config.runtime_overrides import destino_de
 from inaki.perception.adapters.scene.deepseek_describer import DeepSeekSceneDescriberAdapter
 from inaki.perception.wiring import PhotosSingletons, build_photos_for_agent
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 _GLOBAL = (
     "app: {name: Test}\n"
@@ -40,7 +41,7 @@ def _home(tmp_path: Path, agente: str, global_yaml: str = _GLOBAL) -> tuple[Path
     cfg_dir.mkdir()
     agents_dir.mkdir()
     (cfg_dir / "global.yaml").write_text(global_yaml, encoding="utf-8")
-    (agents_dir / "dev.yaml").write_text(agente, encoding="utf-8")
+    escribir_agente(agents_dir, "dev", agente)
     return cfg_dir, agents_dir
 
 
@@ -97,7 +98,7 @@ def test_lo_del_arnes_en_un_agente_aborta_nombrando_el_campo(
         _cargar(tmp_path, _AGENTE + "photos:\n  " + bloque)
 
     mensaje = str(exc.value)
-    assert "dev.yaml" in mensaje, "el operador necesita saber qué fichero abrir"
+    assert "main/dev" in mensaje, "el operador necesita saber qué fichero abrir"
     assert f"photos.{campo}" in mensaje, "se nombra el campo, no el bloque entero"
     assert "GLOBAL" in mensaje and "config/global.yaml" in mensaje
     assert "photos.scene" in mensaje, "hay que decir qué SÍ se puede pisar por agente"

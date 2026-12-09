@@ -19,6 +19,7 @@ from inaki.config.tools.config_tool import ConfigTool
 from inaki.config.wiring import build_config_tool
 from inaki.shared.channel_context import ChannelContext
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import carpeta_de_agente, escribir_agente
 from tests.app.conftest import agent_cfg, global_cfg
 
 
@@ -27,10 +28,10 @@ def dirs(tmp_path: Path) -> Iterator[tuple[Path, Path]]:
     set_inaki_home(tmp_path)
     config_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
     ensure_user_config(config_dir, agents_dir)
-    agents_dir.mkdir(parents=True, exist_ok=True)
-    (agents_dir / "ana.yaml").write_text(
-        "id: ana\nname: Ana\ndescription: agente de prueba\nllm:\n  model: modelo-disco\n",
-        encoding="utf-8",
+    escribir_agente(
+        agents_dir,
+        "ana",
+        "name: Ana\ndescription: agente de prueba\nllm:\n  model: modelo-disco\n",
     )
     yield config_dir, agents_dir
     set_inaki_home(None)
@@ -166,7 +167,9 @@ async def test_pedir_el_valor_que_ya_corre_es_no_op_con_la_config_real(dirs):
 
 async def test_si_el_yaml_del_disco_esta_roto_se_distingue_del_cambio(dirs):
     _, agents_dir = dirs
-    (agents_dir / "ana.yaml").write_text("id: ana\nname: [sin cerrar\n", encoding="utf-8")
+    (carpeta_de_agente(agents_dir, "ana") / "config.yaml").write_text(
+        "llm: [sin cerrar\n", encoding="utf-8"
+    )
     a = Armado(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.model", value="x")

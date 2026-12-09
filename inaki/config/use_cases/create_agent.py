@@ -4,7 +4,7 @@ CreateAgentUseCase — crea un nuevo agente desde una plantilla mínima.
 Valida que el id sea único. Si ya existe, lanza ``AgentYaExisteError``
 sin modificar ningún archivo.
 
-Crea ``agents/{id}.yaml`` con los valores del template.
+Crea la carpeta del agente (``SOUL.md`` + ``config.yaml``) con los valores del template.
 """
 
 from __future__ import annotations
@@ -29,10 +29,9 @@ _TEMPLATE_BASE: dict[str, Any] = {
 
 class CreateAgentUseCase:
     """
-    Crea ``agents/{id}.yaml`` con una plantilla mínima.
+    Crea la carpeta del agente con una plantilla mínima.
 
-    Las credenciales del agente (token de Telegram, etc.) se agregan después
-    vía la TUI, en ese mismo archivo.
+    Las credenciales del agente (token de Telegram, etc.) van a su ``config.yaml``.
     """
 
     def __init__(self, repo: "IConfigRepository") -> None:
@@ -57,7 +56,7 @@ class CreateAgentUseCase:
             system_prompt: System prompt inicial (opcional).
             template_extra: Campos adicionales a mezclar en el YAML generado.
             layer: Capa de destino. ``AGENT`` (default) crea un agente regular;
-                ``SUB_AGENT`` crea un sub-agente en ``agents/sub-agents/``.
+                ``SUB_AGENT`` crea un sub-agente en ``agents/sub/``.
 
         Raises:
             ValueError: Si ``layer`` no es ``AGENT`` ni ``SUB_AGENT``.

@@ -27,6 +27,7 @@ from inaki.config.introspection import (
 )
 from inaki.config.schema._base import _ConfigBaseModel
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 
 class _ModeloCanalFalso(BaseModel):
@@ -73,9 +74,7 @@ def _home(tmp_path: Path, extra_global: str = "", agente: str = "") -> tuple[Pat
     cfg_dir.mkdir()
     agents_dir.mkdir()
     (cfg_dir / "global.yaml").write_text(_BASE_GLOBAL + extra_global, encoding="utf-8")
-    (agents_dir / "dev.yaml").write_text(
-        agente or "id: dev\nname: Dev\ndescription: d\n", encoding="utf-8"
-    )
+    escribir_agente(agents_dir, "dev", agente or "name: Dev\ndescription: d\n")
     return cfg_dir, agents_dir
 
 

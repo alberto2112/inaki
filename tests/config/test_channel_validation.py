@@ -28,6 +28,7 @@ from inaki.config import (
 )
 from inaki.config.channels import canales_registrados
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 _BASE: dict[str, Any] = {
     "id": "dev",
@@ -180,14 +181,14 @@ def _escribir_home(tmp_path: Path, agente_yaml: str) -> tuple[Path, Path]:
         "chat_history: {db_filename: /tmp/h.db}\n",
         encoding="utf-8",
     )
-    (agents_dir / "dev.yaml").write_text(agente_yaml, encoding="utf-8")
+    escribir_agente(agents_dir, "dev", agente_yaml)
     return cfg_dir, agents_dir
 
 
 def test_el_loader_entrega_el_canal_tipado(tmp_path: Path) -> None:
     cfg_dir, agents_dir = _escribir_home(
         tmp_path,
-        "id: dev\nname: Dev\ndescription: d\n"
+        "name: Dev\ndescription: d\n"
         "channels:\n  telegram:\n    token: TKN\n    allowed_chat_ids: [-100]\n",
     )
     _, global_raw = load_global_config(cfg_dir)
@@ -210,7 +211,7 @@ def test_el_loader_aborta_con_un_canal_invalido(tmp_path: Path) -> None:
     """
     cfg_dir, agents_dir = _escribir_home(
         tmp_path,
-        "id: dev\nname: Dev\ndescription: d\nchannels:\n  slack:\n    token: TKN\n",
+        "name: Dev\ndescription: d\nchannels:\n  slack:\n    token: TKN\n",
     )
     _, global_raw = load_global_config(cfg_dir)
 
@@ -220,7 +221,7 @@ def test_el_loader_aborta_con_un_canal_invalido(tmp_path: Path) -> None:
     mensaje = str(exc.value)
     assert "channels.slack" in mensaje
     assert "canal desconocido" in mensaje
-    assert "dev.yaml" in mensaje, "el error debe nombrar el fichero a corregir"
+    assert "main/dev" in mensaje, "el error debe nombrar el fichero a corregir"
 
 
 def test_los_flags_globales_no_contaminan_el_dict_de_adapters(tmp_path: Path) -> None:
@@ -228,7 +229,7 @@ def test_los_flags_globales_no_contaminan_el_dict_de_adapters(tmp_path: Path) ->
     adapters del agente. Sin el filtro, el merge lo colaría y abortaría el
     arranque como canal desconocido."""
     cfg_dir, agents_dir = _escribir_home(
-        tmp_path, "id: dev\nname: Dev\ndescription: d\nchannels:\n  telegram:\n    token: T\n"
+        tmp_path, "name: Dev\ndescription: d\nchannels:\n  telegram:\n    token: T\n"
     )
     with (cfg_dir / "global.yaml").open("a", encoding="utf-8") as f:
         f.write("channels:\n  thinking_indicator: true\n")

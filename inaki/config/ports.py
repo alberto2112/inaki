@@ -12,12 +12,22 @@ from enum import Enum
 from typing import Literal, Protocol, runtime_checkable
 
 
+class CapaNoBorrableError(ValueError):
+    """La capa existe pero no se puede borrar desde un editor de config.
+
+    Caso: la carpeta del agente tiene algo más que su config (un ``ext/`` con
+    código del operador). El mensaje dice qué hay y qué hacer.
+    """
+
+
 class LayerName(str, Enum):
     """Identifica cada una de las capas de configuración.
 
-    La capa ``SUB_AGENT`` apunta a ``agents/sub-agents/{id}.yaml`` — mismo
-    formato que un agente regular pero en el subdirectorio que el runtime
-    reserva para agentes de solo-delegación (sin canales).
+    Las capas ``AGENT`` y ``SUB_AGENT`` son la carpeta del agente
+    (``agents/main/<id>/`` y ``agents/sub/<id>/``: ``SOUL.md`` + ``config.yaml``
+    opcional), pero para los use cases son UN dict (``id``, ``name``,
+    ``description``, ``system_prompt`` y el resto): repartirlo en ficheros es
+    asunto del adapter.
 
     No hay capas de secrets: las credenciales viven en estas mismas capas
     (ficheros con permisos 600). Un campo es secreto por su marca en el schema
@@ -68,28 +78,26 @@ class IConfigRepository(Protocol):
         """
         Enumera los ids de agentes regulares disponibles en ``agents_dir``.
 
-        Retorna una lista ordenada de ids (stems de ``{id}.yaml``),
-        excluyendo ``*.example.yaml``.
+        Retorna una lista ordenada de ids (las carpetas de ``agents/main/``).
         Lista vacía si no existe ningún agente.
 
-        NO incluye los sub-agentes (``agents/sub-agents/``) — usar
+        NO incluye los sub-agentes (``agents/sub/``) — usar
         ``list_sub_agents`` para esos.
         """
         ...
 
     def list_sub_agents(self) -> list[str]:
         """
-        Enumera los ids de sub-agentes en ``agents_dir/sub-agents/``.
+        Enumera los ids de sub-agentes (las carpetas de ``agents/sub/``).
 
-        Mismo contrato que ``list_agents`` (ids ordenados, excluye example)
-        pero sobre el subdirectorio de sub-agentes. Lista vacía si el
-        subdirectorio no existe.
+        Mismo contrato que ``list_agents``. Lista vacía si el subdirectorio
+        no existe.
         """
         ...
 
     def layer_exists(self, layer: LayerName, agent_id: str | None = None) -> bool:
         """
-        Retorna ``True`` si el archivo de la capa existe en disco.
+        Retorna ``True`` si la capa existe en disco (para un agente: su ``SOUL.md``).
 
         Args:
             layer: Capa a verificar.
@@ -99,10 +107,11 @@ class IConfigRepository(Protocol):
 
     def delete_layer(self, layer: LayerName, agent_id: str | None = None) -> None:
         """
-        Elimina el archivo de la capa indicada si existe.
+        Elimina la capa indicada si existe.
 
-        Si el archivo no existe es no-op (idempotente).
-        Solo está disponible para capas de agente.
+        Si no existe es no-op (idempotente). Para un agente quita su carpeta;
+        si la carpeta tiene algo más que su config, levanta
+        ``CapaNoBorrableError`` sin borrar nada.
 
         Args:
             layer: Capa a eliminar.

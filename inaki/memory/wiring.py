@@ -341,7 +341,7 @@ def _resolver_sub_agente(
     if not es_sub_agente(target_id):
         logger.error(
             "Agente '%s': memories.%s.agent_id='%s' debe apuntar a un sub-agente "
-            "(en agents/sub-agents/), no a un agente regular — %s",
+            "(en agents/sub/), no a un agente regular — %s",
             agent_id,
             seccion,
             target_id,

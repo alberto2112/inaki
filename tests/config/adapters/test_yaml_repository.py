@@ -129,6 +129,12 @@ _CAPAS = [
 ]
 
 
+def _fichero_de_capa(repo: YamlRepository, layer: LayerName, agent_id: str | None) -> Path:
+    """El fichero que guarda ``providers``: global.yaml o el config.yaml del agente."""
+    path = repo._layer_path(layer, agent_id)
+    return path if layer is LayerName.GLOBAL else path / "config.yaml"
+
+
 @pytest.mark.parametrize(("layer", "agent_id"), _CAPAS)
 def test_write_crea_la_capa_con_permisos_600(
     repo: YamlRepository, layer: LayerName, agent_id: str | None
@@ -136,7 +142,7 @@ def test_write_crea_la_capa_con_permisos_600(
     """Toda capa nueva se crea con permisos 600 — contiene credenciales."""
     repo.write_layer(layer, {"providers": {"groq": {"api_key": "gsk"}}}, agent_id=agent_id)
 
-    path = repo._layer_path(layer, agent_id)
+    path = _fichero_de_capa(repo, layer, agent_id)
     modo = stat.S_IMODE(path.stat().st_mode)
     assert modo == 0o600, f"Permisos esperados 0o600, obtenidos: {oct(modo)}"
 
@@ -150,7 +156,7 @@ def test_write_endurece_permisos_laxos_preexistentes(
     Cubre el archivo editado a mano o heredado de una instalación previa a la
     erradicación de los ``*.secrets.yaml``.
     """
-    path = repo._layer_path(layer, agent_id)
+    path = _fichero_de_capa(repo, layer, agent_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("providers: {}\n", encoding="utf-8")
     path.chmod(0o644)
@@ -175,17 +181,6 @@ def test_write_y_list_agents(repo: YamlRepository) -> None:
     assert agentes == ["dev", "general"]
 
 
-def test_list_agents_excluye_secrets_y_example(repo: YamlRepository) -> None:
-    """list_agents no incluye *.secrets.yaml ni *.example.yaml."""
-    agents_dir = repo._agents_dir
-    agents_dir.mkdir(parents=True, exist_ok=True)
-    (agents_dir / "general.yaml").write_text("id: general", encoding="utf-8")
-    (agents_dir / "general.secrets.yaml").write_text("token: abc", encoding="utf-8")
-    (agents_dir / "template.example.yaml").write_text("id: template", encoding="utf-8")
-    agentes = repo.list_agents()
-    assert agentes == ["general"]
-
-
 def test_agent_id_vacio_levanta_error(repo: YamlRepository) -> None:
     """Usar agent_id vacío en capas de agente debe levantar ValueError."""
     with pytest.raises(ValueError, match="agent_id"):
@@ -201,7 +196,7 @@ def test_agent_id_vacio_levanta_error(repo: YamlRepository) -> None:
 
 
 def test_list_sub_agents_vacio_si_no_hay_directorio(repo: YamlRepository) -> None:
-    """list_sub_agents devuelve [] si agents/sub-agents/ no existe."""
+    """list_sub_agents devuelve [] si agents/sub/ no existe."""
     assert repo.list_sub_agents() == []
 
 
@@ -213,19 +208,9 @@ def test_write_y_list_sub_agents(repo: YamlRepository) -> None:
 
 
 def test_sub_agent_path_en_subdirectorio(repo: YamlRepository) -> None:
-    """La capa SUB_AGENT resuelve bajo agents/sub-agents/, no en agents/."""
+    """La capa SUB_AGENT resuelve a la carpeta agents/sub/<id>/, no a agents/main/."""
     path = repo._layer_path(LayerName.SUB_AGENT, "researcher")
-    assert path == repo._agents_dir / "sub-agents" / "researcher.yaml"
-
-
-def test_list_sub_agents_excluye_secrets_y_example(repo: YamlRepository) -> None:
-    """list_sub_agents no incluye *.secrets.yaml ni *.example.yaml."""
-    sub_dir = repo._agents_dir / "sub-agents"
-    sub_dir.mkdir(parents=True, exist_ok=True)
-    (sub_dir / "researcher.yaml").write_text("id: researcher", encoding="utf-8")
-    (sub_dir / "researcher.secrets.yaml").write_text("token: abc", encoding="utf-8")
-    (sub_dir / "template.example.yaml").write_text("id: template", encoding="utf-8")
-    assert repo.list_sub_agents() == ["researcher"]
+    assert path == repo._agents_dir / "sub" / "researcher"
 
 
 def test_agentes_y_subagentes_no_se_mezclan(repo: YamlRepository) -> None:

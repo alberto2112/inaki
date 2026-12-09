@@ -95,10 +95,12 @@ class RegistryFalso:
         subs: list[AgentConfig] | None = None,
         *,
         raw: dict[str, dict] | None = None,
+        ext_privados: dict[str, Path] | None = None,
     ) -> None:
         self._regulares = regulares
         self._subs = subs or []
         self._raw = raw if raw is not None else {s.id: _delta_minimo(s) for s in self._subs}
+        self._ext_privados = ext_privados or {}
 
     def list_all(self) -> list[AgentConfig]:
         return [*self._regulares, *self._subs]
@@ -114,6 +116,9 @@ class RegistryFalso:
 
     def get_sub_agent_raw(self, agent_id: str) -> dict | None:
         return self._raw.get(agent_id)
+
+    def ext_privado(self, agent_id: str) -> Path | None:
+        return self._ext_privados.get(agent_id)
 
 
 def _delta_minimo(cfg: AgentConfig) -> dict:

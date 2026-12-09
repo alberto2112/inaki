@@ -52,7 +52,7 @@ from inaki.agents.wiring import (
     build_discovery_section,
     build_ephemeral_child,
 )
-from inaki.app.extensions import registrar_extensiones
+from inaki.app.extensions import registrar_extensiones, verificar_ext_privados
 from inaki.app.reloader import DaemonReloader
 from inaki.app.runtime import AgentRuntime, HarnessRuntime
 from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
@@ -321,12 +321,23 @@ def ensamblar(
     registros = _Registros()
 
     # 1. Por agente
+    # Antes de construir: un choque de nombres entre extensiones aborta sin
+    # haber importado nada.
+    ext_privados = verificar_ext_privados(
+        global_config.app.ext_dirs,
+        {
+            cfg.id: ext
+            for cfg in registry.list_regular()
+            if (ext := registry.ext_privado(cfg.id)) is not None
+        },
+    )
     borradores: dict[str, _Borrador] = {}
     for agent_cfg in registry.list_all():
         try:
             borradores[agent_cfg.id] = _construir_agente(
                 agent_cfg,
                 global_config,
+                ext_privado=ext_privados.get(agent_cfg.id),
                 tool_config_store=tool_config_store,
                 scope_registry=scope_registry,
                 tracer=tracer,
@@ -426,6 +437,7 @@ def _construir_agente(
     cfg: AgentConfig,
     global_cfg: GlobalConfig,
     *,
+    ext_privado: Path | None = None,
     tool_config_store: IToolConfigStore,
     scope_registry: IScopeRegistry,
     tracer: ITurnTracer,
@@ -477,8 +489,11 @@ def _construir_agente(
         ),
     ):
         tools.register(tool)
+    # Las compartidas primero: ante una tool con el mismo nombre gana la
+    # compartida (`registrar_extensiones` saltea la segunda con WARNING).
+    ext_dirs = [*global_cfg.app.ext_dirs, *([str(ext_privado)] if ext_privado else [])]
     registrar_extensiones(
-        global_cfg.app.ext_dirs,
+        ext_dirs,
         tools=tools,
         skills=skills,
         knowledge_sources=knowledge.sources,

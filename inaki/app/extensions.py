@@ -9,14 +9,17 @@ descubrimiento (recorrer ``app.ext_dirs``, importar manifests) es de
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 
 from inaki.config import AgentConfig, GlobalConfig
 from inaki.extensions import descubrir_extensiones
+from inaki.extensions.loader import extensiones_en
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.knowledge_port import IKnowledgeSource
 from inaki.kernel.ports.tool_config_port import IToolConfigStore
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
+from inaki.shared.errors import ConfigError
 from inaki.tools.registry import ToolRegistry, instanciar_tool
 
 logger = logging.getLogger(__name__)
@@ -90,3 +93,33 @@ def registrar_extensiones(
             logger.info(
                 "Extensión '%s': knowledge source '%s' registrada", ext.nombre, fuente.source_id
             )
+
+
+def verificar_ext_privados(
+    ext_dirs_compartidos: Iterable[str], privados: Mapping[str, Path]
+) -> dict[str, Path]:
+    """Valida los ``ext/`` privados (agente → carpeta) y los devuelve tal cual.
+
+    Cada extensión se importa como ``ext.<nombre>`` sea cual sea su carpeta, así
+    que dos con el mismo nombre (una privada y una compartida, o las de dos
+    agentes) se pisarían en ``sys.modules``: un agente correría el código del
+    otro sin aviso. Un choque en el que interviene una privada aborta con
+    ``ConfigError`` nombrando las dos carpetas.
+    """
+    vistos: dict[str, Path] = {}
+    for ext_dir in ext_dirs_compartidos:
+        for nombre, carpeta in extensiones_en(Path(ext_dir).expanduser().resolve()).items():
+            vistos.setdefault(nombre, carpeta)
+    choques: list[str] = []
+    for privado in privados.values():
+        for nombre, carpeta in extensiones_en(privado).items():
+            if nombre in vistos:
+                choques.append(f"  '{nombre}': {vistos[nombre]} y {carpeta}")
+            else:
+                vistos[nombre] = carpeta
+    if choques:
+        raise ConfigError(
+            "Extensiones con el mismo nombre (se importan todas como `ext.<nombre>` y una "
+            "pisaría a la otra):\n" + "\n".join(choques) + "\nRenombrá una de cada par."
+        )
+    return dict(privados)

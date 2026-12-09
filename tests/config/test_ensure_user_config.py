@@ -41,13 +41,15 @@ def test_is_idempotent(tmp_path: Path) -> None:
     assert global_yaml.read_text(encoding="utf-8") == "user: edited\n"
 
 
-def test_agents_dir_created_empty(tmp_path: Path) -> None:
+def test_agents_dir_created_with_empty_main_and_sub(tmp_path: Path) -> None:
     config_dir = tmp_path / "config"
     agents_dir = tmp_path / "agents"
 
     ensure_user_config(config_dir, agents_dir)
 
-    assert list(agents_dir.iterdir()) == []
+    assert sorted(p.name for p in agents_dir.iterdir()) == ["main", "sub"]
+    assert list((agents_dir / "main").iterdir()) == []
+    assert list((agents_dir / "sub").iterdir()) == []
 
 
 def test_permission_error_re_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

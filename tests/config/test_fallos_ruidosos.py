@@ -25,6 +25,7 @@ from inaki.config import (
     load_global_config,
 )
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import carpeta_de_agente, escribir_agente
 
 # ---------------------------------------------------------------------------
 # Claves desconocidas: el typo se nombra y se sugiere el campo correcto
@@ -100,14 +101,12 @@ def _home(tmp_path: Path, agente: str) -> tuple[Path, Path]:
         "chat_history: {db_filename: /tmp/h.db}\n",
         encoding="utf-8",
     )
-    (agents_dir / "dev.yaml").write_text(agente, encoding="utf-8")
+    escribir_agente(agents_dir, "dev", agente)
     return cfg_dir, agents_dir
 
 
 def test_un_typo_en_el_agente_aborta_nombrando_el_fichero(tmp_path: Path) -> None:
-    cfg_dir, agents_dir = _home(
-        tmp_path, "id: dev\nname: Dev\ndescription: d\nllm:\n  temperatura: 0.9\n"
-    )
+    cfg_dir, agents_dir = _home(tmp_path, "name: Dev\ndescription: d\nllm:\n  temperatura: 0.9\n")
     _, global_raw = load_global_config(cfg_dir)
 
     with pytest.raises(ConfigError) as exc:
@@ -115,7 +114,7 @@ def test_un_typo_en_el_agente_aborta_nombrando_el_fichero(tmp_path: Path) -> Non
 
     mensaje = str(exc.value)
     assert "dev" in mensaje
-    assert "dev.yaml" in mensaje, "el operador necesita saber qué fichero abrir"
+    assert "main/dev" in mensaje, "el operador necesita saber qué fichero abrir"
     assert "temperatura" in mensaje
 
 
@@ -127,9 +126,7 @@ def test_un_typo_de_bloque_global_en_el_agente_sugiere_y_lo_ubica(tmp_path: Path
     el typo caía justo entre las dos y el operador se quedaba sin la corrección
     y sin saber que, bien escrito, ese bloque tampoco va en el agente.
     """
-    cfg_dir, agents_dir = _home(
-        tmp_path, "id: dev\nname: Dev\ndescription: d\nschedulr:\n  enabled: true\n"
-    )
+    cfg_dir, agents_dir = _home(tmp_path, "name: Dev\ndescription: d\nschedulr:\n  enabled: true\n")
     _, global_raw = load_global_config(cfg_dir)
 
     with pytest.raises(ConfigError) as exc:
@@ -143,26 +140,28 @@ def test_un_typo_de_bloque_global_en_el_agente_sugiere_y_lo_ubica(tmp_path: Path
 
 
 def test_una_clave_obligatoria_que_falta_se_nombra_como_tal(tmp_path: Path) -> None:
-    """Un `KeyError` stringifica a la clave PELADA: `dev.yaml: 'description'`.
+    """Un sub-agente sin `description` aborta nombrando la clave Y su carpeta.
 
-    Leído detrás de dos puntos no distingue si la clave sobra, falta o está mal
-    escrita — tres arreglos distintos para el mismo texto.
+    Leído pelado (`dev: 'description'`) no distingue si la clave sobra, falta o
+    está mal escrita — tres arreglos distintos para el mismo texto.
     """
-    cfg_dir, agents_dir = _home(tmp_path, "id: dev\nname: Dev\n")
+    cfg_dir, agents_dir = _home(tmp_path, "name: Dev\n")
+    escribir_agente(agents_dir, "worker", "name: Worker\n", sub=True)
     _, global_raw = load_global_config(cfg_dir)
 
     with pytest.raises(ConfigError) as exc:
-        load_agent_config("dev", agents_dir, global_raw)
+        load_agent_config("worker", agents_dir, global_raw, es_sub=True)
 
     mensaje = str(exc.value)
-    assert "falta la clave obligatoria 'description'" in mensaje
-    assert "dev.yaml" in mensaje
+    assert "le falta `description`" in mensaje
+    assert "worker" in mensaje
+    assert "SOUL.md" in mensaje
 
 
 def test_un_agente_que_no_existe_sigue_devolviendo_none(tmp_path: Path) -> None:
     """No confundir "no está" con "está roto": preguntar por un agente
     inexistente es legítimo y no debe abortar nada."""
-    cfg_dir, agents_dir = _home(tmp_path, "id: dev\nname: Dev\ndescription: d\n")
+    cfg_dir, agents_dir = _home(tmp_path, "name: Dev\ndescription: d\n")
     _, global_raw = load_global_config(cfg_dir)
 
     assert load_agent_config("fantasma", agents_dir, global_raw) is None
@@ -220,24 +219,22 @@ def test_el_wiring_de_fotos_degrada_y_dice_que_capacidad_queda_muda(
     assert "falta el modelo ONNX" in caplog.text, "y la causa original"
 
 
-def test_un_id_distinto_del_nombre_del_fichero_aborta_nombrando_ambos(tmp_path: Path) -> None:
-    """El registry indexa por fichero y la delegación anuncia `cfg.id`.
+def test_un_id_declarado_en_config_yaml_aborta_nombrando_el_fichero(tmp_path: Path) -> None:
+    """El id es el nombre de la carpeta: declararlo en `config.yaml` crearía dos identidades.
 
-    Con `consultant_proprete.yaml` declarando `id: french_cleaning_...`, el
-    sub-agente se anunciaba bajo un id que `get_sub_agent_raw` no resolvía: la
-    delegación fallaba en runtime y el arranque solo dejaba un WARNING de la
-    tool `config`. Tiene que abortar en la carga, diciendo cómo arreglarlo.
+    Antes el YAML podía declarar un `id` distinto del nombre del fichero y el
+    sub-agente se anunciaba bajo un id que `get_sub_agent_raw` no resolvía. Con
+    carpetas, la fuente es una sola y declarar otra tiene que abortar en la carga.
     """
-    cfg_dir, agents_dir = _home(tmp_path, "id: dev\nname: Dev\ndescription: d\n")
-    (agents_dir / "consultor.yaml").write_text(
-        "id: consultor_frances\nname: C\ndescription: d\n", encoding="utf-8"
-    )
+    cfg_dir, agents_dir = _home(tmp_path, "name: Dev\ndescription: d\n")
+    carpeta = escribir_agente(agents_dir, "consultor", "name: C\ndescription: d\n")
+    (carpeta / "config.yaml").write_text("id: consultor_frances\n", encoding="utf-8")
+    assert carpeta == carpeta_de_agente(agents_dir, "consultor")
     _, global_raw = load_global_config(cfg_dir)
 
     with pytest.raises(ConfigError) as exc:
         load_agent_config("consultor", agents_dir, global_raw)
 
     mensaje = str(exc.value)
-    assert "consultor.yaml" in mensaje
-    assert "consultor_frances" in mensaje, "hay que nombrar el id que declara el YAML"
-    assert "Renombrá" in mensaje, "el mensaje tiene que ser accionable"
+    assert "config.yaml" in mensaje
+    assert "id" in mensaje and "nombre de la carpeta" in mensaje

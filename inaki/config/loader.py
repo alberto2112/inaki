@@ -1,6 +1,6 @@
 """Carga y merge de configuración de Inaki.
 
-Lee las 2 capas YAML (``config/global.yaml`` → ``agents/{id}.yaml``), mergea,
+Lee las 2 capas (``config/global.yaml`` → la carpeta ``agents/{main,sub}/<id>/``), mergea,
 valida contra el schema (``config_schema``) y expone ``load_global_config`` /
 ``load_agent_config`` / ``AgentRegistry`` + el bootstrap del directorio del
 usuario. Importá desde ``inaki.config``.
@@ -99,6 +99,178 @@ def _load_yaml_safe(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# El agente como carpeta: agents/{main,sub}/<id>/{SOUL.md, config.yaml, ext/}
+# ---------------------------------------------------------------------------
+
+MAIN_DIRNAME = "main"
+"""Subdirectorio de ``agents_dir`` con los agentes principales."""
+SUB_DIRNAME = "sub"
+"""Subdirectorio de ``agents_dir`` con los sub-agentes (solo delegación)."""
+SOUL_FILENAME = "SOUL.md"
+"""Obligatorio: el cuerpo es el ``system_prompt``; el frontmatter, ``name``/``description``."""
+CONFIG_FILENAME = "config.yaml"
+"""Opcional: el resto del delta del agente sobre ``global.yaml``."""
+EXT_DIRNAME = "ext"
+"""Opcional, solo en ``main/``: extensiones privadas del agente."""
+
+CAMPOS_DEL_FRONTMATTER = ("name", "description")
+"""Lo único que admite el frontmatter de ``SOUL.md``."""
+_CAMPOS_FUERA_DE_CONFIG = ("id", "name", "description", "system_prompt")
+"""Lo que NO va en ``config.yaml``: identidad y prompt tienen UNA sola fuente."""
+
+
+def listar_carpetas_de_agente(directorio: Path) -> list[Path]:
+    """Carpetas de agente bajo ``main/`` o ``sub/``, ordenadas; ignora las ocultas."""
+    if not directorio.is_dir():
+        return []
+    return sorted(p for p in directorio.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def leer_soul(path: Path) -> tuple[dict, str]:
+    """Separa el frontmatter YAML (entre ``---``) del cuerpo de un ``SOUL.md``.
+
+    Sin frontmatter, todo el texto es el cuerpo. El cuerpo se devuelve sin
+    espacios en los bordes: las líneas en blanco alrededor del ``---`` son
+    formato del fichero, no parte del prompt.
+    """
+    from inaki.shared.errors import ConfigError
+
+    # utf-8-sig: un BOM al principio (editores de Windows) escondería el `---`.
+    texto = path.read_text(encoding="utf-8-sig")
+    lineas = texto.splitlines(keepends=True)
+    if not lineas or lineas[0].strip() != "---":
+        return {}, texto.strip()
+    for i in range(1, len(lineas)):
+        if lineas[i].strip() == "---":
+            try:
+                meta = yaml.safe_load("".join(lineas[1:i])) or {}
+            except yaml.YAMLError as exc:
+                raise ConfigError(f"Frontmatter inválido en {path}: {exc}") from exc
+            if not isinstance(meta, dict):
+                raise ConfigError(
+                    f"Frontmatter inválido en {path}: tiene que ser un mapa "
+                    f"(`name: ...`, `description: ...`)."
+                )
+            return meta, "".join(lineas[i + 1 :]).strip()
+    raise ConfigError(
+        f"Frontmatter sin cierre en {path}: abre con `---` en la primera línea y "
+        f"falta el `---` que lo cierra."
+    )
+
+
+def leer_delta_de_agente(carpeta: Path, *, es_sub: bool) -> dict:
+    """Arma el delta crudo de un agente desde su carpeta (antes, su ``{id}.yaml``).
+
+    ``id`` es el nombre de la carpeta; ``name`` (por defecto, el ``id``) y
+    ``description`` salen del frontmatter de ``SOUL.md`` y ``system_prompt`` de
+    su cuerpo; lo demás, de ``config.yaml``. Cada dato tiene UNA fuente: si
+    ``config.yaml`` declara identidad o prompt, o el frontmatter otra cosa, es
+    error (ver ``config-falla-ruidoso``) en vez de elegir uno en silencio.
+
+    En un sub-agente la ``description`` es obligatoria (es lo que el LLM lee para
+    elegir a quién delegar) y un ``ext/`` propio es error: los sub-agentes corren
+    con las tools de quien delega y ese ``ext/`` nunca se cargaría.
+    """
+    from inaki.shared.errors import ConfigError
+
+    agent_id = carpeta.name
+    soul = carpeta / SOUL_FILENAME
+    if not soul.is_file():
+        raise ConfigError(
+            f"Falta {soul}: es obligatorio en la carpeta de un agente (lleva el prompt de "
+            f"sistema y, en el frontmatter, `name` y `description`)."
+        )
+    meta, cuerpo = leer_soul(soul)
+    sobrantes = sorted(str(k) for k in meta if k not in CAMPOS_DEL_FRONTMATTER)
+    if sobrantes:
+        raise ConfigError(
+            f"Claves no admitidas en el frontmatter de {soul}: {', '.join(sobrantes)}. "
+            f"El frontmatter solo lleva `name` y `description`; "
+            f"el resto de la config va en {carpeta / CONFIG_FILENAME}."
+        )
+
+    config_yaml = carpeta / CONFIG_FILENAME
+    try:
+        config_raw = _load_yaml_safe(config_yaml)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"YAML inválido en {config_yaml}: {exc}") from exc
+    if not isinstance(config_raw, dict):
+        raise ConfigError(f"{config_yaml} tiene que ser un mapa de claves.")
+    fuera_de_lugar = [k for k in _CAMPOS_FUERA_DE_CONFIG if k in config_raw]
+    if fuera_de_lugar:
+        raise ConfigError(
+            f"{config_yaml} declara {', '.join(fuera_de_lugar)}: el id es el nombre de la "
+            f"carpeta, `name` y `description` van en el frontmatter de {soul} y el prompt "
+            f"es su cuerpo."
+        )
+
+    descripcion = meta.get("description")
+    if es_sub and not str(descripcion or "").strip():
+        raise ConfigError(
+            f"Al sub-agente '{agent_id}' le falta `description` en el frontmatter de {soul}: "
+            f"es obligatoria en un sub-agente (es lo que lee el modelo para decidir a quién "
+            f"delegar)."
+        )
+    if es_sub and (carpeta / EXT_DIRNAME).exists():
+        raise ConfigError(
+            f"{carpeta / EXT_DIRNAME}: un sub-agente no tiene extensiones propias (corre con "
+            f"las tools del agente que delega). Movelas a la carpeta ext/ de ese agente o a "
+            f"las compartidas (`app.ext_dirs`)."
+        )
+
+    delta: dict = {
+        "id": agent_id,
+        "name": meta.get("name") or agent_id,
+        "description": "" if descripcion is None else descripcion,
+        "system_prompt": cuerpo,
+    }
+    delta.update(config_raw)
+    return delta
+
+
+def _check_ids_unicos(principales: list[Path], subs: list[Path]) -> None:
+    """Aborta si un id existe a la vez en ``main/`` y en ``sub/``.
+
+    El registry y la delegación resuelven agentes por id: con dos carpetas del
+    mismo nombre, una pisaría a la otra sin aviso.
+    """
+    from inaki.shared.errors import ConfigError
+
+    por_id = {p.name: p for p in principales}
+    repetidos = [(por_id[s.name], s) for s in subs if s.name in por_id]
+    if not repetidos:
+        return
+    lineas = "\n".join(f"  {a}\n  {b}" for a, b in repetidos)
+    raise ConfigError(
+        "Hay agentes y sub-agentes con el mismo id (el id tiene que ser único):\n"
+        f"{lineas}\nRenombrá una de las dos carpetas."
+    )
+
+
+def _check_layout_viejo(agents_dir: Path) -> None:
+    """Aborta si quedan agentes con el layout de un YAML por agente.
+
+    Sin esto, una instalación sin migrar arrancaría sin agentes y sin pista.
+    """
+    from inaki.shared.errors import ConfigError
+
+    viejos = sorted(agents_dir.glob("*.yaml"))
+    sub_viejo = agents_dir / "sub-agents"
+    if not viejos and not sub_viejo.exists():
+        return
+    lineas = [f"  {p} → {agents_dir / MAIN_DIRNAME / p.name.split('.')[0]}/" for p in viejos]
+    if sub_viejo.exists():
+        lineas.append(f"  {sub_viejo}/<id>.yaml → {agents_dir / SUB_DIRNAME}/<id>/")
+    raise ConfigError(
+        "Config de agentes con el layout viejo (un YAML por agente):\n"
+        + "\n".join(lineas)
+        + f"\nCada agente es ahora una carpeta con {SOUL_FILENAME} (prompt de sistema; "
+        f"`name` y `description` en el frontmatter) y un {CONFIG_FILENAME} opcional con "
+        f"el resto. Migrá esos ficheros a la estructura nueva."
+    )
+
+
+# ---------------------------------------------------------------------------
 # Bootstrap del directorio del usuario (~/.inaki)
 # ---------------------------------------------------------------------------
 
@@ -117,7 +289,9 @@ _GLOBAL_YAML_HEADER = """\
 #
 # Layout:
 #   ~/.inaki/config/global.yaml  ← este archivo (config base + credenciales)
-#   ~/.inaki/agents/{id}.yaml    ← config de cada agente (+ sus credenciales)
+#   ~/.inaki/agents/main/<id>/   ← cada agente: SOUL.md (prompt, name, description)
+#                                  + config.yaml opcional (+ sus credenciales)
+#   ~/.inaki/agents/sub/<id>/    ← cada sub-agente, mismo formato
 #
 # Las credenciales van en el bloque top-level `providers:` y se referencian
 # desde cada feature (`llm`, `embedding`, `transcription`, `memories.llm`) por
@@ -145,7 +319,7 @@ _DELEGATION_SECTION_COMMENT = """\
 # -----------------------------------------------------------------------------
 #
 # Valores POR DEFECTO de una llamada delegada (presupuestos y directorio de trabajo).
-# Cada agents/{id}.yaml los pisa en su propio bloque `delegation` (manda el del
+# Cada agents/main/<id>/config.yaml los pisa en su bloque `delegation` (manda el del
 # agente que delega).
 # `delegation.enabled: true` y `allowed_targets: [...]` van solo per-agente:
 # habilitan la delegación en ese agente y acá no se aceptan.
@@ -185,12 +359,13 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     """
     Bootstrap idempotente del layout ~/.inaki/.
 
-    Crea `config_dir`, `agents_dir` y `global.yaml` si no existen (el archivo
+    Crea `config_dir`, `agents_dir/{main,sub}` y `global.yaml` si no existen (el archivo
     con permisos 600: contiene credenciales). No toca archivos ya presentes.
     """
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
-        agents_dir.mkdir(parents=True, exist_ok=True)
+        (agents_dir / MAIN_DIRNAME).mkdir(parents=True, exist_ok=True)
+        (agents_dir / SUB_DIRNAME).mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         logger.error("No se pudo crear el directorio de configuración: %s", exc)
         raise
@@ -780,7 +955,7 @@ def _check_top_level(
     para los niveles anidados.
 
     Para un agente, además, distingue el caso "bloque de nivel global": un
-    ``scheduler:`` en ``agents/{id}.yaml`` no es un typo, es config del tier
+    ``scheduler:`` en el ``config.yaml`` de un agente no es un typo, es config del tier
     harness-global escrita donde ningún override es posible (ver "Tiers de
     recursos" en CLAUDE.md) — y el operador que la escribió cree que aplica.
     """
@@ -808,7 +983,7 @@ def _check_top_level(
             continue
         # Segunda pasada contra los campos del tier GLOBAL. La rama de arriba
         # exige match EXACTO, y `conocidas` son los campos del agente: un typo
-        # sobre un bloque global (`schedulr:` en agents/{id}.yaml) no matcheaba
+        # sobre un bloque global (`schedulr:` en el config.yaml de un agente) no matcheaba
         # en ninguna de las dos y salía como "no existe" a secas — sin la
         # corrección Y sin el aviso de que, bien escrito, tampoco iría acá.
         parecidas_globales = get_close_matches(clave, sorted(globales), n=1, cutoff=0.6)
@@ -968,7 +1143,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     return global_cfg, merged
 
 
-def _check_presupuestos_de_delegacion_en_sub(raw: dict, path: Path) -> None:
+def _check_presupuestos_de_delegacion_en_sub(raw: dict, agent_id: str, path: Path) -> None:
     """Rechaza campos de ``delegation`` declarados en el YAML CRUDO de un sub-agente.
 
     Los presupuestos (``max_iterations_per_sub``, ``timeout_seconds``) y
@@ -988,11 +1163,11 @@ def _check_presupuestos_de_delegacion_en_sub(raw: dict, path: Path) -> None:
     if not declarados:
         return
     raise ConfigError(
-        f"Config inválida para el sub-agente '{path.stem}' ({path}): "
+        f"Config inválida para el sub-agente '{agent_id}' ({path}): "
         f"{', '.join(f'delegation.{k}' for k in declarados)} no tiene efecto en un "
         f"sub-agente — lo que lleva una delegación (presupuestos, directorio de trabajo) "
         f"lo fija el agente que delega. "
-        f"Va en agents/{{caller}}.yaml (o como default en config/global.yaml)."
+        f"Va en agents/main/{{caller}}/config.yaml (o como default en config/global.yaml)."
     )
 
 
@@ -1076,10 +1251,16 @@ def load_agent_config(
     global_raw: dict,
     extra_base: dict | None = None,
     runtime: dict | None = None,
+    *,
+    es_sub: bool = False,
 ) -> AgentConfig | None:
     """
     Carga y mergea la config de un agente:
-      global_raw → extra_base → agents/{id}.yaml → runtime
+      global_raw → extra_base → agents/{main,sub}/{id}/ → runtime
+
+    ``agents_dir`` es la raíz de agentes; ``es_sub`` elige entre ``main/`` y
+    ``sub/``. El delta del agente lo arma ``leer_delta_de_agente`` desde su
+    carpeta (``SOUL.md`` + ``config.yaml``).
 
     ``extra_base`` son los defaults de rol (ej. sub-agentes, ver ``SUBAGENT_DEFAULTS``):
     pisan a ``global_raw`` pero el YAML explícito del agente sigue pisando por encima.
@@ -1087,17 +1268,17 @@ def load_agent_config(
     ``runtime`` es la capa de overrides en memoria de ESTE agente (``config set``):
     gana sobre todo lo demás. La capa runtime-global ya viene dentro de ``global_raw``.
 
-    Retorna ``None`` solo si el fichero NO EXISTE (caso legítimo: el caller
+    Retorna ``None`` solo si la carpeta NO EXISTE (caso legítimo: el caller
     pregunta por un agente que no está). Una config presente pero inválida
     levanta ``ConfigError`` y aborta el arranque: ver el comentario en el except.
     """
-    agent_yaml = agents_dir / f"{agent_id}.yaml"
+    carpeta = agents_dir / (SUB_DIRNAME if es_sub else MAIN_DIRNAME) / agent_id
 
-    if not agent_yaml.exists():
-        logger.warning("Config del agente '%s' no encontrada: %s", agent_id, agent_yaml)
+    if not carpeta.is_dir():
+        logger.warning("Config del agente '%s' no encontrada: %s", agent_id, carpeta)
         return None
 
-    agent_raw = _load_yaml_safe(agent_yaml)
+    agent_raw = leer_delta_de_agente(carpeta, es_sub=es_sub)
     # Avisos de cada canal sobre el YAML CRUDO, ANTES del chequeo de top-level: si
     # este aborta, el operador necesita leer también cuál es el path válido.
     for canal in canales_registrados().values():
@@ -1105,8 +1286,8 @@ def load_agent_config(
             canal.validar_raw(agent_id, agent_raw)
     # Sobre el fichero CRUDO del agente, antes del merge: tras mergear ya no se
     # puede distinguir lo que el agente declaró de lo que heredó del global.
-    _check_top_level(agent_raw, AgentConfig, str(agent_yaml))
-    _check_campos_solo_globales(agent_raw, str(agent_yaml))
+    _check_top_level(agent_raw, AgentConfig, str(carpeta))
+    _check_campos_solo_globales(agent_raw, str(carpeta))
 
     if extra_base is not None:
         global_raw = _deep_merge(global_raw, extra_base)
@@ -1129,28 +1310,16 @@ def load_agent_config(
         from inaki.shared.errors import ConfigError
 
         raise ConfigError(
-            f"Config inválida para el agente '{agent_id}' ({agent_yaml}): "
+            f"Config inválida para el agente '{agent_id}' ({carpeta}): "
             f"falta la clave obligatoria {exc}"
         ) from exc
     except ValueError as exc:
         from inaki.shared.errors import ConfigError
 
         raise ConfigError(
-            f"Config inválida para el agente '{agent_id}' ({agent_yaml}): {exc}"
+            f"Config inválida para el agente '{agent_id}' ({carpeta}): {exc}"
         ) from exc
 
-    # El registry indexa por nombre de fichero y todo lo demás (delegación, tool
-    # `config`, `agent_send`) por `cfg.id`: si difieren, el agente queda anunciado
-    # bajo un id que el registry no resuelve — la delegación falla recién en
-    # runtime, con el daemon "sano".
-    if cfg.id != agent_id:
-        from inaki.shared.errors import ConfigError
-
-        raise ConfigError(
-            f"El id del agente no coincide con el nombre de su fichero ({agent_yaml}): "
-            f"el YAML declara `id: {cfg.id}` pero el fichero se llama '{agent_id}.yaml'. "
-            f"Renombrá el fichero a '{cfg.id}.yaml' o cambiá el `id:` a '{agent_id}'."
-        )
     return cfg
 
 
@@ -1163,8 +1332,12 @@ class AgentRegistry:
     """
     Escanea el directorio de agentes al arrancar y construye el registro.
 
-    - ``agents_dir/*.yaml``             → agentes regulares (instanciados al inicio, con canales)
-    - ``agents_dir/sub-agents/*.yaml``  → sub-agentes (solo para delegación, sin canales)
+    - ``agents_dir/main/<id>/``  → agentes regulares (instanciados al inicio, con canales)
+    - ``agents_dir/sub/<id>/``   → sub-agentes (solo para delegación, sin canales)
+
+    Cada carpeta lleva ``SOUL.md`` (obligatorio) y ``config.yaml`` (opcional): ver
+    ``leer_delta_de_agente``. Un mismo id en ``main/`` y ``sub/`` aborta: el registry
+    y la delegación resuelven por id, y uno pisaría al otro en silencio.
 
     Un agente con config inválida **aborta el arranque** con ``ConfigError``
     nombrando el fichero (ver ``config-falla-ruidoso``): omitirlo con WARNING
@@ -1185,41 +1358,44 @@ class AgentRegistry:
         self._agents: dict[str, AgentConfig] = {}
         self._sub_agent_ids: set[str] = set()
         self._sub_agent_raw: dict[str, dict] = {}
+        self._ext_privados: dict[str, Path] = {}
 
         if not agents_dir.exists():
             logger.warning("Directorio de agentes no encontrado: %s", agents_dir)
             return
 
-        for yaml_file in sorted(agents_dir.glob("*.yaml")):
-            if ".secrets" in yaml_file.name or ".example" in yaml_file.name:
-                continue
-            agent_id = yaml_file.stem
+        _check_layout_viejo(agents_dir)
+        principales = listar_carpetas_de_agente(agents_dir / MAIN_DIRNAME)
+        subs = listar_carpetas_de_agente(agents_dir / SUB_DIRNAME)
+        _check_ids_unicos(principales, subs)
+
+        for carpeta in principales:
+            agent_id = carpeta.name
             cfg = load_agent_config(
                 agent_id, agents_dir, global_raw, runtime=runtime_por_agente.get(agent_id)
             )
             if cfg is not None:
                 self._agents[agent_id] = cfg
+                if (carpeta / EXT_DIRNAME).is_dir():
+                    self._ext_privados[agent_id] = carpeta / EXT_DIRNAME
                 logger.debug("Agente '%s' cargado: %s", agent_id, cfg.name)
 
-        sub_agents_dir = agents_dir / "sub-agents"
-        if sub_agents_dir.exists():
-            for yaml_file in sorted(sub_agents_dir.glob("*.yaml")):
-                if ".secrets" in yaml_file.name or ".example" in yaml_file.name:
-                    continue
-                agent_id = yaml_file.stem
-                raw_delta = self._load_sub_agent_raw_delta(agent_id, sub_agents_dir)
-                _check_presupuestos_de_delegacion_en_sub(raw_delta, yaml_file)
-
-                # Defaults de rol (SUBAGENT_DEFAULTS) inyectados como capa de prioridad
-                # más baja: el YAML del sub-agente (explícito) y global_raw siguen
-                # pisando por encima — ver `load_agent_config(extra_base=...)`.
-                extra_base = resolve_inherit(SUBAGENT_DEFAULTS, global_raw)
-                cfg = load_agent_config(agent_id, sub_agents_dir, global_raw, extra_base=extra_base)
-                if cfg is not None:
-                    self._agents[agent_id] = cfg
-                    self._sub_agent_ids.add(agent_id)
-                    self._sub_agent_raw[agent_id] = raw_delta
-                    logger.debug("Sub-agente '%s' cargado: %s", agent_id, cfg.name)
+        # Defaults de rol (SUBAGENT_DEFAULTS) inyectados como capa de prioridad
+        # más baja: la carpeta del sub-agente (explícita) y global_raw siguen
+        # pisando por encima — ver `load_agent_config(extra_base=...)`.
+        extra_base = resolve_inherit(SUBAGENT_DEFAULTS, global_raw)
+        for carpeta in subs:
+            agent_id = carpeta.name
+            raw_delta = leer_delta_de_agente(carpeta, es_sub=True)
+            _check_presupuestos_de_delegacion_en_sub(raw_delta, agent_id, carpeta)
+            cfg = load_agent_config(
+                agent_id, agents_dir, global_raw, extra_base=extra_base, es_sub=True
+            )
+            if cfg is not None:
+                self._agents[agent_id] = cfg
+                self._sub_agent_ids.add(agent_id)
+                self._sub_agent_raw[agent_id] = raw_delta
+                logger.debug("Sub-agente '%s' cargado: %s", agent_id, cfg.name)
 
         regular_count = len(self._agents) - len(self._sub_agent_ids)
         logger.info(
@@ -1265,9 +1441,9 @@ class AgentRegistry:
         """
         return self._sub_agent_raw.get(agent_id)
 
-    @staticmethod
-    def _load_sub_agent_raw_delta(agent_id: str, sub_agents_dir: Path) -> dict:
-        return _load_yaml_safe(sub_agents_dir / f"{agent_id}.yaml")
+    def ext_privado(self, agent_id: str) -> Path | None:
+        """El ``ext/`` privado de un agente principal, o ``None`` si no tiene."""
+        return self._ext_privados.get(agent_id)
 
     def agents_with_channel(self, channel_type: str) -> list[AgentConfig]:
         return [

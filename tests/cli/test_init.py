@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from inaki.cli import app
 from inaki.config.home import set_inaki_home
 from inaki.identity.domain.usuario import Usuario
+from tests.agentes_en_disco import leer_agente
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def test_primera_vez_escribe_provider_agente_y_telegram_y_valida(home: Path) -> 
     assert global_yaml["llm"]["provider"] == "openrouter"
     assert global_yaml["app"]["default_agent"] == "general"
 
-    agente = yaml.safe_load((home / "agents" / "general.yaml").read_text())
+    agente = leer_agente(home / "agents", "general")
     assert agente["name"] == "Inaki" and agente["system_prompt"] == "Sos Inaki."
     assert agente["channels"]["telegram"] == {"token": "123:ABC"}
     assert oct((home / "config" / "global.yaml").stat().st_mode & 0o777) == "0o600"
@@ -65,7 +66,7 @@ def test_segunda_vez_no_pisa_la_credencial_ni_crea_otro_agente(home: Path) -> No
     global_yaml = yaml.safe_load((home / "config" / "global.yaml").read_text())
     assert global_yaml["providers"]["openrouter"]["api_key"] == "sk-test"
     assert global_yaml["app"]["default_agent"] == "general"
-    assert sorted(p.name for p in (home / "agents").glob("*.yaml")) == ["general.yaml"]
+    assert sorted(p.name for p in (home / "agents" / "main").iterdir()) == ["general"]
 
 
 def test_provider_desconocido_aborta_antes_de_escribir(home: Path) -> None:
@@ -73,7 +74,7 @@ def test_provider_desconocido_aborta_antes_de_escribir(home: Path) -> None:
 
     assert result.exit_code == 1
     assert "no es un adapter conocido" in result.output
-    assert not list((home / "agents").glob("*.yaml"))
+    assert not list((home / "agents" / "main").iterdir())
     assert "providers" not in yaml.safe_load((home / "config" / "global.yaml").read_text())
 
 
@@ -92,9 +93,7 @@ def test_telegram_solo_escribe_el_token(home: Path) -> None:
     result = _init(home, _PRIMERA_VEZ)
 
     assert result.exit_code == 0, result.output
-    telegram = yaml.safe_load((home / "agents" / "general.yaml").read_text())["channels"][
-        "telegram"
-    ]
+    telegram = leer_agente(home / "agents", "general")["channels"]["telegram"]
     assert telegram == {"token": "123:ABC"}
 
 
@@ -104,7 +103,7 @@ def test_no_escribe_listas_de_ids(home: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "allowed_user_ids" not in result.output and "operator_user_ids" not in result.output
-    texto = (home / "agents" / "general.yaml").read_text()
+    texto = (home / "agents" / "main" / "general" / "config.yaml").read_text()
     assert "allowed_user_ids" not in texto and "operator_user_ids" not in texto
 
 

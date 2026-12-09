@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-import yaml
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -17,6 +16,7 @@ from inaki.channels.rest.routers.config import router
 from inaki.channels.rest.routers.deps import check_admin_auth
 from inaki.config.home import set_inaki_home
 from inaki.config.wiring import build_config_web
+from tests.agentes_en_disco import escribir_agente, leer_agente
 
 KEY = "clave-test"
 
@@ -27,20 +27,20 @@ def home(tmp_path: Path) -> Iterator[Path]:
     registrar_canales_instalados()
     h = tmp_path / "home"
     (h / "config").mkdir(parents=True)
-    (h / "agents" / "sub-agents").mkdir(parents=True)
+    (h / "agents").mkdir(parents=True)
     (h / "config" / "global.yaml").write_text(
         "app:\n  default_agent: dev\n"
         "providers:\n  openrouter:\n    api_key: sk-real\n"
         "llm:\n  provider: openrouter\n  model: base\n"
         "admin:\n  auth_key: k\n"
     )
-    (h / "agents" / "dev.yaml").write_text(
+    escribir_agente(
+        h / "agents",
+        "dev",
         "id: dev\nname: Dev\ndescription: Dev\nllm:\n  model: override\n"
-        "channels:\n  telegram:\n    token: '123:abc'\n"
+        "channels:\n  telegram:\n    token: '123:abc'\n",
     )
-    (h / "agents" / "sub-agents" / "worker.yaml").write_text(
-        "id: worker\nname: Worker\ndescription: W\n"
-    )
+    escribir_agente(h / "agents", "worker", "id: worker\nname: Worker\ndescription: W\n", sub=True)
     set_inaki_home(h)
     yield h
     set_inaki_home(None)
@@ -113,7 +113,7 @@ async def test_put_valido_escribe_valida_y_devuelve_la_vista_nueva(
         _campo(d, "llm.model")["valor"] == "base" and _campo(d, "llm.model")["origen"] == "global"
     )
     assert _campo(d, "llm.temperature")["origen"] == "agent"
-    assert yaml.safe_load((home / "agents" / "dev.yaml").read_text())["llm"] == {"temperature": 0.1}
+    assert leer_agente(home / "agents", "dev")["llm"] == {"temperature": 0.1}
 
 
 async def test_put_que_el_loader_rechaza_devuelve_422_y_no_toca_el_disco(
@@ -161,10 +161,7 @@ async def test_crear_agente_valida_y_salta_a_la_lista(daemon_app: FastAPI, home:
         )
     assert r.status_code == 201, r.text
     assert r.json() == {"creado": "nuevo", "agents": ["dev", "nuevo"], "sub_agents": ["worker"]}
-    assert (
-        yaml.safe_load((home / "agents" / "nuevo.yaml").read_text())["system_prompt"]
-        == "Sos Nuevo."
-    )
+    assert leer_agente(home / "agents", "nuevo")["system_prompt"] == "Sos Nuevo."
     assert dup.status_code == 409 and "ya existe" in dup.json()["detail"]
     assert malo.status_code == 422
 
@@ -177,9 +174,9 @@ async def test_borrar_agente_respeta_el_default_y_borra_el_resto(
         sub = await ac.delete("/admin/config/agents/worker?sub_agent=true")
         fantasma = await ac.delete("/admin/config/agents/fantasma")
     assert default.status_code == 422 and default.json()["detail"]["error"] == "en_uso"
-    assert (home / "agents" / "dev.yaml").exists()
+    assert (home / "agents" / "main" / "dev" / "SOUL.md").exists()
     assert sub.status_code == 200 and sub.json()["sub_agents"] == []
-    assert not (home / "agents" / "sub-agents" / "worker.yaml").exists()
+    assert not (home / "agents" / "sub" / "worker").exists()
     assert fantasma.status_code == 404
 
 

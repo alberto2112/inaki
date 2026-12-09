@@ -23,6 +23,7 @@ from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.shared.message import Message
+from tests.agentes_en_disco import escribir_agente
 
 # Nombre que ``resolve_provider_name`` lee del módulo del embedder (clave del cache).
 PROVIDER_NAME = "fake-golden"
@@ -114,10 +115,11 @@ def config_files(home: Path) -> tuple[Path, Path]:
         ),
         encoding="utf-8",
     )
-    (agents_dir / f"{AGENT_ID}.yaml").write_text(
+    escribir_agente(
+        agents_dir,
+        AGENT_ID,
         textwrap.dedent(
             f"""\
-            id: {AGENT_ID}
             name: Asistente
             description: agente del camino dorado
             system_prompt: "Sos un asistente de prueba. Respondé en español. Hablás con {{{{CHANNEL.SENDER}}}}."
@@ -127,7 +129,6 @@ def config_files(home: Path) -> tuple[Path, Path]:
                 voice_enabled: false
             """
         ),
-        encoding="utf-8",
     )
     return config_dir, agents_dir
 

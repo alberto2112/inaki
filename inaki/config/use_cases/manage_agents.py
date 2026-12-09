@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from inaki.config.ports import LayerName
+from inaki.config.ports import CapaNoBorrableError, LayerName
 from inaki.config.use_cases.apply_changes import escritura_validada
 from inaki.config.use_cases.create_agent import CreateAgentUseCase
 from inaki.config.use_cases.delete_agent import DeleteAgentUseCase
@@ -47,7 +47,7 @@ class ManageAgentsUseCase:
         sub_agente: bool = False,
         template_extra: dict[str, Any] | None = None,
     ) -> None:
-        """Crea ``agents/{id}.yaml`` (o el sub-agente) y valida; si el loader rechaza, no queda nada.
+        """Crea la carpeta del agente (o del sub-agente) y valida; si el loader rechaza, no queda nada.
 
         Raises:
             AgentYaExisteError: el id ya está ocupado.
@@ -65,11 +65,12 @@ class ManageAgentsUseCase:
             )
 
     def borrar(self, agent_id: str, *, sub_agente: bool = False) -> None:
-        """Borra el YAML del agente y valida; si el loader rechaza, el YAML vuelve.
+        """Borra la carpeta del agente y valida; si el loader rechaza, la carpeta vuelve.
 
         Raises:
             AgentNotFoundError: no existe.
-            EntidadEnUsoError: es el ``app.default_agent``.
+            EntidadEnUsoError: es el ``app.default_agent``, o su carpeta tiene algo
+                más que su config (p. ej. un ``ext/``).
             ConfigInvalidaError: el loader rechazó el resultado (YAML restaurado).
         """
         capa = LayerName.SUB_AGENT if sub_agente else LayerName.AGENT
@@ -79,5 +80,8 @@ class ManageAgentsUseCase:
                 raise EntidadEnUsoError(
                     f"'{agent_id}' es el app.default_agent: elegí otro default antes de borrarlo."
                 )
-        with escritura_validada(self._repo, self._validar, capa, agent_id):
-            DeleteAgentUseCase(self._repo).execute(agent_id, layer=capa)
+        try:
+            with escritura_validada(self._repo, self._validar, capa, agent_id):
+                DeleteAgentUseCase(self._repo).execute(agent_id, layer=capa)
+        except CapaNoBorrableError as exc:
+            raise EntidadEnUsoError(str(exc)) from exc

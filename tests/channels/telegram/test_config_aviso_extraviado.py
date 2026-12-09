@@ -21,10 +21,10 @@ from __future__ import annotations
 import logging
 
 import pytest
-import yaml
 
 from inaki.config import load_agent_config
 from inaki.shared.errors import ConfigError
+from tests.agentes_en_disco import escribir_agente
 
 GLOBAL_MINIMO = {
     "llm": {"provider": "openai", "model": "gpt-4o-mini"},
@@ -35,9 +35,8 @@ BLOQUE = {"auth": "alberto", "port": 14863}
 
 
 def _escribir_agente(agents_dir, cuerpo: dict) -> None:
-    agents_dir.mkdir(parents=True, exist_ok=True)
-    base = {"id": "inaki", "name": "Inaki", "description": "agente de test"}
-    (agents_dir / "inaki.yaml").write_text(yaml.safe_dump({**base, **cuerpo}), encoding="utf-8")
+    base = {"name": "Inaki", "description": "agente de test"}
+    escribir_agente(agents_dir, "inaki", {**base, **cuerpo})
 
 
 @pytest.mark.parametrize(

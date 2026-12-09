@@ -14,6 +14,7 @@ import yaml
 
 from inaki.channels.telegram.config import migrate_telegram_identity_fields
 from inaki.config import load_agent_config, load_global_config
+from tests.agentes_en_disco import escribir_agente
 
 _GLOBAL = (
     "app: {name: Test}\n"
@@ -54,8 +55,12 @@ def test_yaml_con_listas_carga_sin_error(tmp_path: Path) -> None:
 
     migrate_telegram_identity_fields(cfg_dir, agents_dir)
 
+    # La migración trabaja sobre el layout VIEJO (un YAML por agente): el fichero ya
+    # migrado se pasa a carpeta para cargarlo con el loader actual.
+    nuevo = tmp_path / "agents_nuevo"
+    escribir_agente(nuevo, "dev", (agents_dir / "dev.yaml").read_text(encoding="utf-8"))
     _, global_raw = load_global_config(cfg_dir)
-    agente = load_agent_config("dev", agents_dir, global_raw)
+    agente = load_agent_config("dev", nuevo, global_raw)
     assert agente is not None
     assert agente.channels["telegram"].allowed_chat_ids == [-100], "lo demás se conserva"
 
@@ -100,6 +105,7 @@ def test_idempotente(tmp_path: Path, caplog) -> None:
     cfg_dir, agents_dir = _home(tmp_path)
     migrate_telegram_identity_fields(cfg_dir, agents_dir)
     despues = (agents_dir / "dev.yaml").read_text(encoding="utf-8")
+    caplog.clear()  # el INFO de la primera corrida no cuenta (otro test puede dejar el logger en INFO)
 
     with caplog.at_level(logging.INFO, logger="inaki.channels.telegram.config"):
         migrate_telegram_identity_fields(cfg_dir, agents_dir)

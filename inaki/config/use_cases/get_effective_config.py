@@ -48,7 +48,7 @@ class GetEffectiveConfigUseCase:
 
     Usa ``IConfigRepository.read_layer`` para leer cada capa individualmente y
     las mergea en el mismo orden que el runtime: ``global.yaml`` es la base y
-    ``agents/{id}.yaml`` completa o pisa.
+    la capa del agente (su carpeta) completa o pisa.
     """
 
     def __init__(self, repo: "IConfigRepository") -> None:

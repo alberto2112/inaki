@@ -1,0 +1,12 @@
+memories:
+  consolidation:
+    enabled: false
+
+llm:
+  provider: openai
+  model: gpt-5.5-mini
+  temperature: 0.1
+  max_tokens: 16384
+
+tools:
+  tool_call_max_iterations: 42

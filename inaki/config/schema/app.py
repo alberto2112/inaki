@@ -79,6 +79,6 @@ class AppConfig(_ConfigBaseModel):
     default_agent: str = "general"
     """Agente que usan los comandos de CLI cuando no se pasa ``--agent``.
 
-    Debe corresponder a un fichero ``agents/{id}.yaml`` existente: nadie lo valida al
+    Debe corresponder a una carpeta ``agents/main/<id>/`` existente: nadie lo valida al
     cargar, y un id inexistente hace fallar los comandos de CLI al resolver el
     agente (``AgentNotFoundError``)."""

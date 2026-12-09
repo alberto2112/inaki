@@ -25,7 +25,7 @@ class DelegationConfig(_ConfigBaseModel):
     Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del
     sub-agente, y con default más generoso (10 vs 5): al sub se le delega una
     tarea completa, no un intercambio conversacional. Lo fija el agente que
-    delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa."""
+    delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
     timeout_seconds: int = 60
     """Presupuesto de reloj de una llamada delegada, en segundos.
@@ -35,7 +35,7 @@ class DelegationConfig(_ConfigBaseModel):
     resultado. Es un techo de tiempo real, independiente de
     ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para
     ``wait=true`` y para la delegación en background. Lo fija el agente que
-    delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa."""
+    delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
     grant_workdir: bool = False
     """Da a cada delegación EN BACKGROUND un directorio de trabajo propio dentro del workspace.
@@ -57,7 +57,7 @@ class DelegationConfig(_ConfigBaseModel):
     retención poda la task (14 días o fuera de las últimas 20 terminadas por
     agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de
     tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el
-    default, en ``agents/{id}.yaml`` lo pisa; declararlo en un sub-agente es error
+    default, en ``agents/main/<id>/config.yaml`` lo pisa; declararlo en un sub-agente es error
     de carga."""
 
 
@@ -75,7 +75,7 @@ class AgentDelegationConfig(DelegationConfig):
     allowed_targets: list[str] = []
     """Allow-list de sub-agentes a los que delegar. Lista vacía = todos los disponibles.
 
-    Se INTERSECA con los sub-agentes registrados (``agents/sub-agents/*.yaml``):
+    Se INTERSECA con los sub-agentes registrados (``agents/sub/<id>/``):
     nunca amplía el universo, solo lo recorta — un id que no existe se ignora.
     Filtra a la vez los destinos que la tool acepta y los que se anuncian en el
     bloque de descubrimiento del prompt. Si la intersección queda vacía, la tool

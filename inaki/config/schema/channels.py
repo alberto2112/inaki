@@ -15,7 +15,7 @@ class ChannelsGlobalConfig(_ConfigBaseModel):
     Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay
     override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…)
     es una estructura distinta y mantiene su rol. Si el usuario pone estos
-    flags en ``agents/{id}.yaml`` por error, el merge los filtra en
+    flags en ``agents/main/<id>/config.yaml`` por error, el merge los filtra en
     ``load_agent_config`` para no contaminar el dict de adapters.
     """
 

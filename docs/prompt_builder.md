@@ -139,7 +139,7 @@ It is deliberately **never** applied to the memory digest, retrieved knowledge (
 | Dirty directive (not alone on its line, e.g. `Lorem ipsum @include(x)`) | Only the `@include(...)` token is stripped; the surrounding prose survives. A `warning` is logged. |
 | Ordering | Inclusion runs **before** variable substitution — so an included file may itself contain `{{DATE}}` etc., which is then resolved normally. |
 
-Example (in the agent's YAML `system_prompt`):
+Example (in the agent's `SOUL.md` body, which is its `system_prompt`):
 
 ```text
 Sos Inaki, un asistente personal.

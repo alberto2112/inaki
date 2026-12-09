@@ -30,7 +30,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    ```
    This forces creation of the new schema with `channel` and `chat_id` columns.
 
-3. Configure `~/.inaki/config/agents/<id>.yaml` on the **server Pi** (inaki_a):
+3. Configure `~/.inaki/agents/main/<id>/config.yaml` on the **server Pi** (inaki_a):
    ```yaml
    channels:
      telegram:
@@ -45,7 +45,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
            port: 1234
    ```
 
-4. Configure `~/.inaki/config/agents/<id>.yaml` on the **client Pi** (inaki_b):
+4. Configure `~/.inaki/agents/main/<id>/config.yaml` on the **client Pi** (inaki_b):
    ```yaml
    channels:
      telegram:

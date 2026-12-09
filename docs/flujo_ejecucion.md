@@ -73,10 +73,12 @@ inaki (cli.py → app)
 │   ├── setup_logging(log_level)
 │   │
 │   └── AgentRegistry(agents_dir, global_raw)
-│       ├── glob("~/.inaki/config/agents/*.yaml") — excludes .example
+│       ├── scan "~/.inaki/agents/main/*/" and "~/.inaki/agents/sub/*/" — the folder name is the id;
+│       │   an id in both, or a leftover agents/*.yaml / agents/sub-agents/, aborts with ConfigError
 │       ├── For each agent:
 │       │   ├── load_agent_config(id, agents_dir, global_raw)
-│       │   │   ├── _load_yaml_safe("~/.inaki/config/agents/{id}.yaml")
+│       │   │   ├── leer_delta_de_agente: SOUL.md (frontmatter + body = system_prompt)
+│       │   │   │   + optional config.yaml
 │       │   │   ├── _deep_merge(global_raw, agent_raw)
 │       │   │   └── return resolved AgentConfig (2 layers merged)
 │       │   └── registry[id] = AgentConfig

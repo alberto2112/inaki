@@ -1,0 +1,18 @@
+# El cuerpo de SOUL.md (el system_prompt) es OPCIONAL.
+# Si lo dejás vacío (como acá), el reconciliador hereda el prompt por defecto
+# `_RECONCILER_PROMPT`, hardcodeado en el use case de memoria — única fuente de verdad,
+# sin duplicación. Escribí un prompt propio en el cuerpo de SOUL.md SOLO si querés
+# sobreescribir ese default por completo.
+
+memories:
+  consolidation:
+    enabled: false
+
+llm:
+  provider: "openai"
+  model: "gpt-5.4-mini-2026-03-17"
+  temperature: 0.1
+  max_tokens: 65535
+
+tools:
+  tool_call_max_iterations: 1

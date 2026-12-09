@@ -1,7 +1,7 @@
 # `workspace` — contención de paths para las file tools
 
 Cada agente puede declarar un `workspace` que controla a qué paths pueden
-acceder las tools de fichero. Se configura en `agents/{id}.yaml`:
+acceder las tools de fichero. Se configura en `agents/main/<id>/config.yaml`:
 
 ```yaml
 workspace:

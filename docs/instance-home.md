@@ -46,7 +46,7 @@ Layout por defecto:
 ```
 ~/.inaki/
 ├── config/            # global.yaml (credenciales incluidas) + tool_config.yaml
-├── agents/            # YAML por agente (tokens incluidos)
+├── agents/            # main/<id>/ y sub/<id>/: SOUL.md + config.yaml (tokens incluidos) + ext/ privado
 ├── data/              # DBs SQLite (inaki.db, history.db, scheduler.db, embedding_cache.db)
 ├── models/            # Modelos ONNX (p. ej. e5-small/)
 ├── mem/               # Digest markdown — un fichero por scope (digest_{channel}_{chat_id}.md)

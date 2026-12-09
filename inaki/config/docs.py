@@ -261,7 +261,7 @@ def generate_config_reference() -> str:
     documented: set[type[BaseModel]] = set()
     for root, titulo in (
         (GlobalConfig, "GlobalConfig — `config/global.yaml`"),
-        (AgentConfig, "AgentConfig — `agents/{id}.yaml`"),
+        (AgentConfig, "AgentConfig — `agents/main/<id>/config.yaml`"),
     ):
         lines.append(f"## {titulo}")
         lines.append("")
@@ -271,7 +271,7 @@ def generate_config_reference() -> str:
     # indexado por nombre de canal, así que la recursión por anotaciones no puede
     # descubrirlos. Sin esto, los 26 campos de Telegram/Broadcast quedaban fuera
     # de una referencia que se anuncia como exhaustiva.
-    lines.append("## Channels — `agents/{id}.yaml` → `channels.<nombre>`")
+    lines.append("## Channels — `agents/main/<id>/config.yaml` → `channels.<nombre>`")
     lines.append("")
     for nombre, registrado in canales_registrados().items():
         lines.append(f"### `channels.{nombre}`")
@@ -316,7 +316,8 @@ _EJEMPLO_HEADER = """\
 # configurar. La config real vive en:
 #
 #   ~/.inaki/config/global.yaml   ← capa base
-#   ~/.inaki/agents/{id}.yaml     ← completa o pisa lo que declara
+#   ~/.inaki/agents/main/<id>/config.yaml  ← completa o pisa lo que declara
+#   ~/.inaki/agents/main/<id>/SOUL.md      ← prompt (y name/description)
 #
 # Credenciales: viven en esas MISMAS dos capas (`providers.*.api_key`, tokens de
 # canal, `admin.auth_key`). No hay ficheros `*.secrets.yaml`. Ambas capas se

@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`agente-como-carpeta`](#agente-como-carpeta) | **Impide el arranque hasta convertir los agentes**: cada `agents/<id>.yaml` pasa a la carpeta `agents/main/<id>/` (`system_prompt` → cuerpo de `SOUL.md`, `name`/`description` → frontmatter, el resto → `config.yaml`) y cada `agents/sub-agents/<id>.yaml` a `agents/sub/<id>/`. Antes, arrancar una vez con la versión anterior |
 | [`canal-android`](#canal-android) | Para usar la app: **reinstalar el paquete** en cada máquina (dependencia nueva `python-multipart`), declarar `channels.android` en algún agente y apuntar cloudflared a `127.0.0.1:6510`. Sin esa declaración no cambia nada |
 | [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operador` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
 | [`service-install-bajo-sudo`](#service-install-bajo-sudo) | Si instalaste la unidad con `sudo inaki service install`, mirá `systemctl cat inaki`: si dice `/root/.inaki`, re-correr `inaki service install` (con o sin sudo) con esta versión — la unidad vieja no arranca (`200/CHDIR`) |
@@ -158,9 +159,55 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
   `config-set-efimero`, `privilegio-por-operacion`, `operator-user-ids`,
-  `agent-id-igual-al-fichero`, `knowledge-token-budget-retirado`
+  `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `agente-como-carpeta`
+
+**El caso (2026-12)**: cada agente era un único YAML (`agents/<id>.yaml`, y los
+sub-agentes en `agents/sub-agents/<id>.yaml`) que mezclaba el prompt (`system_prompt`, un
+bloque de texto largo) con la configuración, y no había dónde poner extensiones que
+fueran de un solo agente. Además el loader guardaba agentes y sub-agentes en un mismo
+diccionario indexado por id: si un agente y un sub-agente compartían id, uno pisaba al
+otro en silencio.
+
+**Cambio**: la información de cada agente vive en una carpeta cuyo nombre es el `id`.
+Los agentes principales en `agents/main/<id>/` y los sub-agentes en `agents/sub/<id>/`.
+
+- **`SOUL.md`** (obligatorio): el cuerpo es el `system_prompt`; el frontmatter YAML lleva
+  solo `name` (por defecto el `id`) y `description` (obligatoria en `sub/`, opcional en
+  `main/`, donde es solo informativa: `/start` de Telegram, listas de agentes del CLI y de
+  Android, info del admin).
+- **`config.yaml`** (opcional): el resto del delta del agente sobre `global.yaml`, con el
+  mismo motor (`inaki/config/merge.py`) y la misma semántica. No admite `id`, `name`,
+  `description` ni `system_prompt`.
+- **`main/<id>/ext/`** (opcional): extensiones privadas de ese agente, cargadas después de
+  los `app.ext_dirs` compartidos. Un nombre de extensión repetido entre un `ext/` privado y
+  un directorio compartido, o entre `ext/` de dos agentes, es error de arranque. Un
+  `sub/<id>/ext/` es error de carga: los sub-agentes corren con las tools del caller.
+- **Errores al cargar** (salen con `EXIT_CONFIG`): el mismo `id` en `main/` y en `sub/`
+  (el mensaje nombra las dos carpetas); y cualquier `agents/*.yaml` o `agents/sub-agents/`
+  que haya quedado del layout viejo (el mensaje nombra la ruta nueva), para que el daemon
+  nunca arranque sin agentes en silencio.
+- **Editores**: `inaki config web`, `/admin/config/agents` e `inaki init` escriben
+  `SOUL.md` + `config.yaml`. Borrar un agente cuya carpeta tiene `ext/` se rechaza
+  (`422 en_uso`).
+
+**Acción del operador**: por cada `agents/<id>.yaml`, crear `agents/main/<id>/`;
+`system_prompt` pasa al cuerpo de `SOUL.md`, `name` y `description` al frontmatter, y el
+resto de las claves a `config.yaml` (se omite si no queda nada). Igual con
+`agents/sub-agents/<id>.yaml` → `agents/sub/<id>/`. Mientras queden ficheros viejos, el
+daemon se niega a arrancar.
+
+Las migraciones heredadas de `ensure_user_config` solo recorren el layout viejo: una
+instalación que venga de una versión anterior a ellas debe arrancar una vez con la versión
+previa antes de convertir los agentes.
+
+**Invariante**: la identidad de un agente es el nombre de su carpeta y se valida una vez,
+al cargar; un mismo id no puede existir como agente y como sub-agente.
 
 ---
 

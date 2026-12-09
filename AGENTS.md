@@ -97,7 +97,10 @@ defaults if it is missing.
 
 **2-layer merge** (each layer completes or overrides only what it declares):
 1. `~/.inaki/config/global.yaml`
-2. `~/.inaki/agents/{id}.yaml` (sub-agents in `agents/sub-agents/`)
+2. `~/.inaki/agents/main/<id>/config.yaml` (optional; sub-agents in `agents/sub/<id>/`).
+   Each agent is a folder named after its id: `SOUL.md` (required; body = system prompt,
+   frontmatter = `name` / `description`) plus the optional `config.yaml` delta and, for main
+   agents, an optional private `ext/`.
 
 Credentials live in those same files (mode `600`, gitignored). A field is secret by its mark in
 the schema (`secret: True`), not by the file it is written in. `config/tool_config.yaml` is
@@ -153,7 +156,8 @@ schemas.
 User extensions live in `<home>/ext/` (`app.ext_dirs`). Each extension needs a `manifest.py`
 exposing `TOOLS` (list of classes) and `SKILLS` (list of relative file paths); the contract is
 `from inaki.tools import ITool, ToolResult, IToolConfigStore`. Registration happens in
-`inaki/app/extensions.py`.
+`inaki/app/extensions.py`. A main agent can also carry private extensions in
+`<home>/agents/main/<id>/ext/` (loaded after the shared dirs; an extension name may not repeat).
 
 ## Testing
 

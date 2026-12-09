@@ -97,10 +97,14 @@ All user data lives in **`~/.inaki/`** (never inside the repo). On first run, th
 ├── config/
 │   ├── global.yaml              # Global defaults (LLM, memory, embedding…) + API keys
 │   │                            # mode 600 — never commit this
-│   ├── tool_config.yaml         # Tool credentials (daemon-owned)
-│   └── agents/
-│       └── general.yaml         # Agent-specific overrides + its tokens
-│                                # mode 600 — never commit this either
+│   └── tool_config.yaml         # Tool credentials (daemon-owned)
+├── agents/
+│   ├── main/
+│   │   └── general/             # One folder per agent; the folder name is the agent id
+│   │       ├── SOUL.md          # System prompt (+ optional name/description frontmatter)
+│   │       ├── config.yaml      # Optional overrides + its tokens — mode 600, never commit
+│   │       └── ext/             # Optional extensions private to this agent
+│   └── sub/                     # Sub-agents (same shape; no ext/)
 ├── data/
 │   ├── inaki.db                 # Long-term memory (SQLite + sqlite-vec)
 │   ├── history.db               # Conversation history
@@ -117,7 +121,7 @@ All user data lives in **`~/.inaki/`** (never inside the repo). On first run, th
 Config is resolved via a **2-layer YAML merge** (each layer overrides only what it defines):
 
 ```
-global.yaml  →  agents/{id}.yaml
+global.yaml  →  agents/main/<id>/config.yaml
 ```
 
 Credentials (provider `api_key`s, Telegram tokens, `admin.auth_key`) live in those same two files, which are created with mode `600` — **neither is committable**. "Secret" is a mark in the Pydantic schema, not a separate file: it is what makes `inaki config show` redact the field. Installs coming from the old `*.secrets.yaml` sidecars are migrated automatically on first start; no operator action needed.
@@ -149,14 +153,17 @@ embedding:
   dimension: 384
 ```
 
-`~/.inaki/config/agents/general.yaml`:
-```yaml
-id: general
+`~/.inaki/agents/main/general/SOUL.md` (required — the body is the system prompt; the folder name is the agent id):
+```markdown
+---
 name: Inaki
 description: Personal general-purpose assistant
-system_prompt: |
-  You are Inaki, a personal AI assistant.
+---
+You are Inaki, a personal AI assistant.
+```
 
+`~/.inaki/agents/main/general/config.yaml` (optional — only what differs from `global.yaml`):
+```yaml
 memories:
   consolidation:
     enabled: true
@@ -199,12 +206,12 @@ Or set `INAKI_REMOTE` env var to avoid typing the flag every time.
 
 ## Channels
 
-Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/{id}.yaml` under the `channels:` key.
+Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/main/<id>/config.yaml` under the `channels:` key.
 
 ### Telegram
 
 ```yaml
-# agents/general.yaml  (mode 600 — never commit it, the token lives here)
+# agents/main/general/config.yaml  (mode 600 — never commit it, the token lives here)
 channels:
   telegram:
     token: "7xxxxxxx:AAF..."          # Bot token from BotFather
@@ -243,6 +250,8 @@ Drop a folder in `~/.inaki/ext/` (`app.ext_dirs`) with a `manifest.py` and your 
 │   ├── my_tool.py        # Implements ITool
 │   └── my_skill.yaml     # Skill instructions injected in system prompt
 ```
+
+To keep an extension private to one agent, put it in `~/.inaki/agents/main/<id>/ext/` instead. It is loaded after the shared directories, and an extension name may not repeat between them (startup error).
 
 ### Tool Config Protocol
 

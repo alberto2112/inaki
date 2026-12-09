@@ -17,7 +17,7 @@ class LLMConfig(_ConfigBaseModel):
     """Cerebro conversacional del agente: qué modelo responde y con qué parámetros.
 
     Bloque per-agente: se declara en ``global.yaml`` como default de todos y se
-    pisa campo a campo en ``agents/{id}.yaml``. NO lleva credenciales — ``provider``
+    pisa campo a campo en ``agents/main/<id>/config.yaml``. NO lleva credenciales — ``provider``
     referencia una entrada del registry ``providers:``, de donde salen ``api_key``
     y ``base_url``.
 

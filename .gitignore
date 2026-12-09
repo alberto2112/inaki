@@ -5,7 +5,12 @@ config/global.yaml
 # Contenido y no el directorio: ignorar `config/agents/` entero impediría que
 # git descienda, y la negación de los examples no aplicaría nunca.
 config/agents/*
-!config/agents/*.example.yaml
+!config/agents/main/
+!config/agents/sub/
+config/agents/main/*
+config/agents/sub/*
+!config/agents/main/*.example/
+!config/agents/sub/*.example/
 # Restos de la capa de secrets erradicada (ver migraciones.md).
 *.secrets.yaml
 *.secrets.yml

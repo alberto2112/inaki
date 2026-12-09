@@ -110,7 +110,7 @@ class PhotosConfig(_ConfigBaseModel):
     scene: SceneConfig = SceneConfig()
     """Descripción de la escena vía LLM multimodal: vendor, modelo, prompt y credencial.
 
-    Es el DEFAULT de todos los agentes: cada ``agents/{id}.yaml`` puede pisarlo campo
+    Es el DEFAULT de todos los agentes: cada ``agents/main/<id>/config.yaml`` puede pisarlo campo
     a campo con su propio ``photos.scene``. Es lo único de ``photos`` que se pisa por
     agente: ``faces``, ``dedup`` y ``enabled`` son del arnés."""
 
@@ -125,7 +125,7 @@ class AgentPhotosConfig(_ConfigBaseModel):
     ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la
     misma dimensión de embedding compararían vectores de espacios distintos sin que
     nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si
-    esos singletons se cargan. Declararlos en ``agents/{id}.yaml`` aborta la carga."""
+    esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` aborta la carga."""
 
     scene: SceneConfig = SceneConfig()
     """Escena de ESTE agente: pisa campo a campo ``photos.scene`` del global.

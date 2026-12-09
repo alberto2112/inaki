@@ -42,7 +42,7 @@ _ModeloCanal = TypeVar("_ModeloCanal", bound=BaseModel)
 class AgentConfig(_ConfigBaseModel):
     """Config completa y RESUELTA de un agente — el resultado del merge, no un fichero.
 
-    Lo que el operador escribe en ``agents/{id}.yaml`` es un DELTA: cada bloque
+    Lo que el operador escribe en ``agents/main/<id>/config.yaml`` es un DELTA: cada bloque
     que declara pisa campo a campo al homónimo de ``global.yaml``, y lo que no
     menciona se hereda. Este modelo es lo que queda después de ese merge, y es lo
     único que ve el ensamblador al construir el agente.
@@ -63,13 +63,13 @@ class AgentConfig(_ConfigBaseModel):
     """
 
     id: str = Field(json_schema_extra={"fijo_en_runtime": True})
-    """Identificador técnico del agente. Debe coincidir con el nombre del fichero YAML.
+    """Identificador técnico del agente: es el nombre de su carpeta.
 
-    El registry indexa por el NOMBRE DEL FICHERO (``agents/general.yaml`` →
-    ``general``), pero este campo es el que viaja como ``agent_id`` a todo el
-    runtime: scoping del historial y la memoria, ``created_by`` de las tareas del
-    scheduler y target de las delegaciones. Si difiere del nombre del fichero,
-    la config se carga por un id y los datos se guardan bajo otro.
+    Sale de la carpeta (``agents/main/general/`` → ``general``) y no se escribe en
+    ningún fichero. Es el que viaja como ``agent_id`` a todo el runtime: scoping
+    del historial y la memoria, ``created_by`` de las tareas del scheduler y target
+    de las delegaciones. Renombrar la carpeta es cambiar de agente: los datos
+    guardados bajo el id viejo dejan de verse.
 
     No se cambia en runtime con ``config set``: una identidad que cambia a mitad
     de la vida del proceso deja la delegación y los datos apuntando a otro agente."""
@@ -239,7 +239,7 @@ class GlobalConfig(_ConfigBaseModel):
     2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
        ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
        contraparte per-agente. Son recursos del arnés o políticas del proceso;
-       escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
+       escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
        rechaza como clave desconocida o se filtra.
 
     Las credenciales viven en este mismo fichero (registry ``providers``,
@@ -264,7 +264,7 @@ class GlobalConfig(_ConfigBaseModel):
     """Defaults de la memoria a largo plazo: store, digest y los dos jobs nocturnos.
 
     Los flags ``enabled`` de consolidación y reconciliación son PER-AGENTE:
-    declararlos acá no enciende nada, van en ``agents/{id}.yaml``."""
+    declararlos acá no enciende nada, van en ``agents/main/<id>/config.yaml``."""
 
     chat_history: ChatHistoryConfig
     """Defaults del historial de conversación a corto plazo. Heredable por agente."""
@@ -355,7 +355,7 @@ class GlobalConfig(_ConfigBaseModel):
     """Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
 
     Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config
-    vive solo acá y un ``listeners:`` en ``agents/{id}.yaml`` aborta la carga. Cada
+    vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada
     clave debe ser un canal registrado QUE declare un modelo global
     (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y
     coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo

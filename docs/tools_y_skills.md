@@ -250,7 +250,7 @@ All fields are required. `instructions` supports Markdown.
 
 ### Discovery
 
-`YamlSkillRepository` loads via `add_file()` from the user extension `manifest.py` files (`app.ext_dirs`, `<home>/ext` by default; `inaki.extensions` discovers them and the composition root registers what they declare). The core does not define built-in skills: all domain knowledge lives in extensions.
+`YamlSkillRepository` loads via `add_file()` from the user extension `manifest.py` files (`app.ext_dirs`, `<home>/ext` by default, plus the private `<home>/agents/main/<id>/ext/` of each main agent, loaded after the shared ones; `inaki.extensions` discovers them and the composition root registers what they declare). The core does not define built-in skills: all domain knowledge lives in extensions.
 
 ### Skill Semantic Routing
 

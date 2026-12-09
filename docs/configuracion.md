@@ -92,11 +92,14 @@ Endpoints: [`admin-api.md`](admin-api.md). Notas de diseño: `config-web` y
 | Fichero | ¿Commiteable? | Para qué |
 |---|---|---|
 | `config/global.yaml` | ❌ no | Config base del sistema **y** registry de credenciales compartidas (`providers.<name>.api_key`, `admin.auth_key`). Modo `600` |
-| `agents/{id}.yaml` | ❌ no | Config del agente: id, name, description, system_prompt, overrides, canales — tokens incluidos. Modo `600` |
+| `agents/main/<id>/SOUL.md` | ✅ sí (sin secretos) | Prompt del agente (cuerpo = `system_prompt`) y su identidad (frontmatter: `name`, `description`). Obligatorio. El `id` es el nombre de la carpeta |
+| `agents/main/<id>/config.yaml` | ❌ no | Opcional. Delta del agente sobre `global.yaml`: overrides y canales — tokens incluidos. Modo `600`. No admite `id`/`name`/`description`/`system_prompt` |
+| `agents/main/<id>/ext/` | — | Opcional. Extensiones privadas de ese agente (ver [`tools_y_skills.md`](tools_y_skills.md)) |
+| `agents/sub/<id>/` | ❌ no | Un sub-agente: mismo `SOUL.md` (con `description` obligatoria) y `config.yaml` opcional. Sin `ext/` |
 | `config/tool_config.yaml` | ❌ no | Store del Tool Config Protocol (del daemon, con secretos `enc:`). **No participa del merge** |
 | `config/global.example.yaml` | ✅ sí | Referencia canónica autogenerada, sin valores reales |
 
-Solo el `*.example.yaml` es commiteable. `global.yaml` y `agents/{id}.yaml`
+Solo el `*.example.yaml` es commiteable. `global.yaml` y los `config.yaml` de cada agente
 llevan credenciales vivas — **nunca los commitees**.
 
 ## Las 2 capas
@@ -105,9 +108,9 @@ La config final de cada agente se arma fundiendo dos ficheros en orden. Cada cap
 pisa **solo los campos que declara**; nunca borra un campo heredado por estar ausente.
 
 ```
-config/global.yaml     (1) base del sistema + credenciales compartidas
+config/global.yaml             (1) base del sistema + credenciales compartidas
     ↓ merge campo a campo
-agents/{id}.yaml       (2) config del agente + sus propias credenciales
+agents/main/<id>/config.yaml   (2) config del agente + sus propias credenciales
     ↓
 AgentConfig resuelto y completo
 ```
@@ -138,14 +141,36 @@ providers:
 ```
 
 Un agente que necesita otra key para el mismo vendor redefine la entrada en su
-propio `agents/{id}.yaml` — el merge completa campo a campo, así que no hace
+propio `agents/main/<id>/config.yaml` — el merge completa campo a campo, así que no hace
 falta repetir `base_url` ni `type`.
 
 ## Agregar un agente
 
-1. Creá `agents/miagente.yaml` con `id`, `name`, `description`, `system_prompt` y
-   los tokens que haga falta (p. ej. `channels.telegram.token`) — un solo fichero.
-2. Reiniciá el daemon: `systemctl restart inaki`.
+1. Creá la carpeta `agents/main/miagente/` (el nombre de la carpeta es el `id`).
+2. Escribí `SOUL.md`: el cuerpo es el prompt; el frontmatter es opcional en `main/`.
 
-El `AgentRegistry` escanea `agents/*.yaml` al arrancar. No hace falta registro
-manual ni tocar código.
+   ```markdown
+   ---
+   name: Mi agente
+   description: Asistente para tareas de la casa
+   ---
+   Sos un asistente doméstico. ...
+   ```
+
+3. Si hace falta algo distinto de `global.yaml` (tokens de canal, otro modelo, etc.),
+   agregá `config.yaml` solo con esas diferencias:
+
+   ```yaml
+   channels:
+     telegram:
+       token: "7xxxxxxx:AAF..."
+   ```
+
+4. Opcional: `ext/` con extensiones privadas de ese agente.
+5. Reiniciá el daemon: `systemctl restart inaki`.
+
+El `AgentRegistry` escanea `agents/main/*/` y `agents/sub/*/` al arrancar. No hace
+falta registro manual ni tocar código. Para un sub-agente, la carpeta va en
+`agents/sub/<id>/` y `description` es obligatoria en el frontmatter. Un mismo `id` en
+`main/` y en `sub/`, o un `agents/*.yaml` / `agents/sub-agents/` que haya quedado del
+layout viejo, aborta el arranque. → `agente-como-carpeta` en [`migraciones.md`](migraciones.md).

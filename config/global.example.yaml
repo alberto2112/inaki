@@ -14,7 +14,8 @@
 # configurar. La config real vive en:
 #
 #   ~/.inaki/config/global.yaml   ← capa base
-#   ~/.inaki/agents/{id}.yaml     ← completa o pisa lo que declara
+#   ~/.inaki/agents/main/<id>/config.yaml  ← completa o pisa lo que declara
+#   ~/.inaki/agents/main/<id>/SOUL.md      ← prompt (y name/description)
 #
 # Credenciales: viven en esas MISMAS dos capas (`providers.*.api_key`, tokens de
 # canal, `admin.auth_key`). No hay ficheros `*.secrets.yaml`. Ambas capas se
@@ -52,7 +53,7 @@ app:
 # Cerebro conversacional del agente: qué modelo responde y con qué parámetros.
 #
 # Bloque per-agente: se declara en ``global.yaml`` como default de todos y se
-# pisa campo a campo en ``agents/{id}.yaml``. NO lleva credenciales — ``provider``
+# pisa campo a campo en ``agents/main/<id>/config.yaml``. NO lleva credenciales — ``provider``
 # referencia una entrada del registry ``providers:``, de donde salen ``api_key``
 # y ``base_url``.
 #
@@ -148,7 +149,8 @@ memories:
     timeout_seconds: null
   # Job nocturno que extrae recuerdos del historial, regenera el digest y lo recorta.
   consolidation:
-    # Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/{id}.yaml).
+    # Habilita la consolidación para ESTE agente. Flag PER-AGENT
+    # (agents/main/<id>/config.yaml).
     enabled: true
     # Cron de la consolidación global nocturna (una tarea que itera todos los agentes).
     schedule: 0 3 * * *
@@ -160,7 +162,7 @@ memories:
     # Umbral mínimo (0.0-1.0) para persistir un recuerdo extraído por el LLM.
     min_relevance_score: 0.5
     channels_infused: null   # Canales cuyo historial se incluye en la consolidación.
-    # Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub-agents/``).
+    # Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub/``).
     agent_id: null
   # Job de «reflection» que agrupa recuerdos similares y resuelve los contradictorios.
   reconciliation:
@@ -175,7 +177,7 @@ memories:
     # Vecinos máximos por seed al armar un cluster. Un valor generoso compensa que
     # ``search_with_scores`` no filtra por scope nativamente (limitación V1).
     top_k: 10
-    # Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub-agents/``).
+    # Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub/``).
     agent_id: null
   # Captura de recuerdos EN VIVO, decidida por el LLM durante el turno.
   capture:
@@ -231,7 +233,7 @@ chat_history:
 # Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay
 # override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…)
 # es una estructura distinta y mantiene su rol. Si el usuario pone estos
-# flags en ``agents/{id}.yaml`` por error, el merge los filtra en
+# flags en ``agents/main/<id>/config.yaml`` por error, el merge los filtra en
 # ``load_agent_config`` para no contaminar el dict de adapters.
 
 channels:

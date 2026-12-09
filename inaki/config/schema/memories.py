@@ -79,7 +79,7 @@ class ConsolidationConfig(_ConfigBaseModel):
     """Configuración del job de consolidación (extracción → digest → trim)."""
 
     enabled: bool = True
-    """Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/{id}.yaml)."""
+    """Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/main/<id>/config.yaml)."""
 
     schedule: str = "0 3 * * *"
     """Cron de la consolidación global nocturna (una tarea que itera todos los agentes)."""
@@ -113,7 +113,7 @@ class ConsolidationConfig(_ConfigBaseModel):
 
     agent_id: str | None = None
     """
-    Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub-agents/``).
+    Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub/``).
 
     Cuando se especifica, la extracción delega a ese sub-agente vía
     ``RunAgentOneShotUseCase`` en lugar del prompt hardcodeado. El
@@ -154,7 +154,7 @@ class ReconciliationConfig(_ConfigBaseModel):
 
     agent_id: str | None = None
     """
-    Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub-agents/``).
+    Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub/``).
 
     Cuando se especifica, la reconciliación delega a ese sub-agente vía one-shot
     en lugar del prompt hardcodeado; el sub-agente usa su propia config LLM. Si no

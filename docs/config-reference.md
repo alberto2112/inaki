@@ -23,7 +23,7 @@ Cumple dos roles que conviene no confundir:
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
    ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
-   escribirlos en ``agents/{id}.yaml`` no los override — según el caso se
+   escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
 
 Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.auth_key``), que se crea con permisos 600 y NUNCA se commitea. La marca ``secret`` del schema sirve para redactar el campo al mostrarlo (``inaki config show``), no para separarlo en otro archivo.
@@ -61,7 +61,7 @@ No se cambia en runtime con ``config set``: cambiar el modelo obliga a recrear l
 
 **`memories`** — Defaults de la memoria a largo plazo: store, digest y los dos jobs nocturnos.
 
-Los flags ``enabled`` de consolidación y reconciliación son PER-AGENTE: declararlos acá no enciende nada, van en ``agents/{id}.yaml``.
+Los flags ``enabled`` de consolidación y reconciliación son PER-AGENTE: declararlos acá no enciende nada, van en ``agents/main/<id>/config.yaml``.
 
 **`chat_history`** — Defaults del historial de conversación a corto plazo. Heredable por agente.
 
@@ -113,7 +113,7 @@ No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la 
 
 **`listeners`** — Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
 
-Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/{id}.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
+Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
 
 No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios.
 
@@ -154,13 +154,13 @@ Cada directorio se escanea buscando ``*/manifest.py``, que declara tools, skills
 
 **`default_agent`** — Agente que usan los comandos de CLI cuando no se pasa ``--agent``.
 
-Debe corresponder a un fichero ``agents/{id}.yaml`` existente: nadie lo valida al cargar, y un id inexistente hace fallar los comandos de CLI al resolver el agente (``AgentNotFoundError``).
+Debe corresponder a una carpeta ``agents/main/<id>/`` existente: nadie lo valida al cargar, y un id inexistente hace fallar los comandos de CLI al resolver el agente (``AgentNotFoundError``).
 
 ### `LLMConfig`
 
 Cerebro conversacional del agente: qué modelo responde y con qué parámetros.
 
-Bloque per-agente: se declara en ``global.yaml`` como default de todos y se pisa campo a campo en ``agents/{id}.yaml``. NO lleva credenciales — ``provider`` referencia una entrada del registry ``providers:``, de donde salen ``api_key`` y ``base_url``.
+Bloque per-agente: se declara en ``global.yaml`` como default de todos y se pisa campo a campo en ``agents/main/<id>/config.yaml``. NO lleva credenciales — ``provider`` referencia una entrada del registry ``providers:``, de donde salen ``api_key`` y ``base_url``.
 
 Los jobs de memoria pueden usar otro modelo sin tocar este bloque: ver ``memories.llm`` (``MemoryLLMConfig``), que lo hereda y lo override campo a campo.
 
@@ -350,7 +350,7 @@ Configuración del job de consolidación (extracción → digest → trim).
 | `channels_infused` | `list[str] \| None` | `null` |  |
 | `agent_id` | `str \| None` | `null` |  |
 
-**`enabled`** — Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/{id}.yaml).
+**`enabled`** — Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/main/<id>/config.yaml).
 
 **`schedule`** — Cron de la consolidación global nocturna (una tarea que itera todos los agentes).
 
@@ -366,7 +366,7 @@ Configuración del job de consolidación (extracción → digest → trim).
 
 ``None`` o lista vacía → se procesan mensajes de todos los canales. Si se especifica, solo se consolidan mensajes donde ``channel`` está en la lista. Ejemplo: ``["telegram"]`` — no consolida mensajes de CLI ni daemon.
 
-**`agent_id`** — Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub-agents/``).
+**`agent_id`** — Sub-agente EXTRACTOR opcional (debe existir en ``agents/sub/``).
 
 Cuando se especifica, la extracción delega a ese sub-agente vía ``RunAgentOneShotUseCase`` en lugar del prompt hardcodeado. El ``system_prompt`` del sub-agente se usa como prompt extractor (debe devolver JSON con la lista de recuerdos) y el sub-agente usa su propia config LLM. Si el ``agent_id`` no resuelve a un sub-agente válido, el arranque loggea un ERROR y la consolidación cae de vuelta al prompt extractor por defecto.
 
@@ -392,7 +392,7 @@ Opt-in (default ``False``) por ser una operación más costosa que la consolidac
 
 **`top_k`** — Vecinos máximos por seed al armar un cluster. Un valor generoso compensa que ``search_with_scores`` no filtra por scope nativamente (limitación V1).
 
-**`agent_id`** — Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub-agents/``).
+**`agent_id`** — Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub/``).
 
 Cuando se especifica, la reconciliación delega a ese sub-agente vía one-shot en lugar del prompt hardcodeado; el sub-agente usa su propia config LLM. Si no resuelve a un sub-agente válido, el arranque loggea ERROR y cae al prompt por defecto + LLM compartido (graceful).
 
@@ -451,7 +451,7 @@ Default ``True``: el agente principal tiene memoria episódica de sus propias ac
 
 Flags transversales de presentación al usuario en cualquier canal.
 
-Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…) es una estructura distinta y mantiene su rol. Si el usuario pone estos flags en ``agents/{id}.yaml`` por error, el merge los filtra en ``load_agent_config`` para no contaminar el dict de adapters.
+Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…) es una estructura distinta y mantiene su rol. Si el usuario pone estos flags en ``agents/main/<id>/config.yaml`` por error, el merge los filtra en ``load_agent_config`` para no contaminar el dict de adapters.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -703,11 +703,11 @@ En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y los p
 
 **`max_iterations_per_sub`** — Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
 
-Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa.
+Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`timeout_seconds`** — Presupuesto de reloj de una llamada delegada, en segundos.
 
-Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al vencerse, la delegación se corta y el caller recibe el timeout como resultado. Es un techo de tiempo real, independiente de ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para ``wait=true`` y para la delegación en background. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa.
+Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al vencerse, la delegación se corta y el caller recibe el timeout como resultado. Es un techo de tiempo real, independiente de ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para ``wait=true`` y para la delegación en background. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`grant_workdir`** — Da a cada delegación EN BACKGROUND un directorio de trabajo propio dentro del workspace.
 
@@ -715,7 +715,7 @@ Con ``True``, al encolar una delegación ``wait=false`` se crea ``<workspace.pat
 
 La contención es SOLO por instrucción: el sub-agente usa las tools del que delega, que resuelven contra su workspace entero, así que nada le impide escribir fuera del directorio. ``shell_exec`` no arranca en él.
 
-El directorio vive lo que vive el registro de la task: se borra cuando la retención poda la task (14 días o fuera de las últimas 20 terminadas por agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa; declararlo en un sub-agente es error de carga.
+El directorio vive lo que vive el registro de la task: se borra cuando la retención poda la task (14 días o fuera de las últimas 20 terminadas por agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa; declararlo en un sub-agente es error de carga.
 
 ### `AdminConfig`
 
@@ -864,7 +864,7 @@ Configuración del pipeline de fotos (reconocimiento facial + escena).
 
 **`scene`** — Descripción de la escena vía LLM multimodal: vendor, modelo, prompt y credencial.
 
-Es el DEFAULT de todos los agentes: cada ``agents/{id}.yaml`` puede pisarlo campo a campo con su propio ``photos.scene``. Es lo único de ``photos`` que se pisa por agente: ``faces``, ``dedup`` y ``enabled`` son del arnés.
+Es el DEFAULT de todos los agentes: cada ``agents/main/<id>/config.yaml`` puede pisarlo campo a campo con su propio ``photos.scene``. Es lo único de ``photos`` que se pisa por agente: ``faces``, ``dedup`` y ``enabled`` son del arnés.
 
 **`dedup`** — Job nocturno que detecta personas registradas dos veces y reporta los pares.
 
@@ -963,11 +963,11 @@ Opcional para los providers locales que no la piden (``ollama``, ``e5_onnx``); l
 
 Obligatorio para servidores de inferencia propios OpenAI-compat (vLLM, llama.cpp), que no tienen default posible.
 
-## AgentConfig — `agents/{id}.yaml`
+## AgentConfig — `agents/main/<id>/config.yaml`
 
 Config completa y RESUELTA de un agente — el resultado del merge, no un fichero.
 
-Lo que el operador escribe en ``agents/{id}.yaml`` es un DELTA: cada bloque que declara pisa campo a campo al homónimo de ``global.yaml``, y lo que no menciona se hereda. Este modelo es lo que queda después de ese merge, y es lo único que ve el ensamblador al construir el agente.
+Lo que el operador escribe en ``agents/main/<id>/config.yaml`` es un DELTA: cada bloque que declara pisa campo a campo al homónimo de ``global.yaml``, y lo que no menciona se hereda. Este modelo es lo que queda después de ese merge, y es lo único que ve el ensamblador al construir el agente.
 
 Solo ``id``, ``name`` y ``description`` son obligatorios y exclusivos del agente: no tienen contraparte global de la que heredar.
 
@@ -995,9 +995,9 @@ Los use cases NO reciben este objeto: el composition root lo traduce a Settings 
 | `channels` | `dict[str, Any]` | `{}` |  |
 | `providers` | `dict[str, ProviderConfig]` | `{}` |  |
 
-**`id`** — Identificador técnico del agente. Debe coincidir con el nombre del fichero YAML.
+**`id`** — Identificador técnico del agente: es el nombre de su carpeta.
 
-El registry indexa por el NOMBRE DEL FICHERO (``agents/general.yaml`` → ``general``), pero este campo es el que viaja como ``agent_id`` a todo el runtime: scoping del historial y la memoria, ``created_by`` de las tareas del scheduler y target de las delegaciones. Si difiere del nombre del fichero, la config se carga por un id y los datos se guardan bajo otro.
+Sale de la carpeta (``agents/main/general/`` → ``general``) y no se escribe en ningún fichero. Es el que viaja como ``agent_id`` a todo el runtime: scoping del historial y la memoria, ``created_by`` de las tareas del scheduler y target de las delegaciones. Renombrar la carpeta es cambiar de agente: los datos guardados bajo el id viejo dejan de verse.
 
 No se cambia en runtime con ``config set``: una identidad que cambia a mitad de la vida del proceso deja la delegación y los datos apuntando a otro agente.
 
@@ -1071,11 +1071,11 @@ Config de delegación por agente: si delega, a quién, y con qué presupuesto.
 
 **`max_iterations_per_sub`** — Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
 
-Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa.
+Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`timeout_seconds`** — Presupuesto de reloj de una llamada delegada, en segundos.
 
-Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al vencerse, la delegación se corta y el caller recibe el timeout como resultado. Es un techo de tiempo real, independiente de ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para ``wait=true`` y para la delegación en background. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa.
+Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al vencerse, la delegación se corta y el caller recibe el timeout como resultado. Es un techo de tiempo real, independiente de ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para ``wait=true`` y para la delegación en background. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`grant_workdir`** — Da a cada delegación EN BACKGROUND un directorio de trabajo propio dentro del workspace.
 
@@ -1083,7 +1083,7 @@ Con ``True``, al encolar una delegación ``wait=false`` se crea ``<workspace.pat
 
 La contención es SOLO por instrucción: el sub-agente usa las tools del que delega, que resuelven contra su workspace entero, así que nada le impide escribir fuera del directorio. ``shell_exec`` no arranca en él.
 
-El directorio vive lo que vive el registro de la task: se borra cuando la retención poda la task (14 días o fuera de las últimas 20 terminadas por agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/{id}.yaml`` lo pisa; declararlo en un sub-agente es error de carga.
+El directorio vive lo que vive el registro de la task: se borra cuando la retención poda la task (14 días o fuera de las últimas 20 terminadas por agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa; declararlo en un sub-agente es error de carga.
 
 **`enabled`** — Habilita la tool ``delegate`` para ESTE agente. Opt-in.
 
@@ -1091,13 +1091,13 @@ Con ``False`` (default) la tool no se registra siquiera: no aparece en los schem
 
 **`allowed_targets`** — Allow-list de sub-agentes a los que delegar. Lista vacía = todos los disponibles.
 
-Se INTERSECA con los sub-agentes registrados (``agents/sub-agents/*.yaml``): nunca amplía el universo, solo lo recorta — un id que no existe se ignora. Filtra a la vez los destinos que la tool acepta y los que se anuncian en el bloque de descubrimiento del prompt. Si la intersección queda vacía, la tool ``delegate`` no se registra.
+Se INTERSECA con los sub-agentes registrados (``agents/sub/<id>/``): nunca amplía el universo, solo lo recorta — un id que no existe se ignora. Filtra a la vez los destinos que la tool acepta y los que se anuncian en el bloque de descubrimiento del prompt. Si la intersección queda vacía, la tool ``delegate`` no se registra.
 
 ### `AgentPhotosConfig`
 
 Lo de ``photos`` que un agente puede pisar: solo la descripción de escena.
 
-El resto del bloque es del tier harness-global y no tiene campo acá a propósito: ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la misma dimensión de embedding compararían vectores de espacios distintos sin que nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si esos singletons se cargan. Declararlos en ``agents/{id}.yaml`` aborta la carga.
+El resto del bloque es del tier harness-global y no tiene campo acá a propósito: ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la misma dimensión de embedding compararían vectores de espacios distintos sin que nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` aborta la carga.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -1107,7 +1107,7 @@ El resto del bloque es del tier harness-global y no tiene campo acá a propósit
 
 Útil para que cada agente describa las fotos con su voz (``prompt_template``) o con otro vendor/modelo. Lo que no declara lo hereda del global. Sin el pipeline de fotos activo en el global (``photos`` ausente o ``enabled: false``) no tiene efecto, igual que el resto de ``photos``.
 
-## Channels — `agents/{id}.yaml` → `channels.<nombre>`
+## Channels — `agents/main/<id>/config.yaml` → `channels.<nombre>`
 
 ### `channels.android`
 

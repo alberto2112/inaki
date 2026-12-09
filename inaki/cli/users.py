@@ -65,10 +65,16 @@ def certificado_android() -> "x509.Certificate | None":
 
 
 def imprimir_qr(texto: str) -> None:
-    """Dibuja ``texto`` como QR en la terminal (bloques Unicode)."""
+    """Dibuja ``texto`` como QR en la terminal con fondos ANSI fijos.
+
+    Oscuro va en negro y claro en blanco brillante: el texto y el fondo por defecto
+    de la terminal invertirían el QR en un tema claro y el escáner no lo leería.
+    """
     import segno
 
-    segno.make(texto, error="m").terminal(compact=True)
+    colores = {True: "\x1b[40m", False: "\x1b[107m"}
+    for fila in segno.make(texto, error="m").matrix_iter(border=4):
+        print("".join(f"{colores[bool(bit)]}  \x1b[0m" for bit in fila))
 
 
 def _correr(coro: Awaitable[_T]) -> _T:

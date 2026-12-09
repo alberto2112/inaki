@@ -248,3 +248,34 @@ def test_imprimir_qr_dibuja_algo_en_la_terminal(capsys: pytest.CaptureFixture[st
 
     imprimir_qr("inaki://pair?token=ABCD-EFGH&pin=x")
     assert len(capsys.readouterr().out.splitlines()) > 10
+
+
+def test_imprimir_qr_pinta_colores_explicitos_sin_depender_del_tema(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Oscuro = fondo negro y claro = fondo blanco, en cualquier tema de terminal."""
+    import re
+
+    import segno
+
+    from inaki.cli.users import imprimir_qr
+
+    texto = "inaki://pair?token=ABCD-EFGH&pin=x"
+    imprimir_qr(texto)
+    salida = capsys.readouterr().out
+
+    assert "\x1b[7m" not in salida and "\x1b[49m" not in salida
+    assert not any(c in salida for c in "▀▄█")
+    esperado = [
+        ["40" if bit else "107" for bit in fila]
+        for fila in segno.make(texto, error="m").matrix_iter(border=4)
+    ]
+    dibujado = [
+        [
+            codigo
+            for codigo, espacios in re.findall(r"\x1b\[(\d+)m((?:  )+)\x1b\[0m", linea)
+            for _ in range(len(espacios) // 2)
+        ]
+        for linea in salida.splitlines()
+    ]
+    assert dibujado == esperado

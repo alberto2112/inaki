@@ -24,7 +24,7 @@ Código: `inaki/channels/android/` (el docstring de cada módulo resume su pieza
 - **Global**: el listener HTTP, el hub SSE, `android.db` y el gestor de turnos se construyen
   UNA vez (`_CANALES_GLOBALES` en `inaki/app/assembly.py`, pasada 5), con los agentes que
   declaran el canal. Su config está en `GlobalConfig.listeners.android`.
-- **Por agente**: `channels.android` (`voice_enabled`, `add_llm_timestamp`). Su sola presencia
+- **Por agente**: `channels.android` (`add_llm_timestamp`). Su sola presencia
   hace al agente alcanzable desde la app (aparece en `GET /v1/me` de los usuarios que lo
   tienen permitido). El outbound de cada agente se registra en la pasada 3.
 - Un agente sin el bloque no existe para la app; un usuario solo ve los agentes que
@@ -198,7 +198,8 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   la página que la nombra, uno por mensaje. Una fila que solo REFERENCIA un fichero (el
   `@analysis` de una foto con el turno ocupado) no lo lista en `adjuntos` y usa el id más
   nuevo de esa ruta.
-- **Voz**: se transcribe con `TranscribeAudioUseCase` (`voice_enabled`). El bloque `@audio`
+- **Voz**: se transcribe con `TranscribeAudioUseCase` si el agente tiene `transcription` activo
+  (`transcription.enabled`). El bloque `@audio`
   de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).
 - **Foto**: con `process_photo` y el slot de turno ya tomado antes del análisis, como en
   Telegram. **Varios ficheros**: un `@album` sin análisis. **Un fichero**: con caption corre

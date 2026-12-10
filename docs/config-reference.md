@@ -97,9 +97,9 @@ No se cambia en runtime con ``config set``: de su host y su puerto depende que l
 
 **`user`** — Preferencias del dueño de la instancia (hoy: la timezone del cron y los timestamps).
 
-**`transcription`** — Provider de transcripción de audio por DEFECTO. ``None`` = sin transcripción global.
+**`transcription`** — Transcripción de audio por DEFECTO. ``None`` = sin transcripción global.
 
-Un agente puede declarar el suyo y pisarlo. Si un canal tiene ``voice_enabled: true`` y no hay bloque en ninguno de los dos niveles, ese agente falla al construirse.
+Un agente puede declarar el suyo y pisarlo campo a campo (p. ej. solo ``enabled: true``).
 
 **`knowledge`** — Pipeline de RAG sobre fuentes externas (documentos, SQLite) y sus índices.
 
@@ -756,19 +756,24 @@ Si queda vacío, se autodetecta desde el host vía `tzlocal` con fallback a "UTC
 
 ### `TranscriptionConfig`
 
-Config del provider de transcripción de audio (opcional).
+Config de la transcripción de audio (opcional).
+
+Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se rechaza (Android).
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
+| `enabled` | `bool` | `False` |  |
 | `provider` | `str` | `'groq'` |  |
 | `model` | `str` | `'whisper-large-v3-turbo'` |  |
 | `language` | `str \| None` | `null` |  |
 | `timeout_seconds` | `int` | `60` |  |
 | `max_audio_mb` | `int` | `25` |  |
 
-**`provider`** — KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
+**`enabled`** — Si el agente transcribe los audios que le llegan por cualquier canal (notas de voz, audios, video notes). Apagado por defecto, como cualquier capacidad que manda datos a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por agente: el global puede declarar el provider y cada agente encenderlo o apagarlo. No tiene que ver con que el agente hable.
 
-El bloque entero es opcional, pero si un canal tiene ``voice_enabled: true`` y no hay ``transcription:`` (ni en el agente ni en el global), el arranque del agente falla con un error explícito en vez de ignorar los audios.
+Antes se decidía por canal con ``channels.<canal>.voice_enabled``; una migración lo trae acá al arrancar.
+
+**`provider`** — KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
 
 **`model`** — Modelo de transcripción, en el nombre que espera el provider.
 
@@ -1043,9 +1048,9 @@ Además de heredar el bloque global, es donde un SUB-agente declara ``tools.allo
 
 ``None`` cuando ni el global ni el agente declaran ``photos`` (feature apagada). Pisa campo a campo ``photos.scene`` del global. ``photos.faces``, ``photos.dedup`` y ``photos.enabled`` son del arnés: declararlos acá aborta la carga nombrando el campo.
 
-**`transcription`** — Provider de transcripción de audio de este agente. ``None`` → hereda el global.
+**`transcription`** — Transcripción de audio de este agente. ``None`` → hereda el global.
 
-Si un canal del agente tiene ``voice_enabled: true`` y no hay bloque ni acá ni en el global, el agente falla al construirse en vez de ignorar los audios.
+Pisa campo a campo el bloque global: ``transcription: {enabled: true}`` la enciende en este agente y hereda el provider del global. Sin bloque en ninguno de los dos niveles, o sin ``enabled: true``, el agente no transcribe.
 
 **`channels`** — Adapters de canal del agente, indexados por su clave en ``channels:``.
 
@@ -1117,10 +1122,7 @@ Su sola presencia hace al agente alcanzable desde la app Android: aparece en ``G
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
-| `voice_enabled` | `bool` | `True` |  |
 | `add_llm_timestamp` | `bool` | `False` |  |
-
-**`voice_enabled`** — Si el agente acepta notas de voz de la app. Con ``True`` se construye el transcriptor del agente, y entonces hace falta un bloque ``transcription:`` (del agente o global): sin él el arranque falla con un mensaje claro en vez de degradar la voz en silencio. Con ``False`` la app no debe ofrecer grabar audio.
 
 **`add_llm_timestamp`** — Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que llega por este canal, para que el modelo razone sobre el tiempo. Apagado por defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens.
 
@@ -1147,7 +1149,6 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 | `token` | `str` | `''` | 🔒 |
 | `allowed_chat_ids` | `list[int]` | _(default factory)_ |  |
 | `reactions` | `bool` | `False` |  |
-| `voice_enabled` | `bool` | `True` |  |
 | `add_llm_timestamp` | `bool` | `False` |  |
 | `broadcast` | `BroadcastConfig \| None` | `null` |  |
 | `groups` | `TelegramGroupsConfig \| None` | `null` |  |
@@ -1157,8 +1158,6 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 **`allowed_chat_ids`** — IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo chats privados). En un grupo autorizado cualquier usuario puede interactuar: quién habla por privado lo decide el vínculo de identidad (``inaki users``).
 
 **`reactions`** — Si True, el bot envía una reacción emoji tras procesar un mensaje.
-
-**`voice_enabled`** — Si True, el bot acepta mensajes de voz y los transcribe.
 
 **`add_llm_timestamp`** — Si True, ``RunAgentUseCase`` antepone ``[YYYY-MM-DD HH:MM:SS TZ] `` al ``content`` de cada mensaje USER (privados y grupos) antes de armar el prompt para el LLM; en un grupo, cada mensaje del bloque lleva su propia hora. Las respuestas del asistente NO lo llevan: el modelo las imitaría y contestaría con un timestamp delante. Default ``False`` para mantener compatibilidad. El timestamp sale del ``Message.timestamp`` ya persistido en la DB; no se duplica en el ``content`` almacenado.
 

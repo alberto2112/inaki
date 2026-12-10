@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`transcription-enabled`](#transcription-enabled) | **Puede apagar la transcripción**: si un agente transcribía sin `voice_enabled` escrito en su YAML, agregar `transcription: {enabled: true}` (el default pasó a `false`). Los valores escritos se migran solos |
 | [`agente-como-carpeta`](#agente-como-carpeta) | **Impide el arranque hasta convertir los agentes**: cada `agents/<id>.yaml` pasa a la carpeta `agents/main/<id>/` (`system_prompt` → cuerpo de `SOUL.md`, `name`/`description` → frontmatter, el resto → `config.yaml`) y cada `agents/sub-agents/<id>.yaml` a `agents/sub/<id>/`. Antes, arrancar una vez con la versión anterior |
 | [`canal-android`](#canal-android) | Para usar la app: **reinstalar el paquete** en cada máquina (dependencia nueva `python-multipart`), declarar `channels.android` en algún agente y apuntar cloudflared a `127.0.0.1:6510`. Sin esa declaración no cambia nada |
 | [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operador` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
@@ -72,7 +73,7 @@ existe este documento— y la contradicción no queda flotando.
 `agent-state-scoped-by-channel-chat`, `secrets-layer-eradication`,
 `channels-validados-al-cargar`, `motor-de-merge-unico`, `kernel-limpio` (quita `photos.debug`
 de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a `photos.faces`), `knowledge-token-budget-retirado` (quita
-`knowledge.token_budget_warn_threshold` de `global.yaml`), `digest-por-agente` (reescribe el literal del viejo default de `memories.digest_filename` y regenera los digests por agente al arrancar), `identidad-de-usuario` (quita `allowed_user_ids` y `operator_user_ids` de `channels.telegram`; la acción del operador está en la tabla de arriba).
+`knowledge.token_budget_warn_threshold` de `global.yaml`), `digest-por-agente` (reescribe el literal del viejo default de `memories.digest_filename` y regenera los digests por agente al arrancar), `identidad-de-usuario` (quita `allowed_user_ids` y `operator_user_ids` de `channels.telegram`; la acción del operador está en la tabla de arriba), `transcription-enabled` (quita `channels.*.voice_enabled` y copia su valor escrito a `transcription.enabled`; la acción del operador está en la tabla de arriba).
 
 ### Sin migración — pero cambian comportamiento observable
 
@@ -139,7 +140,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -162,6 +163,55 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `transcription-enabled`
+
+**El caso (2026-12)**: el interruptor de la transcripción vivía en cada canal, como
+`channels.telegram.voice_enabled` y `channels.android.voice_enabled` (default `true`). El
+nombre sugería que encendía la capacidad de hablar del agente, cuando solo decidía si se
+transcribían los audios que llegaban. Además rompía la línea del resto de la config:
+`photos.enabled`, `photos.dedup.enabled` y `knowledge.enabled` se deciden en el bloque de
+la capacidad, no en el canal. Y obligaba al composition root a recorrer los canales
+(protocolo `ConVoz`) para saber si construía el transcriptor; un canal con voz y sin
+bloque `transcription:` era un error de arranque.
+
+**Cambio**: el interruptor pasó a `transcription.enabled`, pisable por agente campo a
+campo como el resto del bloque, y con default `false`: la transcripción manda el audio a
+un servicio externo y hay que pedirla. `resolver_transcripcion` construye el
+transcriptor solo si el agente tiene el bloque (propio o heredado) con `enabled: true`,
+sin mirar los canales; `ConVoz` desapareció de `inaki/shared/channel_capacidades.py`. Los
+canales dejaron de aceptar `voice_enabled`: el que recibe un audio y no tiene
+transcriptor deja el marcador `@audio` sin turno (Telegram) o rechaza la nota de voz
+(Android). Un canal con voz y sin bloque `transcription:` dejó de ser un error: no
+declarar el bloque es la forma de no transcribir.
+
+Como una clave desconocida aborta el arranque, `migrate_voice_enabled_to_transcription`
+(`inaki/config/loader.py`) quitaba `voice_enabled` de todos los canales de `global.yaml` y
+del `config.yaml` de cada carpeta de `agents/main/` y `agents/sub/`, y copiaba su valor
+explícito a `transcription.enabled` en el mismo fichero (dentro del bloque si existía; si
+no, un bloque solo con eso, que hereda el resto). Las capas se pisaban igual que antes
+los canales, así que el resultado efectivo de un valor escrito no cambiaba. Con valores
+distintos entre canales de un mismo fichero lo dejaba intacto y logueaba un ERROR; el
+arranque fallaba después por la clave desconocida.
+
+Dos diferencias de comportamiento quedaron sin migrar:
+
+- **El default se invirtió**: un agente que transcribía sin haber escrito
+  `voice_enabled` (el viejo default era `true`) dejó de transcribir. La migración no lo
+  trasladaba porque no hay forma de distinguir un fichero viejo de uno nuevo sin el
+  campo, y reescribir `enabled: true` en cada arranque contradiría a quien lo borrara
+  a propósito.
+- Un `false` en `channels.telegram` del global apagaba solo Telegram; tras la migración
+  apagaba la transcripción del agente en todos sus canales.
+
+**Acción del operador**: si un agente transcribía con el default (sin `voice_enabled`
+escrito), agregar `transcription: {enabled: true}` en su `config.yaml` o en el global. Y
+en el caso del ERROR, dejar un solo valor en `transcription.enabled`.
+
+**Invariante**: lo que enciende una capacidad vive en el bloque de esa capacidad, no en el
+canal que la usa; el canal solo pregunta si el agente la tiene.
 
 ---
 

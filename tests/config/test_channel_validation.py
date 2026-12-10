@@ -57,7 +57,6 @@ def test_el_bloque_llega_tipado_y_con_los_defaults_del_schema() -> None:
     assert isinstance(tg, TelegramChannelConfig)
     assert tg.token == "TKN"
     # Los defaults los pone el schema — no cada consumidor por su cuenta.
-    assert tg.voice_enabled is True
     assert tg.reactions is False
 
 

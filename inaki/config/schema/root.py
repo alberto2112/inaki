@@ -147,10 +147,11 @@ class AgentConfig(_ConfigBaseModel):
     carga nombrando el campo."""
 
     transcription: TranscriptionConfig | None = None
-    """Provider de transcripción de audio de este agente. ``None`` → hereda el global.
+    """Transcripción de audio de este agente. ``None`` → hereda el global.
 
-    Si un canal del agente tiene ``voice_enabled: true`` y no hay bloque ni acá
-    ni en el global, el agente falla al construirse en vez de ignorar los audios."""
+    Pisa campo a campo el bloque global: ``transcription: {enabled: true}`` la enciende
+    en este agente y hereda el provider del global. Sin bloque en ninguno de los dos
+    niveles, o sin ``enabled: true``, el agente no transcribe."""
 
     channels: dict[str, Any] = Field(default={}, json_schema_extra={"fijo_en_runtime": True})
     """Adapters de canal del agente, indexados por su clave en ``channels:``.
@@ -325,11 +326,10 @@ class GlobalConfig(_ConfigBaseModel):
     """Preferencias del dueño de la instancia (hoy: la timezone del cron y los timestamps)."""
 
     transcription: TranscriptionConfig | None = None
-    """Provider de transcripción de audio por DEFECTO. ``None`` = sin transcripción global.
+    """Transcripción de audio por DEFECTO. ``None`` = sin transcripción global.
 
-    Un agente puede declarar el suyo y pisarlo. Si un canal tiene
-    ``voice_enabled: true`` y no hay bloque en ninguno de los dos niveles, ese
-    agente falla al construirse."""
+    Un agente puede declarar el suyo y pisarlo campo a campo (p. ej. solo
+    ``enabled: true``)."""
 
     knowledge: KnowledgeConfig = Field(
         default_factory=KnowledgeConfig

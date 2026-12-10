@@ -41,7 +41,6 @@ def _mk_agent_cfg() -> MagicMock:
         # (en grupos la auth es por allowed_chat_ids).
         allowed_chat_ids=("99",),
         reactions=True,
-        voice_enabled=False,  # deshabilitar voz para simplificar
     )
     cfg.telegram = tg
     cfg.transcription = None
@@ -729,7 +728,6 @@ def _mk_agent_cfg_con_emit_photo() -> MagicMock:
         # 99 = chat_id default de _mk_update — autoriza los tests de grupo.
         allowed_chat_ids=("99",),
         reactions=True,
-        voice_enabled=False,
         groups=TelegramGroupSettings(
             behavior="mention",
         ),

@@ -10,14 +10,25 @@ from inaki.config.schema._base import _ConfigBaseModel
 
 
 class TranscriptionConfig(_ConfigBaseModel):
-    """Config del provider de transcripción de audio (opcional)."""
+    """Config de la transcripción de audio (opcional).
+
+    Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el
+    agente no transcribe: los audios que llegan por un canal quedan en el historial
+    como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se
+    rechaza (Android)."""
+
+    enabled: bool = False
+    """Si el agente transcribe los audios que le llegan por cualquier canal (notas de
+    voz, audios, video notes). Apagado por defecto, como cualquier capacidad que manda
+    datos a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por
+    agente: el global puede declarar el provider y cada agente encenderlo o apagarlo.
+    No tiene que ver con que el agente hable.
+
+    Antes se decidía por canal con ``channels.<canal>.voice_enabled``; una migración
+    lo trae acá al arrancar."""
 
     provider: str = "groq"
-    """KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
-
-    El bloque entero es opcional, pero si un canal tiene ``voice_enabled: true``
-    y no hay ``transcription:`` (ni en el agente ni en el global), el arranque
-    del agente falla con un error explícito en vez de ignorar los audios."""
+    """KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat)."""
 
     model: str = "whisper-large-v3-turbo"
     """Modelo de transcripción, en el nombre que espera el provider."""

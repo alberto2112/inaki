@@ -25,12 +25,6 @@ class AndroidAgentConfig(_ConfigBaseModel):
     HTTP global (``listeners.android``).
     """
 
-    voice_enabled: bool = True
-    """Si el agente acepta notas de voz de la app. Con ``True`` se construye el
-    transcriptor del agente, y entonces hace falta un bloque ``transcription:`` (del
-    agente o global): sin él el arranque falla con un mensaje claro en vez de
-    degradar la voz en silencio. Con ``False`` la app no debe ofrecer grabar audio."""
-
     add_llm_timestamp: bool = False
     """Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que
     llega por este canal, para que el modelo razone sobre el tiempo. Apagado por

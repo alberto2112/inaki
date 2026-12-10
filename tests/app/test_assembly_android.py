@@ -37,9 +37,7 @@ def test_se_construye_solo_si_un_agente_declara_channels_android(home, bordes_fa
     from tests.app.test_assembly_canales_genericos import _ensamblar
 
     sin = _ensamblar(home, agent_cfg("a1"))
-    con = _ensamblar(
-        home, agent_cfg("a1"), agent_cfg("a2", channels={"android": {"voice_enabled": False}})
-    )
+    con = _ensamblar(home, agent_cfg("a1"), agent_cfg("a2", channels={"android": {}}))
 
     assert not [c for c in sin.channels if isinstance(c, AndroidChannel)]
     androids = [c for c in con.channels if isinstance(c, AndroidChannel)]
@@ -53,9 +51,7 @@ def test_el_outbound_de_android_se_registra_solo_para_quien_declara_el_canal(
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_canales_genericos import _ensamblar
 
-    h = _ensamblar(
-        home, agent_cfg("a1"), agent_cfg("a2", channels={"android": {"voice_enabled": False}})
-    )
+    h = _ensamblar(home, agent_cfg("a1"), agent_cfg("a2", channels={"android": {}}))
 
     outbound = h.agents["a2"].channel_outbound_registry.get("android")
     assert isinstance(outbound, AndroidChannelOutbound)
@@ -72,7 +68,7 @@ async def test_el_outbound_resuelve_el_canal_global_por_enlace_tardio(home, bord
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_canales_genericos import _ensamblar
 
-    h = _ensamblar(home, agent_cfg("a2", channels={"android": {"voice_enabled": False}}))
+    h = _ensamblar(home, agent_cfg("a2", channels={"android": {}}))
     canal = next(c for c in h.channels if isinstance(c, AndroidChannel))
     outbound = h.agents["a2"].channel_outbound_registry.get("android")
 

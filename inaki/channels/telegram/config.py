@@ -246,9 +246,6 @@ class TelegramChannelConfig(_ConfigBaseModel):
     reactions: bool = False
     """Si True, el bot envía una reacción emoji tras procesar un mensaje."""
 
-    voice_enabled: bool = True
-    """Si True, el bot acepta mensajes de voz y los transcribe."""
-
     add_llm_timestamp: bool = False
     """Si True, ``RunAgentUseCase`` antepone ``[YYYY-MM-DD HH:MM:SS TZ] `` al
     ``content`` de cada mensaje USER (privados y grupos) antes de armar el

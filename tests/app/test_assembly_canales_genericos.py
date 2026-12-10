@@ -1,7 +1,7 @@
 """Los puntos de enganche del ensamblador para un canal que NO es Telegram.
 
 Se prueban con un canal FALSO registrado en el propio test: voz y timestamp por
-capacidad declarada (``ConVoz`` / ``ConTimestamp``), el cableado por agente
+capacidad declarada (``ConTimestamp``), el cableado por agente
 (``_CANALES_POR_AGENTE``) y los canales globales, construidos UNA vez
 (``_CANALES_GLOBALES``).
 """
@@ -17,20 +17,19 @@ import pytest
 from pydantic import BaseModel
 
 from inaki.app import assembly
-from inaki.app.assembly import _CanalGlobal, _CanalPorAgente, ensamblar, resolver_transcripcion
+from inaki.app.assembly import _CanalGlobal, _CanalPorAgente, ensamblar
 from inaki.app.runtime import AgentRuntime
 from inaki.app.settings import build_run_agent_settings
 from inaki.config import GlobalConfig, TranscriptionConfig
 from inaki.config import channels as registro_canales
 from inaki.config.channels import registrar_canal
 from inaki.kernel.ports.channel_port import IChannel
-from inaki.shared.channel_capacidades import ConTimestamp, ConVoz
-from inaki.shared.errors import ConfigError, InakiError
+from inaki.shared.channel_capacidades import ConTimestamp
+from inaki.shared.errors import ConfigError
 from tests.app.conftest import RegistryFalso, agent_cfg, global_cfg
 
 
 class _ModeloFalso(BaseModel):
-    voice_enabled: bool = False
     add_llm_timestamp: bool = False
 
 
@@ -62,46 +61,8 @@ def _cfg(channels: dict[str, Any], transcription: TranscriptionConfig | None = N
 def test_los_modelos_cumplen_las_capacidades_por_estructura() -> None:
     from inaki.channels.telegram.config import TelegramChannelConfig
 
-    assert isinstance(TelegramChannelConfig(), ConVoz)
     assert isinstance(TelegramChannelConfig(), ConTimestamp)
-    assert not isinstance(_ModeloSinCapacidades(), ConVoz)
     assert not isinstance(_ModeloSinCapacidades(), ConTimestamp)
-
-
-# --- Voz por capacidad declarada ---------------------------------------------
-
-
-def test_voz_declarada_por_un_canal_cualquiera_crea_el_provider() -> None:
-    cfg = _cfg({"falso": {"voice_enabled": True}}, TranscriptionConfig(provider="groq", model="m"))
-    cfg = cfg.model_copy(update={"providers": {"groq": _prov()}})
-    assert resolver_transcripcion(cfg) is not None
-
-
-def _prov():
-    from inaki.config import ProviderConfig
-
-    return ProviderConfig(api_key="k")
-
-
-def test_ningun_canal_con_voz_no_crea_provider() -> None:
-    assert resolver_transcripcion(_cfg({"mudo": {}})) is None
-    assert resolver_transcripcion(_cfg({"falso": {"voice_enabled": False}})) is None
-    assert resolver_transcripcion(_cfg({})) is None
-
-
-def test_voz_de_un_canal_sin_transcription_es_error_que_nombra_el_canal() -> None:
-    with pytest.raises(InakiError) as exc:
-        resolver_transcripcion(_cfg({"falso": {"voice_enabled": True}}))
-    msg = str(exc.value)
-    assert "transcription" in msg
-    assert "channels.falso.voice_enabled" in msg
-    assert "a" in msg
-
-
-def test_el_mensaje_de_telegram_no_cambia() -> None:
-    with pytest.raises(InakiError) as exc:
-        resolver_transcripcion(_cfg({"telegram": {"token": "t"}}))
-    assert "channels.telegram.voice_enabled=True requiere" in str(exc.value)
 
 
 # --- Timestamps por capacidad declarada ---------------------------------------

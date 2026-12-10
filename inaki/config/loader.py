@@ -393,6 +393,88 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     migrate_photos_enrollment_chats(config_dir)
     migrate_knowledge_token_budget(config_dir)
     migrate_digest_filename_agent_id(config_dir, agents_dir)
+    migrate_voice_enabled_to_transcription(config_dir, agents_dir)
+
+
+def migrate_voice_enabled_to_transcription(config_dir: Path, agents_dir: Path) -> None:
+    """Migración one-shot: ``channels.<canal>.voice_enabled`` → ``transcription.enabled``.
+
+    El interruptor de la transcripción vivía en cada canal y se mudó al bloque
+    ``transcription`` (2026-12, ``transcription-enabled``), en línea con
+    ``photos.enabled``. Como una clave desconocida aborta el arranque, quita el campo
+    de todos los canales de ``global.yaml`` y del ``config.yaml`` de cada carpeta de
+    ``agents/main/`` y ``agents/sub/``, y copia su valor explícito (``true`` o
+    ``false``) a ``transcription.enabled`` en el MISMO fichero: dentro del bloque si ya
+    existe; si no, un bloque solo con eso, que hereda el resto. Las capas se pisan
+    igual que se pisaban los canales, así que el resultado efectivo no cambia.
+
+    Valores distintos entre canales del mismo fichero → no adivina: deja el fichero
+    intacto y loguea un ERROR (el arranque falla después por la clave desconocida).
+    Un fichero sin ``voice_enabled`` no se toca: el default viejo (``true``) no se
+    traslada, porque el nuevo es ``false`` (nota ``transcription-enabled``).
+
+    Idempotente: sin el campo no toca el fichero ni loguea. Preserva comentarios.
+    """
+    from ruamel.yaml import YAML
+
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+    yaml_rt.width = 4096
+
+    capas = [config_dir / "global.yaml"]
+    for directorio in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
+        capas.extend(c / CONFIG_FILENAME for c in listar_carpetas_de_agente(directorio))
+    for capa in capas:
+        _migrar_voice_enabled(yaml_rt, capa)
+
+
+def _migrar_voice_enabled(yaml_rt: Any, path: Path) -> None:
+    if not path.exists():
+        return
+    try:
+        data = yaml_rt.load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        logger.error("Migración voice_enabled: no se pudo leer %s (%s)", path, exc)
+        return
+    channels = data.get("channels") if isinstance(data, dict) else None
+    if not isinstance(channels, dict):
+        return
+    valores = {
+        nombre: bloque["voice_enabled"]
+        for nombre, bloque in channels.items()
+        if isinstance(bloque, dict) and "voice_enabled" in bloque
+    }
+    if not valores:
+        return
+    if len({bool(v) for v in valores.values()}) > 1:
+        logger.error(
+            "Migración voice_enabled: %s tiene %s. La transcripción ya no se decide por "
+            "canal sino por agente: borrá 'voice_enabled' de los canales y poné "
+            "'transcription.enabled' con el valor que corresponda.",
+            path,
+            ", ".join(f"channels.{n}.voice_enabled={v}" for n, v in valores.items()),
+        )
+        return
+    valor = bool(next(iter(valores.values())))
+    for nombre in valores:
+        del channels[nombre]["voice_enabled"]
+    transcription = data.get("transcription")
+    if isinstance(transcription, dict):
+        transcription["enabled"] = valor
+    else:
+        data["transcription"] = {"enabled": valor}
+    try:
+        with path.open("w", encoding="utf-8") as fh:
+            yaml_rt.dump(data, fh)
+    except OSError as exc:
+        logger.error("Migración voice_enabled: no se pudo escribir %s (%s)", path, exc)
+        return
+    logger.info(
+        "Migración voice_enabled: quitado de %s en %s; escrito transcription.enabled: %s.",
+        ", ".join(f"channels.{n}" for n in valores),
+        path,
+        str(valor).lower(),
+    )
 
 
 def migrate_photos_debug(config_dir: Path) -> None:

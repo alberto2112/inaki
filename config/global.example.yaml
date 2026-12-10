@@ -455,11 +455,22 @@ user:
 # [transcription]
 # -----------------------------------------------------------------------------
 #
-# Config del provider de transcripción de audio (opcional).
+# Config de la transcripción de audio (opcional).
+#
+# Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el
+# agente no transcribe: los audios que llegan por un canal quedan en el historial
+# como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se
+# rechaza (Android).
 #
 # Bloque OPCIONAL: si se omite, la feature queda desactivada.
 
 transcription:
+  # Si el agente transcribe los audios que le llegan por cualquier canal (notas de voz,
+  # audios, video notes). Apagado por defecto, como cualquier capacidad que manda datos
+  # a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por agente: el
+  # global puede declarar el provider y cada agente encenderlo o apagarlo. No tiene que
+  # ver con que el agente hable.
+  enabled: false
   # KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
   provider: groq
   # Modelo de transcripción, en el nombre que espera el provider.

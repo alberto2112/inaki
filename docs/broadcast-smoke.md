@@ -217,8 +217,8 @@ sudo date -s "+2 minutes"
 
 **Additional setup**: on Pi_A enable `broadcast.emit.user_input_voice: true` and
 `broadcast.emit.user_input_photo: true` in the YAML. On Pi_B leave them at `false` (default).
-Restart both daemons. Pi_A must have `voice_enabled: true` and a `process_photo` wired
-(transcription and `photos:` sections in global config).
+Restart both daemons. Pi_A must have transcription enabled and a `process_photo` wired
+(`transcription:` and `photos:` sections in global config).
 
 ### E1 — Audio: Pi_A transcribes and shares the transcription
 

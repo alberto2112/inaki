@@ -222,8 +222,10 @@ channels:
     allowed_chat_ids: []              # Allowed group chat IDs (negative numbers).
                                       # Empty list = bot does NOT respond in groups.
     reactions: true
-    voice_enabled: true               # Whisper transcription for voice messages
 ```
+
+Voice notes are transcribed only when the agent has `transcription.enabled: true` (off by
+default); the provider can be declared once in the global `transcription:` block.
 
 ### REST API
 

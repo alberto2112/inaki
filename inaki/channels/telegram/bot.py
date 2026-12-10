@@ -211,8 +211,8 @@ class TelegramBot:
         self._app.add_handler(CommandHandler("temperature", cmd.cmd_temperature))
         media = self._media
         # Handlers de voz ANTES del de texto (el dispatcher de python-telegram-bot
-        # evalúa handlers en orden de registro). SIEMPRE registrados: el flag
-        # ``voice_enabled`` controla si transcribir, no si persistir el file_id.
+        # evalúa handlers en orden de registro). SIEMPRE registrados: que el agente
+        # tenga transcriptor decide si transcribir, no si persistir el file_id.
         self._app.add_handler(MessageHandler(filters.VOICE, media.handle_voice))
         self._app.add_handler(MessageHandler(filters.AUDIO, media.handle_voice))
         self._app.add_handler(MessageHandler(filters.VIDEO_NOTE, media.handle_voice))

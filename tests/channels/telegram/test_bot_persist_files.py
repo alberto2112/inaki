@@ -24,7 +24,7 @@ from inaki.channels.telegram.ports import TelegramChannelSettings
 def _make_bot(
     *,
     has_repo: bool = True,
-    voice_enabled: bool = True,
+    transcribe: bool = True,
     tmp_path=None,
     desvinculados: tuple[str, ...] = (),
 ):
@@ -32,7 +32,6 @@ def _make_bot(
     agent_cfg.id = "test-agent"
     agent_cfg.telegram = TelegramChannelSettings(
         token="fake-token",
-        voice_enabled=voice_enabled,
     )
     agent_cfg.transcription.max_audio_mb = 10
     # workspace usado por _pre_download_media y _save_bytes_to_workspace
@@ -47,6 +46,8 @@ def _make_bot(
     container.history.record_photo_message = AsyncMock(return_value=42)
     container.history.record_user_message = AsyncMock()
     container.process_photo = None  # Para que photo handler haga early return
+    if not transcribe:
+        container.transcribe_audio = None  # el agente no transcribe
 
     repo = AsyncMock() if has_repo else None
     container.telegram_file_repo = repo
@@ -712,9 +713,9 @@ async def test_pre_descarga_falla_no_rompe_pipeline(tmp_path):
 
 
 async def test_voice_disabled_persiste_pero_no_transcribe():
-    """voice_enabled=False NO debe bloquear la persistencia del file_id ni el
+    """Un agente sin transcripción NO debe bloquear la persistencia del file_id ni el
     rastro @audio en el historial."""
-    bot, container, repo = _make_bot(voice_enabled=False)
+    bot, container, repo = _make_bot(transcribe=False)
     bot._ports.transcription = AsyncMock()  # no debería llamarse
 
     update = MagicMock()

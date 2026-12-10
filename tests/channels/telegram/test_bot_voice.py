@@ -2,7 +2,7 @@
 
 Cubre:
 - Usuario no autorizado → drop silencioso, sin invocar provider ni pipeline.
-- voice_enabled=False → persiste el marcador @audio, sin transcribir ni turno.
+- Agente sin transcriptor → persiste el marcador @audio, sin transcribir ni turno.
 - Audio demasiado grande → marcador @audio + reply de error + reacción 👎, SIN provider.
 - Happy path: reacción 👀, transcripción, turno con bloque @audio + @transcription.
 - TranscriptionError del provider → marcador + reply de error + 👎, pipeline no corre.
@@ -30,7 +30,6 @@ from inaki.shared.errors import TranscriptionError
 
 def _mk_agent_cfg(
     *,
-    voice_enabled: bool = True,
     reactions: bool = True,
     max_audio_mb: int = 25,
     language: str | None = None,
@@ -42,7 +41,6 @@ def _mk_agent_cfg(
     tg = TelegramChannelSettings(
         token="dummy-token",
         reactions=reactions,
-        voice_enabled=voice_enabled,
     )
     cfg.telegram = tg
     # Workspace real bajo /tmp: _save_bytes_to_workspace escribe los bytes acá.
@@ -56,12 +54,7 @@ def _mk_agent_cfg(
 
 @pytest.fixture
 def agent_cfg() -> MagicMock:
-    return _mk_agent_cfg(voice_enabled=True, reactions=True)
-
-
-@pytest.fixture
-def agent_cfg_voice_off() -> MagicMock:
-    return _mk_agent_cfg(voice_enabled=False)
+    return _mk_agent_cfg(reactions=True)
 
 
 @pytest.fixture
@@ -180,13 +173,14 @@ async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> 
     update.message.reply_text.assert_not_called()
 
 
-async def test_voice_enabled_false_persiste_marcador_sin_transcribir(
-    agent_cfg_voice_off, mock_container
+async def test_sin_transcriptor_persiste_marcador_sin_transcribir(
+    agent_cfg, mock_container
 ) -> None:
-    """Con voz deshabilitada NO se transcribe ni corre turno, pero el bloque
-    @audio queda en el historial (persistencia simétrica) — sin downloader el
-    marcador degrada a pending."""
-    bot = _build_bot(agent_cfg_voice_off, mock_container)
+    """Si el agente no transcribe (``transcription`` ausente o apagado) NO se transcribe
+    ni corre turno, pero el bloque @audio queda en el historial (persistencia
+    simétrica) — sin downloader el marcador degrada a pending."""
+    bot = _build_bot(agent_cfg, mock_container)
+    mock_container.transcribe_audio = None
     update = _mk_update(voice=_mk_voice())
     context = MagicMock()
 
@@ -390,7 +384,7 @@ async def test_document_con_mime_audio_rutea_al_pipeline_de_voz(agent_cfg, mock_
 
 
 async def test_reactions_false_no_envia_set_reaction(mock_container) -> None:
-    agent_cfg = _mk_agent_cfg(voice_enabled=True, reactions=False)
+    agent_cfg = _mk_agent_cfg(reactions=False)
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(voice=_mk_voice())
     context = MagicMock()
@@ -426,14 +420,15 @@ def test_bot_registra_handlers_voice_audio_video_note(agent_cfg, mock_container)
     )
 
 
-def test_voice_enabled_false_registra_handlers_para_persistencia(mock_container) -> None:
-    """Los handlers de voz se registran SIEMPRE: ``voice_enabled`` controla solo
+def test_sin_transcriptor_registra_handlers_para_persistencia(mock_container) -> None:
+    """Los handlers de voz se registran SIEMPRE: tener transcriptor decide solo
     si transcribir, NO si persistir el ``file_id`` en ``telegram_files.db``.
 
     Esto permite que ``download_from_telegram`` recupere audios incluso si la
     transcripción está deshabilitada en la config.
     """
-    cfg = _mk_agent_cfg(voice_enabled=False)
+    cfg = _mk_agent_cfg()
+    mock_container.transcribe_audio = None
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app

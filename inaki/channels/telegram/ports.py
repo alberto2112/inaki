@@ -98,7 +98,6 @@ class TelegramChannelSettings:
     token: str = ""
     allowed_chat_ids: tuple[str, ...] = ()
     reactions: bool = False
-    voice_enabled: bool = True
     groups: TelegramGroupSettings = field(default_factory=TelegramGroupSettings)
     emit: TelegramEmitFlags = field(default_factory=TelegramEmitFlags)
 

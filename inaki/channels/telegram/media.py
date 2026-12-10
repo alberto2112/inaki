@@ -114,7 +114,6 @@ class MediaHandlers:
     ) -> None:
         self._ports = ports
         self._settings = settings
-        self._voice_enabled: bool = settings.telegram.voice_enabled
         self._compuerta = compuerta
         self._reactions = reactions
         self._turns = turns
@@ -831,7 +830,7 @@ class MediaHandlers:
     async def handle_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handler único para ``voice``, ``audio``, ``video_note`` y document-audio.
 
-        Flujo: allow → persist file_id → voice_enabled → descarga+mime →
+        Flujo: allow → persist file_id → ¿hay transcriptor? → descarga+mime →
         size-check → transcribir → turno con el bloque ``@audio`` +
         ``@transcription``.
 
@@ -895,8 +894,12 @@ class MediaHandlers:
                 block, channel="telegram", chat_id=chat_id_str
             )
 
-        if not self._voice_enabled:
-            # Transcripción deshabilitada: depósito con rastro, sin reply.
+        # La transcripción es una CAPACIDAD (perception), no del canal: el use case
+        # aplica límite, idioma y provider. Acá solo se decide qué decirle al usuario.
+        transcribe = self._ports.transcribe_audio
+        if transcribe is None:
+            # El agente no transcribe (``transcription`` ausente o apagado):
+            # depósito con rastro, sin reply.
             await _persistir_marcador(
                 await self._pre_download_media(
                     file_id=payload.file_id,
@@ -919,12 +922,6 @@ class MediaHandlers:
             data=audio_bytes,
         )
 
-        # La transcripción es una CAPACIDAD (perception), no del canal: el use case
-        # aplica límite, idioma y provider. Acá solo se decide qué decirle al usuario.
-        transcribe = self._ports.transcribe_audio
-        if transcribe is None:
-            await _persistir_marcador(local_path)
-            return
         # Size-check ANTES de mostrar actividad: preferimos file_size de Telegram
         # (sin descargar), con fallback al tamaño real.
         effective_size = file_size or len(audio_bytes)

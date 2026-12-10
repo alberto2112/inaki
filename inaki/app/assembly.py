@@ -133,14 +133,13 @@ from inaki.scheduler.wiring import (
     build_scheduler,
     build_scheduler_tool,
 )
-from inaki.shared.channel_capacidades import ConVoz
 from inaki.shared.channel_context import (
     ChannelContext,
     TurnScope,
     current_channel_context,
     current_turn_scope,
 )
-from inaki.shared.errors import ConfigError, InakiError
+from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
 from inaki.tools.registry import ToolRegistry
@@ -553,30 +552,12 @@ def _construir_agente(
 
 
 def resolver_transcripcion(cfg: AgentConfig) -> ITranscriptionProvider | None:
-    """Si el agente tiene voz lo deciden sus CANALES: alguno cuyo bloque declare
-    ``voice_enabled=True`` (``ConVoz``); por eso la decisión vive en el composition
-    root y no en ``perception``.
-
-    - Ningún canal con voz (o ``voice_enabled=False``) → ``None``.
-    - Voz activa sin bloque ``transcription:`` → error claro en el arranque: no
-      se degrada en silencio.
-    """
-    con_voz = [
-        nombre
-        for nombre, bloque in cfg.channels.items()
-        if isinstance(bloque, ConVoz) and bloque.voice_enabled
-    ]
-    if not con_voz:
+    """Si el agente transcribe lo decide su bloque ``transcription`` (o el global que
+    hereda), como ``photos.enabled``: sin bloque o sin ``enabled: true`` → ``None``.
+    Los canales no opinan; el que recibe audio y no tiene transcriptor deja el
+    marcador ``@audio`` sin turno."""
+    if cfg.transcription is None or not cfg.transcription.enabled:
         return None
-    if cfg.transcription is None:
-        activos = ", ".join(f"channels.{n}.voice_enabled=True" for n in con_voz)
-        apagar = ", ".join(f"channels.{n}.voice_enabled=false" for n in con_voz)
-        raise InakiError(
-            f"Agent '{cfg.id}': {activos} requiere "
-            "un bloque 'transcription:' en la config (del agente o global). "
-            "Agregá `transcription:` con provider y api_key, o poné "
-            f"{apagar} para deshabilitar voz."
-        )
     return TranscriptionProviderFactory.create(cfg.transcription, cfg.providers)
 
 

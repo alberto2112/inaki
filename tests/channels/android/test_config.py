@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from inaki.channels.android.config import AndroidAgentConfig, AndroidListenerConfig
 from inaki.config.channels import canal_registrado
 from inaki.config.home import set_inaki_home
-from inaki.shared.channel_capacidades import ConTimestamp, ConVoz
+from inaki.shared.channel_capacidades import ConTimestamp
 
 
 @pytest.fixture(autouse=True)
@@ -29,9 +29,8 @@ def test_registrado_con_modelo_global() -> None:
 
 def test_defaults_del_agente_y_capacidades() -> None:
     cfg = AndroidAgentConfig()
-    assert cfg.voice_enabled is True
     assert cfg.add_llm_timestamp is False
-    assert isinstance(cfg, ConVoz) and isinstance(cfg, ConTimestamp)
+    assert isinstance(cfg, ConTimestamp)
 
 
 def test_defaults_del_listener(tmp_path: Path) -> None:

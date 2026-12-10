@@ -114,7 +114,7 @@ class AgenteAlcanzable(Protocol):
     @property
     def transcribe_audio(self) -> Transcriptor | None: ...
 
-    """``None`` si el agente no acepta voz (``voice_enabled: false``)."""
+    """``None`` si el agente no transcribe (``transcription`` ausente o con ``enabled: false``)."""
 
     @property
     def process_photo(self) -> ProcesadorDeFotos | None: ...

@@ -101,7 +101,6 @@ def build_telegram_channel_settings(
         token=tg_cfg.token,
         allowed_chat_ids=tuple(str(cid) for cid in tg_cfg.allowed_chat_ids),
         reactions=tg_cfg.reactions,
-        voice_enabled=tg_cfg.voice_enabled,
         groups=group_settings,
         emit=emit_flags,
     )

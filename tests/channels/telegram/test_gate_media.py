@@ -62,7 +62,7 @@ def _nada_se_toco(ports: MagicMock, update: MagicMock) -> None:
 
 
 async def test_voz_no_vinculado_no_transcribe_ni_guarda(make_bot) -> None:
-    bot, ports = make_bot(voice_enabled=True)
+    bot, ports = make_bot()
     _ports_con_adaptadores(ports)
     voz = MagicMock(file_id="f1", file_unique_id="u1", file_size=100, mime_type="audio/ogg")
     update = _update(voice=voz)

@@ -24,6 +24,20 @@ from inaki.perception.domain.face import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _home_de_instancia_aislado(tmp_path_factory, monkeypatch):
+    """Ningún test ve el home REAL de la instancia (``~/.inaki``).
+
+    Todo lo que resuelve rutas de runtime (migraciones de config y de datos, defaults
+    ``RuntimePath``, el arranque del daemon) lee ``get_inaki_home()``. Sin este
+    aislamiento, un test que no fija el home escribe en la instancia del desarrollador
+    (pasó dos veces: una migración de config y otra de datos). Va por env y no por
+    ``set_inaki_home``: un test que limpia el override con ``set_inaki_home(None)`` sigue
+    aislado. Un test que necesita el default real hace ``monkeypatch.delenv``.
+    """
+    monkeypatch.setenv("INAKI_HOME", str(tmp_path_factory.mktemp("inaki_home")))
+
+
 def _build_providers() -> dict[str, ProviderConfig]:
     """Registro mínimo de providers compartido por fixtures de test."""
     return {

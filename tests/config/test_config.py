@@ -26,6 +26,12 @@ HOME = str(Path.home())
 INAKI_HOME = f"{HOME}/.inaki"
 
 
+@pytest.fixture(autouse=True)
+def _home_por_defecto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Estos tests prueban el anclaje al home POR DEFECTO (solo validan, no escriben)."""
+    monkeypatch.delenv("INAKI_HOME", raising=False)
+
+
 def test_default_digest_size() -> None:
     cfg = MemoriesConfig()
     assert cfg.digest_size == 14

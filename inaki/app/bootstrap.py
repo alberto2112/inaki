@@ -179,6 +179,12 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     # reciben este mismo objeto; si el proceso muere, muere con él (nada va a disco).
     overrides = OverridesDeRuntime()
 
+    # Los datos guardados con el nombre viejo del canal (``android``) pasan a ``gateway``
+    # ANTES de abrir ningún store. Una vez por proceso: el reload no lo repite.
+    from inaki.app.migracion_canal_gateway import migrar_canal_android_a_gateway
+
+    migrar_canal_android_a_gateway(global_config, registry.list_all(), get_inaki_home())
+
     with borde_de_config(str(config_dir)):
         initial = ensamblar(global_config, registry, config_dir=config_dir, overrides=overrides)
 

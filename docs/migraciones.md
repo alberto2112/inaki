@@ -73,7 +73,7 @@ existe este documento— y la contradicción no queda flotando.
 `agent-state-scoped-by-channel-chat`, `secrets-layer-eradication`,
 `channels-validados-al-cargar`, `motor-de-merge-unico`, `kernel-limpio` (quita `photos.debug`
 de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a `photos.faces`), `knowledge-token-budget-retirado` (quita
-`knowledge.token_budget_warn_threshold` de `global.yaml`), `digest-por-agente` (reescribe el literal del viejo default de `memories.digest_filename` y regenera los digests por agente al arrancar), `identidad-de-usuario` (quita `allowed_user_ids` y `operator_user_ids` de `channels.telegram`; la acción del operador está en la tabla de arriba), `transcription-enabled` (quita `channels.*.voice_enabled` y copia su valor escrito a `transcription.enabled`; la acción del operador está en la tabla de arriba).
+`knowledge.token_budget_warn_threshold` de `global.yaml`), `digest-por-agente` (reescribe el literal del viejo default de `memories.digest_filename` y regenera los digests por agente al arrancar), `identidad-de-usuario` (quita `allowed_user_ids` y `operator_user_ids` de `channels.telegram`; la acción del operador está en la tabla de arriba), `transcription-enabled` (quita `channels.*.voice_enabled` y copia su valor escrito a `transcription.enabled`; la acción del operador está en la tabla de arriba), `canal-gateway` (renombra `channels.android`/`listeners.android` a `gateway` en la config y `android` a `gateway` en las bases, el certificado, la DB y las carpetas del canal al arrancar el daemon).
 
 ### Sin migración — pero cambian comportamiento observable
 
@@ -140,7 +140,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `canal-gateway`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -163,6 +163,58 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `canal-gateway`
+
+**El caso (2026-12)**: el canal de la app se llamaba `android` (`channels.android` por
+agente, `listeners.android` en el global, paquete `inaki/channels/android/`, comando
+`inaki android`). Pero su API `/v1` no tenía nada de Android: rutas, QR de emparejamiento,
+payloads y eventos SSE servían a cualquier cliente, y una app web o iOS habría hablado con
+un canal llamado `android`. Además el nombre no vivía solo en la config. Era un VALOR
+guardado: el vínculo de cada dispositivo en `identity.db`, la columna `channel` del
+historial, de la memoria y de las delegaciones, el destino `android:<x>` de las tareas
+agendadas, y un segmento de rutas en disco (`data/android.db`, `data/android_tls/`,
+`<workspace>/android/`, `users/android/`, los digests).
+
+**Cambio**: el canal pasó a llamarse `gateway` en todas partes: `channels.gateway`,
+`listeners.gateway`, `inaki/channels/gateway/`, clases `Gateway*`, `inaki gateway
+fingerprint`, y defaults `data/gateway.db` y `data/gateway_tls/`. La API `/v1` no cambió:
+la app emparejada siguió funcionando sin re-emparejar.
+
+Dos migraciones lo acompañaron:
+
+- **Config** (`migrate_android_to_gateway_keys`, registrada por el canal): renombraba
+  `channels.android` → `channels.gateway` en `global.yaml` y en el `config.yaml` de cada
+  carpeta de `agents/main/` y `agents/sub/`, `listeners.android` → `listeners.gateway`, y
+  `"android"` → `"gateway"` dentro de `memories.consolidation.channels_infused` y en
+  `scheduler.channel_fallback` (la clave de `overrides` y los destinos `android:<x>`),
+  conservando lugar y comentarios. Si un mapa tenía los dos nombres, dejaba el fichero intacto y
+  logueaba un ERROR; el arranque fallaba después por la clave desconocida.
+- **Datos** (`inaki/app/migracion_canal_gateway.py`): al arrancar el daemon, antes de
+  abrir ningún store, reescribía `android` → `gateway` en `vinculos.canal`; en `history`,
+  `agent_state`, `conversation_identity` (`channel` e `identity_channel`) y
+  `message_face_metadata`; en `memories.channel`; en `bg_tasks.channel`; y en los destinos
+  `target` / `output_channel` de `scheduled_tasks.trigger_payload`. Movía `data/android.db`
+  (con su WAL) y `data/android_tls/` a los nombres nuevos si la config no fijaba otra ruta
+  (el certificado era el mismo, así que el pin de la app no cambiaba), `<workspace>/android/`
+  a `<workspace>/gateway/` (y reescribía las rutas que lo citaban en `ficheros.ruta`, el
+  historial, la memoria y las tareas), `users/android/` a `users/gateway/` y los digests del
+  canal. Cada base cambiaba en una transacción; una fila cuya clave ya existía con
+  `gateway` se quedaba como estaba, con un WARNING, y una base corrupta o bloqueada se
+  saltaba con un ERROR sin frenar el arranque (se reintentaba al siguiente). Nunca pisaba
+  un destino con contenido (lo
+  avisaba con WARNING y dejaba el origen) y una segunda pasada no hacía nada.
+
+El texto de las notas históricas de esta bitácora siguió diciendo `android`: describe lo
+que había entonces.
+
+**Acción del operador**: reiniciar el daemon (el deploy normal) antes de usar `inaki users …
+--qr` en esa máquina: el certificado se movía al arrancar el daemon, no con la CLI.
+
+**Invariante**: el nombre de un canal es un dato guardado, no solo una clave de config.
+Renombrarlo es una migración de datos (bases y rutas), no un buscar y reemplazar.
 
 ---
 
@@ -304,6 +356,10 @@ un mensaje con `inflight.ack` nunca se pierde si el turno falla; la marca "traba
 suelta solo la tarea que la puso; una conversación en borrado rechaza a los escritores
 tardíos; el almacén de ficheros por sha256 y el `unlink` de huérfanos comparten un candado;
 un SVG nunca se sirve inline. → `canal-android`, `logs-sin-contenido`
+
+*Cerrado después:* el canal pasó a llamarse `gateway` y su referencia a
+[`canal-gateway.md`](canal-gateway.md); el enlace a `canal-android.md` de arriba quedó roto
+(nota `canal-gateway`).
 
 ### `logs-sin-contenido`
 

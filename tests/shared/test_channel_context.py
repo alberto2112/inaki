@@ -271,10 +271,10 @@ def test_turnscope_clave_con_identidad() -> None:
 
 
 def test_reply_to_cambia_el_routing_key():
-    """Android: un recordatorio agendado desde una sesión vuelve a ESA sesión,
+    """Gateway: un recordatorio agendado desde una sesión vuelve a ESA sesión,
     no a la Bandeja del usuario."""
-    ctx = ChannelContext(channel_type="android", user_id="alberto", reply_to="alberto/s1")
-    assert ctx.routing_key == "android:alberto/s1"
+    ctx = ChannelContext(channel_type="gateway", user_id="alberto", reply_to="alberto/s1")
+    assert ctx.routing_key == "gateway:alberto/s1"
 
 
 def test_sin_reply_to_el_routing_key_no_cambia():
@@ -286,4 +286,4 @@ def test_sin_reply_to_el_routing_key_no_cambia():
 
 def test_reply_to_vacio_se_rechaza():
     with pytest.raises(ValueError):
-        ChannelContext(channel_type="android", user_id="alberto", reply_to="  ")
+        ChannelContext(channel_type="gateway", user_id="alberto", reply_to="  ")

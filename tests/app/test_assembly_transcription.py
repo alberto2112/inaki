@@ -88,10 +88,10 @@ def test_los_canales_ya_no_aceptan_voice_enabled() -> None:
     """El interruptor se mudó a ``transcription.enabled``: en un canal es un typo."""
     from pydantic import ValidationError
 
-    from inaki.channels.android.config import AndroidAgentConfig
+    from inaki.channels.gateway.config import GatewayAgentConfig
     from inaki.channels.telegram.config import TelegramChannelConfig
 
-    for modelo in (TelegramChannelConfig, AndroidAgentConfig):
+    for modelo in (TelegramChannelConfig, GatewayAgentConfig):
         try:
             modelo.model_validate({"voice_enabled": False})
         except ValidationError:

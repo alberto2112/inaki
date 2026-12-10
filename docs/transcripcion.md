@@ -1,7 +1,7 @@
 # `transcription` — transcripción de voz
 
 Habilita la transcripción de mensajes de voz, audio y `video_note` que llegan por
-cualquier canal (Telegram, Android). Se define en `config/global.yaml` (sobreescribible
+cualquier canal (Telegram, gateway). Se define en `config/global.yaml` (sobreescribible
 por agente, campo a campo) y se activa con `enabled: true`: está apagada por defecto,
 porque manda el audio a un servicio externo.
 

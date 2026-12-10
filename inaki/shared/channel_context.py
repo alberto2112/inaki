@@ -33,7 +33,7 @@ class ChannelContext(BaseModel, frozen=True):
         last_name: Apellido del remitente. ``None`` cuando el usuario no lo configuró
             o el canal no lo provee.
         reply_to: Destino dentro del canal adonde vuelve un aviso agendado desde esta
-            conversación, si no es el usuario. Lo fija el canal: Android pone
+            conversación, si no es el usuario. Lo fija el canal: el gateway pone
             ``"<usuario>/<sesion>"`` para que un recordatorio vuelva a su sesión y no a
             la Bandeja. ``None`` (Telegram y el resto): se usa ``user_id``.
         routing_key: Clave ``"{channel_type}:{reply_to or user_id}"`` para enrutamiento.

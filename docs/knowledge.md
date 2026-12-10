@@ -183,7 +183,7 @@ inaki knowledge delete <id> <file> --remove-file   # ...and delete the physical 
 inaki knowledge index <id>              # re-index the whole source
 inaki knowledge stats <id>              # index statistics
 
-# Against a running (possibly remote) daemon, via the generic tool gateway:
+# Against a running (possibly remote) daemon, via the generic admin tool endpoint:
 inaki tool knowledge_admin --arg operation=list
 inaki --remote http://raspi.local:6497 tool knowledge_admin --arg operation=stats
 ```

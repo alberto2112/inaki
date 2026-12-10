@@ -933,7 +933,7 @@ async def test_async_relanzada_desde_un_turno_bg_conserva_la_conversacion() -> N
 
 
 async def test_async_fallback_canal_vacio_sin_turno() -> None:
-    """Sin turno activo (p. ej. el gateway admin) → channel='' chat_id=''."""
+    """Sin turno activo (p. ej. la invocación admin) → channel='' chat_id=''."""
     tool, queue, _ = _make_async_tool()  # default: get_turn_scope → None
 
     await tool.execute(agent_id="researcher", task="x")

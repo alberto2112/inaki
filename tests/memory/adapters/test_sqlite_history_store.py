@@ -838,7 +838,7 @@ async def test_load_user_messages_since_inmune_a_ventana_llena(history_store_lim
 
 
 # ---------------------------------------------------------------------------
-# Una sola conversación pendiente (borrar una sesión Android: "aprender y borrar")
+# Una sola conversación pendiente (borrar una sesión del gateway: "aprender y borrar")
 # ---------------------------------------------------------------------------
 
 
@@ -848,27 +848,27 @@ async def _sembrar_dos_conversaciones(store) -> None:
     tc = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
     for chat in ("s1", "s2"):
         await store.save_identity(
-            "agent1", IdentityScope("android", chat), IdentityScope("user", "alberto")
+            "agent1", IdentityScope("gateway", chat), IdentityScope("user", "alberto")
         )
         await store.append(
-            "agent1", Message(role=Role.USER, content=f"u-{chat}"), channel="android", chat_id=chat
+            "agent1", Message(role=Role.USER, content=f"u-{chat}"), channel="gateway", chat_id=chat
         )
         await store.append(
             "agent1",
             Message(role=Role.ASSISTANT, content="", tool_calls=tc),
-            channel="android",
+            channel="gateway",
             chat_id=chat,
         )
         await store.append(
             "agent1",
             Message(role=Role.TOOL, content="r", tool_call_id="call_1"),
-            channel="android",
+            channel="gateway",
             chat_id=chat,
         )
         await store.append(
             "agent1",
             Message(role=Role.ASSISTANT, content=f"a-{chat}"),
-            channel="android",
+            channel="gateway",
             chat_id=chat,
         )
 
@@ -884,7 +884,7 @@ async def test_uninfused_de_una_sola_conversacion(history_store):
     assert len(todos) == 1 and len(todos[0].ids) == 8
 
     lotes = await history_store.load_uninfused_por_identidad(
-        "agent1", conversacion=IdentityScope("android", "s1")
+        "agent1", conversacion=IdentityScope("gateway", "s1")
     )
     assert len(lotes) == 1
     assert lotes[0].identidad == IdentityScope("user", "alberto")
@@ -899,7 +899,7 @@ async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store)
     from inaki.shared.identity import IdentityScope
 
     await _sembrar_dos_conversaciones(history_store)
-    s1 = IdentityScope("android", "s1")
+    s1 = IdentityScope("gateway", "s1")
 
     # user + assistant final; el rastro (assistant con tool_calls y tool) no cuenta.
     assert await history_store.count_uninfused("agent1", s1) == 2
@@ -907,14 +907,14 @@ async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store)
     lotes = await history_store.load_uninfused_por_identidad("agent1", conversacion=s1)
     await history_store.mark_infused_ids("agent1", lotes[0].ids)
     assert await history_store.count_uninfused("agent1", s1) == 0
-    assert await history_store.count_uninfused("agent1", IdentityScope("android", "s2")) == 2
+    assert await history_store.count_uninfused("agent1", IdentityScope("gateway", "s2")) == 2
     assert await history_store.count_uninfused("otro", s1) == 0
 
 
-# --- load_page: historial paginado por rowid (canal Android) -----------------------
+# --- load_page: historial paginado por rowid (canal gateway) -----------------------
 
 
-async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "android") -> None:
+async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "gateway") -> None:
     for i in range(n):
         await store.append(agent_id, Message(role=Role.USER, content=f"m{i}"), canal, chat_id)
 
@@ -922,7 +922,7 @@ async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "andr
 async def test_load_page_devuelve_ids_y_mensajes_mas_nuevos_primero(history_store):
     await _poblar(history_store, "a", "s1", 5)
 
-    pagina = await history_store.load_page("a", "android", "s1", None, 3)
+    pagina = await history_store.load_page("a", "gateway", "s1", None, 3)
 
     assert [m.content for _, m in pagina] == ["m4", "m3", "m2"]
     ids = [i for i, _ in pagina]
@@ -932,10 +932,10 @@ async def test_load_page_devuelve_ids_y_mensajes_mas_nuevos_primero(history_stor
 
 async def test_load_page_before_es_exclusivo_y_encadena_paginas(history_store):
     await _poblar(history_store, "a", "s1", 5)
-    primera = await history_store.load_page("a", "android", "s1", None, 2)
+    primera = await history_store.load_page("a", "gateway", "s1", None, 2)
 
-    segunda = await history_store.load_page("a", "android", "s1", primera[-1][0], 2)
-    tercera = await history_store.load_page("a", "android", "s1", segunda[-1][0], 2)
+    segunda = await history_store.load_page("a", "gateway", "s1", primera[-1][0], 2)
+    tercera = await history_store.load_page("a", "gateway", "s1", segunda[-1][0], 2)
 
     assert [m.content for _, m in segunda] == ["m2", "m1"]
     assert [m.content for _, m in tercera] == ["m0"]
@@ -947,7 +947,7 @@ async def test_load_page_aisla_por_agente_canal_y_chat(history_store):
     await _poblar(history_store, "b", "s1", 2)
     await _poblar(history_store, "a", "s1", 2, canal="telegram")
 
-    pagina = await history_store.load_page("a", "android", "s1", None, 50)
+    pagina = await history_store.load_page("a", "gateway", "s1", None, 50)
 
     assert len(pagina) == 2
 
@@ -961,17 +961,17 @@ async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_sto
             content="",
             tool_calls=[{"id": "c1", "function": {"name": "x", "arguments": "{}"}}],
         ),
-        "android",
+        "gateway",
         "s1",
     )
     await history_store.append(
         "a",
         Message(role=Role.TOOL, content="ok", tool_call_id="c1", timestamp=ts),
-        "android",
+        "gateway",
         "s1",
     )
 
-    pagina = await history_store.load_page("a", "android", "s1", None, 10)
+    pagina = await history_store.load_page("a", "gateway", "s1", None, 10)
 
     tool, asistente = pagina[0][1], pagina[1][1]
     assert tool.role == Role.TOOL and tool.tool_call_id == "c1"
@@ -982,6 +982,6 @@ async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_sto
 async def test_load_page_ignora_la_ventana_max_messages(history_store_limited):
     await _poblar(history_store_limited, "a", "s1", 8)
 
-    pagina = await history_store_limited.load_page("a", "android", "s1", None, 50)
+    pagina = await history_store_limited.load_page("a", "gateway", "s1", None, 50)
 
     assert len(pagina) == 8

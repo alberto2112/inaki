@@ -1,7 +1,7 @@
 """E2E integration test: task con canal inbound → FileSink → TaskLog metadata.
 
 Cubre el happy path completo del cambio channel-fallback-routing:
-  1. Agendamos una task con target ``cli:local`` (canal sin gateway outbound).
+  1. Agendamos una task con target ``cli:local`` (canal sin sink outbound).
   2. Ejecutamos el dispatch via SchedulerService + ChannelRouter real.
   3. El router cae en cascada al hardcoded FileSink (redirigido a tmp_path).
   4. El mensaje se escribe al archivo.

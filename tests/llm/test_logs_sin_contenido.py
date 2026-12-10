@@ -1,4 +1,4 @@
-"""Ni el texto del usuario ni el del modelo llegan a un log INFO (L12 de android-channel).
+"""Ni el texto del usuario ni el del modelo llegan a un log INFO (L12 de gateway-channel).
 
 Los logs de INFO dicen qué pasó (proveedor, tool, éxito, tamaños); el contenido (args y
 salida de tools, respuesta del modelo) solo sale a DEBUG.

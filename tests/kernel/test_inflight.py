@@ -24,22 +24,22 @@ class _StoreQueRegistra:
         return after_id + 1, [Message(role=Role.USER, content=f"m{after_id + 1}")]
 
 
-_SCOPE = ("agent1", "android", "s1")
+_SCOPE = ("agent1", "gateway", "s1")
 
 
 async def test_sin_cursor_bootstrapea_una_sola_vez_con_last_row_id():
     store = _StoreQueRegistra(ultimo_id=3)
     fuente = await InflightDesdeHistorial.crear(store, _SCOPE, None)  # type: ignore[arg-type]
-    assert store.llamadas == [("last_row_id", "agent1", "android", "s1")]
+    assert store.llamadas == [("last_row_id", "agent1", "gateway", "s1")]
     await fuente.pendientes()
-    assert store.llamadas[1] == ("since", 3, "android", "s1")
+    assert store.llamadas[1] == ("since", 3, "gateway", "s1")
 
 
 async def test_con_cursor_explicito_no_consulta_last_row_id():
     store = _StoreQueRegistra()
     fuente = await InflightDesdeHistorial.crear(store, _SCOPE, 7)  # type: ignore[arg-type]
     await fuente.pendientes()
-    assert store.llamadas == [("since", 7, "android", "s1")]
+    assert store.llamadas == [("since", 7, "gateway", "s1")]
 
 
 async def test_el_cursor_avanza_con_lo_que_devuelve_el_store():

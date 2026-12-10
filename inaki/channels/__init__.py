@@ -15,10 +15,10 @@ from __future__ import annotations
 
 def registrar_canales_instalados() -> None:
     """Registra en ``inaki.config`` la sección de cada canal instalado. Idempotente."""
-    from inaki.channels.android import config as android_config
+    from inaki.channels.gateway import config as gateway_config
     from inaki.channels.cli import config as cli_config
     from inaki.channels.telegram import config as telegram_config
 
-    android_config.registrar()
+    gateway_config.registrar()
     telegram_config.registrar()
     cli_config.registrar()

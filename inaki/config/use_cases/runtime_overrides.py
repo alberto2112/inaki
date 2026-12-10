@@ -143,7 +143,7 @@ class GestionarOverridesUseCase:
 
         Args:
             aviso_a: ``(canal, chat_id)`` del chat que lo pidió, para avisarle cuando el
-                daemon vuelva. ``None`` si no hay chat al que avisar (gateway, REST/CLI).
+                daemon vuelva. ``None`` si no hay chat al que avisar (invocación admin, REST/CLI).
         """
         if self._reloader.modo == "descartar":
             return self._rechazo(path, MotivoRechazo.RELOAD_MANUAL)

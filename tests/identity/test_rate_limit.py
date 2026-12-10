@@ -58,4 +58,4 @@ def test_global_entre_bots() -> None:
 
     assert limitador.esta_bloqueado(*PUERTA) is True
     assert limitador.esta_bloqueado("telegram", "otra") is False
-    assert limitador.esta_bloqueado("android", "123") is False
+    assert limitador.esta_bloqueado("gateway", "123") is False

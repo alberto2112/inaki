@@ -300,7 +300,7 @@ class ConfigTool(ITool):
     def _chat_al_que_avisar(self) -> tuple[str, str] | None:
         """``(canal, chat_id)`` del turno, solo si ese canal puede mandar el aviso después.
 
-        REST/CLI ya vieron el output de la tool; sin contexto (gateway) no hay a quién.
+        REST/CLI ya vieron el output de la tool; sin contexto (invocación admin) no hay a quién.
         """
         assert self._escritura is not None
         contexto = self._escritura.get_channel_context()

@@ -17,7 +17,7 @@ la versión de una línea; acá está el porqué y el detalle de implementación
 - [Knowledge](#knowledge)
 - [Scheduler](#scheduler)
 - [Canales](#canales)
-  - [Canal Android](#canal-android)
+  - [Canal gateway](#canal-gateway)
 - [Config y setup](#config-y-setup)
 - [Fotos y reconocimiento facial](#fotos-y-reconocimiento-facial)
 - [Datos y embeddings](#datos-y-embeddings)
@@ -68,17 +68,17 @@ Ver también `docs/scheduler-spec.md`.
 
 - **Formateo de salida — vive en el BORDE del transporte** — El renderizado markdown → HTML de Telegram (`message_mapper.py`) se aplica en `TelegramBot.send_message` y en `send_photo`/`send_audio`/`send_video`/`send_document`, NO en los call-sites. Todo lo que sale del canal fuera del turno conversacional (sinks del scheduler, intermedios del tool loop, resultados `bg-N`, `IChannelOutbound`) resuelve el bot vía `get_telegram_bot()` y converge ahí, así que un camino de salida nuevo nace formateado y troceado sin tener que acordarse de nada. Dos gemelos con contratos distintos: `send_html_or_plain` (texto: trocea a 4096, fallback a plano) y `send_caption_or_plain` (captions: NO trocea —viaja pegado al media—, límite 1024, degrada a crudo si el HTML no entra, y rebobina el handle antes de reintentar). Único caption que no pasa por el bot: el álbum multi-foto, que lo lleva dentro del primer `InputMediaPhoto` (`TelegramChannelOutbound._enviar_media_group`). Ver `formato-en-el-borde-del-transporte` en `docs/migraciones.md`.
 
-### Canal Android
+### Canal gateway
 
-Referencia completa en [`canal-android.md`](canal-android.md). Lo que un canal con API HTTP
-propia debe seguir (Android lo cumple, un canal futuro también):
+Referencia completa en [`canal-gateway.md`](canal-gateway.md). Lo que un canal con API HTTP
+propia debe seguir (el gateway lo cumple, un canal futuro también):
 
 - **Errores con forma estable** — `{"error": "<clase>", "detalle": "<texto>"}`, y la
   aplicación cliente decide por `error`, nunca por el texto. Se levantan con `ErrorApi`;
   los campos extra (`pendientes`) viajan al lado. **NUNCA** `str(exc)` crudo en una respuesta
   ni en un log de contenido: sale la clase de la excepción y el texto, si hace falta, a DEBUG.
 - **Formateo en el borde** — lo que el canal manda fuera del turno conversacional pasa por el
-  mismo punto de salida (`AndroidChannelOutbound` + `EntregaProactiva`), no por call-site.
+  mismo punto de salida (`GatewayChannelOutbound` + `EntregaProactiva`), no por call-site.
   → `formato-en-el-borde-del-transporte`
 - **Eventos con contrato** — cada tipo de evento SSE se declara durable o transitorio en un
   único lugar (`hub.py`) y `publicar` lo valida; lo durable se persiste antes de repartirse.

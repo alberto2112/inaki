@@ -16,7 +16,7 @@ La clave del archivo depende de la **identidad del turno**:
 - **Usuario vinculado** (identidad `("user", slug)`, ver `inaki users`): el archivo
   es `users/user/{slug}.md`. Es del usuario del arnés, no de un identificador de
   terceros, así que el MISMO archivo se lee desde cualquier canal (un privado de
-  Telegram, el canal Android). `_common.md` sigue siendo el del canal del turno.
+  Telegram, el canal gateway). `_common.md` sigue siendo el del canal del turno.
 - **Cualquier otra identidad** (un grupo, CLI/REST, un turno sin identidad de
   usuario): la clave es `context_id`, la clave estable de la conversación,
   `chat_id or user_id` (`ChannelContext.context_id`). Un grupo no tiene "el"
@@ -58,7 +58,7 @@ usuario vinculado escribiría `users/telegram/{slug}.md`, que nadie lee.
 | Canal | Archivo de la entidad |
 |-------|-----------------------|
 | Telegram (privado, usuario vinculado) | `users/user/{slug}.md` (un privado no vinculado no tiene turno) |
-| Android (usuario vinculado)           | `users/user/{slug}.md` |
+| Gateway (usuario vinculado)           | `users/user/{slug}.md` |
 | Telegram (grupo)                      | `users/telegram/{chat_id}.md`, `chat_id` del grupo (negativo, p. ej. `-1001234567890`) |
 | CLI (admin chat)                      | `users/cli/{context_id}.md`: `chat_id` (si el cliente lo manda) → `channels.cli.user` (si está) → `session_id` (UUID efímero) |
 | REST `/chat/turn`                     | igual que CLI |

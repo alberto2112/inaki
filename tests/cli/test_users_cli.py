@@ -179,10 +179,10 @@ def test_list_links_unlink_role_agents_rename(runner: CliRunner, home: Path) -> 
 
 
 def _cert_del_canal(home: Path):
-    from inaki.channels.android.tls import asegurar_certificado, cargar_certificado
+    from inaki.channels.gateway.tls import asegurar_certificado, cargar_certificado
 
-    asegurar_certificado(home / "data" / "android_tls")
-    return cargar_certificado(home / "data" / "android_tls")
+    asegurar_certificado(home / "data" / "gateway_tls")
+    return cargar_certificado(home / "data" / "gateway_tls")
 
 
 def _qr_capturado(runner: CliRunner, home: Path, *args: str) -> tuple[list[str], str]:
@@ -197,7 +197,7 @@ def _qr_capturado(runner: CliRunner, home: Path, *args: str) -> tuple[list[str],
 def test_qr_con_certificado_lleva_token_y_pin_e_imprime_la_huella(
     runner: CliRunner, home: Path, comando: str
 ) -> None:
-    from inaki.channels.android.tls import huella, pin
+    from inaki.channels.gateway.tls import huella, pin
 
     cert = _cert_del_canal(home)
     if comando == "token":
@@ -226,18 +226,18 @@ def test_sin_qr_no_dibuja_qr(runner: CliRunner, home: Path) -> None:
     assert capturados == []
 
 
-def test_android_fingerprint_imprime_solo_la_huella(runner: CliRunner, home: Path) -> None:
-    from inaki.channels.android.tls import huella
+def test_gateway_fingerprint_imprime_solo_la_huella(runner: CliRunner, home: Path) -> None:
+    from inaki.channels.gateway.tls import huella
 
     cert = _cert_del_canal(home)
-    result = runner.invoke(app, ["--home", str(home), "android", "fingerprint"])
+    result = runner.invoke(app, ["--home", str(home), "gateway", "fingerprint"])
 
     assert result.exit_code == 0, result.output
     assert result.output.strip() == huella(cert)
 
 
-def test_android_fingerprint_sin_certificado_falla_claro(runner: CliRunner, home: Path) -> None:
-    result = runner.invoke(app, ["--home", str(home), "android", "fingerprint"])
+def test_gateway_fingerprint_sin_certificado_falla_claro(runner: CliRunner, home: Path) -> None:
+    result = runner.invoke(app, ["--home", str(home), "gateway", "fingerprint"])
 
     assert result.exit_code == 1
     assert "certificado" in result.output

@@ -317,7 +317,7 @@ class GlobalConfig(_ConfigBaseModel):
     """Admin server HTTP del daemon: dónde escucha y con qué clave se protege.
 
     Es la puerta por la que la CLI habla con el daemon y por la que se expone el
-    gateway ``POST /admin/tool/invoke``.
+    endpoint de invocación admin ``POST /admin/tool/invoke``.
 
     No se cambia en runtime con ``config set``: de su host y su puerto depende que
     la CLI siga alcanzando al daemon, y ``auth_key`` es una credencial."""

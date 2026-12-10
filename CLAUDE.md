@@ -56,7 +56,7 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
 
 1. **Canal THIN** (antes de agregar un canal) — Una **capacidad** se implementa UNA vez
    y se expone por tres superficies que comparten lógica: use case en su módulo → tool del
-   LLM → gateway admin único (`POST /admin/tool/invoke`, cliente `inaki tool <name>`). Un
+   LLM → invocación admin única (`POST /admin/tool/invoke`, cliente `inaki tool <name>`). Un
    **canal** (Telegram, mañana Slack) es un inbound adapter que solo traduce su I/O a un
    turno. Un canal nuevo es UN paquete bajo `inaki/channels/<nombre>/` que implementa el
    contrato del kernel (`inaki/kernel/ports/channel_port.py`: `IChannel` + `IChannelOutbound`)
@@ -396,7 +396,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/workspace-containment.md`](docs/workspace-containment.md) | `workspace.containment`: qué paths ven las file tools |
 | [`docs/transcripcion.md`](docs/transcripcion.md) | Transcripción de voz en Telegram: providers, flags, flujo del handler |
 | [`docs/admin-api.md`](docs/admin-api.md) | Endpoints HTTP del daemon, bodies y códigos de error |
-| [`docs/canal-android.md`](docs/canal-android.md) | Canal Android: listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones |
+| [`docs/canal-gateway.md`](docs/canal-gateway.md) | Canal gateway (apps cliente; nota `canal-gateway`): listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones |
 | [`docs/prompt_builder.md`](docs/prompt_builder.md) | Construcción del prompt y tabla de variables `{{CHANNEL.*}}` |
 | [`docs/semantic-routing.md`](docs/semantic-routing.md) | Selección RAG de tools, `tools.pinned` y page-in |
 | [`docs/scheduler-spec.md`](docs/scheduler-spec.md) | Spec del scheduler: triggers, task kinds, dispatch |

@@ -1,6 +1,6 @@
 """``RunAgentUseCase.execute_inyectado``: turno con historial que manda el cliente.
 
-El turno efímero del canal Android: el historial vive en el dispositivo y viaja
+El turno efímero del canal gateway: el historial vive en el dispositivo y viaja
 en cada turno. El servidor corre el MISMO turno (digest, routing, tool loop) pero
 nunca toca ``history.db`` y devuelve los mensajes nuevos para que el cliente los
 guarde.
@@ -73,7 +73,7 @@ def uc(
 
 
 def _ctx() -> ChannelContext:
-    return ChannelContext(channel_type="android", user_id="alberto", chat_id="eph-1")
+    return ChannelContext(channel_type="gateway", user_id="alberto", chat_id="eph-1")
 
 
 async def _inyectado(uc: RunAgentUseCase, texto: str = "hola", **kw) -> TurnoInyectado:
@@ -82,7 +82,7 @@ async def _inyectado(uc: RunAgentUseCase, texto: str = "hola", **kw) -> TurnoIny
         "estado": None,
         "user_input": texto,
         "ctx": _ctx(),
-        "channel": "android",
+        "channel": "gateway",
         "chat_id": "eph-1",
         "identidad": _IDENTIDAD,
         "intermediate_sink": None,
@@ -153,7 +153,7 @@ async def test_publica_el_scope_con_la_identidad_explicita(uc):
     with patch("inaki.kernel.run_agent.run_tool_loop", new=loop_espia):
         await _inyectado(uc)
 
-    assert vistos == [TurnScope("android", "eph-1", _IDENTIDAD)]
+    assert vistos == [TurnScope("gateway", "eph-1", _IDENTIDAD)]
 
 
 # --- Historial del cliente: entra validado y recortado -------------------------

@@ -841,7 +841,7 @@ async def test_lote_de_usuario_no_relee_identidad(use_case, mock_llm, mock_histo
 
 
 # ---------------------------------------------------------------------------
-# Una sola conversación: "aprender y borrar" una sesión Android
+# Una sola conversación: "aprender y borrar" una sesión del gateway
 # ---------------------------------------------------------------------------
 
 
@@ -851,7 +851,7 @@ async def test_consolidar_una_conversacion_filtra_y_no_trunca(
     """El trim es global por agente y borra por antigüedad, consolidado o no: correrlo
     al consolidar UNA sesión podría borrar lo pendiente de otras conversaciones."""
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
-    conversacion = IdentityScope("android", "s1")
+    conversacion = IdentityScope("gateway", "s1")
 
     await use_case.execute(conversacion=conversacion)
 
@@ -872,8 +872,8 @@ async def test_la_consolidacion_completa_sigue_sin_filtro_de_conversacion(
 
 async def test_pendientes_de_una_conversacion(use_case, mock_history):
     mock_history.count_uninfused.return_value = 6
-    assert await use_case.pendientes(IdentityScope("android", "s1")) == 6
-    mock_history.count_uninfused.assert_awaited_once_with("test", IdentityScope("android", "s1"))
+    assert await use_case.pendientes(IdentityScope("gateway", "s1")) == 6
+    mock_history.count_uninfused.assert_awaited_once_with("test", IdentityScope("gateway", "s1"))
 
 
 async def test_pendientes_respeta_channels_infused(
@@ -895,5 +895,5 @@ async def test_pendientes_respeta_channels_infused(
     )
     mock_history.count_uninfused.return_value = 6
 
-    assert await uc.pendientes(IdentityScope("android", "s1")) == 0
+    assert await uc.pendientes(IdentityScope("gateway", "s1")) == 0
     mock_history.count_uninfused.assert_not_awaited()

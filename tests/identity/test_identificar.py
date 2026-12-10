@@ -149,11 +149,11 @@ async def test_aviso_por_otras_puertas_sin_historial(store) -> None:
             expira=AHORA + timedelta(hours=24),
         )
     )
-    await uc.canjear(generado.mostrar(), "android", "tel", "Pixel", agent_id="a2")
+    await uc.canjear(generado.mostrar(), "gateway", "tel", "Pixel", agent_id="a2")
 
     # Avisa por la puerta VIEJA, con el agente por el que entró el canje, y solo a ella.
     assert [(d, a) for d, _, a in entrega.enviados] == [("telegram:1", "a2")]
-    assert "android" in entrega.enviados[0][1]
+    assert "gateway" in entrega.enviados[0][1]
 
 
 async def test_primer_vinculo_no_avisa(store) -> None:
@@ -181,10 +181,10 @@ async def test_aviso_falla_warning_y_vinculo_vigente(store, caplog) -> None:
     )
 
     with caplog.at_level(logging.WARNING):
-        resuelto = await uc.canjear(generado.mostrar(), "android", "tel", "Pixel", agent_id="a1")
+        resuelto = await uc.canjear(generado.mostrar(), "gateway", "tel", "Pixel", agent_id="a1")
 
     assert resuelto.usuario_id == "alberto"
-    assert await uc.resolver("android", "tel") is not None
+    assert await uc.resolver("gateway", "tel") is not None
     assert any(
         r.levelno == logging.WARNING and "telegram:1" in r.getMessage() for r in caplog.records
     )
@@ -223,7 +223,7 @@ async def test_token_no_aparece_en_logs(store, caplog) -> None:
     malo = "ZZZZ-2222"
 
     with caplog.at_level(logging.DEBUG):
-        await uc.canjear(segundo.mostrar(), "android", "t", "P", agent_id="a1")
+        await uc.canjear(segundo.mostrar(), "gateway", "t", "P", agent_id="a1")
         with pytest.raises(TokenInvalidoError) as exc:
             await uc.canjear(malo, "telegram", "9", "x", agent_id="a1")
         with pytest.raises(TokenInvalidoError) as exc2:

@@ -1,7 +1,7 @@
 """BackgroundTasksTool — lista, cancela e inspecciona las delegaciones en background del agente.
 
 Tercera superficie de la capacidad de la cola (``IBackgroundDelegationQueue``):
-el LLM la usa como tool, y el operador por el gateway admin
+el LLM la usa como tool, y el operador por la invocación admin
 (``POST /admin/tool/invoke`` / ``inaki tool background_tasks``) — misma lógica,
 sin pasarelas por canal.
 

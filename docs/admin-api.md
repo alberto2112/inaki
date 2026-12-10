@@ -37,9 +37,9 @@ servidor REST por agente.
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
 | GET | `/admin/config/ui` | La UI web de config (HTML, sin auth: los datos los pide con la key) |
 
-> `POST /admin/tool/invoke` es el **gateway admin único** de la regla del canal
+> `POST /admin/tool/invoke` es la **invocación admin única** de la regla del canal
 > THIN: una capacidad se implementa una vez y se expone por use case, tool del
-> LLM y este gateway. Ver [`arquitectura.md`](arquitectura.md).
+> LLM y esta invocación. Ver [`arquitectura.md`](arquitectura.md).
 
 ## POST `/admin/reload`
 

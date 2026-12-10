@@ -104,8 +104,8 @@ async def test_token_usado_no_canjea_dos_veces(store: SqliteIdentityStore) -> No
     await store.emitir_token(fila)
     await store.canjear_atomico(generado.sha256, "telegram", "1", "tg", AHORA)
     with pytest.raises(TokenInvalidoError):
-        await store.canjear_atomico(generado.sha256, "android", "dev-9", "pixel", AHORA)
-    assert await store.resolver("android", "dev-9") is None
+        await store.canjear_atomico(generado.sha256, "gateway", "dev-9", "pixel", AHORA)
+    assert await store.resolver("gateway", "dev-9") is None
 
 
 async def test_token_inexistente_no_canjea(store: SqliteIdentityStore) -> None:
@@ -263,12 +263,12 @@ async def _vincular(store: SqliteIdentityStore, usuario: str, canal: str, id_ext
 async def test_desvincular_borra_solo_esa_puerta(store: SqliteIdentityStore) -> None:
     await _alta(store)
     await _vincular(store, "alberto", "telegram", "1")
-    await _vincular(store, "alberto", "android", "tel")
+    await _vincular(store, "alberto", "gateway", "tel")
 
     assert await store.desvincular("telegram", "1") is True
 
     assert await store.resolver("telegram", "1") is None
-    assert await store.resolver("android", "tel") is not None
+    assert await store.resolver("gateway", "tel") is not None
     assert await store.desvincular("telegram", "1") is False
 
 

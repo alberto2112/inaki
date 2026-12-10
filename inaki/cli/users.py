@@ -50,17 +50,17 @@ def _manage() -> "ManageUsersUseCase":
     return build_identity_cli(_global_config().identity)
 
 
-def certificado_android() -> "x509.Certificate | None":
-    """El certificado TLS del listener Android, o ``None`` si el canal nunca arrancó."""
-    from inaki.channels.android.config import AndroidListenerConfig
-    from inaki.channels.android.tls import cargar_certificado
+def certificado_gateway() -> "x509.Certificate | None":
+    """El certificado TLS del listener del gateway, o ``None`` si el canal nunca arrancó."""
+    from inaki.channels.gateway.config import GatewayListenerConfig
+    from inaki.channels.gateway.tls import cargar_certificado
     from inaki.config.boundary import borde_de_config
     from inaki.config.home import get_inaki_home
 
-    cfg = _global_config().listener("android", AndroidListenerConfig)
+    cfg = _global_config().listener("gateway", GatewayListenerConfig)
     if cfg is None:
         with borde_de_config(str(get_inaki_home())):
-            cfg = AndroidListenerConfig()
+            cfg = GatewayListenerConfig()
     return cargar_certificado(Path(cfg.tls_dir))
 
 
@@ -103,22 +103,22 @@ def _imprimir_token(token: "TokenGenerado", *, qr: bool = False) -> None:
 
 
 def _imprimir_qr_de_emparejamiento(token: str) -> None:
-    """QR para la app Android: token + pin del certificado, o el token pelado si no hay."""
-    from inaki.channels.android.tls import contenido_qr, huella, pin
+    """QR para la app cliente: token + pin del certificado, o el token pelado si no hay."""
+    from inaki.channels.gateway.tls import contenido_qr, huella, pin
 
-    cert = certificado_android()
+    cert = certificado_gateway()
     imprimir_qr(contenido_qr(token, pin(cert) if cert is not None else None))
     if cert is not None:
         typer.echo(f"Huella del servidor: {huella(cert)}")
         typer.echo("La app la muestra al emparejar: tiene que coincidir.")
     else:
         typer.echo(
-            "El canal Android todavía no generó su certificado (arrancá el daemon): "
+            "El canal gateway todavía no generó su certificado (arrancá el daemon): "
             "el QR lleva solo el token."
         )
 
 
-_QR = typer.Option(False, "--qr", help="Dibuja además el QR de emparejamiento de la app Android.")
+_QR = typer.Option(False, "--qr", help="Dibuja además el QR de emparejamiento de la app cliente.")
 
 
 @users_app.command("add")

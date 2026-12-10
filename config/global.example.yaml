@@ -460,7 +460,7 @@ user:
 # Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el
 # agente no transcribe: los audios que llegan por un canal quedan en el historial
 # como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se
-# rechaza (Android).
+# rechaza (gateway).
 #
 # Bloque OPCIONAL: si se omite, la feature queda desactivada.
 

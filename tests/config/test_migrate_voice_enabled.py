@@ -69,27 +69,27 @@ def test_false_en_telegram_apaga_la_transcripcion_del_agente(tmp_path: Path) -> 
     assert agente.transcription.model == "w", "el resto del bloque se hereda del global"
 
 
-def test_false_en_android_apaga_la_transcripcion_del_agente(tmp_path: Path) -> None:
+def test_false_en_gateway_apaga_la_transcripcion_del_agente(tmp_path: Path) -> None:
     cfg_dir, agents_dir, config_yaml = _home(
-        tmp_path, "channels:\n  android:\n    voice_enabled: false\n"
+        tmp_path, "channels:\n  gateway:\n    voice_enabled: false\n"
     )
 
     ensure_user_config(cfg_dir, agents_dir)
 
-    assert _leer(config_yaml) == {"channels": {"android": {}}, "transcription": {"enabled": False}}
+    assert _leer(config_yaml) == {"channels": {"gateway": {}}, "transcription": {"enabled": False}}
     assert _agente(cfg_dir, agents_dir).transcription.enabled is False
 
 
 def test_true_enciende_la_transcripcion_del_agente(tmp_path: Path) -> None:
     cfg_dir, agents_dir, config_yaml = _home(
         tmp_path,
-        "channels:\n  telegram:\n    voice_enabled: true\n  android:\n    voice_enabled: true\n",
+        "channels:\n  telegram:\n    voice_enabled: true\n  gateway:\n    voice_enabled: true\n",
     )
 
     ensure_user_config(cfg_dir, agents_dir)
 
     assert _leer(config_yaml) == {
-        "channels": {"telegram": {}, "android": {}},
+        "channels": {"telegram": {}, "gateway": {}},
         "transcription": {"enabled": True},
     }
     agente = _agente(cfg_dir, agents_dir)
@@ -146,7 +146,7 @@ def test_agrega_enabled_al_bloque_existente_y_preserva_comentarios(tmp_path: Pat
 
 def test_valores_distintos_en_un_mismo_fichero_no_elige_y_avisa(tmp_path: Path, caplog) -> None:
     contenido = (
-        "channels:\n  telegram:\n    voice_enabled: true\n  android:\n    voice_enabled: false\n"
+        "channels:\n  telegram:\n    voice_enabled: true\n  gateway:\n    voice_enabled: false\n"
     )
     cfg_dir, agents_dir, config_yaml = _home(tmp_path, contenido)
 

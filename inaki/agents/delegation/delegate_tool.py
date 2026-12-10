@@ -572,7 +572,7 @@ class DelegateTool(ITool):
         1. Allow-list check (REQ-DG-2) — fail-fast antes de tocar la cola.
         2. Resolver scope ``(channel, chat_id)`` via ``caller_container.get_turn_scope()``:
            el scope de historial del turno en curso, el mismo en el que se persiste.
-           Sin turno activo (ej. el gateway admin) → fallback a ``("", "")``.
+           Sin turno activo (ej. la invocación admin) → fallback a ``("", "")``.
         3. ``queue.enqueue(...)`` — devuelve ``bg-N`` en <50ms (REQ-BGD-2).
         4. ToolResult con ``DelegationResult(status="success", summary="Delegation queued",
            details=task_id)`` — el LLM lee ``details`` para anunciarle al usuario el ``bg-N``.

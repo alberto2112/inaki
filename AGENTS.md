@@ -78,7 +78,7 @@ the wiring to the composition root.
 **Three structural rules** — read `docs/arquitectura.md` before adding a channel or a stateful resource:
 
 1. **Thin channel** — a capability is implemented ONCE (use case in its module) and exposed via
-   an LLM tool plus the single admin gateway (`POST /admin/tool/invoke`, client `inaki tool`).
+   an LLM tool plus the single admin tool endpoint (`POST /admin/tool/invoke`, client `inaki tool`).
    A channel only translates its native I/O into a turn. Never re-implement a capability per
    channel. `docs/arquitectura.md` has the step-by-step "how to add a channel".
 2. **Resource tiers** — harness-global singletons (`knowledge`, `scheduler`, `faces`) live in

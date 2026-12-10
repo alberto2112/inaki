@@ -629,7 +629,7 @@ class RunAgentUseCase:
     ) -> TurnoInyectado:
         """Turno con el historial que manda el cliente; nunca toca ``history.db``.
 
-        Es el turno efímero del canal Android: el historial vive en el dispositivo.
+        Es el turno efímero del canal gateway: el historial vive en el dispositivo.
         Corre el MISMO ``_execute_turn`` que ``execute`` (digest, routing, knowledge,
         tool loop) con otra fuente de historia:
 

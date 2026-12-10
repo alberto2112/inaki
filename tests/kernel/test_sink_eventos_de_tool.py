@@ -1,6 +1,6 @@
 """``IIntermediateSink.tool_started`` / ``tool_finished``: el kernel AVISA, el canal decide.
 
-El canal Android muestra "process_photo · en curso" mientras la tool corre. El kernel
+El canal gateway muestra "process_photo · en curso" mientras la tool corre. El kernel
 no sabe qué canal lo escucha (invariante ``kernel-limpio``): solo avisa alrededor de
 cada ejecución real, y los wrappers del turno reenvían el aviso al sink del canal.
 """

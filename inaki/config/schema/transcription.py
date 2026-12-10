@@ -15,7 +15,7 @@ class TranscriptionConfig(_ConfigBaseModel):
     Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el
     agente no transcribe: los audios que llegan por un canal quedan en el historial
     como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se
-    rechaza (Android)."""
+    rechaza (gateway)."""
 
     enabled: bool = False
     """Si el agente transcribe los audios que le llegan por cualquier canal (notas de

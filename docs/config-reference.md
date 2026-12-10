@@ -91,7 +91,7 @@ Cada agente los hereda y los pisa en su ``AgentConfig.delegation``. QUIÉN puede
 
 **`admin`** — Admin server HTTP del daemon: dónde escucha y con qué clave se protege.
 
-Es la puerta por la que la CLI habla con el daemon y por la que se expone el gateway ``POST /admin/tool/invoke``.
+Es la puerta por la que la CLI habla con el daemon y por la que se expone el endpoint de invocación admin ``POST /admin/tool/invoke``.
 
 No se cambia en runtime con ``config set``: de su host y su puerto depende que la CLI siga alcanzando al daemon, y ``auth_key`` es una credencial.
 
@@ -758,7 +758,7 @@ Si queda vacío, se autodetecta desde el host vía `tzlocal` con fallback a "UTC
 
 Config de la transcripción de audio (opcional).
 
-Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se rechaza (Android).
+Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se rechaza (gateway).
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -1114,18 +1114,6 @@ El resto del bloque es del tier harness-global y no tiene campo acá a propósit
 
 ## Channels — `agents/main/<id>/config.yaml` → `channels.<nombre>`
 
-### `channels.android`
-
-Bloque ``channels.android`` de un agente.
-
-Su sola presencia hace al agente alcanzable desde la app Android: aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente no existe para la app. Declararlo en al menos un agente abre además el listener HTTP global (``listeners.android``).
-
-| Field | Type | Default | Secret |
-|---|---|---|---|
-| `add_llm_timestamp` | `bool` | `False` |  |
-
-**`add_llm_timestamp`** — Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que llega por este canal, para que el modelo razone sobre el tiempo. Apagado por defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens.
-
 ### `channels.cli`
 
 Config tipada del canal CLI/REST.
@@ -1137,6 +1125,18 @@ Es el bloque ``channels.cli`` que consume el admin server al armar el ``ChannelC
 | `user` | `str \| None` | `null` |  |
 
 **`user`** — Identidad ESTABLE del turno CLI/REST. Se usa como ``user_id`` y como ``context_id`` (nombra ``~/.inaki/users/cli/{user}.md``) y puebla ``{{CHANNEL.USERNAME}}``. ``None`` → el ``context_id`` es el ``session_id`` (UUID efímero por proceso, sin fichero pre-escribible).
+
+### `channels.gateway`
+
+Bloque ``channels.gateway`` de un agente.
+
+Su sola presencia hace al agente alcanzable desde las apps cliente (hoy, la de Android): aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente no existe para la app. Declararlo en al menos un agente abre además el listener HTTP global (``listeners.gateway``).
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `add_llm_timestamp` | `bool` | `False` |  |
+
+**`add_llm_timestamp`** — Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que llega por este canal, para que el modelo razone sobre el tiempo. Apagado por defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens.
 
 ### `channels.telegram`
 
@@ -1296,11 +1296,11 @@ No es una ventana de pared: el reloj lo arranca el agente al agotar sus ``rate_l
 
 ## Listeners — `config/global.yaml` → `listeners.<nombre>`
 
-### `listeners.android`
+### `listeners.gateway`
 
-Bloque ``listeners.android`` de ``global.yaml``: el servidor HTTP de la app Android.
+Bloque ``listeners.gateway`` de ``global.yaml``: el servidor HTTP de las apps cliente.
 
-Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los agentes que declaran ``channels.android``. El bloque entero es opcional: si algún agente declara el canal y este bloque falta, el listener arranca con estos defaults. El servidor no conoce su propia URL pública: la app guarda la dirección que el usuario escribe a mano, así que no hay ``public_url``.
+Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los agentes que declaran ``channels.gateway``. El bloque entero es opcional: si algún agente declara el canal y este bloque falta, el listener arranca con estos defaults. El servidor no conoce su propia URL pública: la app guarda la dirección que el usuario escribe a mano, así que no hay ``public_url``.
 
 Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 
@@ -1313,8 +1313,8 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `sse_heartbeat_seconds` | `int` | `20` |  |
 | `event_retention_hours` | `int` | `72` |  |
 | `ephemeral_attachment_ttl_hours` | `int` | `24` |  |
-| `tls_dir` | `str` | `'data/android_tls'` |  |
-| `db_filename` | `str` | `'data/android.db'` |  |
+| `tls_dir` | `str` | `'data/gateway_tls'` |  |
+| `db_filename` | `str` | `'data/gateway.db'` |  |
 
 **`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente: la cabecera ``CF-Connecting-IP`` deja de ser confiable (cualquiera podría falsearla), así que el rate limit pasa a usar la IP del socket. El arranque lo avisa con un WARNING.
 

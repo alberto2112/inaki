@@ -59,7 +59,7 @@ lógica — NUNCA se re-implementa por canal:
 
 1. **Use case en su módulo** — la lógica vive acá (ej. `inaki/knowledge/use_cases/manage_knowledge.py`).
 2. **Tool del LLM** (`inaki/tools/builtin/`, o `tools/` del módulo dueño) — envuelve el use case; le da `routing_keywords` si los humanos la invocan en lenguaje natural. Así el LLM (y por ende CUALQUIER canal) llega a la capacidad.
-3. **Gateway admin único** — `POST /admin/tool/invoke` ya invoca cualquier tool; `inaki tool <name>` es su cliente. NO crear endpoints REST por capacidad (sería deuda redundante).
+3. **Invocación admin única** — `POST /admin/tool/invoke` ya invoca cualquier tool; `inaki tool <name>` es su cliente. NO crear endpoints REST por capacidad (sería deuda redundante).
 
 Un **canal** (Telegram, y mañana Slack, etc.) es un **inbound adapter THIN**: solo
 traduce su I/O nativo a un turno. **NO implementa pasarelas de CLIs ni lógica de
@@ -93,7 +93,7 @@ nuevo — un Slack que nazca mañana hereda las TOOLS, no `/scheduler`.
 `/model`, `/effort` y `/temperature` (2026-10-18, decisión explícita del operador) son
 slash nuevos pero NO una capacidad nueva: son atajos de la tool `config` sobre
 `llm.model`, `llm.reasoning_effort` y `llm.temperature`. El bot recibe el `IToolExecutor`
-del agente (`TelegramBotPorts.tools`) e invoca `config` igual que el gateway
+del agente (`TelegramBotPorts.tools`) e invoca `config` igual que la invocación admin
 `/admin/tool/invoke`: sin argumentos `get`, con argumentos `set`. `/model <provider> <modelo>`
 cambia `llm.provider` y `llm.model` en UN solo `set` sobre el bloque `llm`: dos `set`
 seguidos validarían y reiniciarían con un par intermedio (→ `model-con-provider`). No reimplementan validación,
@@ -167,9 +167,9 @@ regla escrita).
 - **Canales: por agente o globales** — Un canal también cae en uno de los dos tiers.
   Telegram es **per-agente**: un `IChannel` por agente con la sección configurada (cableado
   en la pasada 3 por la tabla `_CANALES_POR_AGENTE` de `inaki/app/assembly.py`; su `IChannel`,
-  en la pasada 4). Android es **global**: un listener
+  en la pasada 4). El gateway es **global**: un listener
   HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_CANALES_GLOBALES` con
-  los agentes que declaran `channels.android`; su config de servidor vive en
+  los agentes que declaran `channels.gateway`; su config de servidor vive en
   `GlobalConfig.listeners.<canal>` (un canal la registra con
   `registrar_canal(..., modelo_global=)`; `inaki.config` no lo conoce) y la de cada agente en
   `channels.<canal>`. Un listener que abre un puerto NUNCA es per-agente: dos agentes
@@ -195,8 +195,8 @@ un `knowledge` o `scheduler` per-agente: rompe el tier y multiplica recursos.
 
 ## Turnos que no pasan por `history.db`
 
-Dos reglas del kernel nacidas del chat efímero del canal Android (referencia en
-[`canal-android.md`](canal-android.md)); valen para cualquier canal que las necesite.
+Dos reglas del kernel nacidas del chat efímero del canal gateway (referencia en
+[`canal-gateway.md`](canal-gateway.md)); valen para cualquier canal que las necesite.
 
 - **Un solo camino de turno.** `execute()` (historial persistido) y `execute_inyectado()`
   (historial que manda el cliente, memoria de solo lectura, nada se escribe) comparten
@@ -246,7 +246,7 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    la pasada 4 (`_construir_canales`: un `IChannel` por agente con la sección configurada).
    El runner (`inaki/app/runner.py::_start_channels`) arranca cada `IChannel` sin saber
    cuál es; uno que falle al arrancar no tumba a los demás.
-   Un canal que abre un puerto propio (como Android) es **global**: se registra en
+   Un canal que abre un puerto propio (como el gateway) es **global**: se registra en
    `_CANALES_GLOBALES` (pasada 5), su config de servidor va en `listeners.<canal>` con
    `registrar_canal(..., modelo_global=)` y lo arranca cualquier agente que declare
    `channels.<canal>`.

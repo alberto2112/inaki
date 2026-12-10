@@ -34,8 +34,12 @@ from tests.agentes_en_disco import escribir_agente
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Iterator[Path]:
-    """Aísla el home de la instancia: sin esto los tests leerían el ``~/.inaki`` real."""
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Aísla el home de la instancia: sin esto los tests leerían el ``~/.inaki`` real.
+
+    Se quita ``INAKI_HOME``: el callback raíz del CLI lo lee y pisaría el override, y
+    las migraciones de ``ensure_user_config`` reescribirían ese home."""
+    monkeypatch.delenv("INAKI_HOME", raising=False)
     set_inaki_home(tmp_path)
     yield tmp_path
     set_inaki_home(None)

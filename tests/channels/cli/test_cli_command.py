@@ -12,9 +12,27 @@ Spec cli-chat-client/spec.md:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
+
+from inaki.config.home import set_inaki_home
+
+
+@pytest.fixture(autouse=True)
+def _home_aislado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Aísla el home de la instancia: cada comando ``inaki`` corre ``ensure_user_config``,
+    que aplica las migraciones sobre el home. Sin esto la suite reescribía el
+    ``~/.inaki`` real del desarrollador. Se quita ``INAKI_HOME`` porque el callback
+    raíz del CLI lo lee y pisaría el override."""
+    monkeypatch.delenv("INAKI_HOME", raising=False)
+    set_inaki_home(tmp_path)
+    yield
+    set_inaki_home(None)
+
 
 # ---------------------------------------------------------------------------
 # Helpers

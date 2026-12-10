@@ -13,14 +13,6 @@ systemd (la unidad la genera `inaki service install`).
 ## Commands
 
 ```bash
-pip install -e ".[dev]"          # install with dev deps
-ruff check .                     # lint
-ruff format .                    # format (line-length 100)
-mypy .                           # type check
-pytest                           # all tests
-pytest tests/unit/               # unit only
-pytest tests/integration/        # integration only
-pytest -k test_name              # single test
 lint-imports                     # ley de dependencias entre capas (import-linter)
 inaki config show --origin       # config efectiva con la capa de cada valor
 inaki init                       # primer arranque: provider, agente, Telegram, modelo de embeddings
@@ -34,8 +26,6 @@ inaki chat --agent dev           # specific agent
 inaki daemon                     # systemd service mode
 ```
 
-No Makefile or CI. All commands are direct calls.
-
 ## Architecture
 
 Todo vive bajo `inaki/`. Tres capas: el kernel, los módulos y el composition root. La
@@ -48,14 +38,10 @@ dirección de dependencias es `composition root → módulos → kernel`. **Nunc
 | **`wiring.py` de cada módulo** | La factory que compone los adapters del módulo desde la config (`inaki/llm/wiring.py`, `inaki/embedding/wiring.py`, `inaki/perception/wiring.py`) | Es el ÚNICO fichero de un módulo con permiso para importar `inaki.config` (excepción declarada en su contrato) |
 | **composition root** | `inaki/app/` (`assembly` con las cinco pasadas, `runtime` con `AgentRuntime`/`HarnessRuntime`, `bootstrap`, `runner`, `reloader`) e `inaki/cli/` (un módulo por comando, `_common` con los helpers) | Fuera de la regla hexagonal (ensamblar es su trabajo): conoce a todos. Los entry points NUEVOS van a `inaki/cli/`; los canales, a `inaki/channels/` |
 
-`<home>/ext/` (`app.ext_dirs`) — extensiones de usuario, auto-descubiertas vía `manifest.py` por `inaki/extensions/`.
+`<home>/ext/` (`app.ext_dirs`) — extensiones de usuario, auto-descubiertas vía `manifest.py` por `inaki/extensions/`. `<home>/agents/main/<id>/ext/` — extensiones privadas de ese agente.
 
-El layout de arriba es el resultado del **refactor modular de 2026-09** (fases 0 a 12,
-PRs #40 a #59): `core/`, `adapters/` e `infrastructure/` ya no existen, `container.py` se
-disolvió en el `wiring.py` de cada módulo y en `inaki/app/assembly.py`, y el setup TUI se
-retiró a favor de `inaki init` + `inaki config web`. La nota `refactor-modular` de
-[`docs/migraciones.md`](docs/migraciones.md) enlaza, fase por fase, qué se movió y qué
-regla dejó cada una. El plan está cerrado.
+`core/`, `adapters/`, `infrastructure/` y `container.py` ya no existen (refactor modular
+de 2026-09, nota `refactor-modular` en [`docs/migraciones.md`](docs/migraciones.md)).
 
 La ley entre paquetes la verifica `lint-imports`. Lo único que import-linter no expresa, el
 allowlist de terceros del kernel, lo verifica `tests/kernel/test_terceros_del_kernel.py`
@@ -117,7 +103,9 @@ no se copia ni se lee). Relocalizable entera con `--home DIR` / `INAKI_HOME`.
 pisa solo los campos que declara (nunca al revés):
 
 1. `~/.inaki/config/global.yaml`
-2. `~/.inaki/agents/{id}.yaml`
+2. `~/.inaki/agents/main/<id>/config.yaml` (opcional; sub-agentes en `agents/sub/<id>/`).
+   El prompt y la identidad del agente viven en `SOUL.md` de la misma carpeta: el cuerpo es
+   el `system_prompt`, el frontmatter lleva `name` y `description`. El `id` es el nombre de la carpeta.
 
 La semántica completa (listas, `null`, borrado, conflictos de forma) la define
 `inaki/config/merge.py` — motor único de los cuatro carriles: carga, edición de capas
@@ -135,8 +123,6 @@ Protocol en [`docs/convenciones.md`](docs/convenciones.md)).
 ## Testing
 
 - `pytest-asyncio` en modo `"auto"` — sin decorador `@pytest.mark.asyncio`
-- Fixtures compartidas en `tests/conftest.py`: `agent_config` (DB `:memory:`), `mock_llm`,
-  `mock_memory`, `mock_embedder`, `mock_skills`, `mock_history`, `mock_tools`
 - Unit tests mockean todos los adapters; los de integración usan SQLite real
 
 ## Convenciones de código
@@ -320,7 +306,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   claves desconocidas abortan el arranque, quitar un campo que el bootstrap escribió
   alguna vez rompe TODAS las instalaciones existentes. → `config-limpieza-final`
 - **NUNCA** dejar que un agente tenga dos identidades: el registry indexa por nombre
-  de fichero y el wiring por `cfg.id`, así que si difieren cada lookup que cruza las
+  de carpeta y el wiring por `cfg.id`, así que si difieren cada lookup que cruza las
   dos falla en silencio y lejos de la causa (la delegación anuncia un target que no
   resuelve). La identidad se valida UNA vez, al cargar. → `agent-id-igual-al-fichero`
 - **NUNCA** documentar un parámetro de config fuera de su docstring en el schema: de

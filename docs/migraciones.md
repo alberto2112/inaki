@@ -132,6 +132,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 | [`broadcast-human-reset`](#broadcast-human-reset) | Un `user_input_voice`/`user_input_photo` recibido por broadcast **resetea** el rate limiter del grupo, igual que un mensaje humano nativo |
 | [`memory-tool-unificada`](#memory-tool-unificada) | Las tools `search_memory`/`delete_memory`/`update_memory` desaparecen: la tool `memory` (con `operation`) las reemplaza y suma `create` (captura en vivo); `memories.capture.enabled` (default `true`) pinnea la tool |
 | [`anthropic-api-actual`](#anthropic-api-actual) | El provider `anthropic` deja de mandar `temperature` (se ignora el valor de `llm.temperature`); `reasoning_effort` pasa a `output_config.effort` con thinking adaptive, y un valor fuera de `low`/`medium`/`high`/`xhigh`/`max` **aborta el arranque** |
+| [`reload-refresca-extensiones`](#reload-refresca-extensiones) | Un `/reload` (Telegram, `POST /admin/reload`, `inaki reload`) re-importa el código de las extensiones: antes seguía corriendo la clase de la tool que se cargó al arrancar el proceso |
 
 ## Índice por subsistema
 
@@ -155,7 +156,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
-- **Tools y config**: `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
+- **Tools y config**: `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
@@ -163,6 +164,43 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `reload-refresca-extensiones`
+
+*Llegó a `main` el 2026-12-11; el arreglo se escribió en septiembre y quedó en una rama.*
+
+**Contexto (2026-09-27).** La tool de extensión `metavida_admin` se reescribió con
+operaciones tipadas (`update_issue`, entre otras) y se copió a la Pi. Después de un
+`/reload`, el agente dijo que la tool "no exponía la operación documentada
+`update_issue`": veía la operación en la skill, pero no en el enum del schema.
+Después de reiniciar la Pi, la usó sin problemas.
+
+**Causa.** El reload del daemon era in-place: el runner cerraba los canales y
+volvía a llamar al bootstrap dentro del mismo intérprete. `descubrir_extensiones`
+re-ejecutaba cada `manifest.py` desde disco (`spec_from_file_location`), así que la
+skill YAML salía nueva. Pero el import interno del manifest
+(`from ext.metavida_admin.tools.metavida_admin import MetavidaAdminTool`) se
+resolvía contra `sys.modules`, y la clase que se registraba era la del primer
+arranque del proceso. El resultado era una extensión mitad nueva y mitad vieja,
+y solo un reinicio real del proceso la refrescaba.
+
+**Cambio.** `inaki.extensions.olvidar_modulos_de_extensiones()` saca de
+`sys.modules` todo módulo cuyo `__file__` o `__path__` vive dentro de un directorio
+de extensiones que el loader expuso, e invalida las caches de los finders. El
+runner (`inaki/app/runner.py`) la llamaba UNA vez por ciclo de reload, antes del
+re-bootstrap, y logueaba cuántos módulos se re-importaban.
+
+Se descartó purgar dentro de `descubrir_extensiones`: esa función corría una vez
+POR AGENTE (y también al armar sub-agentes efímeros en pleno turno). Purgar ahí
+le hubiera dado a cada agente su propia copia de los módulos, duplicando los
+singletons de nivel módulo de las extensiones, que fue el mismo tipo de bug que el
+del doble `_engine` de Exchange.
+
+**Invariante.** NUNCA purgar los módulos de las extensiones fuera del ciclo de
+reload del runner: todos los agentes de un mismo ciclo comparten los mismos
+módulos.
 
 ---
 

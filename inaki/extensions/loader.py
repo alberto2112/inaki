@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -28,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 KnowledgeSourceFactory = Callable[[Any, Any, Any], Any]
 """``(agent_config, global_config, embedder) -> IKnowledgeSource``."""
+
+# Directorios cuyo padre entró a ``sys.path``: el universo que purga un reload.
+_dirs_expuestos: set[Path] = set()
 
 
 @dataclass(frozen=True)
@@ -93,7 +97,48 @@ def extensiones_en(ext_dir: Path) -> dict[str, Path]:
     return {p.parent.name: p.parent for p in sorted(ext_dir.glob("*/manifest.py"))}
 
 
+def olvidar_modulos_de_extensiones() -> int:
+    """Saca de ``sys.modules`` todo módulo que viva dentro de un directorio de extensiones.
+
+    Un reload in-place re-ejecuta cada ``manifest.py`` desde disco, pero sus imports
+    internos (``from ext.mi_ext.tools import MiTool``) salen de ``sys.modules``: sin esta
+    purga, un ``/reload`` mezcla la skill NUEVA con la clase VIEJA. Se llama UNA vez por
+    ciclo de reload, antes del re-bootstrap —NUNCA desde ``descubrir_extensiones``, que
+    corre por agente: purgar ahí le daría a cada agente su propia copia de los módulos y
+    duplicaría los singletons de nivel módulo de las extensiones.
+
+    Devuelve cuántos módulos olvidó.
+    """
+    raices = [str(d) for d in _dirs_expuestos]
+    olvidados = [
+        nombre for nombre, modulo in list(sys.modules.items()) if _vive_bajo(modulo, raices)
+    ]
+    for nombre in olvidados:
+        del sys.modules[nombre]
+    # Los finders cachean el listado de cada directorio: sin esto, un fichero nuevo
+    # de una extensión puede no verse en el re-import.
+    importlib.invalidate_caches()
+    return len(olvidados)
+
+
+def _vive_bajo(modulo: ModuleType, raices: list[str]) -> bool:
+    try:
+        rutas = [
+            getattr(modulo, "__file__", None) or "",
+            *(getattr(modulo, "__path__", None) or ()),
+        ]
+    except Exception:  # módulos perezosos o exóticos: no son de una extensión
+        return False
+    return any(
+        ruta == raiz or ruta.startswith(raiz + os.sep)
+        for ruta in map(str, rutas)
+        if ruta
+        for raiz in raices
+    )
+
+
 def _exponer_en_sys_path(ext_dir: Path) -> None:
+    _dirs_expuestos.add(ext_dir)
     parent_str = str(ext_dir.parent)
     if parent_str not in sys.path:
         sys.path.insert(0, parent_str)

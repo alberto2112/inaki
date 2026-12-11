@@ -272,6 +272,10 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** fusionar o deduplicar recuerdos contra `search_with_scores` sin filtrar por
   `agent_id`: el fichero de memoria es compartido entre agentes y el vecino mejor
   rankeado puede ser de otro. → `memory-tool-unificada`
+- **NUNCA** purgar los módulos de las extensiones fuera del ciclo de reload del
+  runner: `descubrir_extensiones` corre por agente, y purgar ahí duplica los
+  singletons de nivel módulo. Pero un reload SIN purga mezcla la skill nueva con
+  la clase vieja. → `reload-refresca-extensiones`
 
 **Datos y dominio**
 

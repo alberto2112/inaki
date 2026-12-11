@@ -10,8 +10,9 @@ Se ejecuta como servicio systemd. Levanta en paralelo:
 Maneja SIGTERM/SIGINT para shutdown gracioso (systemd KillMode=process).
 También soporta reload in-place: cuando alguien señaliza ``app_container.reloader``
 (vía ``inaki reload``, ``POST /admin/reload`` o ``/reload`` en Telegram), el runner
-cierra todos los canales, ejecuta ``app_container.shutdown()``, re-bootstrappea config
-y vuelve a levantar todo.
+cierra todos los canales, ejecuta ``app_container.shutdown()``, olvida los módulos de
+las extensiones (para que el re-bootstrap importe su código FRESCO del disco),
+re-bootstrappea config y vuelve a levantar todo.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from contextlib import nullcontext
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Callable
 
+from inaki.extensions import olvidar_modulos_de_extensiones
 from inaki.observability import startup_event
 
 if TYPE_CHECKING:
@@ -202,6 +204,10 @@ async def run_daemon(
         else:
             if iteration > 1:
                 logger.info("Daemon recargando — re-bootstrap (iter %d)", iteration)
+                # Una vez por ciclo, NO por agente: el assembly descubre las extensiones
+                # una vez por agente y todos deben compartir los mismos módulos.
+                olvidados = olvidar_modulos_de_extensiones()
+                logger.info("Reload: %d módulo(s) de extensiones se re-importan", olvidados)
             try:
                 app_container, registry = bootstrap_fn()
             except Exception as exc:

@@ -8,6 +8,7 @@ declara el manifest. Registrarlas es del composition root (ver
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import textwrap
 from pathlib import Path
@@ -15,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from inaki.kernel.ports.tool_port import ITool, ToolResult
-from inaki.extensions import Extension, descubrir_extensiones
+from inaki.extensions import Extension, descubrir_extensiones, olvidar_modulos_de_extensiones
+from inaki.extensions import loader as loader_module
 
 _RAIZ_DEL_PROYECTO = Path(__file__).resolve().parents[2]
 
@@ -141,6 +143,73 @@ def test_el_padre_del_directorio_entra_a_sys_path(tmp_path: Path) -> None:
         sys.modules.pop("ext", None)
         sys.modules.pop("ext.con_engine", None)
         sys.modules.pop("ext.con_engine.engine", None)
+
+
+# ── reload in-place: el código de las extensiones se re-importa ───────────────
+
+
+@pytest.fixture
+def ext_recargable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Extensión con la tool en un submódulo, como las reales (``ext/x/tools/y.py``).
+
+    El paquete se llama ``ext_recarga`` para no chocar con el ``ext/`` real del
+    proyecto, que también está en ``sys.path``.
+    """
+    monkeypatch.setattr(loader_module, "_dirs_expuestos", set())
+    raiz = tmp_path / "raiz"
+    ext_dir = raiz / "ext_recarga"
+    directorio = _manifest(ext_dir, "demo", "from ext_recarga.demo.tools.t import T\nTOOLS = [T]\n")
+    (directorio / "tools").mkdir()
+    (directorio / "tools" / "__init__.py").write_text("", encoding="utf-8")
+    fuente = directorio / "tools" / "t.py"
+    fuente.write_text('class T:\n    ops = ["viejo"]\n', encoding="utf-8")
+    yield ext_dir, fuente
+    if str(raiz) in sys.path:
+        sys.path.remove(str(raiz))
+    for k in [k for k in sys.modules if k == "ext_recarga" or k.startswith("ext_recarga.")]:
+        del sys.modules[k]
+
+
+def _reescribir(fuente: Path, contenido: str) -> None:
+    fuente.write_text(contenido, encoding="utf-8")
+    # El .pyc se valida por mtime+tamaño: se fuerza un mtime distinto sin dormir.
+    stat = fuente.stat()
+    os.utime(fuente, (stat.st_atime, stat.st_mtime + 10))
+
+
+def test_sin_purga_un_segundo_descubrimiento_comparte_los_modulos(ext_recargable) -> None:
+    """``descubrir_extensiones`` corre POR AGENTE: todos deben ver la misma clase."""
+    ext_dir, _ = ext_recargable
+    [primera] = descubrir_extensiones([str(ext_dir)])
+    [segunda] = descubrir_extensiones([str(ext_dir)])
+    assert primera.tools[0] is segunda.tools[0]
+
+
+def test_tras_olvidar_los_modulos_el_reload_ve_el_codigo_nuevo(ext_recargable) -> None:
+    """Regresión: un ``/reload`` mezclaba la skill nueva con la clase VIEJA."""
+    ext_dir, fuente = ext_recargable
+    [antes] = descubrir_extensiones([str(ext_dir)])
+    assert getattr(antes.tools[0], "ops") == ["viejo"]
+
+    _reescribir(fuente, 'class T:\n    ops = ["viejo", "update_issue"]\n')
+    assert olvidar_modulos_de_extensiones() >= 3  # ext_recarga, .demo(.tools), .tools.t
+
+    [despues] = descubrir_extensiones([str(ext_dir)])
+    assert getattr(despues.tools[0], "ops") == ["viejo", "update_issue"]
+
+
+def test_olvidar_no_toca_modulos_fuera_de_los_directorios_de_extensiones(
+    ext_recargable,
+) -> None:
+    ext_dir, _ = ext_recargable
+    descubrir_extensiones([str(ext_dir)])
+    import json
+
+    olvidar_modulos_de_extensiones()
+
+    assert sys.modules["json"] is json
+    assert "inaki.extensions.loader" in sys.modules
+    assert not any(k.startswith("ext_recarga") for k in sys.modules)
 
 
 @pytest.mark.skipif(

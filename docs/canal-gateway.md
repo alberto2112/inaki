@@ -269,8 +269,9 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 
 ## Tools de dispositivo
 
-El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location` y
-`send_sms`. Las tres se registran (`wiring.build_gateway_device_tools`) en cada agente que
+El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
+`send_sms` y `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
+de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente que
 declara `channels.gateway`, y resuelven la `CentralDeDispositivos` del canal por enlace tardío,
 como el outbound. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
 fija el documento de la app; acá, lo que hace el servidor:
@@ -287,8 +288,9 @@ fija el documento de la app; acá, lo que hace el servidor:
 3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
    (hasta `expira`; después, 404).
-4. **Timeouts.** 30 s `notify` y `get_location`, 120 s `send_sms` (puede pedir confirmación
-   humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo salir.
+4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms` (puede pedir
+   confirmación humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo
+   salir. `find_contact` solo reintenta el `device_timeout`.
 
 Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
 el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los

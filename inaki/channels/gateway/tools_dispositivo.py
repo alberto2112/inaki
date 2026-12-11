@@ -1,4 +1,4 @@
-"""Tools proxy de dispositivo: ``notify``, ``get_location`` y ``send_sms``.
+"""Tools proxy de dispositivo: ``notify``, ``get_location``, ``send_sms`` y ``find_contact``.
 
 Cada una manda la llamada al teléfono del usuario del turno a través de la
 ``CentralDeDispositivos`` del canal y devuelve lo que el teléfono contestó. El usuario sale
@@ -172,7 +172,8 @@ class SendSmsTool(_ToolDeDispositivo):
         'contacts. Returns {"results": [{"to", "status"}]} with status sent, failed or '
         "not_in_contacts per recipient. Errors: device_unavailable, device_timeout, "
         "tool_disabled, permission_denied, invalid_args, rejected_by_user. Never resend after "
-        "device_timeout without asking the user: the SMS may have gone out."
+        "device_timeout without asking the user: the SMS may have gone out. When the user "
+        "names a person instead of a number, call find_contact first."
     )
     routing_keywords = (
         "enviar SMS, mandar un mensaje de texto, escribir un SMS a; "
@@ -214,6 +215,42 @@ class SendSmsTool(_ToolDeDispositivo):
         return False
 
 
+class FindContactTool(_ToolDeDispositivo):
+    name = "find_contact"
+    description = (
+        "Look up contacts by name in the address book of the user's phone (the Inaki Android "
+        'app). Returns {"contacts": [{"name", "numbers"}]} with at most 10 contacts that have '
+        "a phone number; an empty list when nothing matches. Use it to get the number before "
+        "send_sms when the user gives a name. If several contacts or numbers match, ask the "
+        "user which one before sending anything. Errors: device_unavailable, device_timeout, "
+        "tool_disabled, permission_denied, invalid_args."
+    )
+    routing_keywords = (
+        "buscar contacto, número de teléfono de, agenda, contactos del móvil; "
+        "find contact, phone number of, address book, look up a contact; "
+        "chercher un contact, numéro de téléphone de, carnet d'adresses"
+    )
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Name or part of the name to look for (e.g. a first name).",
+            },
+        },
+        "required": ["query"],
+    }
+
+    def _args(self, kwargs: dict[str, Any]) -> dict[str, Any] | str:
+        query = _texto(kwargs, "query")
+        if query is None:
+            return "'query' must be a non-empty string."
+        return {"query": query.strip()}
+
+    def _reintentable(self, error: str) -> bool:
+        return error == ERROR_TIMEOUT
+
+
 def construir_tools_de_dispositivo(
     *,
     get_central: Callable[[], CentralDeDispositivos | None],
@@ -221,5 +258,5 @@ def construir_tools_de_dispositivo(
 ) -> list[ITool]:
     return [
         cls(get_central=get_central, get_turn_scope=get_turn_scope)
-        for cls in (NotifyTool, GetLocationTool, SendSmsTool)
+        for cls in (NotifyTool, GetLocationTool, SendSmsTool, FindContactTool)
     ]

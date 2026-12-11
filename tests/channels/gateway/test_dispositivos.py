@@ -25,6 +25,7 @@ from inaki.channels.gateway.hub import HubEventos
 from inaki.channels.gateway.sesiones import SqliteSesiones
 from inaki.channels.gateway.store import SqliteDispositivos
 from inaki.channels.gateway.tools_dispositivo import (
+    FindContactTool,
     GetLocationTool,
     NotifyTool,
     SendSmsTool,
@@ -158,7 +159,8 @@ async def test_el_anuncio_pisa_el_anterior_e_ignora_nombres_desconocidos(tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("tool", "segundos"), [("notify", 30.0), ("get_location", 30.0), ("send_sms", 120.0)]
+    ("tool", "segundos"),
+    [("notify", 30.0), ("get_location", 30.0), ("send_sms", 120.0), ("find_contact", 30.0)],
 )
 def test_timeouts_del_contrato(tool: str, segundos: float) -> None:
     from inaki.channels.gateway.dispositivos import TIMEOUTS_SEGUNDOS
@@ -384,7 +386,7 @@ def _scope_de(usuario: str | None) -> Callable[[], TurnScope | None]:
     return lambda: TurnScope("gateway", "sesion", identidad)
 
 
-def test_las_tres_tools_con_sus_schemas() -> None:
+def test_las_tools_de_dispositivo_con_sus_schemas() -> None:
     tools = {
         t.name: t
         for t in construir_tools_de_dispositivo(
@@ -392,11 +394,13 @@ def test_las_tres_tools_con_sus_schemas() -> None:
         )
     }
 
-    assert set(tools) == {"notify", "get_location", "send_sms"}
+    assert set(tools) == {"notify", "get_location", "send_sms", "find_contact"}
     assert tools["notify"].parameters_schema["required"] == ["title", "text"]
     assert tools["get_location"].parameters_schema["properties"] == {}
     to = tools["send_sms"].parameters_schema["properties"]["to"]
     assert (to["type"], to["minItems"], to["maxItems"]) == ("array", 1, 20)
+    assert tools["find_contact"].parameters_schema["required"] == ["query"]
+    assert "find_contact" in tools["send_sms"].description
 
 
 async def test_la_tool_llama_al_telefono_del_usuario_del_turno() -> None:
@@ -469,3 +473,44 @@ async def test_send_sms_viaja_con_la_lista_de_destinatarios() -> None:
     assert central.llamadas == [
         ("marta", "send_sms", {"to": ["+34600000000", "611"], "text": "hola"})
     ]
+
+
+async def test_find_contact_viaja_con_la_consulta_y_devuelve_los_contactos() -> None:
+    contactos = {"contacts": [{"name": "Isabelle Martin", "numbers": ["+34600111222"]}]}
+    central = CentralFalsa(RespuestaDeDispositivo(True, contactos))
+    tool = FindContactTool(get_central=lambda: central, get_turn_scope=_scope_de("marta"))  # type: ignore[arg-type,return-value]
+
+    resultado = await tool.execute(query="  isabelle ")
+
+    assert resultado.success
+    assert json.loads(resultado.output) == contactos
+    assert central.llamadas == [("marta", "find_contact", {"query": "isabelle"})]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"query": "  "}, {"query": 3}])
+async def test_find_contact_sin_consulta_es_invalid_args_sin_llamar(kwargs: dict[str, Any]) -> None:
+    central = CentralFalsa(RespuestaDeDispositivo(True, {}))
+    tool = FindContactTool(get_central=lambda: central, get_turn_scope=_scope_de("marta"))  # type: ignore[arg-type,return-value]
+
+    resultado = await tool.execute(**kwargs)
+
+    assert resultado.error == "invalid_args"
+    assert central.llamadas == []
+
+
+@pytest.mark.parametrize(
+    ("error", "reintentable"),
+    [("device_timeout", True), ("permission_denied", False), ("tool_disabled", False)],
+)
+async def test_find_contact_solo_reintenta_el_timeout(error: str, reintentable: bool) -> None:
+    central = CentralFalsa(RespuestaDeDispositivo.fallo(error))
+    tool = FindContactTool(get_central=lambda: central, get_turn_scope=_scope_de("marta"))  # type: ignore[arg-type,return-value]
+
+    resultado = await tool.execute(query="isabelle")
+
+    assert (resultado.error, resultado.retryable) == (error, reintentable)
+
+
+async def test_find_contact_anunciada_es_aceptada(tmp_path: Path) -> None:
+    central = CentralDeDispositivos(_hub(tmp_path))
+    assert central.anunciar("a", ["send_sms", "find_contact"]) == ["find_contact", "send_sms"]

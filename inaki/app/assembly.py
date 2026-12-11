@@ -921,7 +921,7 @@ def _wire_gateway(
     b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
 ) -> None:
     """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo
-    (``notify``, ``get_location``, ``send_sms``). El canal global se resuelve por enlace
+    (``notify``, ``get_location``, ``send_sms``, ``find_contact``). El canal global se resuelve por enlace
     tardío: existe recién en la pasada 5."""
 
     def _canal() -> object | None:

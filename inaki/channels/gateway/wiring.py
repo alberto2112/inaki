@@ -48,7 +48,7 @@ def build_gateway_outbound(
 def build_gateway_device_tools(
     get_canal: Callable[[], object | None], get_turn_scope: Callable[[], TurnScope | None]
 ) -> list[ITool]:
-    """``notify``, ``get_location`` y ``send_sms`` de UN agente, con enlace tardío al canal.
+    """``notify``, ``get_location``, ``send_sms`` y ``find_contact`` de UN agente, con enlace tardío al canal.
 
     Igual que el outbound: el canal existe recién en la pasada 5, así que la central de
     dispositivos se resuelve al ejecutar. Sin canal, las tools contestan

@@ -31,6 +31,7 @@ TIMEOUTS_SEGUNDOS: dict[str, float] = {
     "notify": 30.0,
     "get_location": 30.0,
     "send_sms": 120.0,
+    "find_contact": 30.0,
 }
 """Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``
 espera más porque puede pedir confirmación humana en el teléfono."""

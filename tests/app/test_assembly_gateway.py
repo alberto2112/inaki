@@ -84,7 +84,7 @@ async def test_el_outbound_resuelve_el_canal_global_por_enlace_tardio(home, bord
 async def test_las_tools_de_dispositivo_solo_para_quien_declara_el_canal_y_con_enlace_tardio(
     home, bordes_falsos
 ) -> None:
-    """``notify``/``get_location``/``send_sms`` se registran en la pasada 3 y llegan a la
+    """Las tools de dispositivo (``notify``, ``get_location``, ``send_sms``, ``find_contact``) se registran en la pasada 3 y llegan a la
     central de dispositivos del ``GatewayChannel`` que nace en la 5."""
     from inaki.shared.channel_context import (
         TurnScope,
@@ -97,7 +97,7 @@ async def test_las_tools_de_dispositivo_solo_para_quien_declara_el_canal_y_con_e
 
     h = _ensamblar(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
     canal = next(c for c in h.channels if isinstance(c, GatewayChannel))
-    nombres = {"notify", "get_location", "send_sms"}
+    nombres = {"notify", "get_location", "send_sms", "find_contact"}
 
     assert all(n in h.agents["a2"].tools for n in nombres)
     assert not any(n in h.agents["a1"].tools for n in nombres)

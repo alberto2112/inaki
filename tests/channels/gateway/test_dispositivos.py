@@ -225,7 +225,9 @@ async def test_un_turno_cancelado_no_deja_la_llamada_pendiente(tmp_path: Path) -
 
 
 @pytest.fixture
-async def http(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]]]:
+async def http(
+    tmp_path: Path,
+) -> AsyncIterator[tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]]]:
     store = SqliteDispositivos(tmp_path / "gateway.db")
     await store.ensure_schema()
     gate = FakeIdentityGate()

@@ -15,6 +15,7 @@ import uvicorn
 from inaki.channels.gateway.app import create_app
 from inaki.channels.gateway.adjuntos_efimeros import AlmacenEfimero
 from inaki.channels.gateway.config import GatewayListenerConfig
+from inaki.channels.gateway.dispositivos import CentralDeDispositivos
 from inaki.channels.gateway.efimeros import GestorEfimeros
 from inaki.channels.gateway.entrega import EntregaProactiva
 from inaki.channels.gateway.ficheros import AlmacenFicheros, SqliteFicheros
@@ -86,6 +87,8 @@ class GatewayChannel(IChannel):
             almacen=almacen,
         )
         """Destinos proactivos: la usa el outbound de cada agente (enlace tardío)."""
+        self.dispositivos = CentralDeDispositivos(self.hub)
+        """Tools de dispositivo: las usan las tools proxy de cada agente (enlace tardío)."""
         self._app = create_app(
             store=self._store,
             identity_gate=identity_gate,
@@ -96,6 +99,7 @@ class GatewayChannel(IChannel):
             servicio=servicio,
             turnos=self.turnos,
             efimeros=self.efimeros,
+            dispositivos=self.dispositivos,
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
             almacen=almacen,
             max_upload_mb=config.max_upload_mb,

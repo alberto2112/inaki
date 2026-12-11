@@ -1,5 +1,8 @@
 """Hub SSE: fan-out por usuario a todos sus dispositivos, con durables y retención.
 
+Lo transitorio también puede ir a UN dispositivo (``publicar_a_dispositivo``): una llamada
+de tool de dispositivo (``device.tool_call``) solo la recibe el teléfono que la ejecuta.
+
 Un suscriptor por conexión abierta. ``publicar`` persiste ANTES de repartir cuando el
 evento es durable (así un reconectado lo recupera con ``Last-Event-ID``); lo transitorio
 se reparte y se olvida. ``abrir_flujo`` devuelve el iterador de chunks SSE que sirve la
@@ -42,8 +45,11 @@ TIPOS_TRANSITORIOS = frozenset(
         "inflight.ack",
         "resync",
         "server.restarting",
+        "device.tool_call",
     }
 )
+TIPOS_DE_DISPOSITIVO = frozenset({"device.tool_call"})
+"""Transitorios que van a UN dispositivo, nunca en fan-out a todo el usuario."""
 
 _MAX_PENDIENTES = 1000
 """Eventos sin consumir por conexión. Un cliente que no lee se corta (reconecta y
@@ -87,8 +93,11 @@ class _Flujo:
 
 
 class _Suscriptor:
-    def __init__(self) -> None:
+    def __init__(self, device_id: str | None, orden: int) -> None:
         self.cola: asyncio.Queue[Any] = asyncio.Queue(maxsize=_MAX_PENDIENTES)
+        self.device_id = device_id
+        self.orden = orden
+        """Orden de apertura (creciente): el flujo más nuevo tiene el número más alto."""
 
 
 class HubEventos:
@@ -103,6 +112,7 @@ class HubEventos:
         self._retencion = timedelta(hours=retencion_horas)
         self._reloj = reloj or (lambda: datetime.now(timezone.utc))
         self._subs: dict[str, set[_Suscriptor]] = {}
+        self._aperturas = 0
         self._cerrado = False
         # Persistir + repartir en orden: dos durables concurrentes llegan en orden de ``seq``.
         self._orden = asyncio.Lock()
@@ -125,6 +135,8 @@ class HubEventos:
         """Reparte ``tipo`` a todos los dispositivos del usuario; devuelve el ``seq`` si es durable."""
         if tipo not in TIPOS_DURABLES | TIPOS_TRANSITORIOS:
             raise ValueError(f"Tipo de evento desconocido: {tipo!r}")
+        if tipo in TIPOS_DE_DISPOSITIVO:
+            raise ValueError(f"El evento {tipo!r} va a un dispositivo: publicar_a_dispositivo.")
         if durable != (tipo in TIPOS_DURABLES):
             raise ValueError(
                 f"El evento {tipo!r} {'es' if tipo in TIPOS_DURABLES else 'no es'} durable."
@@ -136,6 +148,30 @@ class HubEventos:
             seq = await self._sesiones.agregar_evento(usuario_id, tipo, payload, self._reloj())
             self._repartir(usuario_id, (tipo, payload, seq))
         return seq
+
+    def publicar_a_dispositivo(
+        self, usuario_id: str, device_id: str, tipo: str, payload: dict[str, Any]
+    ) -> int:
+        """Reparte un transitorio SOLO a los flujos de ``device_id``. Devuelve a cuántos llegó.
+
+        ``0`` = el dispositivo no tiene flujo abierto: el llamador decide qué hacer.
+        """
+        if tipo not in TIPOS_DE_DISPOSITIVO:
+            raise ValueError(f"El evento {tipo!r} no es de dispositivo.")
+        entregados = 0
+        for sus in list(self._subs.get(usuario_id, ())):
+            if sus.device_id == device_id:
+                self._encolar(usuario_id, sus, (tipo, payload, None))
+                entregados += 1
+        return entregados
+
+    def dispositivos_conectados(self, usuario_id: str) -> list[str]:
+        """``device_id`` con flujo abierto del usuario, del conectado más recientemente al más viejo."""
+        ultimo: dict[str, int] = {}
+        for sus in self._subs.get(usuario_id, ()):
+            if sus.device_id is not None:
+                ultimo[sus.device_id] = max(ultimo.get(sus.device_id, -1), sus.orden)
+        return sorted(ultimo, key=lambda d: ultimo[d], reverse=True)
 
     def _repartir(self, usuario_id: str, item: tuple[str, dict[str, Any], int | None]) -> None:
         for sus in list(self._subs.get(usuario_id, ())):
@@ -172,16 +208,19 @@ class HubEventos:
         vigente: Vigente,
         heartbeat_segundos: float,
         resync: bool = False,
+        device_id: str | None = None,
     ) -> _Flujo:
         """Registra la conexión YA (antes del primer ``anext``) y devuelve sus chunks SSE.
 
         Registrar de inmediato evita perder lo que se publique entre abrir y empezar a
         leer: la reproducción y lo vivo se reconcilian por ``seq`` en ``_iterar``.
         ``resync=True`` (un ``Last-Event-ID`` inválido) fuerza el aviso ``resync``.
+        ``device_id`` identifica la conexión para lo que va a un solo dispositivo.
         """
         if self._cerrado:
             return _Flujo(self._vacio())
-        sus = _Suscriptor()
+        self._aperturas += 1
+        sus = _Suscriptor(device_id, self._aperturas)
         self._subs.setdefault(usuario_id, set()).add(sus)
         return _Flujo(
             self._iterar(sus, usuario_id, last_event_id, vigente, heartbeat_segundos, resync),

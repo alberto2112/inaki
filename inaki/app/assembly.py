@@ -59,7 +59,11 @@ from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.config import telegram_config
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
-from inaki.channels.gateway.wiring import build_gateway_channel, build_gateway_outbound
+from inaki.channels.gateway.wiring import (
+    build_gateway_channel,
+    build_gateway_device_tools,
+    build_gateway_outbound,
+)
 from inaki.channels.telegram.wiring import (
     TelegramAgentResources,
     build_broadcast,
@@ -913,21 +917,24 @@ def _wire_telegram_tools(
     )
 
 
-def _wire_gateway_outbound(
+def _wire_gateway(
     b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
 ) -> None:
-    """El egress del gateway del agente (destinos proactivos). El canal global se resuelve
-    por enlace tardío: existe recién en la pasada 5."""
-    b.outbounds.register(
-        build_gateway_outbound(
-            lambda: registros.enlaces.get("gateway"), history=b.history, agent_id=b.cfg.id
-        )
-    )
+    """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo
+    (``notify``, ``get_location``, ``send_sms``). El canal global se resuelve por enlace
+    tardío: existe recién en la pasada 5."""
+
+    def _canal() -> object | None:
+        return registros.enlaces.get("gateway")
+
+    b.outbounds.register(build_gateway_outbound(_canal, history=b.history, agent_id=b.cfg.id))
+    for tool in build_gateway_device_tools(_canal, contexto_del_turno.get_turn_scope):
+        b.tools.register(tool)
 
 
 _CANALES_POR_AGENTE: tuple[_CanalPorAgente, ...] = (
     _CanalPorAgente("telegram", _wire_telegram_tools),
-    _CanalPorAgente("gateway", _wire_gateway_outbound),
+    _CanalPorAgente("gateway", _wire_gateway),
 )
 """Canales con cableado por agente (pasada 3). Un canal nuevo agrega UNA entrada."""
 

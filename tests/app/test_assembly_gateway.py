@@ -79,3 +79,36 @@ async def test_el_outbound_resuelve_el_canal_global_por_enlace_tardio(home, bord
     assert canal.entrega is not None
     with pytest.raises(ValueError, match="fantasma"):
         await outbound.send(chat_id="fantasma", kind=OutboundKind.TEXT, text="hola")
+
+
+async def test_las_tools_de_dispositivo_solo_para_quien_declara_el_canal_y_con_enlace_tardio(
+    home, bordes_falsos
+) -> None:
+    """``notify``/``get_location``/``send_sms`` se registran en la pasada 3 y llegan a la
+    central de dispositivos del ``GatewayChannel`` que nace en la 5."""
+    from inaki.shared.channel_context import (
+        TurnScope,
+        reset_current_turn_scope,
+        set_current_turn_scope,
+    )
+    from inaki.shared.identity import CANAL_USUARIO, IdentityScope
+    from tests.app.conftest import agent_cfg
+    from tests.app.test_assembly_canales_genericos import _ensamblar
+
+    h = _ensamblar(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+    canal = next(c for c in h.channels if isinstance(c, GatewayChannel))
+    nombres = {"notify", "get_location", "send_sms"}
+
+    assert all(n in h.agents["a2"].tools for n in nombres)
+    assert not any(n in h.agents["a1"].tools for n in nombres)
+
+    # Llamada real a la central del canal: sin teléfono conectado → device_unavailable,
+    # y el detalle es el de la central (no el de "canal no disponible").
+    token = set_current_turn_scope(TurnScope("gateway", "s", IdentityScope(CANAL_USUARIO, "marta")))
+    try:
+        resultado = await h.agents["a2"].tools.execute("get_location")
+    finally:
+        reset_current_turn_scope(token)
+    assert resultado.error == "device_unavailable"
+    assert "not running" not in resultado.output
+    assert canal.dispositivos.en_vuelo() == 0

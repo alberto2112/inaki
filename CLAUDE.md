@@ -396,7 +396,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/workspace-containment.md`](docs/workspace-containment.md) | `workspace.containment`: qué paths ven las file tools |
 | [`docs/transcripcion.md`](docs/transcripcion.md) | Transcripción de voz en Telegram: providers, flags, flujo del handler |
 | [`docs/admin-api.md`](docs/admin-api.md) | Endpoints HTTP del daemon, bodies y códigos de error |
-| [`docs/canal-gateway.md`](docs/canal-gateway.md) | Canal gateway (apps cliente; nota `canal-gateway`): listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones |
+| [`docs/canal-gateway.md`](docs/canal-gateway.md) | Canal gateway (apps cliente; nota `canal-gateway`): listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones, tools de dispositivo (`notify`, `get_location`, `send_sms`) |
 | [`docs/prompt_builder.md`](docs/prompt_builder.md) | Construcción del prompt y tabla de variables `{{CHANNEL.*}}` |
 | [`docs/semantic-routing.md`](docs/semantic-routing.md) | Selección RAG de tools, `tools.pinned` y page-in |
 | [`docs/scheduler-spec.md`](docs/scheduler-spec.md) | Spec del scheduler: triggers, task kinds, dispatch |

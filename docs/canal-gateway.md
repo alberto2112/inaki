@@ -104,6 +104,8 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
+| `PUT /v1/device/tools` | `{tools: [...]}` (tope 50) | 200 `{tools}` (las aceptadas; las desconocidas se ignoran) | |
+| `POST /v1/device/tool-calls/{call_id}` | `{estado: "ok", resultado}` o `{estado: "error", error, detalle?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
 
 Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
 `solicitud_invalida` (campo y motivo, sin echar el valor), 429 `limite_excedido` (con
@@ -127,6 +129,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 |---|---|
 | `message.created`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
+| `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
   inválido o cayó fuera de lo retenido (`event_retention_hours`, default 72), envía `resync`:
@@ -263,6 +266,33 @@ guarda nada de él.
 
 Se conservan los recuerdos ya consolidados y `conversation_identity`. Las delegaciones `bg-N`
 en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una nota.
+
+## Tools de dispositivo
+
+El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location` y
+`send_sms`. Las tres se registran (`wiring.build_gateway_device_tools`) en cada agente que
+declara `channels.gateway`, y resuelven la `CentralDeDispositivos` del canal por enlace tardío,
+como el outbound. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
+fija el documento de la app; acá, lo que hace el servidor:
+
+1. **Anuncio.** La app manda su conjunto COMPLETO de tools habilitadas con
+   `PUT /v1/device/tools` en cada (re)conexión del SSE y en cada cambio. Se guarda por
+   `device_id` en memoria y se pisa: tras un reinicio la app lo reenvía al reconectar.
+2. **Llamada.** El usuario sale de la identidad del turno (`("user", <usuario_id>)`): un turno
+   sin usuario vinculado (un grupo, el scheduler) recibe `device_unavailable`. El destino es el
+   dispositivo del usuario con la tool anunciada y flujo SSE abierto que se conectó más
+   recientemente; sin destino, `device_unavailable` al instante. Si hay, recibe un transitorio
+   `device.tool_call` con `{call_id, tool, args, expira}` (solo sus flujos, vía
+   `HubEventos.publicar_a_dispositivo`).
+3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
+   llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
+   (hasta `expira`; después, 404).
+4. **Timeouts.** 30 s `notify` y `get_location`, 120 s `send_sms` (puede pedir confirmación
+   humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo salir.
+
+Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
+el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los
+`args` ni el `resultado`.
 
 ## Títulos
 

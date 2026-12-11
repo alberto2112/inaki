@@ -8,10 +8,14 @@ from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.entrega import EntregaProactiva
 from inaki.channels.gateway.outbound import GatewayChannelOutbound
+from inaki.channels.gateway.dispositivos import CentralDeDispositivos
 from inaki.channels.gateway.ports import AgenteAlcanzable
+from inaki.channels.gateway.tools_dispositivo import construir_tools_de_dispositivo
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
 from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.kernel.ports.tool_port import ITool
+from inaki.shared.channel_context import TurnScope
 
 
 def build_gateway_channel(
@@ -39,3 +43,20 @@ def build_gateway_outbound(
         return canal.entrega if isinstance(canal, GatewayChannel) else None
 
     return GatewayChannelOutbound(_entrega, history, agent_id)
+
+
+def build_gateway_device_tools(
+    get_canal: Callable[[], object | None], get_turn_scope: Callable[[], TurnScope | None]
+) -> list[ITool]:
+    """``notify``, ``get_location`` y ``send_sms`` de UN agente, con enlace tardío al canal.
+
+    Igual que el outbound: el canal existe recién en la pasada 5, así que la central de
+    dispositivos se resuelve al ejecutar. Sin canal, las tools contestan
+    ``device_unavailable``.
+    """
+
+    def _central() -> CentralDeDispositivos | None:
+        canal = get_canal()
+        return canal.dispositivos if isinstance(canal, GatewayChannel) else None
+
+    return construir_tools_de_dispositivo(get_central=_central, get_turn_scope=get_turn_scope)

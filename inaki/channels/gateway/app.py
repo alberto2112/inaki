@@ -27,6 +27,7 @@ from inaki.channels.gateway.auth import (
 )
 from inaki.channels.gateway.adjuntos_efimeros import AlmacenEfimero
 from inaki.channels.gateway.borrado import ESPERA_TURNO_SEGUNDOS, ServicioBorrado
+from inaki.channels.gateway.dispositivos import CentralDeDispositivos
 from inaki.channels.gateway.efimeros import GestorEfimeros
 from inaki.channels.gateway.errores import ErrorApi
 from inaki.channels.gateway.ficheros import AlmacenFicheros, SqliteFicheros
@@ -34,6 +35,7 @@ from inaki.channels.gateway.hub import HubEventos
 from inaki.channels.gateway.media import ServicioMedia
 from inaki.channels.gateway.ports import AgenteAlcanzable
 from inaki.channels.gateway.ratelimit import LimitadorPorIp
+from inaki.channels.gateway.rutas_dispositivo import registrar_rutas_dispositivo
 from inaki.channels.gateway.rutas_efimeras import registrar_rutas_efimeras
 from inaki.channels.gateway.rutas_ficheros import registrar_rutas_ficheros
 from inaki.channels.gateway.rutas_sesiones import registrar_rutas_sesiones
@@ -117,6 +119,7 @@ def create_app(
     servicio: ServicioSesiones | None = None,
     turnos: GestorTurnos | None = None,
     efimeros: GestorEfimeros | None = None,
+    dispositivos: CentralDeDispositivos | None = None,
     sse_heartbeat_seconds: float = 20,
     almacen: AlmacenFicheros | None = None,
     max_upload_mb: int = 50,
@@ -142,6 +145,8 @@ def create_app(
         agentes=agentes, almacen=AlmacenEfimero(), sse_heartbeat_seconds=sse_heartbeat_seconds
     )
     app.state.efimeros = efimeros
+    dispositivos = dispositivos or CentralDeDispositivos(hub)
+    app.state.dispositivos = dispositivos
     app.state.sesiones = sesiones
     app.state.almacen = almacen
     app.state.ficheros = almacen.ficheros
@@ -301,4 +306,5 @@ def create_app(
     registrar_rutas_efimeras(
         app, autenticado=autenticado, efimeros=efimeros, max_upload_mb=max_upload_mb
     )
+    registrar_rutas_dispositivo(app, autenticado=autenticado, central=dispositivos)
     return app

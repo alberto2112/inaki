@@ -241,7 +241,12 @@ def registrar_rutas_sesiones(
 
         ultimo_id, invalido = _last_event_id(request.headers.get("Last-Event-ID"))
         flujo = hub.abrir_flujo(
-            auth.usuario.usuario_id, ultimo_id, vigente, sse_heartbeat_seconds, resync=invalido
+            auth.usuario.usuario_id,
+            ultimo_id,
+            vigente,
+            sse_heartbeat_seconds,
+            resync=invalido,
+            device_id=device_id,
         )
         return StreamingResponse(
             flujo,

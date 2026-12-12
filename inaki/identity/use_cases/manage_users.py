@@ -154,6 +154,14 @@ class ManageUsersUseCase:
         """Revoca al usuario: deja de resolver y de ser operador, al instante."""
         await self._store.revocar_usuario(usuario_id, self._reloj())
 
+    async def remove(self, usuario_id: str) -> None:
+        """Borra al usuario de ``identity.db`` (fila, tokens y vínculos) y libera su ID.
+
+        No toca ``history`` ni ``memory``: lo ya reetiquetado con esta identidad queda
+        con ese ``usuario_id`` y lo recupera quien se dé de alta con el mismo ID.
+        Lanza ``UsuarioNoEncontradoError`` si no existe."""
+        await self._store.borrar_usuario(usuario_id)
+
     async def contar_operadores(self) -> int:
         """Operadores activos (los revocados no cuentan); el arranque avisa si es 0."""
         return await self._store.contar_operadores_activos()

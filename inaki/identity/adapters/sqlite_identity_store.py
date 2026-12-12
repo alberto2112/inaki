@@ -218,6 +218,14 @@ class SqliteIdentityStore:
             if cursor.rowcount == 0:
                 raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
 
+    async def borrar_usuario(self, usuario_id: str) -> None:
+        async with self._transaccion() as conn:
+            await conn.execute("DELETE FROM tokens WHERE usuario_id = ?", (usuario_id,))
+            await conn.execute("DELETE FROM vinculos WHERE usuario_id = ?", (usuario_id,))
+            cursor = await conn.execute("DELETE FROM usuarios WHERE id = ?", (usuario_id,))
+            if cursor.rowcount == 0:
+                raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
+
     async def _actualizar_usuario(self, usuario_id: str, campo: str, valor: object) -> None:
         """``UPDATE usuarios SET <campo>``; ``campo`` es siempre una constante interna."""
         async with self._conn() as conn:

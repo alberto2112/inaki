@@ -26,6 +26,12 @@ class IIdentityStore(Protocol):
         """Marca al usuario como revocado. Lanza ``UsuarioNoEncontradoError`` si no existe."""
         ...
 
+    async def borrar_usuario(self, usuario_id: str) -> None:
+        """Borra al usuario con sus tokens y vínculos, en una transacción.
+
+        Lanza ``UsuarioNoEncontradoError`` si no existe."""
+        ...
+
     async def renombrar_usuario(self, usuario_id: str, nombre: str) -> None:
         """Lanza ``UsuarioNoEncontradoError`` si no existe."""
         ...

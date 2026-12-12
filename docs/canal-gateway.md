@@ -51,7 +51,7 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
   el arranque regenera los dos (y cambia el pin).
 - **Bearer de dispositivo.** El emparejamiento entrega un `token_dispositivo`; el servidor
   guarda solo su sha256 (`gateway.db`, tabla `dispositivos`). El dueño sale del vínculo
-  `("gateway", device_id)` en `identity.db`: con `inaki users unlink` o `inaki users revoke`
+  `("gateway", device_id)` en `identity.db`: con `inaki users unlink`, `revoke` o `remove`
   el token deja de servir en la petición siguiente, y el flujo SSE abierto se corta en el
   siguiente latido.
 - **Rate limit por IP** (`CF-Connecting-IP` con el listener en loopback, si no el peer del socket):

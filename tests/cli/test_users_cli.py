@@ -136,6 +136,34 @@ def test_revoke_cli_luego_resolver_none(runner: CliRunner, home: Path) -> None:
     assert asyncio.run(gate.resolver("telegram", "42")) is None
 
 
+def test_remove_cli_libera_el_id(runner: CliRunner, home: Path) -> None:
+    assert _users(runner, home, "add", "alberto").exit_code == 0
+    assert _users(runner, home, "revoke", "alberto").exit_code == 0
+
+    result = _users(runner, home, "remove", "alberto", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert "alberto: borrado." in result.output
+    assert _users(runner, home, "show", "alberto").exit_code == 1
+    assert _users(runner, home, "add", "alberto").exit_code == 0
+
+
+def test_remove_cli_pide_confirmacion(runner: CliRunner, home: Path) -> None:
+    assert _users(runner, home, "add", "alberto").exit_code == 0
+
+    result = runner.invoke(app, ["--home", str(home), "users", "remove", "alberto"], input="n\n")
+
+    assert result.exit_code == 1
+    assert _users(runner, home, "show", "alberto").exit_code == 0
+
+
+def test_remove_cli_inexistente_falla(runner: CliRunner, home: Path) -> None:
+    result = _users(runner, home, "remove", "nadie", "--yes")
+
+    assert result.exit_code == 1
+    assert "No existe el usuario 'nadie'" in result.output
+
+
 def test_cli_no_reetiqueta(runner: CliRunner, home: Path) -> None:
     """Ni reetiqueta ni avisa: las operaciones del CLI solo tocan identity.db."""
     with (

@@ -230,3 +230,17 @@ def revoke(usuario_id: str = typer.Argument(..., metavar="ID")) -> None:
     """Revoca al usuario: deja de resolver y de ser operador, al instante."""
     _correr(_manage().revoke(usuario_id))
     typer.echo(f"{usuario_id}: revocado.")
+
+
+@users_app.command("remove")
+def remove(
+    usuario_id: str = typer.Argument(..., metavar="ID"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="No pedir confirmación."),
+) -> None:
+    """Borra al usuario con sus tokens y vínculos; el ID queda libre para un nuevo ``add``.
+
+    No borra historial ni recuerdos ya reetiquetados con esa identidad."""
+    if not yes:
+        typer.confirm(f"¿Borrar al usuario '{usuario_id}' con sus tokens y vínculos?", abort=True)
+    _correr(_manage().remove(usuario_id))
+    typer.echo(f"{usuario_id}: borrado.")

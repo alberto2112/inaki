@@ -105,6 +105,27 @@ async def test_revoke_inexistente_falla(uc) -> None:
         await uc.revoke("nadie")
 
 
+async def test_remove_borra_usuario_tokens_y_vinculos(uc, store) -> None:
+    _, token = await uc.add("alberto", operador=True)
+    await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
+    await uc.token("alberto")  # un token pendiente también debe irse
+    await uc.revoke("alberto")
+
+    await uc.remove("alberto")
+
+    assert await store.obtener_usuario("alberto") is None
+    assert await store.resolver("telegram", "1") is None
+    # El ID queda libre: se puede volver a crear y la puerta vuelve a poder vincularse.
+    _, nuevo = await uc.add("alberto")
+    await store.canjear_atomico(nuevo.sha256, "telegram", "1", "x", AHORA)
+    assert await store.resolver("telegram", "1") is not None
+
+
+async def test_remove_inexistente_falla(uc) -> None:
+    with pytest.raises(UsuarioNoEncontradoError):
+        await uc.remove("nadie")
+
+
 async def test_unlink_borra_vinculo(uc, store) -> None:
     _, token = await uc.add("alberto")
     await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)

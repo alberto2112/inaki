@@ -94,18 +94,7 @@ class ProactiveDelivery:
             ValueError: ``chat_id`` malformado, agente que no declara el canal, usuario
                 inexistente (sin dispositivo) o sin permiso sobre el agente.
         """
-        if agent_id not in self._agents:
-            raise ValueError(f"El agente '{agent_id}' no declara channels.gateway.")
-        user_id, session_id, deleted = await self._split(agent_id, history, chat_id)
-        user = await self._find_user(user_id)
-        if user is None:
-            raise ValueError(
-                f"El usuario '{user_id}' no existe o no tiene un dispositivo vinculado."
-            )
-        if not user.allows(agent_id):
-            raise ValueError(f"El usuario '{user_id}' no tiene permitido el agente '{agent_id}'.")
-
-        session = await self._target_session(user_id, agent_id, session_id)
+        user_id, session_id, session, deleted = await self._destination(agent_id, history, chat_id)
         lost = session_id is not None and (session.session_id != session_id)
         attachments: list[File] = []
         if kind is OutboundKind.TEXT:
@@ -192,6 +181,45 @@ class ProactiveDelivery:
         if kind is OutboundKind.ALBUM:
             return format_album(atts, caption=caption)
         return format_attachment(atts[0], caption=caption)
+
+    async def history_chat_id(self, *, agent_id: str, history: IHistoryStore, chat_id: str) -> str:
+        """La ``session_id`` donde caería una entrega a ``chat_id``: el scope de historial
+        en el que un turno dirigido a ese destino debe persistir.
+
+        Resuelve el destino igual que :meth:`deliver` (incluida la Bandeja, que se crea si
+        falta), así el envío posterior con ``record_history=False`` encuentra la fila.
+
+        Raises:
+            ValueError: los mismos destinos inválidos que :meth:`deliver`.
+        """
+        _user_id, _requested, session, _deleted = await self._destination(
+            agent_id, history, chat_id
+        )
+        return session.session_id
+
+    async def _destination(
+        self, agent_id: str, history: IHistoryStore, chat_id: str
+    ) -> tuple[str, str | None, Session, bool]:
+        """``(usuario, sesion_pedida | None, sesion_destino, borrada)`` de ``chat_id``.
+
+        La única resolución del destino: la usan :meth:`deliver` y :meth:`history_chat_id`.
+
+        Raises:
+            ValueError: agente sin el canal, ``chat_id`` malformado, usuario inexistente
+                (sin dispositivo) o sin permiso sobre el agente.
+        """
+        if agent_id not in self._agents:
+            raise ValueError(f"El agente '{agent_id}' no declara channels.gateway.")
+        user_id, session_id, deleted = await self._split(agent_id, history, chat_id)
+        user = await self._find_user(user_id)
+        if user is None:
+            raise ValueError(
+                f"El usuario '{user_id}' no existe o no tiene un dispositivo vinculado."
+            )
+        if not user.allows(agent_id):
+            raise ValueError(f"El usuario '{user_id}' no tiene permitido el agente '{agent_id}'.")
+        session = await self._target_session(user_id, agent_id, session_id)
+        return user_id, session_id, session, deleted
 
     async def _split(
         self, agent_id: str, history: IHistoryStore, chat_id: str

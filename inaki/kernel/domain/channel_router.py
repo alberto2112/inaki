@@ -155,6 +155,20 @@ class ChannelRouter:
         registry = self._resolve_outbounds(agent_id)
         return registry is not None and channel in registry.list_channels()
 
+    async def history_scope(self, target: str, *, agent_id: str | None = None) -> tuple[str, str]:
+        """``(canal, chat_id)`` del historial donde vive la conversación de ``target``.
+
+        Lo decide el outbound del canal (``IChannelOutbound.history_chat_id``): solo él
+        sabe si su dirección de envío es la clave de su historial. Un target sin outbound
+        directo (caería al fallback) conserva su propio scope.
+        """
+        channel, chat_id = parse_target(target)
+        direct = self._lookup(target, agent_id)
+        if direct is None:
+            return channel, chat_id
+        _resolved, outbound, direct_chat_id = direct
+        return channel, await outbound.history_chat_id(direct_chat_id)
+
     # ------------------------------------------------------------------
     # Egress
     # ------------------------------------------------------------------

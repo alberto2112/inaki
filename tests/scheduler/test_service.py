@@ -19,6 +19,7 @@ from inaki.scheduler.domain.task import (
     WebhookPayload,
 )
 from inaki.scheduler.domain.task_log import TaskLog
+from inaki.kernel.domain.channel_router import parse_target
 from inaki.scheduler.service import SchedulerService
 from inaki.kernel.domain.dispatch_result import DispatchResult
 from inaki.shared.errors import TaskNotFoundError
@@ -31,6 +32,10 @@ from inaki.shared.errors import TaskNotFoundError
 def _make_dispatch() -> MagicMock:
     dispatch = MagicMock()
     dispatch.channel_sender = AsyncMock()
+    # Default channel: its history scope is the target's own chat_id (like telegram).
+    dispatch.channel_sender.history_scope = AsyncMock(
+        side_effect=lambda target, agent_id=None: parse_target(target)
+    )
     dispatch.llm_dispatcher = AsyncMock()
     dispatch.consolidator = AsyncMock()
     dispatch.consolidator.consolidate_all = AsyncMock(return_value="ok")
@@ -701,6 +706,39 @@ async def test_run_task_now_agent_send_dispatch_is_ephemeral(
 
     call_kwargs = service._dispatch.llm_dispatcher.dispatch.await_args.kwargs  # type: ignore[union-attr]
     assert call_kwargs["ephemeral"] is True
+
+
+async def test_run_task_now_agent_send_with_output_channel_persists(
+    service: SchedulerService, mock_repo: AsyncMock
+) -> None:
+    """A manual run that delivers to an explicit output_channel persists the turn in
+    the destination: the reply reaches a real conversation, so it must be readable
+    there. Only the final send skips persistence (the turn already owns the trail)."""
+    task = _make_agent_task(output_channel="gateway:u1/s1")
+    mock_repo.get_task.return_value = task
+    service._dispatch.channel_sender.build_intermediate_sink = MagicMock(return_value=None)  # type: ignore[method-assign]
+    service._dispatch.channel_sender.send_message = AsyncMock(  # type: ignore[method-assign]
+        return_value=DispatchResult(
+            original_target="gateway:u1/s1", resolved_target="gateway:u1/s1"
+        )
+    )
+    service._dispatch.channel_sender.history_scope = AsyncMock(  # type: ignore[method-assign]
+        return_value=("gateway", "s1")
+    )
+    service._dispatch.llm_dispatcher.dispatch = AsyncMock(return_value="reply")  # type: ignore[method-assign]
+
+    await service.run_task_now(task.id)
+
+    service._dispatch.channel_sender.history_scope.assert_awaited_once_with(  # type: ignore[union-attr]
+        "gateway:u1/s1", agent_id="dev"
+    )
+    call_kwargs = service._dispatch.llm_dispatcher.dispatch.await_args.kwargs  # type: ignore[union-attr]
+    assert call_kwargs["ephemeral"] is False
+    # The turn persists where the channel says the destination's history lives.
+    assert call_kwargs["channel"] == "gateway"
+    assert call_kwargs["chat_id"] == "s1"
+    send_kwargs = service._dispatch.channel_sender.send_message.await_args.kwargs  # type: ignore[union-attr]
+    assert send_kwargs["record_history"] is False
 
 
 async def test_execute_task_scheduled_agent_send_dispatch_no_is_ephemeral(

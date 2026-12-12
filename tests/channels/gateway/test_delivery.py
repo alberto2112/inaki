@@ -195,6 +195,37 @@ async def test_bg_n_to_deleted_session_stays_in_inbox_and_cleans_dead_scope(
     assert await env.history.load_identity("dev", "gateway", deleted) is not None
 
 
+async def test_history_chat_id_resolves_target_to_its_session(env: Env) -> None:
+    """The history scope of a target is the session the delivery lands in: the turn of an
+    ``agent_send`` persists there, so the announced message carries its row id."""
+    session = await _persistent(env)
+    inbox, _ = await env.sessions.ensure_inbox("marta", "dev", NOW)
+
+    assert await env.outbound.history_chat_id(f"marta/{session.session_id}") == session.session_id
+    assert await env.outbound.history_chat_id(session.session_id) == session.session_id
+    assert await env.outbound.history_chat_id("marta") == inbox.session_id
+
+
+async def test_turn_persisted_in_history_chat_id_is_announced_with_its_row(env: Env) -> None:
+    from inaki.shared.message import Message
+
+    session = await _persistent(env)
+    target = f"marta/{session.session_id}"
+    scope = await env.outbound.history_chat_id(target)
+    await env.history.append("dev", Message(role=Role.ASSISTANT, content="hecho"), "gateway", scope)
+
+    await _text(env, target, "hecho", record_history=False)
+
+    (message,) = [p for t, p in env.events if t == "message.created"]
+    page = await env.history.load_page("dev", "gateway", session.session_id, None, 10)
+    assert message["message"]["id"] == page[0][0]
+
+
+async def test_history_chat_id_of_invalid_target_is_error(env: Env) -> None:
+    with pytest.raises(ValueError):
+        await env.outbound.history_chat_id("nadie/00000000000000deadbeef")
+
+
 async def test_target_with_session_other_user_does_not_touch_its_history(
     env: Env,
 ) -> None:

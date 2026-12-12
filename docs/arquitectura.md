@@ -222,7 +222,10 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    `IChannelOutbound` (`capabilities()`, `send()`, `emit()`, `shows_thinking`): el BORDE del
    transporte, por donde sale TODO lo que no es una respuesta conversacional (scheduler,
    tools, resultados `bg-N`, intermedios). El formateo y el troceo viven ahí, no en los
-   call-sites (`formato-en-el-borde-del-transporte`).
+   call-sites (`formato-en-el-borde-del-transporte`). Si la dirección de envío de tu canal
+   no es la clave de su historial, redefiní `history_chat_id()` (por defecto devuelve el
+   mismo `chat_id`): el scheduler persiste ahí el turno de un `agent_send` con
+   `output_channel` (`scope-de-historial-por-canal`).
 2. **Traducir la entrada a un turno.** El inbound recibe su I/O nativo, autoriza, y llama a
    `run_agent.execute()` con un `ChannelContext`; en chats uno-a-uno pasa por
    `dispatch_inbound_turn` (inyección in-flight). Decidí `is_operator` con TU auth y pasalo

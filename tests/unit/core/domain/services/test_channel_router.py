@@ -194,3 +194,40 @@ async def test_file_outbound_only_text(tmp_path: Path) -> None:
 async def test_null_outbound_discards_without_fail() -> None:
     await NullOutbound().send(chat_id="", kind=OutboundKind.TEXT, text="nada")
     assert NullOutbound().capabilities() == {OutboundKind.TEXT}
+
+
+# ---------------------------------------------------------------------------
+# history_scope
+# ---------------------------------------------------------------------------
+
+
+class ScopedOutbound(FakeOutbound):
+    """An outbound whose addresses differ from its history scope (like the gateway)."""
+
+    async def history_chat_id(self, chat_id: str) -> str:
+        return chat_id.rpartition("/")[2]
+
+
+async def test_history_scope_asks_the_channel_for_its_chat_id() -> None:
+    router = _router({"dev": _registry(ScopedOutbound("gateway"))})
+
+    assert await router.history_scope("gateway:marta/s1", agent_id="dev") == ("gateway", "s1")
+
+
+async def test_history_scope_defaults_to_the_target_chat_id() -> None:
+    router = _router({"dev": _registry(FakeOutbound("telegram"))})
+
+    assert await router.history_scope("telegram:-100123", agent_id="dev") == (
+        "telegram",
+        "-100123",
+    )
+
+
+async def test_history_scope_without_outbound_keeps_the_target() -> None:
+    """A target that falls to the fallback keeps its own scope, as before."""
+    router = _router({})
+
+    assert await router.history_scope("gateway:marta/s1", agent_id="dev") == (
+        "gateway",
+        "marta/s1",
+    )

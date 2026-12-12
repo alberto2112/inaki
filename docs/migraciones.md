@@ -80,6 +80,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`scope-de-historial-por-canal`](#scope-de-historial-por-canal) | Un `agent_send` con `output_channel` persiste su turno en el scope que dice el canal destino (en `gateway`, la sesión) y lo persiste también en una corrida manual (`scheduler run`). Las sesiones del gateway dejan de recibir avisos y no leídos de mensajes que no se podían leer |
 | [`identificadores-en-ingles`](#identificadores-en-ingles) | Las trazas de `inaki --debug daemon` (`<home>/debug/turns/`) llaman `is_operator` al campo que se llamaba `es_operador`. Las extensiones que importen nombres internos de `inaki.*` en español los encuentran en inglés (p. ej. `Rol` → `UserRole`) |
 | [`logs-sin-contenido`](#logs-sin-contenido) | Los logs INFO ya no llevan fragmentos del texto del usuario ni del modelo (args y salida de tools, respuestas de los providers): pasaron a DEBUG, y se ven con `inaki --debug daemon`. Afecta a TODOS los canales |
 | [`kernel-para-turnos-sin-historia`](#kernel-para-turnos-sin-historia) | Sin cambios de comportamiento para los canales existentes: el kernel suma `execute_inyectado`, `ITool.trace_operations`/`leaves_trace`, `IIntermediateSink.tool_started/tool_finished`, `ChannelContext.reply_to`, `IHistoryStore.load_page`/`count_uninfused` y la consolidación de UNA conversación |
@@ -154,7 +155,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   *(superseded)*, `per-user-context-files` *(superseded)*
 - **Memoria**: `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
-- **Scheduler**: `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
+- **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
@@ -168,6 +169,38 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `scope-de-historial-por-canal`
+
+*2026-12-12.* Un `agent_send` con `output_channel` dirigido a una sesión del gateway
+avisaba en la app (notificación y contador de no leídos) de mensajes que, al abrir la
+sesión, no estaban. Había dos causas encadenadas:
+
+- El scheduler partía el `output_channel` por `:` y persistía el turno con ese
+  `chat_id`. En el gateway el destino es `"<usuario>/<sesion>"` (lo que da
+  `ChannelContext.routing_key`), pero la sesión guarda su historial bajo la
+  `session_id` sola. El turno quedaba en un scope que nadie leía, `ProactiveDelivery`
+  no encontraba su fila (`find_recent_id`) y anunciaba el `message.created` con
+  `id: null`. El servidor lo contaba como no leído y la app lo descartaba.
+- En una corrida manual (`scheduler run`, también la operación `run` de la tool) el
+  `agent_send` corría `ephemeral=True` y no persistía nada, aunque entregara a una
+  conversación real.
+
+**Cambio.** `IChannelOutbound` ganó `history_chat_id(chat_id)` (por defecto, el mismo
+`chat_id`); el gateway lo redefine y resuelve el destino con la misma lógica que la
+entrega (`ProactiveDelivery._destination`, incluida la Bandeja). `ChannelRouter` lo expone
+como `history_scope(target, agent_id=)` en `IChannelSender`, y el scheduler persiste el
+turno ahí en vez de partir el target. Un `agent_send` con `output_channel` ya no es
+efímero en una corrida manual; sin `output_channel` sigue siéndolo.
+
+**Invariante.** NUNCA derivar el scope de historial de un destino partiendo su
+dirección fuera del canal: se le pregunta al canal (`history_chat_id`). Y lo que se
+entrega a una conversación real se persiste en ella: un aviso sin fila es un mensaje
+que se anuncia y no se puede leer.
+
+Queda un caso sin cubrir: si la sesión destino ya no existe, la entrega cae en la
+Bandeja con `LOST_SESSION_NOTE` delante del texto, y ese contenido ya no coincide con el
+del turno persistido, así que el aviso sigue saliendo con `id: null`.
 
 ### `identificadores-en-ingles`
 

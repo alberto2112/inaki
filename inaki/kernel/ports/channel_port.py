@@ -133,6 +133,20 @@ class IChannelOutbound(ABC):
             RuntimeError: Si el canal no está disponible (ej: bot no configurado).
         """
 
+    async def history_chat_id(self, chat_id: str) -> str:
+        """El ``chat_id`` del scope de historial donde vive la conversación de ``chat_id``.
+
+        Un turno que entrega a este destino (``agent_send`` con ``output_channel``) se
+        persiste ahí, para que el envío posterior (``record_history=False``) encuentre su
+        fila. Por defecto es el mismo ``chat_id``; lo redefine el canal cuya dirección de
+        envío no es la clave de su historial (el gateway: ``"<usuario>/<sesion>"`` → la
+        sesión).
+
+        Raises:
+            ValueError: si el destino no es válido para este canal.
+        """
+        return chat_id
+
 
 class IIntermediateSink(ABC):
     """Contrato para emitir texto intermedio del asistente durante un turno."""
@@ -254,3 +268,7 @@ class IChannelSender(Protocol):
     ) -> IIntermediateSink: ...
 
     def is_conversational(self, channel: str, agent_id: str | None) -> bool: ...
+
+    async def history_scope(
+        self, target: str, *, agent_id: str | None = None
+    ) -> tuple[str, str]: ...

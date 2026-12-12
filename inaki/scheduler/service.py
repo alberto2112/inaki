@@ -116,7 +116,8 @@ class SchedulerService(IManualTaskRunner):
         try:
             # ephemeral=True: un agent_send disparado a mano NO persiste el turno
             # en el historial — testear una tarea no debe ensuciar la conversación
-            # real (los demás triggers ignoran el flag).
+            # real (los demás triggers ignoran el flag). Excepción: un agent_send con
+            # output_channel persiste en el destino (ver ``_dispatch_trigger``).
             output, dispatch_metadata = await self._dispatch_trigger(task, ephemeral=True)
             success = True
         except Exception as exc:
@@ -349,8 +350,9 @@ class SchedulerService(IManualTaskRunner):
         hubo un envío por canal (directo o via ``output_channel``); ``None`` en caso
         contrario.
 
-        ``ephemeral`` aplica a ``agent_send`` (el turno del agente NO se persiste
-        en el historial) y a ``channel_send`` (el mensaje enviado NO se registra
+        ``ephemeral`` aplica a ``agent_send`` sin ``output_channel`` (el turno del agente
+        NO se persiste en el historial; con ``output_channel`` se persiste siempre en el
+        destino) y a ``channel_send`` (el mensaje enviado NO se registra
         en el historial). Lo usa ``run_task_now`` para que un disparo manual de
         prueba no ensucie la conversación real. Los demás triggers lo ignoran.
         """
@@ -380,7 +382,7 @@ class SchedulerService(IManualTaskRunner):
             # destinatario ve el progreso del agente tal y como sucede,
             # no solo el reply final.
             #
-            # Además, propagamos el (channel, chat_id) parseados del target
+            # Además, propagamos el (channel, chat_id) que el canal resuelve para el target
             # a execute() para que el intercambio (user prompt + assistant
             # response) se persista en el bucket del canal destino — si no,
             # quedaría aislado en el bucket default y el usuario perdería
@@ -392,10 +394,14 @@ class SchedulerService(IManualTaskRunner):
                 live_sink = self._dispatch.channel_sender.build_intermediate_sink(
                     payload.output_channel, agent_id=payload.agent_id
                 )
-                _ch, _sep, _cid = payload.output_channel.partition(":")
-                if _sep:
-                    channel = _ch
-                    chat_id = _cid
+                # El canal decide en qué scope de historial vive ese destino (el
+                # gateway entrega a "<usuario>/<sesion>" pero guarda bajo la sesión).
+                channel, chat_id = await self._dispatch.channel_sender.history_scope(
+                    payload.output_channel, agent_id=payload.agent_id
+                )
+            # Una entrega a un output_channel explícito SIEMPRE persiste, también en una
+            # corrida manual: el destino recibe un mensaje real (aviso, no leído), y sin
+            # fila en su historial ese mensaje se anuncia pero no se puede leer.
             result = await self._dispatch.llm_dispatcher.dispatch(
                 payload.agent_id,
                 payload.task,
@@ -403,7 +409,7 @@ class SchedulerService(IManualTaskRunner):
                 intermediate_sink=live_sink,
                 channel=channel,
                 chat_id=chat_id,
-                ephemeral=ephemeral,
+                ephemeral=ephemeral and not payload.output_channel,
                 skip_marker=SKIP_MARKER,
             )
             if payload.output_channel:

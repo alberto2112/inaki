@@ -206,7 +206,7 @@ else:
 | Trigger | Action |
 |---------|--------|
 | `channel_send` | `channel_router.send_message(target, text)` → `DispatchResult(original_target, resolved_target)` — the router applies a fallback cascade (native → override → default → hardcoded `~/.inaki/data/scheduler-fallback.log`). See [`flujo_ejecucion.md`](flujo_ejecucion.md). The `{original_target, resolved_target}` pair is persisted in `task_logs.metadata` (JSON) for traceability. **Si el `resolved_target` es un canal conversacional vivo** (su prefijo está entre los sinks nativos — hoy `telegram`) **y hay un agente dueño**, el texto enviado también se persiste como mensaje `Role.ASSISTANT` en el historial (`history.db`) de ese agente, en el scope `(channel, chat_id)` parseado del `resolved_target`. El dueño se resuelve `payload.agent_id or task.created_by` — por default quien agendó (`created_by`), o un agente explícito vía `agent_id` para publicar **en su nombre** (p. ej. un cronista que manda como `anacleto` para que el agente conversacional conserve el contexto). Así el agente conserva en su conversación lo que envió (paridad con `agent_send`). Si el mensaje cayó al fallback de archivo, o no hay agente dueño (origen CLI sin `agent_id`), o es una corrida manual (`run_task_now`/ephemeral) → **no** se persiste en historial. |
-| `agent_send` | `llm_dispatcher.dispatch(agent_id, prompt, tools)` → str result; if `output_channel` is defined, sends result to the channel |
+| `agent_send` | `llm_dispatcher.dispatch(agent_id, prompt, tools)` → str result; if `output_channel` is defined, sends result to the channel. The turn is persisted in the history scope the destination channel reports (`IChannelSender.history_scope` → `IChannelOutbound.history_chat_id`): for most channels the target's own `chat_id`; for `gateway` (`"<user>/<session>"`, `"<user>"` or a bare session id) the session the delivery lands in. So the final send (`record_history=False`) finds the turn's row |
 | `shell_exec` | `ShellExecAdapter` (port `IShellExecutor`): subprocess with command/working_dir/env_vars/timeout → stdout; RuntimeError if exit code != 0. On timeout the process is **killed** (no orphans). |
 | `consolidate_memory` | `consolidator.consolidate_all()` → str result |
 | `reconcile_memory` | `reconciler.reconcile(agent_id)` → str result. Runs `ReconcileMemoryUseCase` for the specified agent. |
@@ -344,9 +344,12 @@ If `log_enabled = true`, the run leaves a `TaskLog` tagged with
 scheduled one in the logs.
 
 **`agent_send` and `channel_send` run ephemeral on manual runs.** A manually-run
-`agent_send` dispatches with `ephemeral=True`: the agent loads the conversation
-history for context but the turn is **not persisted** and the sticky state is left
-untouched — testing a task does not pollute the real conversation. Likewise, a
+`agent_send` without `output_channel` dispatches with `ephemeral=True`: the agent loads
+the conversation history for context but the turn is **not persisted** and the sticky
+state is left untouched — testing a task does not pollute the real conversation. An
+`agent_send` **with** `output_channel` always persists, manual run or not: the
+destination receives a real message (notification, unread count), and without a row
+in its history that message would be announced but impossible to read. Likewise, a
 manually-run `channel_send` still sends the message but does **not** persist it to
 history (see the dispatch table for when a scheduled `channel_send` persists). The
 scheduled run (the normal loop) persists as before; the flag applies **only** to the

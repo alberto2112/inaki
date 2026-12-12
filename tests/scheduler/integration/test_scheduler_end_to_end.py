@@ -18,12 +18,17 @@ from inaki.scheduler.domain.task import (
     TaskStatus,
     TriggerType,
 )
+from inaki.kernel.domain.channel_router import parse_target
 from inaki.scheduler.service import SchedulerService
 
 
 def _make_dispatch(llm_output: str = "agent-result") -> MagicMock:
     dispatch = MagicMock()
     dispatch.channel_sender = AsyncMock()
+    # Default channel: its history scope is the target's own chat_id (like telegram).
+    dispatch.channel_sender.history_scope = AsyncMock(
+        side_effect=lambda target, agent_id=None: parse_target(target)
+    )
     dispatch.llm_dispatcher = AsyncMock(return_value=llm_output)
     dispatch.consolidator = AsyncMock()
     dispatch.consolidator.consolidate_all = AsyncMock(return_value="ok")

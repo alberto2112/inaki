@@ -67,6 +67,17 @@ class GatewayChannelOutbound(IChannelOutbound):
             caption=caption,
         )
 
+    async def history_chat_id(self, chat_id: str) -> str:
+        """La sesión donde cae una entrega a ``chat_id`` (la decide ``ProactiveDelivery``)."""
+        delivery = self._get_delivery()
+        if delivery is None:
+            raise RuntimeError(
+                "El canal gateway no está disponible (no se construyó en este proceso)."
+            )
+        return await delivery.history_chat_id(
+            agent_id=self._agent_id, history=self._history, chat_id=chat_id
+        )
+
     @staticmethod
     def _validate(kind: OutboundKind, text: str | None, sources: list[Path] | None) -> None:
         """Las precondiciones de ``IChannelOutbound.send``, antes de tocar nada."""

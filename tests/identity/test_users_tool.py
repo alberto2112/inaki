@@ -54,6 +54,9 @@ class FakeSender:
     def build_intermediate_sink(self, target: str, *, agent_id: str | None = None):
         raise NotImplementedError
 
+    async def history_scope(self, target: str, *, agent_id: str | None = None) -> tuple[str, str]:
+        raise NotImplementedError
+
 
 @pytest.fixture
 def store(tmp_path: Path) -> SqliteIdentityStore:

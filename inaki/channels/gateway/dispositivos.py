@@ -7,6 +7,11 @@ anunciada y flujo SSE abierto que se conectó más recientemente), le manda un
 ``device.tool_call`` SOLO a él y espera su respuesta (``POST /v1/device/tool-calls/{id}``)
 hasta el timeout de la tool.
 
+Un dispositivo puede COMPARTIR sus tools con los operadores (``shared_with_operators`` en
+el anuncio). Una llamada pedida por otro usuario (``solicitante``) solo llega a un
+dispositivo que comparte, y el evento lleva ``requested_by`` para que el teléfono muestre
+quién la pidió. Quién puede pedirla (solo operadores) lo decide la tool, no la central.
+
 Lo anunciado vive en memoria: la app lo reenvía en cada (re)conexión del SSE, y sin flujo
 abierto un dispositivo nunca es destino. Las políticas (solo contactos, confirmación) las
 aplica el teléfono al ejecutar; el servidor no las replica.
@@ -40,6 +45,15 @@ EVENTO_LLAMADA = "device.tool_call"
 
 ERROR_NO_DISPONIBLE = "device_unavailable"
 ERROR_TIMEOUT = "device_timeout"
+ERROR_NO_COMPARTIDO = "not_shared"
+
+
+@dataclass(frozen=True)
+class Solicitante:
+    """El usuario que pide una llamada al teléfono de OTRO usuario."""
+
+    id: str
+    nombre: str
 
 
 class LlamadaDesconocidaError(Exception):
@@ -91,44 +105,89 @@ class CentralDeDispositivos:
         self._reloj = reloj or (lambda: datetime.now(timezone.utc))
         self._timeouts = dict(timeouts or TIMEOUTS_SEGUNDOS)
         self._anunciadas: dict[str, frozenset[str]] = {}
+        self._compartidos: set[str] = set()
         self._llamadas: dict[str, _Llamada] = {}
 
     # --- anuncio ------------------------------------------------------------------
 
-    def anunciar(self, device_id: str, tools: Iterable[str]) -> list[str]:
-        """Guarda el conjunto habilitado del dispositivo (pisa el anterior).
+    def anunciar(
+        self, device_id: str, tools: Iterable[str], *, compartido: bool = False
+    ) -> list[str]:
+        """Guarda el conjunto habilitado del dispositivo y si lo comparte (pisa lo anterior).
 
         Devuelve los nombres aceptados, ordenados; los desconocidos se ignoran.
         """
         aceptadas = sorted({t for t in tools if t in self._timeouts})
         self._anunciadas[device_id] = frozenset(aceptadas)
-        logger.info("Gateway: el dispositivo %s anunció %d tools.", device_id, len(aceptadas))
+        if compartido:
+            self._compartidos.add(device_id)
+        else:
+            self._compartidos.discard(device_id)
+        logger.info(
+            "Gateway: el dispositivo %s anunció %d tools (compartidas: %s).",
+            device_id,
+            len(aceptadas),
+            "sí" if compartido else "no",
+        )
         return aceptadas
+
+    def compartido(self, device_id: str) -> bool:
+        return device_id in self._compartidos
 
     def anunciadas(self, device_id: str) -> frozenset[str]:
         return self._anunciadas.get(device_id, frozenset())
 
-    def destino(self, usuario_id: str, tool: str) -> str | None:
-        """El dispositivo del usuario con ``tool`` anunciada y flujo abierto más reciente."""
+    def destino(self, usuario_id: str, tool: str, *, compartido: bool = False) -> str | None:
+        """El dispositivo del usuario con ``tool`` anunciada y flujo abierto más reciente.
+
+        Con ``compartido`` solo cuenta un dispositivo que comparte sus tools.
+        """
         for device_id in self._hub.dispositivos_conectados(usuario_id):
-            if tool in self.anunciadas(device_id):
+            if tool in self.anunciadas(device_id) and (
+                not compartido or self.compartido(device_id)
+            ):
                 return device_id
         return None
 
     # --- llamada ------------------------------------------------------------------
 
     async def llamar(
-        self, usuario_id: str, tool: str, args: dict[str, Any]
+        self,
+        usuario_id: str,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        solicitante: Solicitante | None = None,
     ) -> RespuestaDeDispositivo:
-        """Manda la llamada al dispositivo destino y espera su respuesta o el timeout."""
+        """Manda la llamada al dispositivo destino y espera su respuesta o el timeout.
+
+        ``solicitante`` marca una llamada pedida por otro usuario: solo llega a un
+        dispositivo que comparte, y el evento lleva ``requested_by``.
+        """
         if tool not in self._timeouts:
             raise ValueError(f"Tool de dispositivo desconocida: {tool!r}")
-        device_id = self.destino(usuario_id, tool)
+        device_id = self.destino(usuario_id, tool, compartido=solicitante is not None)
         if device_id is None:
+            if solicitante is not None and self.destino(usuario_id, tool) is not None:
+                return RespuestaDeDispositivo.fallo(
+                    ERROR_NO_COMPARTIDO,
+                    f"This user's phone has '{tool}' enabled but does not share its device "
+                    "tools with operators. Only the owner can turn sharing on in the app.",
+                )
+            if solicitante is not None:
+                return RespuestaDeDispositivo.fallo(
+                    ERROR_NO_DISPONIBLE,
+                    f"No phone of this user is connected with '{tool}' enabled right now.",
+                )
             return RespuestaDeDispositivo.fallo(
                 ERROR_NO_DISPONIBLE,
-                f"No connected device of this user has '{tool}' enabled.",
+                f"No connected phone of this user has '{tool}' enabled. This is about the "
+                "phone of the user in this conversation; to reach another user's phone pass "
+                "'owner' (operators only, and only if that user shares their device tools).",
             )
+        evento: dict[str, Any] = {"tool": tool, "args": args}
+        if solicitante is not None:
+            evento["requested_by"] = {"id": solicitante.id, "name": solicitante.nombre}
         espera = self._timeouts[tool]
         call_id = secrets.token_urlsafe(16)
         expira = self._reloj() + timedelta(seconds=espera)
@@ -140,7 +199,7 @@ class CentralDeDispositivos:
                 usuario_id,
                 device_id,
                 EVENTO_LLAMADA,
-                {"call_id": call_id, "tool": tool, "args": args, "expira": _iso(expira)},
+                {"call_id": call_id, **evento, "expira": _iso(expira)},
             )
             if not entregados:
                 # El flujo se cerró entre elegir el destino y publicar.

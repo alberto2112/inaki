@@ -928,7 +928,9 @@ def _wire_gateway(
         return registros.enlaces.get("gateway")
 
     b.outbounds.register(build_gateway_outbound(_canal, history=b.history, agent_id=b.cfg.id))
-    for tool in build_gateway_device_tools(_canal, contexto_del_turno.get_turn_scope):
+    for tool in build_gateway_device_tools(
+        _canal, contexto_del_turno.get_turn_scope, directorio=harness.identity.store
+    ):
         b.tools.register(tool)
 
 

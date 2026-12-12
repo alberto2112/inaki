@@ -5,6 +5,11 @@ Cada una manda la llamada al teléfono del usuario del turno a través de la
 de la identidad del turno (``("user", <usuario_id>)``): un turno sin usuario vinculado (un
 grupo, el scheduler) no tiene teléfono al que llamar y recibe ``device_unavailable``.
 
+Con ``owner`` la llamada va al teléfono de OTRO usuario, resuelto por nombre (sin
+mayúsculas ni tildes) o por id en el directorio de usuarios. Solo un operador puede
+hacerlo (``not_operator``), y la central solo llega a un teléfono que comparte sus tools
+(``not_shared``). Un ``owner`` que es el propio usuario es la llamada de siempre.
+
 La central es del canal global (pasada 5 del ensamblado); las tools son por agente
 (pasada 3), así que la resuelven por enlace tardío (``get_central``).
 """
@@ -12,24 +17,53 @@ La central es del canal global (pasada 5 del ensamblado); las tools son por agen
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from inaki.channels.gateway.dispositivos import (
+    ERROR_NO_COMPARTIDO,
     ERROR_NO_DISPONIBLE,
     ERROR_TIMEOUT,
     CentralDeDispositivos,
     RespuestaDeDispositivo,
+    Solicitante,
 )
+from inaki.channels.gateway.ports import DirectorioDeUsuarios, UsuarioDelDirectorio
+from inaki.kernel.domain.identity import Rol
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.shared.channel_context import TurnScope
 from inaki.shared.identity import CANAL_USUARIO
 
 MAX_DESTINATARIOS_SMS = 20
 
+ERROR_NO_OPERADOR = "not_operator"
+ERROR_OWNER_DESCONOCIDO = "unknown_owner"
+ERROR_OWNER_AMBIGUO = "ambiguous_owner"
+
+_OWNER_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Name (or user id) of ANOTHER user whose phone to use. Omit it for the phone of the "
+        "user in this conversation. Only operators may use it, and only if that user shares "
+        "their device tools."
+    ),
+}
+
+_ERRORES_DE_OWNER = (
+    "When 'owner' is used: not_operator (only operators can reach another user's phone; "
+    "explain that, do not guess other causes), not_shared (that user does not share their "
+    "device tools), unknown_owner, ambiguous_owner (several users match: ask which one and "
+    "call again with the id listed)."
+)
+
 _NO_REINTENTABLES = frozenset(
     {
         ERROR_NO_DISPONIBLE,
+        ERROR_NO_COMPARTIDO,
+        ERROR_NO_OPERADOR,
+        ERROR_OWNER_DESCONOCIDO,
+        ERROR_OWNER_AMBIGUO,
         "tool_disabled",
         "permission_denied",
         "invalid_args",
@@ -40,6 +74,29 @@ _NO_REINTENTABLES = frozenset(
 """Errores que no cambian por repetir la misma llamada enseguida."""
 
 
+def _normalizar(nombre: str) -> str:
+    """Sin mayúsculas, sin tildes y con los espacios colapsados: ``"  José  Pérez"`` →
+    ``"jose perez"``."""
+    descompuesto = unicodedata.normalize("NFKD", nombre)
+    sin_tildes = "".join(c for c in descompuesto if not unicodedata.combining(c))
+    return " ".join(sin_tildes.casefold().split())
+
+
+def _coincidencias(
+    usuarios: Sequence[UsuarioDelDirectorio], owner: str
+) -> list[UsuarioDelDirectorio]:
+    """Los usuarios activos cuyo id es ``owner`` o cuyo nombre coincide normalizado.
+
+    Un id exacto gana: es la forma de desambiguar dos nombres iguales.
+    """
+    activos = [u for u in usuarios if u.revocado_en is None]
+    por_id = [u for u in activos if u.id == owner.strip()]
+    if por_id:
+        return por_id
+    buscado = _normalizar(owner)
+    return [u for u in activos if _normalizar(u.nombre) == buscado]
+
+
 class _ToolDeDispositivo(ITool):
     """Base: resuelve usuario y central, llama y traduce la respuesta a ``ToolResult``."""
 
@@ -48,9 +105,12 @@ class _ToolDeDispositivo(ITool):
         *,
         get_central: Callable[[], CentralDeDispositivos | None],
         get_turn_scope: Callable[[], TurnScope | None],
+        get_directorio: Callable[[], DirectorioDeUsuarios | None] | None = None,
     ) -> None:
         self._get_central = get_central
         self._get_turn_scope = get_turn_scope
+        self._get_directorio = get_directorio or (lambda: None)
+        self.parameters_schema = _con_owner(type(self).parameters_schema)
 
     def _args(self, kwargs: dict[str, Any]) -> dict[str, Any] | str:
         """Los args que viajan al teléfono, o el texto del error si no son válidos."""
@@ -67,7 +127,43 @@ class _ToolDeDispositivo(ITool):
             return None
         return scope.identidad.chat_id or None
 
+    async def _resolver_owner(
+        self, usuario: str, owner: str
+    ) -> tuple[str, Solicitante | None] | RespuestaDeDispositivo:
+        """``(dueño, solicitante)`` de la llamada, o el error que corta antes de llamar.
+
+        El solicitante es ``None`` cuando el dueño es el propio usuario del turno.
+        """
+        directorio = self._get_directorio()
+        usuarios = list(await directorio.listar_usuarios()) if directorio else []
+        candidatos = _coincidencias(usuarios, owner)
+        if len(candidatos) == 1 and candidatos[0].id == usuario:
+            return usuario, None
+        # El rol se mira ANTES de contar nada sobre los demás: a quien no es operador ni
+        # ``unknown_owner`` ni ``ambiguous_owner`` le revelan qué usuarios existen.
+        quien = next((u for u in usuarios if u.id == usuario and u.revocado_en is None), None)
+        if quien is None or quien.rol != Rol.OPERADOR:
+            return RespuestaDeDispositivo.fallo(
+                ERROR_NO_OPERADOR,
+                "Only operators can use another user's phone; the user in this conversation "
+                "is not an operator. The other user's phone settings have nothing to do "
+                "with it.",
+            )
+        if not candidatos:
+            return RespuestaDeDispositivo.fallo(
+                ERROR_OWNER_DESCONOCIDO, f"No active user is called {owner.strip()!r}."
+            )
+        if len(candidatos) > 1:
+            lista = ", ".join(f"{c.nombre} (id: {c.id})" for c in candidatos)
+            return RespuestaDeDispositivo.fallo(
+                ERROR_OWNER_AMBIGUO,
+                f"Several users match {owner.strip()!r}: {lista}. Ask which one and pass "
+                "its id as 'owner'.",
+            )
+        return candidatos[0].id, Solicitante(id=quien.id, nombre=quien.nombre)
+
     async def execute(self, **kwargs: Any) -> ToolResult:
+        owner = kwargs.pop("owner", None)
         args = self._args(kwargs)
         if isinstance(args, str):
             return self._fallo(RespuestaDeDispositivo.fallo("invalid_args", args))
@@ -86,7 +182,17 @@ class _ToolDeDispositivo(ITool):
                     ERROR_NO_DISPONIBLE, "The gateway channel is not running."
                 )
             )
-        respuesta = await central.llamar(usuario, self.name, args)
+        if isinstance(owner, str) and owner.strip():
+            resuelto = await self._resolver_owner(usuario, owner)
+            if isinstance(resuelto, RespuestaDeDispositivo):
+                return self._fallo(resuelto)
+            dueno, solicitante = resuelto
+        else:
+            dueno, solicitante = usuario, None
+        if solicitante is None:
+            respuesta = await central.llamar(dueno, self.name, args)
+        else:
+            respuesta = await central.llamar(dueno, self.name, args, solicitante=solicitante)
         if not respuesta.ok:
             return self._fallo(respuesta)
         return ToolResult(
@@ -109,6 +215,11 @@ class _ToolDeDispositivo(ITool):
         )
 
 
+def _con_owner(schema: dict[str, Any]) -> dict[str, Any]:
+    """El schema de la tool con ``owner`` opcional agregado a sus propiedades."""
+    return {**schema, "properties": {**schema.get("properties", {}), "owner": _OWNER_SCHEMA}}
+
+
 def _texto(kwargs: dict[str, Any], campo: str) -> str | None:
     valor = kwargs.get(campo)
     if not isinstance(valor, str) or not valor.strip():
@@ -123,6 +234,7 @@ class NotifyTool(_ToolDeDispositivo):
         'asks to be notified or reminded on their phone. Returns {"shown": true} on success. '
         "Errors: device_unavailable (no phone connected with this tool enabled), "
         "device_timeout, tool_disabled, permission_denied."
+        " " + _ERRORES_DE_OWNER
     )
     routing_keywords = (
         "notificación en el móvil, avísame en el teléfono, notifícame, push; "
@@ -152,6 +264,7 @@ class GetLocationTool(_ToolDeDispositivo):
         '{"lat", "lon", "accuracy_m", "time"} with time in ISO-8601 UTC. Errors: '
         "device_unavailable (no phone connected with this tool enabled), device_timeout, "
         "tool_disabled, permission_denied, location_unavailable."
+        " " + _ERRORES_DE_OWNER
     )
     routing_keywords = (
         "dónde estoy, mi ubicación, localización del móvil, GPS; "
@@ -177,6 +290,7 @@ class SendSmsTool(_ToolDeDispositivo):
         "sent and it is not a refusal: ask the user before trying again). Never resend after "
         "device_timeout without asking the user: the SMS may have gone out. When the user "
         "names a person instead of a number, call find_contact first."
+        " " + _ERRORES_DE_OWNER
     )
     routing_keywords = (
         "enviar SMS, mandar un mensaje de texto, escribir un SMS a; "
@@ -227,6 +341,7 @@ class FindContactTool(_ToolDeDispositivo):
         "send_sms when the user gives a name. If several contacts or numbers match, ask the "
         "user which one before sending anything. Errors: device_unavailable, device_timeout, "
         "tool_disabled, permission_denied, invalid_args."
+        " " + _ERRORES_DE_OWNER
     )
     routing_keywords = (
         "buscar contacto, número de teléfono de, agenda, contactos del móvil; "
@@ -258,8 +373,9 @@ def construir_tools_de_dispositivo(
     *,
     get_central: Callable[[], CentralDeDispositivos | None],
     get_turn_scope: Callable[[], TurnScope | None],
+    get_directorio: Callable[[], DirectorioDeUsuarios | None] | None = None,
 ) -> list[ITool]:
     return [
-        cls(get_central=get_central, get_turn_scope=get_turn_scope)
+        cls(get_central=get_central, get_turn_scope=get_turn_scope, get_directorio=get_directorio)
         for cls in (NotifyTool, GetLocationTool, SendSmsTool, FindContactTool)
     ]

@@ -1,4 +1,5 @@
-"""Rutas ``/v1/device/*``: el anuncio de tools del dispositivo y las respuestas a sus llamadas."""
+"""Rutas ``/v1/device/*``: el anuncio de tools del dispositivo (y si las comparte con los
+operadores) y las respuestas a sus llamadas."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ class AnuncioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tools: list[str] = Field(max_length=50)
+    shared_with_operators: bool = False
 
 
 class RespuestaRequest(BaseModel):
@@ -52,7 +54,10 @@ def registrar_rutas_dispositivo(
     async def anunciar(
         cuerpo: AnuncioRequest, auth: Autenticado = Depends(autenticado)
     ) -> dict[str, Any]:
-        return {"tools": central.anunciar(auth.dispositivo.device_id, cuerpo.tools)}
+        aceptadas = central.anunciar(
+            auth.dispositivo.device_id, cuerpo.tools, compartido=cuerpo.shared_with_operators
+        )
+        return {"tools": aceptadas, "shared_with_operators": cuerpo.shared_with_operators}
 
     @app.post("/v1/device/tool-calls/{call_id}", status_code=204)
     async def responder(

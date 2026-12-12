@@ -107,7 +107,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
-| `PUT /v1/device/tools` | `{tools: [...]}` (tope 50) | 200 `{tools}` (las aceptadas; las desconocidas se ignoran) | |
+| `PUT /v1/device/tools` | `{tools: [...], shared_with_operators?: bool}` (tope 50; el flag por defecto `false`) | 200 `{tools, shared_with_operators}` (las aceptadas; las desconocidas se ignoran) | |
 | `POST /v1/device/tool-calls/{call_id}` | `{estado: "ok", resultado}` o `{estado: "error", error, detalle?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
 
 Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
@@ -281,13 +281,22 @@ fija el documento de la app; acá, lo que hace el servidor:
 
 1. **Anuncio.** La app manda su conjunto COMPLETO de tools habilitadas con
    `PUT /v1/device/tools` en cada (re)conexión del SSE y en cada cambio. Se guarda por
-   `device_id` en memoria y se pisa: tras un reinicio la app lo reenvía al reconectar.
+   `device_id` en memoria y se pisa: tras un reinicio la app lo reenvía al reconectar. Lleva
+   también `shared_with_operators` (falta → `false`), que se pisa igual.
 2. **Llamada.** El usuario sale de la identidad del turno (`("user", <usuario_id>)`): un turno
    sin usuario vinculado (un grupo, el scheduler) recibe `device_unavailable`. El destino es el
    dispositivo del usuario con la tool anunciada y flujo SSE abierto que se conectó más
    recientemente; sin destino, `device_unavailable` al instante. Si hay, recibe un transitorio
    `device.tool_call` con `{call_id, tool, args, expira}` (solo sus flujos, vía
    `HubEventos.publicar_a_dispositivo`).
+   **Otro dueño.** Las cuatro tools aceptan `owner` opcional: el nombre (sin mayúsculas ni
+   tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
+   `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
+   el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
+   (`not_operator`; un invitado nunca llega al teléfono de otro) y el destino solo puede ser un
+   dispositivo que comparte (`shared_with_operators`): con la tool anunciada pero sin
+   compartir → `not_shared`. El evento lleva además `requested_by: {id, name}` para que la app
+   muestre quién pidió la llamada.
 3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
    (hasta `expira`; después, 404).

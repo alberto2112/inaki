@@ -259,7 +259,7 @@ async def test_put_device_tools_devuelve_lo_aceptado_y_lo_guarda_por_dispositivo
     )
 
     assert r.status_code == 200
-    assert r.json() == {"tools": ["notify", "send_sms"]}
+    assert r.json() == {"tools": ["notify", "send_sms"], "shared_with_operators": False}
     assert app.state.dispositivos.anunciadas("a") == {"notify", "send_sms"}
     assert app.state.dispositivos.anunciadas("b") == frozenset()
 
@@ -396,7 +396,7 @@ def test_las_tools_de_dispositivo_con_sus_schemas() -> None:
 
     assert set(tools) == {"notify", "get_location", "send_sms", "find_contact"}
     assert tools["notify"].parameters_schema["required"] == ["title", "text"]
-    assert tools["get_location"].parameters_schema["properties"] == {}
+    assert set(tools["get_location"].parameters_schema["properties"]) == {"owner"}
     to = tools["send_sms"].parameters_schema["properties"]["to"]
     assert (to["type"], to["minItems"], to["maxItems"]) == ("array", 1, 20)
     assert tools["find_contact"].parameters_schema["required"] == ["query"]
@@ -525,3 +525,295 @@ async def test_find_contact_solo_reintenta_el_timeout(error: str, reintentable: 
 async def test_find_contact_anunciada_es_aceptada(tmp_path: Path) -> None:
     central = CentralDeDispositivos(_hub(tmp_path))
     assert central.anunciar("a", ["send_sms", "find_contact"]) == ["find_contact", "send_sms"]
+
+
+# --- compartir con operadores --------------------------------------------------------------
+
+from datetime import timezone  # noqa: E402
+
+from inaki.channels.gateway.dispositivos import (  # noqa: E402
+    ERROR_NO_COMPARTIDO,
+    Solicitante,
+)
+from inaki.identity.domain.usuario import Usuario  # noqa: E402
+
+LUIS = Solicitante(id="luis", nombre="Luis")
+
+
+async def test_el_anuncio_guarda_si_el_dispositivo_comparte_y_por_defecto_no(
+    tmp_path: Path,
+) -> None:
+    central = CentralDeDispositivos(_hub(tmp_path))
+
+    central.anunciar("a", ["notify"], compartido=True)
+    central.anunciar("b", ["notify"])
+
+    assert (central.compartido("a"), central.compartido("b")) == (True, False)
+    central.anunciar("a", ["notify"])  # el anuncio es estado completo: pisa también el flag
+    assert central.compartido("a") is False
+
+
+async def test_otro_usuario_solo_llega_a_un_dispositivo_que_comparte_y_lleva_el_solicitante(
+    tmp_path: Path,
+) -> None:
+    hub = _hub(tmp_path)
+    central = CentralDeDispositivos(hub)
+    central.anunciar("privado", ["get_location"])
+    central.anunciar("compartido", ["get_location"], compartido=True)
+    tel_compartido = Telefono(hub, "marta", "compartido")
+    tel_privado = Telefono(hub, "marta", "privado")  # el más reciente, pero no comparte
+
+    tarea = asyncio.create_task(
+        central.llamar("marta", "get_location", {}, solicitante=LUIS)
+    )
+    llamada = await tel_compartido.siguiente_llamada()
+
+    assert llamada["requested_by"] == {"id": "luis", "name": "Luis"}
+    assert await tel_privado.nada()
+    central.resolver("compartido", llamada["call_id"], RespuestaDeDispositivo(True, {"lat": 1}))
+    assert (await tarea).ok
+
+
+async def test_la_llamada_propia_no_lleva_requested_by(tmp_path: Path) -> None:
+    hub = _hub(tmp_path)
+    central = CentralDeDispositivos(hub)
+    central.anunciar("a", ["notify"], compartido=True)
+    tel = Telefono(hub, "marta", "a")
+
+    tarea = asyncio.create_task(central.llamar("marta", "notify", {"title": "t", "text": "x"}))
+    llamada = await tel.siguiente_llamada()
+
+    assert "requested_by" not in llamada
+    central.resolver("a", llamada["call_id"], RespuestaDeDispositivo(True, {"shown": True}))
+    await tarea
+
+
+async def test_sin_dispositivo_compartido_otro_usuario_recibe_not_shared(tmp_path: Path) -> None:
+    hub = _hub(tmp_path)
+    central = CentralDeDispositivos(hub)
+    central.anunciar("a", ["get_location"])
+    tel = Telefono(hub, "marta", "a")
+
+    respuesta = await central.llamar("marta", "get_location", {}, solicitante=LUIS)
+
+    assert (respuesta.ok, respuesta.error) == (False, ERROR_NO_COMPARTIDO)
+    assert await tel.nada()
+
+
+async def test_sin_ningun_dispositivo_conectado_otro_usuario_recibe_device_unavailable(
+    tmp_path: Path,
+) -> None:
+    central = CentralDeDispositivos(_hub(tmp_path))
+
+    respuesta = await central.llamar("marta", "get_location", {}, solicitante=LUIS)
+
+    assert respuesta.error == "device_unavailable"
+
+
+async def test_put_device_tools_acepta_y_devuelve_shared_with_operators(
+    http: tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]],
+) -> None:
+    cliente, app, h = http
+
+    con = await cliente.put(
+        "/v1/device/tools",
+        json={"tools": ["notify"], "shared_with_operators": True},
+        headers=h["a"],
+    )
+    sin = await cliente.put("/v1/device/tools", json={"tools": ["notify"]}, headers=h["b"])
+
+    assert con.json() == {"tools": ["notify"], "shared_with_operators": True}
+    assert sin.json() == {"tools": ["notify"], "shared_with_operators": False}
+    assert app.state.dispositivos.compartido("a") is True
+    assert app.state.dispositivos.compartido("b") is False
+
+
+class CentralConSolicitante(CentralFalsa):
+    def __init__(self, respuesta: RespuestaDeDispositivo) -> None:
+        super().__init__(respuesta)
+        self.solicitantes: list[Solicitante | None] = []
+
+    async def llamar(  # type: ignore[override]
+        self,
+        usuario_id: str,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        solicitante: Solicitante | None = None,
+    ) -> RespuestaDeDispositivo:
+        self.solicitantes.append(solicitante)
+        return await super().llamar(usuario_id, tool, args)
+
+
+class DirectorioFalso:
+    def __init__(self, *usuarios: Usuario) -> None:
+        self.usuarios = list(usuarios)
+
+    async def listar_usuarios(self) -> list[Usuario]:
+        return self.usuarios
+
+
+def _u(id_: str, nombre: str, rol: Rol = Rol.INVITADO, revocado: bool = False) -> Usuario:
+    revocado_en = datetime(2026, 1, 1, tzinfo=timezone.utc) if revocado else None
+    return Usuario(id=id_, nombre=nombre, rol=rol, revocado_en=revocado_en)
+
+
+ALBERTO = _u("alberto", "Alberto Pérez", Rol.OPERADOR)
+OPERADORA = _u("marta", "Marta", Rol.OPERADOR)
+PADRE = _u("padre", "Papá")
+
+
+def _location(
+    central: CentralFalsa, quien: str, directorio: DirectorioFalso | None
+) -> GetLocationTool:
+    return GetLocationTool(
+        get_central=lambda: central,  # type: ignore[arg-type,return-value]
+        get_turn_scope=_scope_de(quien),
+        get_directorio=(lambda: directorio) if directorio else None,  # type: ignore[arg-type,return-value]
+    )
+
+
+async def test_un_operador_llama_al_telefono_de_otro_por_su_nombre_sin_tildes_ni_mayusculas() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {"lat": 1.0}))
+    tool = _location(central, "marta", DirectorioFalso(ALBERTO, OPERADORA, PADRE))
+
+    resultado = await tool.execute(owner="  alberto perez ")
+
+    assert resultado.success
+    assert central.llamadas == [("alberto", "get_location", {})]
+    assert central.solicitantes == [Solicitante(id="marta", nombre="Marta")]
+
+
+async def test_el_owner_tambien_se_acepta_por_id() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(central, "marta", DirectorioFalso(ALBERTO, OPERADORA))
+
+    await tool.execute(owner="alberto")
+
+    assert central.llamadas == [("alberto", "get_location", {})]
+
+
+async def test_un_invitado_no_llega_al_telefono_de_otro() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(central, "padre", DirectorioFalso(ALBERTO, PADRE))
+
+    resultado = await tool.execute(owner="Alberto Pérez")
+
+    assert (resultado.success, resultado.error, resultado.retryable) == (
+        False,
+        "not_operator",
+        False,
+    )
+    assert central.llamadas == []
+
+
+async def test_owner_desconocido_o_revocado_es_unknown_owner() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    revocado = _u("ex", "Exa", Rol.OPERADOR, revocado=True)
+    tool = _location(central, "marta", DirectorioFalso(OPERADORA, revocado))
+
+    for owner in ("Nadie", "Exa", "ex"):
+        resultado = await tool.execute(owner=owner)
+        assert resultado.error == "unknown_owner"
+    assert central.llamadas == []
+
+
+async def test_dos_usuarios_con_el_mismo_nombre_es_ambiguous_owner_con_los_candidatos() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(
+        central,
+        "marta",
+        DirectorioFalso(OPERADORA, _u("ana-1", "Ana"), _u("ana-2", "ANA")),
+    )
+
+    resultado = await tool.execute(owner="ana")
+
+    assert resultado.error == "ambiguous_owner"
+    detalle = json.loads(resultado.output)["detalle"]
+    assert "ana-1" in detalle and "ana-2" in detalle
+    assert central.llamadas == []
+
+
+async def test_owner_que_es_el_propio_usuario_es_la_llamada_de_siempre() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(central, "padre", DirectorioFalso(ALBERTO, PADRE))
+
+    resultado = await tool.execute(owner="papá")
+
+    assert resultado.success
+    assert central.llamadas == [("padre", "get_location", {})]
+    assert central.solicitantes == [None]
+
+
+async def test_owner_vacio_es_la_llamada_de_siempre() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(central, "padre", None)
+
+    await tool.execute(owner="  ")
+
+    assert central.llamadas == [("padre", "get_location", {})]
+
+
+async def test_not_shared_llega_al_modelo_sin_reintento() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo.fallo(ERROR_NO_COMPARTIDO, "x"))
+    tool = _location(central, "marta", DirectorioFalso(ALBERTO, OPERADORA))
+
+    resultado = await tool.execute(owner="alberto")
+
+    assert (resultado.error, resultado.retryable) == (ERROR_NO_COMPARTIDO, False)
+
+
+def test_todas_las_tools_de_dispositivo_aceptan_owner_opcional() -> None:
+    for tool in construir_tools_de_dispositivo(
+        get_central=lambda: None, get_turn_scope=_scope_de(None)
+    ):
+        assert tool.parameters_schema["properties"]["owner"]["type"] == "string"
+        assert "owner" not in tool.parameters_schema.get("required", [])
+        assert "not_shared" in tool.description
+
+
+@pytest.mark.parametrize("owner", ["Ana", "Nadie", "ana-1"])
+async def test_un_invitado_no_averigua_otros_usuarios_por_owner(owner: str) -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(
+        central, "padre", DirectorioFalso(PADRE, _u("ana-1", "Ana"), _u("ana-2", "Ana"))
+    )
+
+    resultado = await tool.execute(owner=owner)
+
+    assert resultado.error == "not_operator"
+    assert "ana-" not in resultado.output
+    assert central.llamadas == []
+
+
+async def test_un_operador_revocado_no_llega_al_telefono_de_otro() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    revocada = _u("marta", "Marta", Rol.OPERADOR, revocado=True)
+    tool = _location(central, "marta", DirectorioFalso(ALBERTO, revocada))
+
+    resultado = await tool.execute(owner="alberto")
+
+    assert resultado.error == "not_operator"
+    assert central.llamadas == []
+
+
+async def test_un_turno_sin_usuario_con_owner_es_device_unavailable() -> None:
+    central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
+    tool = _location(central, None, DirectorioFalso(ALBERTO))  # type: ignore[arg-type]
+
+    resultado = await tool.execute(owner="alberto")
+
+    assert resultado.error == "device_unavailable"
+    assert central.llamadas == []
+
+
+async def test_reanunciar_sin_el_campo_deja_de_compartir(tmp_path: Path) -> None:
+    hub = _hub(tmp_path)
+    central = CentralDeDispositivos(hub)
+    central.anunciar("a", ["get_location"], compartido=True)
+    central.anunciar("a", ["get_location"])
+    Telefono(hub, "marta", "a")
+
+    respuesta = await central.llamar("marta", "get_location", {}, solicitante=LUIS)
+
+    assert respuesta.error == ERROR_NO_COMPARTIDO

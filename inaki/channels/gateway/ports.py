@@ -6,9 +6,12 @@ mínima de lo que consume y el ``AgentRuntime`` real la satisface por duck-typin
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Protocol
 
 from inaki.kernel.conversation_history import ConversationHistory
+from inaki.kernel.domain.identity import Rol
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.kernel.run_agent import RunAgentUseCase
@@ -133,3 +136,26 @@ class HistorialPaginable(Protocol):
         before_id: int | None,
         limit: int,
     ) -> list[tuple[int, Message]]: ...
+
+
+class UsuarioDelDirectorio(Protocol):
+    """Lo que las tools de dispositivo leen de un usuario (``Usuario`` de ``identity``)."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def nombre(self) -> str: ...
+
+    @property
+    def rol(self) -> Rol: ...
+
+    @property
+    def revocado_en(self) -> datetime | None: ...
+
+
+class DirectorioDeUsuarios(Protocol):
+    """Los usuarios del servidor: con él una tool de dispositivo resuelve ``owner`` y el
+    rol de quien la pide. El ``IIdentityStore`` real lo satisface por duck-typing."""
+
+    async def listar_usuarios(self) -> Sequence[UsuarioDelDirectorio]: ...

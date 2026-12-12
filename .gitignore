@@ -28,6 +28,8 @@ data/
 models/
 openspec/
 graphify-out/
+# Organic Driven Development: bitácora local de tareas (`odd/tasks/`).
+odd/
 
 # Python
 __pycache__/
@@ -46,6 +48,7 @@ build/
 .env
 .env.*
 *.log
+*.lock
 
 # custom tools and skills
 ext/

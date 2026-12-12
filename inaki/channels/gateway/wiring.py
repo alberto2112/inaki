@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from inaki.channels.gateway.auth import CANAL
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.entrega import EntregaProactiva
@@ -23,8 +24,15 @@ def build_gateway_channel(
     agentes: Mapping[str, AgenteAlcanzable],
     identity_gate: IIdentityGate,
 ) -> IChannel:
-    """Un ``GatewayChannel`` por proceso, con SOLO los agentes que declaran el canal."""
-    return GatewayChannel(listener, agentes, identity_gate)
+    """Un ``GatewayChannel`` por proceso, con SOLO los agentes que declaran el canal.
+
+    Registra en cada uno la fuente de instrucciones por sesión: así todo turno de una
+    sesión del gateway (también un recordatorio o un ``[bg-N]`` que vuelve a ella) las ve.
+    """
+    canal = GatewayChannel(listener, agentes, identity_gate)
+    for agente in agentes.values():
+        agente.run_agent.registrar_instrucciones_de_canal(CANAL, canal.instrucciones)
+    return canal
 
 
 def build_gateway_outbound(

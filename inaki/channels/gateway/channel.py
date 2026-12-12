@@ -21,7 +21,7 @@ from inaki.channels.gateway.entrega import EntregaProactiva
 from inaki.channels.gateway.ficheros import AlmacenFicheros, SqliteFicheros
 from inaki.channels.gateway.hub import HubEventos
 from inaki.channels.gateway.ports import AgenteAlcanzable
-from inaki.channels.gateway.servicio import ServicioSesiones
+from inaki.channels.gateway.servicio import InstruccionesDeSesion, ServicioSesiones
 from inaki.channels.gateway.sesiones import SqliteSesiones
 from inaki.channels.gateway.store import SqliteDispositivos
 from inaki.channels.gateway.tls import asegurar_certificado
@@ -65,6 +65,8 @@ class GatewayChannel(IChannel):
         self.hub = HubEventos(self._sesiones, retencion_horas=config.event_retention_hours)
         """Hub SSE del canal: el turno y la entrega proactiva publican por acá."""
         servicio = ServicioSesiones(self._sesiones, self.hub)
+        self.instrucciones = InstruccionesDeSesion(self._sesiones)
+        """Instrucciones por sesión: el wiring la registra en el ``run_agent`` de cada agente."""
         self._ficheros = SqliteFicheros(config.db_filename)
         almacen = AlmacenFicheros(self._ficheros)
         self.turnos = GestorTurnos(

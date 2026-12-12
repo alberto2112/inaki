@@ -39,6 +39,7 @@ from inaki.kernel.domain.historial_protocolar import (
 from inaki.kernel.domain.inflight import IInflightSource
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 from inaki.kernel.ports.channel_port import IIntermediateSink
+from inaki.kernel.ports.conversation_instructions_port import IInstruccionesDeConversacion
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.history_port import IHistoryStore, ToolOutputArchive
 from inaki.kernel.ports.knowledge_port import IKnowledgeRetriever
@@ -342,6 +343,8 @@ class RunAgentUseCase:
         # Extra sections injected by wire_delegation (task 6.1).
         # Empty by default — non-breaking when delegation is disabled.
         self._extra_system_sections: list[str] = []
+        # Fuentes de instrucciones por conversación, una por canal que las registre.
+        self._instrucciones_por_canal: dict[str, IInstruccionesDeConversacion] = {}
 
     def set_background_queue(self, queue: IBackgroundDelegationQueue | None) -> None:
         """Inyecta la cola de background-delegation tras la construcción del use case.
@@ -369,6 +372,38 @@ class RunAgentUseCase:
         discovery section. Safe to call multiple times — replaces the list.
         """
         self._extra_system_sections = list(sections)
+
+    def registrar_instrucciones_de_canal(
+        self, channel: str, fuente: IInstruccionesDeConversacion
+    ) -> None:
+        """Registra la fuente de instrucciones por conversación de ``channel``.
+
+        Solo los turnos cuyo scope es ``channel`` la consultan; registrar otra vez para
+        el mismo canal reemplaza la anterior.
+        """
+        self._instrucciones_por_canal[channel] = fuente
+
+    async def _seccion_de_instrucciones(self, channel: str, chat_id: str) -> str:
+        """La sección con las instrucciones de la conversación, o ``""``.
+
+        Una fuente que falla no tumba el turno: se loguea y el turno sigue sin ellas.
+        """
+        fuente = self._instrucciones_por_canal.get(channel)
+        if fuente is None or not chat_id:
+            return ""
+        try:
+            texto = (await fuente.instrucciones(chat_id)).strip()
+        except Exception as exc:  # noqa: BLE001 — la fuente es del canal, el turno sigue
+            logger.warning(
+                "No se pudieron leer las instrucciones de %s:%s (%s)",
+                channel,
+                chat_id,
+                type(exc).__name__,
+            )
+            return ""
+        if not texto:
+            return ""
+        return "## Instructions for this conversation\n\n" + texto
 
     def _snapshot_sender(
         self, ctx: ChannelContext | None
@@ -739,6 +774,12 @@ class RunAgentUseCase:
         # Mismo criterio que la de in-flight: siempre presente, costo fijo bajo,
         # y sin ella el LLM no sabría que el path local del bloque es accionable.
         extra_sections_snapshot.append(ATTACHMENTS_SECTION)
+
+        # Instrucciones propias de esta conversación (si el canal dueño las aporta).
+        # Van al final: son lo más específico del prompt.
+        seccion_instrucciones = await self._seccion_de_instrucciones(channel, chat_id)
+        if seccion_instrucciones:
+            extra_sections_snapshot.append(seccion_instrucciones)
 
         history = await fuente.cargar()
 

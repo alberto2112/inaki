@@ -100,6 +100,8 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
 | `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
+| `GET /v1/sessions/{id}/instructions` | | 200 `{session_id, instrucciones}` (`""` si no tiene) | 404 `sesion_no_encontrada` |
+| `PUT /v1/sessions/{id}/instructions` | `{instrucciones}` (se recorta, tope 4000; `""` las borra; idempotente; también en la Bandeja) | 200 `{session_id, instrucciones}` | 404, 422 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
@@ -303,6 +305,18 @@ Una llamada corta al `llm` del agente, sin tools, sobre el primer intercambio. E
 persistente corre en segundo plano y llega como `session.updated`; en un efímero viaja en el
 `final` y el servidor no lo guarda. Un fallo no rompe el turno: no hay título y se loguea solo
 la clase de la excepción.
+
+## Instrucciones por sesión
+
+Cada sesión persistente (y la Bandeja) puede tener instrucciones propias, que se guardan en
+`gateway.db` (`instrucciones_sesion`) y se borran con la sesión. El canal registra
+`InstruccionesDeSesion` en el `run_agent` de cada agente
+(`registrar_instrucciones_de_canal`, puerto `IInstruccionesDeConversacion`): es el kernel quien
+las pide en TODO turno con scope `(gateway, session_id)`, así que también las ven un
+recordatorio o un `[bg-N]` que vuelven a la sesión. Entran al final del system prompt como
+`## Instructions for this conversation` y se suman a `users/user/{uid}.md`, sin reemplazarlo.
+Un turno efímero no tiene. Si la lectura falla, el turno sigue sin ellas. Cambiarlas no publica
+ningún evento: valen desde el turno siguiente. Los demás canales no registran fuente y no cambian.
 
 ## Para extender el canal
 

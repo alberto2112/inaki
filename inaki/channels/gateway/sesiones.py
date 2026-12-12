@@ -68,6 +68,14 @@ _ESQUEMA = (
         PRIMARY KEY (usuario_id, session_id)
     )
     """,
+    # Instrucciones propias de una sesión: una fila solo si tiene; vaciarlas borra la fila.
+    """
+    CREATE TABLE IF NOT EXISTS instrucciones_sesion (
+        session_id TEXT PRIMARY KEY,
+        usuario_id TEXT NOT NULL,
+        texto      TEXT NOT NULL
+    )
+    """,
     "CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor INTEGER NOT NULL)",
 )
 
@@ -262,7 +270,8 @@ class SqliteSesiones:
         return await self.obtener(usuario_id, session_id)
 
     async def borrar(self, usuario_id: str, session_id: str) -> bool:
-        """Borra la sesión, sus eventos durables y su cursor de leído, en UNA transacción.
+        """Borra la sesión, sus eventos durables, su cursor de leído y sus instrucciones,
+        en UNA transacción.
 
         Los eventos llevan el contenido de la sesión (``message.created``): S2 pide que el
         contexto desaparezca de la base de datos. Algunos cargan el id en ``$.session_id`` y
@@ -285,12 +294,51 @@ class SqliteSesiones:
                 "DELETE FROM marcas_no_leido WHERE usuario_id = ? AND session_id = ?",
                 (usuario_id, session_id),
             )
+            await db.execute(
+                "DELETE FROM instrucciones_sesion WHERE usuario_id = ? AND session_id = ?",
+                (usuario_id, session_id),
+            )
             cur = await db.execute(
                 "DELETE FROM sesiones WHERE usuario_id = ? AND session_id = ?",
                 (usuario_id, session_id),
             )
             await db.commit()
             return cur.rowcount == 1
+
+    # --- instrucciones -------------------------------------------------------------
+
+    async def fijar_instrucciones(self, usuario_id: str, session_id: str, texto: str) -> None:
+        """Guarda las instrucciones de la sesión; un texto vacío las borra.
+
+        Solo escribe si la sesión existe y es del usuario (la condición vive en el
+        ``INSERT``): una sesión borrada entre medias no deja una fila huérfana.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            if texto:
+                await db.execute(
+                    "INSERT INTO instrucciones_sesion (session_id, usuario_id, texto) "
+                    "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sesiones "
+                    "WHERE usuario_id = ? AND session_id = ?) "
+                    "ON CONFLICT(session_id) DO UPDATE SET texto = excluded.texto",
+                    (session_id, usuario_id, texto, usuario_id, session_id),
+                )
+            else:
+                await db.execute(
+                    "DELETE FROM instrucciones_sesion WHERE usuario_id = ? AND session_id = ?",
+                    (usuario_id, session_id),
+                )
+            await db.commit()
+
+    async def instrucciones(self, session_id: str) -> str:
+        """Las instrucciones de la sesión por su id (único en la tabla); ``""`` si no tiene."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT texto FROM instrucciones_sesion WHERE session_id = ?", (session_id,)
+            ) as cur:
+                fila = await cur.fetchone()
+        return str(fila[0]) if fila else ""
 
     # --- eventos durables ---------------------------------------------------------
 

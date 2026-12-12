@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from inaki.app.assembly import _CANALES_GLOBALES
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
@@ -20,15 +22,19 @@ def test_el_builder_devuelve_un_ichannel_con_nombre(tmp_path, monkeypatch) -> No
 
     set_inaki_home(tmp_path)
     try:
+        run_agent = MagicMock()
         canal = build_gateway_channel(
             GatewayListenerConfig(),
-            {"dev": agente_falso("dev")},
+            {"dev": agente_falso("dev", run_agent=run_agent)},
             FakeIdentityGate(),  # type: ignore[dict-item]
         )
     finally:
         set_inaki_home(None)
     assert isinstance(canal, GatewayChannel)
     assert canal.name == "gateway"
+    run_agent.registrar_instrucciones_de_canal.assert_called_once_with(
+        "gateway", canal.instrucciones
+    )
 
 
 def test_se_construye_solo_si_un_agente_declara_channels_gateway(home, bordes_falsos) -> None:
@@ -112,3 +118,16 @@ async def test_las_tools_de_dispositivo_solo_para_quien_declara_el_canal_y_con_e
     assert resultado.error == "device_unavailable"
     assert "not running" not in resultado.output
     assert canal.dispositivos.en_vuelo() == 0
+
+
+def test_las_instrucciones_por_sesion_se_registran_solo_en_quien_declara_el_canal(
+    home, bordes_falsos
+) -> None:
+    from tests.app.conftest import agent_cfg
+    from tests.app.test_assembly_canales_genericos import _ensamblar
+
+    h = _ensamblar(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+
+    gateway = next(c for c in h.channels if isinstance(c, GatewayChannel))
+    assert h.agents["a2"].run_agent._instrucciones_por_canal == {"gateway": gateway.instrucciones}
+    assert h.agents["a1"].run_agent._instrucciones_por_canal == {}

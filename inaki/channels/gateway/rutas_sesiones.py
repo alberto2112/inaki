@@ -53,6 +53,21 @@ class RenombrarRequest(BaseModel):
         return valor
 
 
+MAX_INSTRUCCIONES = 4000
+"""Tope de caracteres de las instrucciones de una sesión (van en cada system prompt)."""
+
+
+class InstruccionesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instrucciones: str = Field(max_length=MAX_INSTRUCCIONES)
+
+    @field_validator("instrucciones")
+    @classmethod
+    def _recortar(cls, valor: str) -> str:
+        return valor.strip()
+
+
 class NoLeidaRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -248,6 +263,30 @@ def registrar_rutas_sesiones(
         except SesionNoEncontradaError:
             raise _no_encontrada() from None
         return {"session_id": session_id, "no_leidos": no_leidos}
+
+    @app.get("/v1/sessions/{session_id}/instructions")
+    async def ver_instrucciones(
+        session_id: str, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        try:
+            texto = await servicio.obtener_instrucciones(auth.usuario.usuario_id, session_id)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        return {"session_id": session_id, "instrucciones": texto}
+
+    @app.put("/v1/sessions/{session_id}/instructions")
+    async def fijar_instrucciones(
+        session_id: str, cuerpo: InstruccionesRequest, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        """Fija las instrucciones de la sesión (``""`` las borra); valen desde el turno
+        siguiente."""
+        try:
+            texto = await servicio.fijar_instrucciones(
+                auth.usuario.usuario_id, session_id, cuerpo.instrucciones
+            )
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        return {"session_id": session_id, "instrucciones": texto}
 
     @app.get("/v1/events")
     async def eventos(request: Request, auth: Autenticado = Depends(autenticado)) -> Any:

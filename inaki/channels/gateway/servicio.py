@@ -1,4 +1,4 @@
-"""Casos de uso de sesiones: crear, listar, renombrar, leídos y la Bandeja.
+"""Casos de uso de sesiones: crear, listar, renombrar, leídos, instrucciones y la Bandeja.
 
 Es la API que el resto del canal (turno, proactivos) reutiliza: ``bandeja()`` entrega la
 Bandeja de ``(usuario, agente)`` creándola —y avisando ``session.created``— la primera vez.
@@ -37,6 +37,20 @@ def sesion_a_json(sesion: Sesion, no_leidos: int = 0) -> dict[str, Any]:
         "actualizada": sesion.actualizada.isoformat(),
         "no_leidos": no_leidos,
     }
+
+
+class InstruccionesDeSesion:
+    """Fuente de instrucciones por conversación del canal (``IInstruccionesDeConversacion``).
+
+    El ``chat_id`` de un turno del gateway es la ``session_id``. Una id que no es de una
+    sesión persistente (un turno efímero) no tiene instrucciones.
+    """
+
+    def __init__(self, sesiones: SqliteSesiones) -> None:
+        self._sesiones = sesiones
+
+    async def instrucciones(self, chat_id: str) -> str:
+        return await self._sesiones.instrucciones(chat_id)
 
 
 class ServicioSesiones:
@@ -119,6 +133,17 @@ class ServicioSesiones:
             usuario_id, "unread.changed", {"session_id": session_id, "no_leidos": no_leidos}, True
         )
         return no_leidos
+
+    async def obtener_instrucciones(self, usuario_id: str, session_id: str) -> str:
+        sesion = await self.obtener(usuario_id, session_id)
+        return await self._sesiones.instrucciones(sesion.session_id)
+
+    async def fijar_instrucciones(self, usuario_id: str, session_id: str, texto: str) -> str:
+        """Fija (no acumula) las instrucciones de la sesión; ``""`` las borra. Devuelve
+        las que quedaron. La Bandeja también las admite."""
+        await self.obtener(usuario_id, session_id)
+        await self._sesiones.fijar_instrucciones(usuario_id, session_id, texto)
+        return await self._sesiones.instrucciones(session_id)
 
     async def marcar_leido(self, usuario_id: str, session_id: str, seq: int) -> int:
         """Avanza el cursor de leído (nunca retrocede), avisa y devuelve los no leídos."""

@@ -28,14 +28,14 @@ from typing import AsyncIterator
 
 import aiosqlite
 
-from inaki.identity.domain.token import OrigenToken, TokenDeRegistro
-from inaki.identity.domain.usuario import Usuario, Vinculo
+from inaki.identity.domain.token import TokenOrigin, RegistrationToken
+from inaki.identity.domain.user import User, Link
 from inaki.identity.settings import IdentitySettings
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.shared.errors import (
-    TokenInvalidoError,
-    UsuarioNoEncontradoError,
-    UsuarioYaExisteError,
+    InvalidTokenError,
+    UserNotFoundError,
+    UserAlreadyExistsError,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ CREATE INDEX IF NOT EXISTS idx_vinculos_usuario ON vinculos(usuario_id);
 
 # Roles con nombre en español (antes de la nota ``roles-en-ingles``). El CHECK de
 # ``usuarios`` no se puede alterar en SQLite: la tabla se reconstruye.
-_MIGRAR_ROLES = """
+_MIGRATE_ROLES = """
 CREATE TABLE usuarios_nuevo (
     id          TEXT PRIMARY KEY,
     nombre      TEXT NOT NULL,
@@ -95,42 +95,42 @@ ALTER TABLE usuarios_nuevo RENAME TO usuarios;
 """
 
 
-def _utc(momento: datetime) -> datetime:
+def _utc(moment: datetime) -> datetime:
     """El instante en UTC. Un datetime naive se interpreta como UTC."""
-    if momento.tzinfo is None:
-        momento = momento.replace(tzinfo=timezone.utc)
-    return momento.astimezone(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
 
 
-def _a_iso(momento: datetime) -> str:
+def _a_iso(moment: datetime) -> str:
     """ISO 8601 en UTC. Un datetime naive se interpreta como UTC."""
-    return _utc(momento).isoformat()
+    return _utc(moment).isoformat()
 
 
-def _de_iso(texto: str | None) -> datetime | None:
-    return datetime.fromisoformat(texto) if texto else None
+def _from_iso(text: str | None) -> datetime | None:
+    return datetime.fromisoformat(text) if text else None
 
 
-def _usuario_de_fila(fila: aiosqlite.Row) -> Usuario:
-    agentes = json.loads(fila["agentes"]) if fila["agentes"] is not None else None
-    return Usuario(
-        id=fila["id"],
-        nombre=fila["nombre"],
-        rol=Rol(fila["rol"]),
-        agentes=frozenset(agentes) if agentes is not None else None,
-        creado_en=_de_iso(fila["creado_en"]),
-        revocado_en=_de_iso(fila["revocado_en"]),
+def _user_from_row(row: aiosqlite.Row) -> User:
+    agents = json.loads(row["agentes"]) if row["agentes"] is not None else None
+    return User(
+        id=row["id"],
+        name=row["nombre"],
+        role=UserRole(row["rol"]),
+        agents=frozenset(agents) if agents is not None else None,
+        created_at=_from_iso(row["creado_en"]),
+        revoked_at=_from_iso(row["revocado_en"]),
     )
 
 
-def _vinculo_de_fila(fila: aiosqlite.Row) -> Vinculo:
-    return Vinculo(
-        canal=fila["canal"],
-        id_externo=fila["id_externo"],
-        usuario_id=fila["usuario_id"],
-        etiqueta=fila["etiqueta"],
-        creado_en=_de_iso(fila["creado_en"]),
-        reetiquetado_en=_de_iso(fila["reetiquetado_en"]),
+def _link_from_row(row: aiosqlite.Row) -> Link:
+    return Link(
+        channel=row["canal"],
+        external_id=row["id_externo"],
+        user_id=row["usuario_id"],
+        label=row["etiqueta"],
+        created_at=_from_iso(row["creado_en"]),
+        relabeled_at=_from_iso(row["reetiquetado_en"]),
     )
 
 
@@ -141,10 +141,10 @@ class SqliteIdentityStore:
 
     def __init__(self, settings: IdentitySettings) -> None:
         self._db_path = Path(settings.db_filename)
-        self._schema_listo = False
-        self._inicializando = asyncio.Lock()
+        self._schema_ready = False
+        self._initializing = asyncio.Lock()
 
-    def _asegurar_fichero_600(self) -> None:
+    def _ensure_file_600(self) -> None:
         """Crea ``identity.db`` con permisos 600 o los corrige si ya existía.
 
         Guarda hashes de tokens de pocos bits (recuperables por fuerza bruta mientras
@@ -156,13 +156,13 @@ class SqliteIdentityStore:
         os.close(descriptor)
         os.chmod(self._db_path, 0o600)
 
-    def _conectar(self) -> aiosqlite.Connection:
+    def _connect(self) -> aiosqlite.Connection:
         # isolation_level=None: las transacciones las abrimos a mano (BEGIN IMMEDIATE).
         return aiosqlite.connect(
             self._db_path, timeout=_BUSY_TIMEOUT_MS / 1000, isolation_level=None
         )
 
-    async def _inicializar(self) -> None:
+    async def _initialize(self) -> None:
         """Permisos, WAL y esquema: UNA vez y en serie.
 
         Pasar a WAL y crear el esquema piden un lock exclusivo que no siempre espera el
@@ -170,18 +170,18 @@ class SqliteIdentityStore:
         se encontraba ``database is locked``. ``journal_mode=WAL`` es persistente en el
         fichero, así que alcanza con fijarlo acá.
         """
-        async with self._inicializando:
-            if self._schema_listo:
+        async with self._initializing:
+            if self._schema_ready:
                 return
-            self._asegurar_fichero_600()
-            async with self._conectar() as conn:
+            self._ensure_file_600()
+            async with self._connect() as conn:
                 await conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
                 await conn.execute("PRAGMA journal_mode=WAL")
                 await conn.executescript(_SCHEMA)
-                await self._migrar_roles(conn)
-            self._schema_listo = True
+                await self._migrate_roles(conn)
+            self._schema_ready = True
 
-    async def _migrar_roles(self, conn: aiosqlite.Connection) -> None:
+    async def _migrate_roles(self, conn: aiosqlite.Connection) -> None:
         """Reescribe ``operador``/``invitado`` a ``operator``/``guest``. Idempotente.
 
         Corre con ``foreign_keys`` apagado (default de la conexión): ``tokens`` y
@@ -190,13 +190,13 @@ class SqliteIdentityStore:
         async with conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'"
         ) as cursor:
-            fila = await cursor.fetchone()
-        if fila is None or "'operador'" not in fila[0]:
+            row = await cursor.fetchone()
+        if row is None or "'operador'" not in row[0]:
             return
         await conn.execute("BEGIN IMMEDIATE")
         try:
-            for sentencia in filter(str.strip, _MIGRAR_ROLES.split(";")):
-                await conn.execute(sentencia)
+            for statement in filter(str.strip, _MIGRATE_ROLES.split(";")):
+                await conn.execute(statement)
         except BaseException:
             await conn.execute("ROLLBACK")
             raise
@@ -205,16 +205,16 @@ class SqliteIdentityStore:
 
     @asynccontextmanager
     async def _conn(self) -> AsyncIterator[aiosqlite.Connection]:
-        if not self._schema_listo:
-            await self._inicializar()
-        async with self._conectar() as conn:
+        if not self._schema_ready:
+            await self._initialize()
+        async with self._connect() as conn:
             conn.row_factory = aiosqlite.Row
             await conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
             await conn.execute("PRAGMA foreign_keys=ON")
             yield conn
 
     @asynccontextmanager
-    async def _transaccion(self) -> AsyncIterator[aiosqlite.Connection]:
+    async def _transaction(self) -> AsyncIterator[aiosqlite.Connection]:
         """``BEGIN IMMEDIATE`` … ``COMMIT``; cualquier excepción hace ``ROLLBACK``."""
         async with self._conn() as conn:
             await conn.execute("BEGIN IMMEDIATE")
@@ -227,193 +227,193 @@ class SqliteIdentityStore:
 
     # ── usuarios ────────────────────────────────────────────────────────────
 
-    async def crear_usuario(self, usuario: Usuario) -> None:
-        creado = usuario.creado_en or datetime.now(timezone.utc)
-        agentes = json.dumps(sorted(usuario.agentes)) if usuario.agentes is not None else None
+    async def create_user(self, user: User) -> None:
+        created = user.created_at or datetime.now(timezone.utc)
+        agents = json.dumps(sorted(user.agents)) if user.agents is not None else None
         async with self._conn() as conn:
             try:
                 await conn.execute(
                     "INSERT INTO usuarios (id, nombre, rol, agentes, creado_en) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (usuario.id, usuario.nombre, usuario.rol.value, agentes, _a_iso(creado)),
+                    (user.id, user.name, user.role.value, agents, _a_iso(created)),
                 )
             except sqlite3.IntegrityError as exc:
-                raise UsuarioYaExisteError(f"Ya existe el usuario '{usuario.id}'.") from exc
+                raise UserAlreadyExistsError(f"Ya existe el usuario '{user.id}'.") from exc
 
-    async def obtener_usuario(self, usuario_id: str) -> Usuario | None:
+    async def get_user(self, user_id: str) -> User | None:
         async with self._conn() as conn:
-            cursor = await conn.execute("SELECT * FROM usuarios WHERE id = ?", (usuario_id,))
-            fila = await cursor.fetchone()
-        return _usuario_de_fila(fila) if fila else None
+            cursor = await conn.execute("SELECT * FROM usuarios WHERE id = ?", (user_id,))
+            row = await cursor.fetchone()
+        return _user_from_row(row) if row else None
 
-    async def listar_usuarios(self) -> list[Usuario]:
+    async def list_users(self) -> list[User]:
         async with self._conn() as conn:
             cursor = await conn.execute("SELECT * FROM usuarios ORDER BY id")
-            filas = await cursor.fetchall()
-        return [_usuario_de_fila(f) for f in filas]
+            rows = await cursor.fetchall()
+        return [_user_from_row(f) for f in rows]
 
-    async def revocar_usuario(self, usuario_id: str, ahora: datetime) -> None:
+    async def revoke_user(self, user_id: str, now_ts: datetime) -> None:
         async with self._conn() as conn:
             cursor = await conn.execute(
                 "UPDATE usuarios SET revocado_en = COALESCE(revocado_en, ?) WHERE id = ?",
-                (_a_iso(ahora), usuario_id),
+                (_a_iso(now_ts), user_id),
             )
             if cursor.rowcount == 0:
-                raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
+                raise UserNotFoundError(f"No existe el usuario '{user_id}'.")
 
-    async def borrar_usuario(self, usuario_id: str) -> None:
-        async with self._transaccion() as conn:
-            await conn.execute("DELETE FROM tokens WHERE usuario_id = ?", (usuario_id,))
-            await conn.execute("DELETE FROM vinculos WHERE usuario_id = ?", (usuario_id,))
-            cursor = await conn.execute("DELETE FROM usuarios WHERE id = ?", (usuario_id,))
+    async def delete_user(self, user_id: str) -> None:
+        async with self._transaction() as conn:
+            await conn.execute("DELETE FROM tokens WHERE usuario_id = ?", (user_id,))
+            await conn.execute("DELETE FROM vinculos WHERE usuario_id = ?", (user_id,))
+            cursor = await conn.execute("DELETE FROM usuarios WHERE id = ?", (user_id,))
             if cursor.rowcount == 0:
-                raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
+                raise UserNotFoundError(f"No existe el usuario '{user_id}'.")
 
-    async def _actualizar_usuario(self, usuario_id: str, campo: str, valor: object) -> None:
+    async def _update_user(self, user_id: str, field: str, value: object) -> None:
         """``UPDATE usuarios SET <campo>``; ``campo`` es siempre una constante interna."""
         async with self._conn() as conn:
             cursor = await conn.execute(
-                f"UPDATE usuarios SET {campo} = ? WHERE id = ?", (valor, usuario_id)
+                f"UPDATE usuarios SET {field} = ? WHERE id = ?", (value, user_id)
             )
             if cursor.rowcount == 0:
-                raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
+                raise UserNotFoundError(f"No existe el usuario '{user_id}'.")
 
-    async def renombrar_usuario(self, usuario_id: str, nombre: str) -> None:
-        await self._actualizar_usuario(usuario_id, "nombre", nombre)
+    async def rename_user(self, user_id: str, name: str) -> None:
+        await self._update_user(user_id, "nombre", name)
 
-    async def cambiar_rol(self, usuario_id: str, rol: Rol) -> None:
-        await self._actualizar_usuario(usuario_id, "rol", Rol(rol).value)
+    async def change_role(self, user_id: str, role: UserRole) -> None:
+        await self._update_user(user_id, "rol", UserRole(role).value)
 
-    async def fijar_agentes(self, usuario_id: str, agentes: frozenset[str] | None) -> None:
-        valor = json.dumps(sorted(agentes)) if agentes is not None else None
-        await self._actualizar_usuario(usuario_id, "agentes", valor)
+    async def set_agents(self, user_id: str, agents: frozenset[str] | None) -> None:
+        value = json.dumps(sorted(agents)) if agents is not None else None
+        await self._update_user(user_id, "agentes", value)
 
-    async def contar_operadores_activos(self) -> int:
+    async def count_active_operators(self) -> int:
         async with self._conn() as conn:
             cursor = await conn.execute(
                 "SELECT COUNT(*) AS n FROM usuarios WHERE rol = ? AND revocado_en IS NULL",
-                (Rol.OPERATOR.value,),
+                (UserRole.OPERATOR.value,),
             )
-            fila = await cursor.fetchone()
-        return int(fila["n"]) if fila else 0
+            row = await cursor.fetchone()
+        return int(row["n"]) if row else 0
 
     # ── tokens ──────────────────────────────────────────────────────────────
 
-    async def emitir_token(self, token: TokenDeRegistro) -> None:
-        async with self._transaccion() as conn:
-            cursor = await conn.execute("SELECT 1 FROM usuarios WHERE id = ?", (token.usuario_id,))
+    async def issue_token(self, token: RegistrationToken) -> None:
+        async with self._transaction() as conn:
+            cursor = await conn.execute("SELECT 1 FROM usuarios WHERE id = ?", (token.user_id,))
             if await cursor.fetchone() is None:
-                raise UsuarioNoEncontradoError(f"No existe el usuario '{token.usuario_id}'.")
+                raise UserNotFoundError(f"No existe el usuario '{token.user_id}'.")
             await conn.execute(
                 "UPDATE tokens SET invalidado_en = ? "
                 "WHERE usuario_id = ? AND usado_en IS NULL AND invalidado_en IS NULL",
-                (_a_iso(token.creado_en), token.usuario_id),
+                (_a_iso(token.created_at), token.user_id),
             )
             await conn.execute(
                 "INSERT INTO tokens (sha256, usuario_id, origen, creado_en, expira) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (
                     token.sha256,
-                    token.usuario_id,
-                    OrigenToken(token.origen).value,
-                    _a_iso(token.creado_en),
-                    _a_iso(token.expira),
+                    token.user_id,
+                    TokenOrigin(token.source).value,
+                    _a_iso(token.created_at),
+                    _a_iso(token.expires),
                 ),
             )
 
-    async def invalidar_token(self, sha256: str, ahora: datetime) -> None:
+    async def invalidate_token(self, sha256: str, now_ts: datetime) -> None:
         async with self._conn() as conn:
             await conn.execute(
                 "UPDATE tokens SET invalidado_en = ? "
                 "WHERE sha256 = ? AND usado_en IS NULL AND invalidado_en IS NULL",
-                (_a_iso(ahora), sha256),
+                (_a_iso(now_ts), sha256),
             )
 
-    async def canjear_atomico(
-        self, sha256: str, canal: str, id_externo: str, etiqueta: str, ahora: datetime
-    ) -> tuple[Usuario, Vinculo]:
-        async with self._transaccion() as conn:
+    async def redeem_atomic(
+        self, sha256: str, channel: str, external_id: str, label: str, now_ts: datetime
+    ) -> tuple[User, Link]:
+        async with self._transaction() as conn:
             cursor = await conn.execute(
                 "SELECT t.usado_en, t.invalidado_en, t.expira, u.* FROM tokens t "
                 "JOIN usuarios u ON u.id = t.usuario_id WHERE t.sha256 = ?",
                 (sha256,),
             )
-            fila = await cursor.fetchone()
+            row = await cursor.fetchone()
             if (
-                fila is None
-                or fila["usado_en"] is not None
-                or fila["invalidado_en"] is not None
-                or fila["revocado_en"] is not None
-                or _utc(datetime.fromisoformat(fila["expira"])) <= _utc(ahora)
+                row is None
+                or row["usado_en"] is not None
+                or row["invalidado_en"] is not None
+                or row["revocado_en"] is not None
+                or _utc(datetime.fromisoformat(row["expira"])) <= _utc(now_ts)
             ):
-                raise TokenInvalidoError("Token inválido o vencido.")
+                raise InvalidTokenError("Token inválido o vencido.")
             cursor = await conn.execute(
-                "SELECT 1 FROM vinculos WHERE canal = ? AND id_externo = ?", (canal, id_externo)
+                "SELECT 1 FROM vinculos WHERE canal = ? AND id_externo = ?", (channel, external_id)
             )
             if await cursor.fetchone() is not None:
-                raise TokenInvalidoError("Esa puerta ya está vinculada a un usuario.")
+                raise InvalidTokenError("Esa puerta ya está vinculada a un usuario.")
             await conn.execute(
-                "UPDATE tokens SET usado_en = ? WHERE sha256 = ?", (_a_iso(ahora), sha256)
+                "UPDATE tokens SET usado_en = ? WHERE sha256 = ?", (_a_iso(now_ts), sha256)
             )
             await conn.execute(
                 "INSERT INTO vinculos (canal, id_externo, usuario_id, etiqueta, creado_en) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (canal, id_externo, fila["id"], etiqueta, _a_iso(ahora)),
+                (channel, external_id, row["id"], label, _a_iso(now_ts)),
             )
-            usuario = _usuario_de_fila(fila)
-        vinculo = Vinculo(
-            canal=canal,
-            id_externo=id_externo,
-            usuario_id=usuario.id,
-            etiqueta=etiqueta,
-            creado_en=ahora,
+            user = _user_from_row(row)
+        link = Link(
+            channel=channel,
+            external_id=external_id,
+            user_id=user.id,
+            label=label,
+            created_at=now_ts,
         )
-        return usuario, vinculo
+        return user, link
 
     # ── vínculos ────────────────────────────────────────────────────────────
 
-    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
+    async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
         async with self._conn() as conn:
             cursor = await conn.execute(
                 "SELECT u.* FROM vinculos v JOIN usuarios u ON u.id = v.usuario_id "
                 "WHERE v.canal = ? AND v.id_externo = ? AND u.revocado_en IS NULL",
-                (canal, id_externo),
+                (channel, external_id),
             )
-            fila = await cursor.fetchone()
-        if fila is None:
+            row = await cursor.fetchone()
+        if row is None:
             return None
-        usuario = _usuario_de_fila(fila)
-        return UsuarioResuelto(
-            usuario_id=usuario.id,
-            nombre=usuario.nombre,
-            rol=usuario.rol,
-            agentes=tuple(sorted(usuario.agentes)) if usuario.agentes is not None else None,
+        user = _user_from_row(row)
+        return ResolvedUser(
+            user_id=user.id,
+            name=user.name,
+            role=user.role,
+            agents=tuple(sorted(user.agents)) if user.agents is not None else None,
         )
 
-    async def listar_vinculos(self, usuario_id: str) -> list[Vinculo]:
+    async def list_links(self, user_id: str) -> list[Link]:
         async with self._conn() as conn:
             cursor = await conn.execute(
                 "SELECT * FROM vinculos WHERE usuario_id = ? ORDER BY creado_en, canal, id_externo",
-                (usuario_id,),
+                (user_id,),
             )
-            filas = await cursor.fetchall()
-        return [_vinculo_de_fila(f) for f in filas]
+            rows = await cursor.fetchall()
+        return [_link_from_row(f) for f in rows]
 
-    async def marcar_reetiquetado(self, canal: str, id_externo: str, ahora: datetime) -> None:
+    async def mark_relabeled(self, channel: str, external_id: str, now_ts: datetime) -> None:
         async with self._conn() as conn:
             await conn.execute(
                 "UPDATE vinculos SET reetiquetado_en = ? WHERE canal = ? AND id_externo = ?",
-                (_a_iso(ahora), canal, id_externo),
+                (_a_iso(now_ts), channel, external_id),
             )
 
-    async def desvincular(self, canal: str, id_externo: str) -> bool:
+    async def unlink(self, channel: str, external_id: str) -> bool:
         async with self._conn() as conn:
             cursor = await conn.execute(
-                "DELETE FROM vinculos WHERE canal = ? AND id_externo = ?", (canal, id_externo)
+                "DELETE FROM vinculos WHERE canal = ? AND id_externo = ?", (channel, external_id)
             )
             return cursor.rowcount > 0
 
-    async def listar_pendientes_reetiquetado(self) -> list[Vinculo]:
+    async def list_pending_relabel(self) -> list[Link]:
         """Vínculos con ``reetiquetado_en`` NULL de usuarios no revocados."""
         async with self._conn() as conn:
             cursor = await conn.execute(
@@ -421,5 +421,5 @@ class SqliteIdentityStore:
                 "WHERE v.reetiquetado_en IS NULL AND u.revocado_en IS NULL "
                 "ORDER BY v.creado_en, v.canal, v.id_externo"
             )
-            filas = await cursor.fetchall()
-        return [_vinculo_de_fila(f) for f in filas]
+            rows = await cursor.fetchall()
+        return [_link_from_row(f) for f in rows]

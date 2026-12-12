@@ -41,7 +41,7 @@ async def _seed(store: SQLiteHistoryStore) -> None:
     )
 
 
-async def test_tool_devuelve_mensajes_formateados(store):
+async def test_tool_returns_formatted_messages(store):
     await _seed(store)
     tool = SearchHistoryTool(history=store, agent_id="agent1")
     res = await tool.execute(query="telegram")
@@ -52,7 +52,7 @@ async def test_tool_devuelve_mensajes_formateados(store):
     assert "telegram" in res.output and "100" in res.output
 
 
-async def test_tool_scopea_por_agent_id(store):
+async def test_tool_scopes_by_agent_id(store):
     """Defensa clave: la tool de agent1 nunca filtra historial de agent2."""
     await _seed(store)
     tool = SearchHistoryTool(history=store, agent_id="agent1")
@@ -62,7 +62,7 @@ async def test_tool_scopea_por_agent_id(store):
     assert "secreto de otro agente" not in res.output
 
 
-async def test_tool_sin_resultados_es_success(store):
+async def test_tool_without_results_is_success(store):
     await _seed(store)
     tool = SearchHistoryTool(history=store, agent_id="agent1")
     res = await tool.execute(query="no_existe_este_texto")
@@ -71,7 +71,7 @@ async def test_tool_sin_resultados_es_success(store):
     assert "No messages found" in res.output
 
 
-async def test_tool_rol_invalido_falla(store):
+async def test_tool_invalid_role_fails(store):
     tool = SearchHistoryTool(history=store, agent_id="agent1")
     res = await tool.execute(role="system")
 
@@ -79,7 +79,7 @@ async def test_tool_rol_invalido_falla(store):
     assert "role" in res.output.lower()
 
 
-async def test_tool_clampa_limit_al_maximo():
+async def test_tool_clamps_limit_to_max():
     """limit > 100 se acota a 100 antes de tocar el store."""
     mock_store = AsyncMock()
     mock_store.search.return_value = []
@@ -91,7 +91,7 @@ async def test_tool_clampa_limit_al_maximo():
     assert kwargs["limit"] == 100
 
 
-async def test_tool_propaga_filtros_al_store():
+async def test_tool_propagates_filters_to_store():
     mock_store = AsyncMock()
     mock_store.search.return_value = []
     tool = SearchHistoryTool(history=mock_store, agent_id="agent1")
@@ -114,7 +114,7 @@ async def test_tool_propaga_filtros_al_store():
 # ---------------------------------------------------------------------------
 
 
-async def test_resultado_vacio_declara_el_horizonte_y_no_afirma_inexistencia(store):
+async def test_empty_result_declares_horizon_and_does_not_assert_nonexistence(store):
     """Regresión de `search-history-retention-horizon`: la consolidación BORRA
     filas, así que un resultado vacío significa "ya no lo tengo", no "no pasó".
 
@@ -131,12 +131,12 @@ async def test_resultado_vacio_declara_el_horizonte_y_no_afirma_inexistencia(sto
     assert "proves NOTHING" in res.output
     assert "COMPLETE coverage" in res.output
     # El horizonte real del scope viaja en el output, no una frase genérica.
-    horizonte = await store.retention_horizon("agent1")
-    assert horizonte is not None
-    assert horizonte.isoformat() in res.output
+    horizon = await store.retention_horizon("agent1")
+    assert horizon is not None
+    assert horizon.isoformat() in res.output
 
 
-async def test_resultado_con_hallazgos_tambien_declara_el_horizonte(store):
+async def test_result_with_findings_also_declares_horizon(store):
     """Un resultado no vacío tampoco es el pasado completo: puede haber
     coincidencias más viejas ya borradas."""
     await _seed(store)
@@ -147,7 +147,7 @@ async def test_resultado_con_hallazgos_tambien_declara_el_horizonte(store):
     assert "SCOPE OF THIS RECORD" in res.output
 
 
-async def test_horizonte_es_el_peor_scope_no_el_menos_podado(store):
+async def test_horizon_is_worst_scope_not_least_pruned(store):
     """Sin `chat_id` la búsqueda cubre VARIOS scopes, y `trim` borra POR scope.
 
     El horizonte debe ser el punto desde el que la cobertura está completa en
@@ -166,10 +166,10 @@ async def test_horizonte_es_el_peor_scope_no_el_menos_podado(store):
 
     chat_100 = await store.retention_horizon("agent1", chat_id="100")
     chat_999 = await store.retention_horizon("agent1", chat_id="999")
-    sin_filtro = await store.retention_horizon("agent1")
-    assert chat_100 is not None and chat_999 is not None and sin_filtro is not None
+    no_filter = await store.retention_horizon("agent1")
+    assert chat_100 is not None and chat_999 is not None and no_filter is not None
     assert chat_999 > chat_100  # el chat 999 nació después
-    assert sin_filtro == chat_999  # el peor caso manda, no el más antiguo
+    assert no_filter == chat_999  # el peor caso manda, no el más antiguo
 
     tool = SearchHistoryTool(history=store, agent_id="agent1")
     res = await tool.execute(query="nada")
@@ -180,7 +180,7 @@ async def test_horizonte_es_el_peor_scope_no_el_menos_podado(store):
     assert chat_100.isoformat() in scoped.output
 
 
-async def test_scope_sin_filas_lo_dice_explicitamente(store):
+async def test_scope_without_rows_says_so_explicitly(store):
     """Sin filas no hay horizonte: la búsqueda no puede confirmar ni negar nada."""
     tool = SearchHistoryTool(history=store, agent_id="agent1")
     res = await tool.execute(query="lo que sea")
@@ -189,7 +189,7 @@ async def test_scope_sin_filas_lo_dice_explicitamente(store):
     assert "NO stored messages at all" in res.output
 
 
-async def test_fallo_del_horizonte_no_rompe_la_busqueda():
+async def test_horizon_failure_does_not_break_search():
     """Si el store no puede dar el horizonte, la búsqueda sigue devolviendo sus
     resultados — degradada, pero nunca afirmando inexistencia."""
     mock_store = AsyncMock()

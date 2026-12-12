@@ -24,7 +24,7 @@ def _reset_home_override():
     set_inaki_home(None)
 
 
-def test_todos_los_paths_reanclan_con_home(tmp_path, monkeypatch):
+def test_all_paths_reanchor_with_home(tmp_path, monkeypatch):
     """Con ``set_inaki_home(tmp)``, cada RuntimePath + derivado cae bajo ``tmp``."""
     monkeypatch.delenv("INAKI_HOME", raising=False)
     set_inaki_home(tmp_path)
@@ -47,7 +47,7 @@ def test_todos_los_paths_reanclan_con_home(tmp_path, monkeypatch):
     assert get_inaki_home() / "secret.key" == tmp_path / "secret.key"
 
 
-def test_eager_defaults_de_global_reanclan(tmp_path, monkeypatch):
+def test_eager_global_defaults_reanchor(tmp_path, monkeypatch):
     """Los configs con RuntimePath usados como default de ``GlobalConfig`` (scheduler,
     knowledge) reanclan via ``default_factory`` aunque NO se pasen al construir."""
     monkeypatch.delenv("INAKI_HOME", raising=False)
@@ -60,7 +60,7 @@ def test_eager_defaults_de_global_reanclan(tmp_path, monkeypatch):
     assert know_factory().db_dirname == str(tmp_path / "knowledge")
 
 
-def test_default_sin_override_queda_en_inaki(monkeypatch):
+def test_default_without_override_stays_in_inaki(monkeypatch):
     """Sin override ni env, todo aterriza bajo ``~/.inaki`` (backward-compat sagrado)."""
     monkeypatch.delenv("INAKI_HOME", raising=False)
     default = Path.home() / ".inaki"
@@ -70,7 +70,7 @@ def test_default_sin_override_queda_en_inaki(monkeypatch):
     assert get_inaki_home() == default
 
 
-def test_env_inaki_home_reancla(tmp_path, monkeypatch):
+def test_env_inaki_home_reanchors(tmp_path, monkeypatch):
     """``INAKI_HOME`` env (sin flag) también reancla — el path del daemon systemd."""
     monkeypatch.setenv("INAKI_HOME", str(tmp_path))
     assert cs.MemoriesConfig().db_filename == str(tmp_path / "data" / "inaki.db")

@@ -1,6 +1,6 @@
 """Tests del wiring del LLM de memoria (`inaki.memory.wiring`).
 
-Cubre `inaki.memory.wiring.resolver_llm_de_memorias`, que decide si
+Cubre `inaki.memory.wiring.resolve_memories_llm`, que decide si
 los jobs de memoria reutilizan el LLM del agente o instancian uno dedicado según
 `cfg.memories.llm`. Los tests son aislados: no corren `__init__` completo
 (requiere IO real). Mismo patrón que `test_container_transcription.py`.
@@ -21,7 +21,7 @@ from inaki.config import (
     MemoryLLMConfig,
     ProviderConfig,
 )
-from inaki.memory.wiring import resolver_llm_de_memorias
+from inaki.memory.wiring import resolve_memories_llm
 from inaki.llm.wiring import LLMProviderFactory
 
 
@@ -53,16 +53,16 @@ def _mk_cfg(
     )
 
 
-def test_resolve_memories_llm_sin_override_reusa_instancia_base() -> None:
+def test_resolve_memories_llm_without_override_reuses_base_instance() -> None:
     cfg = _mk_cfg(memory_llm=None)
     base_llm = MagicMock()
 
-    resultado = resolver_llm_de_memorias(cfg, base_llm)
+    result = resolve_memories_llm(cfg, base_llm)
 
-    assert resultado is base_llm
+    assert result is base_llm
 
 
-def test_resolve_memories_llm_override_que_coincide_con_base_reusa() -> None:
+def test_resolve_memories_llm_override_matching_base_reuses() -> None:
     """
     Si el override existe pero resuelve a una config (sin creds) idéntica al
     base, se reusa la instancia base.
@@ -82,12 +82,12 @@ def test_resolve_memories_llm_override_que_coincide_con_base_reusa() -> None:
     )
     base_llm = MagicMock()
 
-    resultado = resolver_llm_de_memorias(cfg, base_llm)
+    result = resolve_memories_llm(cfg, base_llm)
 
-    assert resultado is base_llm
+    assert result is base_llm
 
 
-def test_resolve_memories_llm_override_distinto_instancia_provider_nuevo(
+def test_resolve_memories_llm_different_override_new_provider_instance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cfg = _mk_cfg(
@@ -98,33 +98,33 @@ def test_resolve_memories_llm_override_distinto_instancia_provider_nuevo(
         ),
     )
     base_llm = MagicMock(name="base_llm")
-    instancia_dedicada = MagicMock(name="dedicada")
+    dedicated_instance = MagicMock(name="dedicada")
 
-    llamadas_a_factory: list[tuple[LLMConfig, dict[str, ProviderConfig]]] = []
+    factory_calls: list[tuple[LLMConfig, dict[str, ProviderConfig]]] = []
 
     def fake_create(cls, llm_cfg: LLMConfig, providers: dict[str, ProviderConfig]):
-        llamadas_a_factory.append((llm_cfg, providers))
-        return instancia_dedicada
+        factory_calls.append((llm_cfg, providers))
+        return dedicated_instance
 
     monkeypatch.setattr(LLMProviderFactory, "create", classmethod(fake_create))
 
-    resultado = resolver_llm_de_memorias(cfg, base_llm)
+    result = resolve_memories_llm(cfg, base_llm)
 
-    assert resultado is instancia_dedicada
-    assert resultado is not base_llm
+    assert result is dedicated_instance
+    assert result is not base_llm
     # La factory recibió la LLMConfig ya mergeada (override aplicado) y el
     # registry entero: las creds y el ``type`` los resuelve ella, igual que
     # para el LLM del agente.
-    assert len(llamadas_a_factory) == 1
-    efectiva, providers = llamadas_a_factory[0]
-    assert efectiva.model == "llama-3.3-70b-versatile"
-    assert efectiva.reasoning_effort is None
-    assert efectiva.max_tokens == 8192
-    assert efectiva.provider == "groq"  # heredado
+    assert len(factory_calls) == 1
+    effective, providers = factory_calls[0]
+    assert effective.model == "llama-3.3-70b-versatile"
+    assert effective.reasoning_effort is None
+    assert effective.max_tokens == 8192
+    assert effective.provider == "groq"  # heredado
     assert providers is cfg.providers
 
 
-def test_resolve_memories_llm_propaga_config_error_de_validacion() -> None:
+def test_resolve_memories_llm_propagates_validation_config_error() -> None:
     """
     Si el override cambia a un provider que requiere creds y no hay entry en
     el registry, la factory (``create``) levanta ``ConfigError``
@@ -138,10 +138,10 @@ def test_resolve_memories_llm_propaga_config_error_de_validacion() -> None:
     base_llm = MagicMock()
 
     with pytest.raises(ConfigError):
-        resolver_llm_de_memorias(cfg, base_llm)
+        resolve_memories_llm(cfg, base_llm)
 
 
-def test_resolve_memories_llm_respeta_el_type_de_la_entrada_del_registry() -> None:
+def test_resolve_memories_llm_respects_registry_entry_type() -> None:
     """Una entrada con ``type`` explícito (``groq-work: {type: groq}``) sirve
     para ``memories.llm`` igual que para ``llm``: la key elige las credenciales
     y el ``type`` elige el adapter. Regresión: el camino de memoria resolvía el
@@ -156,8 +156,8 @@ def test_resolve_memories_llm_respeta_el_type_de_la_entrada_del_registry() -> No
         },
     )
 
-    resultado = resolver_llm_de_memorias(cfg, MagicMock(name="base_llm"))
+    result = resolve_memories_llm(cfg, MagicMock(name="base_llm"))
 
-    assert isinstance(resultado, GroqProvider)
-    assert resultado._cfg.api_key == "KEY_WORK"
-    assert resultado._cfg.model == "llama-3.3-70b-versatile"
+    assert isinstance(result, GroqProvider)
+    assert result._cfg.api_key == "KEY_WORK"
+    assert result._cfg.model == "llama-3.3-70b-versatile"

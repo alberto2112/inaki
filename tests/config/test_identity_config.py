@@ -19,7 +19,7 @@ def test_defaults() -> None:
     assert GlobalConfig.model_fields["identity"].default_factory is IdentityConfig
 
 
-def test_ttl_configurable() -> None:
+def test_configurable_ttl() -> None:
     cfg = IdentityConfig(
         token_ttl_invitacion_hours=48,
         token_ttl_autoservicio_minutes=5,
@@ -30,10 +30,10 @@ def test_ttl_configurable() -> None:
     assert cfg.canjes_fallidos_por_hora == 3
 
 
-def test_valores_no_positivos_fallan() -> None:
+def test_non_positive_values_fail() -> None:
     with pytest.raises(ValidationError):
         IdentityConfig(token_ttl_invitacion_hours=0)
 
 
-def test_bootstrap_incluye_identity() -> None:
+def test_bootstrap_includes_identity() -> None:
     assert "identity:" in _render_default_global_yaml()

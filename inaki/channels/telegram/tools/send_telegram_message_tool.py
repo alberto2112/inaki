@@ -14,7 +14,7 @@ el rastro del tool loop —que vive en el scope del turno— no llega. Sin esa f
 la conversación destino no tendría registro de lo que el bot le dijo. Si el LLM
 apunta al chat del turno en curso, la fila cae dentro del grupo protocolar y el
 normalizador del store la reubica tras el grupo (ver
-``normalizar_grupos_protocolares`` del kernel); no se pierde ni rompe nada.
+``normalize_protocol_groups`` del kernel); no se pierde ni rompe nada.
 """
 
 from __future__ import annotations

@@ -53,7 +53,7 @@ def get_inaki_home() -> Path:
     return _DEFAULT_HOME
 
 
-def home_es_el_default() -> bool:
+def home_is_default() -> bool:
     """``True`` si nadie eligió el home (ni ``--home`` ni ``INAKI_HOME``): salió de ``~``.
 
     Lo necesita quien corre bajo ``sudo``, donde ``~`` es el de root y no el del operador.

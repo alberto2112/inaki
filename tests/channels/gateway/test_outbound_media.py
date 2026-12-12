@@ -1,0 +1,236 @@
+"""Salidas con media del canal gateway: ``GatewayChannelOutbound.send`` con ``sources``.
+
+Un recordatorio, un ``channel_send`` o un ``bg-N`` pueden mandar fotos, audios, vídeos,
+ficheros o álbumes. Cada fuente se COPIA al almacén del usuario (``file_id`` nuevo) y el
+evento ``message.created`` lleva ``adjuntos`` con lo que la app necesita para bajarla.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from inaki.channels.gateway.delivery import ProactiveDelivery
+from inaki.channels.gateway.files import FileStore, SqliteFiles
+from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.outbound import GatewayChannelOutbound
+from inaki.channels.gateway.service import SessionService
+from inaki.channels.gateway.sessions import PERSISTENT_TYPE, SqliteSessions
+from inaki.channels.gateway.store import SqliteDevices
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
+from inaki.kernel.domain.outbound_kind import OutboundKind
+from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
+from inaki.shared.message import Role
+from tests.channels.gateway.conftest import fake_agent, link_async
+from tests.conftest import FakeIdentityGate
+
+MARTA = ResolvedUser(user_id="marta", name="Marta", role=UserRole.OPERATOR, agents=None)
+NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+@dataclass
+class Env:
+    outbound: GatewayChannelOutbound
+    files: SqliteFiles
+    sessions: SqliteSessions
+    history: SQLiteHistoryStore
+    events: list[tuple[str, dict[str, Any]]]
+    workspace: Path
+    tmp: Path
+    session_id: str
+
+
+@pytest.fixture
+async def env(
+    tmp_path: Path, fake_identity_gate: FakeIdentityGate, history: SQLiteHistoryStore
+) -> Env:
+    store = SqliteDevices(tmp_path / "gateway.db")
+    sessions = SqliteSessions(tmp_path / "gateway.db")
+    hub = EventHub(sessions, retention_hours=72)
+    events: list[tuple[str, dict[str, Any]]] = []
+    original = hub.publish
+
+    async def spy_on(user_id: str, kind: str, payload: dict[str, Any], durable: bool = False):
+        events.append((kind, payload))
+        return await original(user_id, kind, payload, durable)  # type: ignore[call-overload]
+
+    hub.publish = spy_on  # type: ignore[method-assign,assignment]
+    await link_async(store, fake_identity_gate, MARTA, "dev-m", "t1")
+    files = SqliteFiles(tmp_path / "gateway.db")
+    workspace = tmp_path / "ws"
+    delivery = ProactiveDelivery(
+        sessions=sessions,
+        service=SessionService(sessions, hub),
+        hub=hub,
+        store=store,
+        identity_gate=fake_identity_gate,
+        agents={"dev": fake_agent("dev", history, workspace=workspace)},  # type: ignore[dict-item]
+        file_store=FileStore(files),
+    )
+    outbound = GatewayChannelOutbound(
+        get_delivery=lambda: delivery, history=history, agent_id="dev"
+    )
+    session = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
+    return Env(outbound, files, sessions, history, events, workspace, tmp_path, session.session_id)
+
+
+def _source(e: Env, name: str, data: bytes) -> Path:
+    path = e.tmp / "origen" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _created(e: Env) -> dict[str, Any]:
+    (payload,) = [p for t, p in e.events if t == "message.created"]
+    return payload["message"]
+
+
+def test_declares_all_kinds(env: Env) -> None:
+    assert env.outbound.capabilities() == {
+        OutboundKind.TEXT,
+        OutboundKind.PHOTO,
+        OutboundKind.AUDIO,
+        OutboundKind.VIDEO,
+        OutboundKind.FILE,
+        OutboundKind.ALBUM,
+    }
+
+
+async def test_photo_is_copied_to_store_and_announced_with_attachments(env: Env) -> None:
+    source = _source(env, "grafico.png", b"\x89PNG-datos")
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}",
+        kind=OutboundKind.PHOTO,
+        sources=[source],
+        caption="el gráfico de hoy",
+    )
+
+    message = _created(env)
+    (attachment,) = message["adjuntos"]
+    row = await env.files.get(attachment["file_id"])
+    assert row is not None
+    sha = hashlib.sha256(b"\x89PNG-datos").hexdigest()
+    assert row.path == str((env.workspace / "gateway" / f"{sha}.png").resolve())
+    assert Path(row.path).read_bytes() == b"\x89PNG-datos"
+    assert source.exists()  # se copia, no se mueve
+    assert (row.user_id, row.session_id, row.agent_id) == ("marta", env.session_id, "dev")
+    assert attachment == {
+        "file_id": row.file_id,
+        "nombre": "grafico.png",
+        "mime": "image/png",
+        "tamano": len(b"\x89PNG-datos"),
+    }
+    expected = f"@photo grafico.png (image/png) at {row.path}\n@caption: el gráfico de hoy"
+    # hacia la app la ruta del servidor sale como ``file:<file_id>``; ``history.db`` la conserva
+    assert message["content"] == (
+        f"@photo grafico.png (image/png) at file:{row.file_id}\n@caption: el gráfico de hoy"
+    )
+    assert message["role"] == "assistant"
+    page = await env.history.load_page("dev", "gateway", env.session_id, None, 10)
+    assert [(m.role, m.content) for _, m in page] == [(Role.ASSISTANT, expected)]
+    assert message["id"] == page[0][0]
+    assert row.message_id == message["id"]  # la asociación se guarda al escribir
+
+
+async def test_with_record_history_false_it_is_announced_but_history_is_not_written(
+    env: Env,
+) -> None:
+    source = _source(env, "nota.ogg", b"OggS")
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}",
+        kind=OutboundKind.AUDIO,
+        sources=[source],
+        record_history=False,
+    )
+
+    (attachment,) = _created(env)["adjuntos"]
+    assert attachment["mime"].startswith("audio/")
+    assert await env.history.load_page("dev", "gateway", env.session_id, None, 10) == []
+
+
+async def test_file_and_video(env: Env) -> None:
+    pdf = _source(env, "informe.pdf", b"%PDF")
+    mp4 = _source(env, "clip.mp4", b"ftyp")
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}", kind=OutboundKind.FILE, sources=[pdf]
+    )
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}", kind=OutboundKind.VIDEO, sources=[mp4]
+    )
+
+    contents = [p["message"]["content"] for t, p in env.events if t == "message.created"]
+    assert contents[0].startswith("@file informe.pdf (application/pdf) at ")
+    assert contents[1].startswith("@video clip.mp4 (video/mp4) at ")
+    assert "@caption" not in contents[0]
+
+
+async def test_album_carries_all_sources(env: Env) -> None:
+    a = _source(env, "a.jpg", b"jpg-a")
+    b = _source(env, "b.jpg", b"jpg-b")
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}",
+        kind=OutboundKind.ALBUM,
+        sources=[a, b],
+        caption="las dos",
+    )
+
+    message = _created(env)
+    assert [x["nombre"] for x in message["adjuntos"]] == ["a.jpg", "b.jpg"]
+    rows = [await env.files.get(x["file_id"]) for x in message["adjuntos"]]
+    assert message["content"] == (
+        "@album (2 items):\n"
+        f"@photo a.jpg (image/jpeg) at file:{rows[0].file_id}\n"  # type: ignore[union-attr]
+        f"@photo b.jpg (image/jpeg) at file:{rows[1].file_id}\n"  # type: ignore[union-attr]
+        "@caption: las dos"
+    )
+
+
+async def test_each_send_has_its_own_file_id_even_if_content_is_the_same(
+    env: Env,
+) -> None:
+    source = _source(env, "a.png", b"igual")
+
+    for _ in range(2):
+        await env.outbound.send(
+            chat_id=f"marta/{env.session_id}", kind=OutboundKind.PHOTO, sources=[source]
+        )
+
+    ids = [p["message"]["adjuntos"][0]["file_id"] for t, p in env.events if t == "message.created"]
+    assert len(set(ids)) == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "kwargs", "error"),
+    [
+        (OutboundKind.TEXT, {"text": "  "}, ValueError),
+        (OutboundKind.PHOTO, {}, ValueError),
+        (OutboundKind.FILE, {"sources": []}, ValueError),
+        (OutboundKind.ALBUM, {"sources": []}, ValueError),
+        (OutboundKind.PHOTO, {"sources": ["a", "b"]}, ValueError),
+        (OutboundKind.PHOTO, {"sources": ["no-existe.png"]}, FileNotFoundError),
+        (OutboundKind.ALBUM, {"sources": ["no-existe.png"]}, FileNotFoundError),
+    ],
+)
+async def test_contract_preconditions(
+    env: Env, kind: OutboundKind, kwargs: dict[str, Any], error: type[Exception]
+) -> None:
+    kwargs = dict(kwargs)
+    if "sources" in kwargs and len(kwargs["sources"]) == 2:
+        kwargs["sources"] = [_source(env, "a.png", b"1"), _source(env, "b.png", b"2")]
+    elif kwargs.get("sources") == ["no-existe.png"]:
+        kwargs["sources"] = [env.tmp / "no-existe.png"]
+
+    with pytest.raises(error):
+        await env.outbound.send(chat_id=f"marta/{env.session_id}", kind=kind, **kwargs)
+
+    assert env.events == []

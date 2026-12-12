@@ -17,7 +17,7 @@ import aiosqlite
 
 logger = logging.getLogger(__name__)
 
-_CREATE_DISPOSITIVOS = """
+_CREATE_DEVICES = """
 CREATE TABLE IF NOT EXISTS dispositivos (
     device_id    TEXT PRIMARY KEY,
     nombre       TEXT NOT NULL,
@@ -29,25 +29,25 @@ CREATE TABLE IF NOT EXISTS dispositivos (
 
 
 @dataclass(frozen=True)
-class Dispositivo:
+class Device:
     device_id: str
-    nombre: str
+    name: str
     token_sha256: str
-    creado: datetime
-    ultimo_uso: datetime | None
+    created: datetime
+    last_used: datetime | None
 
 
-def _ahora() -> str:
+def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class SqliteDispositivos:
+class SqliteDevices:
     def __init__(self, db_path: str | Path) -> None:
         self._db_path = str(Path(db_path).expanduser())
         self._schema_ready = False
 
     @property
-    def ruta(self) -> str:
+    def path(self) -> str:
         """Fichero de ``gateway.db`` (lo comparten ``dispositivos``, ``sesiones`` y ``eventos``)."""
         return self._db_path
 
@@ -59,22 +59,22 @@ class SqliteDispositivos:
         if self._schema_ready:
             return
         async with self._connect() as db:
-            await db.execute(_CREATE_DISPOSITIVOS)
+            await db.execute(_CREATE_DEVICES)
             await db.commit()
         self._schema_ready = True
         logger.debug("gateway.db schema listo: %s", self._db_path)
 
-    async def crear(self, device_id: str, nombre: str, token_sha256: str) -> None:
+    async def create(self, device_id: str, name: str, token_sha256: str) -> None:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
                 "INSERT INTO dispositivos (device_id, nombre, token_sha256, creado) "
                 "VALUES (?, ?, ?, ?)",
-                (device_id, nombre, token_sha256, _ahora()),
+                (device_id, name, token_sha256, _now()),
             )
             await db.commit()
 
-    async def buscar_por_hash(self, token_sha256: str) -> Dispositivo | None:
+    async def find_by_hash(self, token_sha256: str) -> Device | None:
         await self.ensure_schema()
         async with self._connect() as db:
             async with db.execute(
@@ -82,34 +82,34 @@ class SqliteDispositivos:
                 "FROM dispositivos WHERE token_sha256 = ?",
                 (token_sha256,),
             ) as cur:
-                fila = await cur.fetchone()
-        if fila is None:
+                row = await cur.fetchone()
+        if row is None:
             return None
-        return Dispositivo(
-            device_id=fila[0],
-            nombre=fila[1],
-            token_sha256=fila[2],
-            creado=datetime.fromisoformat(fila[3]),
-            ultimo_uso=datetime.fromisoformat(fila[4]) if fila[4] else None,
+        return Device(
+            device_id=row[0],
+            name=row[1],
+            token_sha256=row[2],
+            created=datetime.fromisoformat(row[3]),
+            last_used=datetime.fromisoformat(row[4]) if row[4] else None,
         )
 
-    async def tocar(self, device_id: str) -> None:
-        """Marca ``ultimo_uso`` = ahora."""
+    async def touch(self, device_id: str) -> None:
+        """Marca ``last_used`` = ahora."""
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
                 "UPDATE dispositivos SET ultimo_uso = ? WHERE device_id = ?",
-                (_ahora(), device_id),
+                (_now(), device_id),
             )
             await db.commit()
 
-    async def borrar(self, device_id: str) -> None:
+    async def delete(self, device_id: str) -> None:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute("DELETE FROM dispositivos WHERE device_id = ?", (device_id,))
             await db.commit()
 
-    async def listar_ids(self) -> list[str]:
+    async def list_ids(self) -> list[str]:
         """Los ``device_id`` emparejados: la forma de llegar a un usuario sin un lookup por id.
 
         La compuerta de identidad resuelve ``(canal, id_externo)``, no usuarios; el camino
@@ -118,5 +118,5 @@ class SqliteDispositivos:
         await self.ensure_schema()
         async with self._connect() as db:
             async with db.execute("SELECT device_id FROM dispositivos ORDER BY creado") as cur:
-                filas = await cur.fetchall()
-        return [f[0] for f in filas]
+                rows = await cur.fetchall()
+        return [f[0] for f in rows]

@@ -55,7 +55,7 @@ def _fake_response(text: str = "Una escena con personas sentadas.") -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_provider_name_expuesto() -> None:
+def test_provider_name_exposed() -> None:
     assert PROVIDER_NAME == "anthropic"
 
 
@@ -64,13 +64,13 @@ def test_provider_name_expuesto() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_init_almacena_config_sin_http() -> None:
+def test_init_stores_config_without_http() -> None:
     """El constructor NO debe disparar ningún request al instanciar."""
     adapter = _adapter()
     assert adapter is not None
 
 
-def test_init_con_prompt_template_custom() -> None:
+def test_init_with_prompt_template_custom() -> None:
     adapter = _adapter(prompt_template="Describí esta imagen brevemente.")
     assert adapter is not None
 
@@ -81,7 +81,7 @@ def test_init_con_prompt_template_custom() -> None:
 
 
 @respx.mock
-async def test_describe_image_envia_payload_correcto() -> None:
+async def test_describe_image_sends_correct_payload() -> None:
     """Valida estructura del body: model, max_tokens, messages con imagen base64 y texto."""
     import json
 
@@ -109,20 +109,20 @@ async def test_describe_image_envia_payload_correcto() -> None:
 
     content = messages[0]["content"]
     # Solo imagen en el mensaje de usuario, sin bloque de texto
-    tipos = [bloque["type"] for bloque in content]
-    assert "image" in tipos
-    assert "text" not in tipos
+    kinds = [block["type"] for block in content]
+    assert "image" in kinds
+    assert "text" not in kinds
 
     # Bloque imagen: base64
-    bloque_imagen = next(b for b in content if b["type"] == "image")
-    fuente = bloque_imagen["source"]
-    assert fuente["type"] == "base64"
-    assert fuente["media_type"] == "image/jpeg"
-    assert fuente["data"] == FAKE_B64
+    image_block = next(b for b in content if b["type"] == "image")
+    source = image_block["source"]
+    assert source["type"] == "base64"
+    assert source["media_type"] == "image/jpeg"
+    assert source["data"] == FAKE_B64
 
 
 @respx.mock
-async def test_media_type_sale_de_los_bytes_no_fijo() -> None:
+async def test_media_type_comes_from_bytes_not_fixed() -> None:
     """Un PNG se declara como image/png: Anthropic rechaza un tipo que no coincide."""
     import json
 
@@ -136,7 +136,7 @@ async def test_media_type_sale_de_los_bytes_no_fijo() -> None:
 
 
 @respx.mock
-async def test_formato_no_soportado_no_llama_a_la_api() -> None:
+async def test_unsupported_format_does_not_call_api() -> None:
     route = respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response()))
 
     with pytest.raises(SceneDescriptionError, match="no soportado"):
@@ -146,7 +146,7 @@ async def test_formato_no_soportado_no_llama_a_la_api() -> None:
 
 
 @respx.mock
-async def test_describe_image_headers_correctos() -> None:
+async def test_describe_image_correct_headers() -> None:
     """Valida headers: x-api-key, anthropic-version, content-type."""
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response("escena")))
     adapter = _adapter()
@@ -160,14 +160,14 @@ async def test_describe_image_headers_correctos() -> None:
 
 
 @respx.mock
-async def test_describe_image_retorna_texto_de_respuesta() -> None:
-    texto_esperado = "Tres personas caminando por un parque soleado."
-    respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response(texto_esperado)))
+async def test_describe_image_returns_text_response() -> None:
+    expected_text = "Tres personas caminando por un parque soleado."
+    respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response(expected_text)))
     adapter = _adapter()
 
     result = await adapter.describe_image(FAKE_IMAGE)
 
-    assert result == texto_esperado
+    assert result == expected_text
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ async def test_describe_image_retorna_texto_de_respuesta() -> None:
 
 
 @respx.mock
-async def test_http_401_lanza_scene_description_error() -> None:
+async def test_http_401_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(
         return_value=httpx.Response(401, json={"error": {"message": "Unauthorized"}})
     )
@@ -187,7 +187,7 @@ async def test_http_401_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_http_500_lanza_scene_description_error() -> None:
+async def test_http_500_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
     adapter = _adapter()
 
@@ -196,7 +196,7 @@ async def test_http_500_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_mensaje_error_esta_en_espanol() -> None:
+async def test_error_message_is_in_spanish() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(503))
     adapter = _adapter()
 
@@ -213,7 +213,7 @@ async def test_mensaje_error_esta_en_espanol() -> None:
 
 
 @respx.mock
-async def test_timeout_lanza_scene_description_error() -> None:
+async def test_timeout_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(side_effect=httpx.TimeoutException("timed out"))
     adapter = _adapter()
 
@@ -227,7 +227,7 @@ async def test_timeout_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_prompt_argumento_tiene_prioridad_sobre_template() -> None:
+async def test_prompt_argument_takes_priority_over_template() -> None:
     """El prompt pasado como argumento gana sobre el prompt_template del constructor."""
     import json
 
@@ -242,7 +242,7 @@ async def test_prompt_argumento_tiene_prioridad_sobre_template() -> None:
 
 
 @respx.mock
-async def test_prompt_template_se_usa_si_no_hay_argumento() -> None:
+async def test_prompt_template_used_if_no_argument() -> None:
     """Si no hay prompt argumento, usa el prompt_template del constructor."""
     import json
 
@@ -257,7 +257,7 @@ async def test_prompt_template_se_usa_si_no_hay_argumento() -> None:
 
 
 @respx.mock
-async def test_prompt_default_en_espanol_cuando_no_hay_nada() -> None:
+async def test_default_prompt_in_spanish_when_nothing_given() -> None:
     """Sin prompt argumento ni template, usa el prompt default en español."""
     import json
 

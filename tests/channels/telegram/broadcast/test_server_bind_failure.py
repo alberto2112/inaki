@@ -42,7 +42,7 @@ def _make_server(port: int, agent_id: str = "inaki") -> TcpBroadcastAdapter:
     )
 
 
-async def test_start_server_bindea_antes_de_retornar():
+async def test_start_server_binds_before_returning():
     """Tras ``await start()`` el socket YA está escuchando — sin ceder al loop."""
     adapter = _make_server(port=0)
     try:
@@ -57,12 +57,12 @@ async def test_start_server_bindea_antes_de_retornar():
         await adapter.stop()
 
 
-async def test_start_server_propaga_el_error_de_bind():
+async def test_start_server_propagates_bind_error():
     """Puerto ocupado ⇒ ``start()`` LANZA. El caller no puede loguear éxito."""
-    ocupador = socket.socket()
-    ocupador.bind((HOST, 0))
-    ocupador.listen(1)
-    port = ocupador.getsockname()[1]
+    occupier = socket.socket()
+    occupier.bind((HOST, 0))
+    occupier.listen(1)
+    port = occupier.getsockname()[1]
 
     adapter = _make_server(port=port)
     try:
@@ -70,26 +70,26 @@ async def test_start_server_propaga_el_error_de_bind():
             await adapter.start()
     finally:
         await adapter.stop()
-        ocupador.close()
+        occupier.close()
 
 
-async def test_bind_fallido_deja_el_adapter_reintentable():
+async def test_failed_bind_leaves_adapter_retryable():
     """Tras el fallo el adapter no queda "iniciado": liberar el puerto y reintentar funciona."""
-    ocupador = socket.socket()
-    ocupador.bind((HOST, 0))
-    ocupador.listen(1)
-    port = ocupador.getsockname()[1]
+    occupier = socket.socket()
+    occupier.bind((HOST, 0))
+    occupier.listen(1)
+    port = occupier.getsockname()[1]
 
     adapter = _make_server(port=port)
     with pytest.raises(OSError):
         await adapter.start()
 
-    assert adapter._iniciado is False
+    assert adapter._started is False
     assert adapter._server_obj is None
     await adapter.stop()  # no-op, no debe explotar
 
     # Liberado el puerto, el mismo adapter arranca.
-    ocupador.close()
+    occupier.close()
     try:
         await adapter.start()
         assert adapter._server_obj is not None
@@ -97,7 +97,7 @@ async def test_bind_fallido_deja_el_adapter_reintentable():
         await adapter.stop()
 
 
-async def test_muerte_de_la_tarea_principal_queda_logueada(caplog):
+async def test_main_task_death_is_logged(caplog):
     """Si el transporte muere después del arranque, hay un ERROR — no silencio."""
     caplog.set_level(logging.ERROR, logger="inaki.channels.telegram.broadcast.tcp")
 
@@ -113,7 +113,7 @@ async def test_muerte_de_la_tarea_principal_queda_logueada(caplog):
     for _ in range(20):
         await asyncio.sleep(0)
 
-    assert adapter._tarea_principal is not None and adapter._tarea_principal.done()
+    assert adapter._main_task is not None and adapter._main_task.done()
     assert "murió" in caplog.text, (
         f"se esperaba un ERROR reportando la muerte del transporte; hubo: {caplog.text!r}"
     )

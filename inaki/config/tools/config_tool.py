@@ -21,7 +21,7 @@ MUTAR un parámetro en caliente no existe como concepto en este sistema: los pro
 use cases reciben sus valores al construirse (``ResolvedLLMConfig``, los Settings VO
 ``frozen=True``), así que mutar el objeto de config no cambiaría el comportamiento de la
 siguiente llamada — solo haría que la tool y el runtime discrepen. Lo que sí existe es
-CAMBIAR la config reconstruyendo el daemon: ``set`` delega en ``GestionarOverridesUseCase``,
+CAMBIAR la config reconstruyendo el daemon: ``set`` delega en ``ManageOverridesUseCase``,
 que valida el cambio con el loader del arranque, lo guarda en la capa de overrides EN
 MEMORIA y pide el reload que lo aplica. Los valores pisados así llevan el origen
 ``runtime`` y se pierden en un ``/reload`` manual o un reinicio. Persistir un cambio es
@@ -43,48 +43,48 @@ from dataclasses import dataclass
 from typing import Any
 
 from inaki.config.use_cases.runtime_config import (
-    ORIGEN_RUNTIME,
-    CampoRuntime,
+    ORIGIN_RUNTIME,
+    RuntimeField,
     RuntimeConfigUseCase,
 )
 from inaki.config.use_cases.runtime_overrides import (
-    EstadoSet,
-    GestionarOverridesUseCase,
-    MotivoRechazo,
-    ResultadoSet,
+    SetStatus,
+    ManageOverridesUseCase,
+    RejectionReason,
+    SetResult,
 )
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.shared.channel_context import ChannelContext
 
-_MAX_CAMPOS = 120
+_MAX_FIELDS = 120
 """Techo de campos por ``list``. La config entera son ~90 campos y las
 extensiones la agrandan; volcarla completa en cada consulta se come el
 presupuesto de tokens del turno para responder una pregunta puntual."""
 
 
-_RECHAZADO = "Rejected, nothing was changed: "
+_REJECTED = "Rejected, nothing was changed: "
 
-_REINICIO = (
-    "It applies when the daemon restarts right after this reply{confirmacion}. "
+_RESTART = (
+    "It applies when the daemon restarts right after this reply{confirmation}. "
     "The restart also loads any edit made to the config files since the last start. "
     "Kept in memory only: a manual /reload, a service restart or a failed restart "
     "discards it."
 )
 
-_OPERACIONES_LECTURA = ("get", "list")
-_OPERACION_ESCRITURA = "set"
+_READ_OPERATIONS = ("get", "list")
+_WRITE_OPERATION = "set"
 
 
 @dataclass(frozen=True)
-class EscrituraDeConfig:
+class ConfigWrite:
     """Lo que necesita la operación ``set``: de dónde aplicarla y a quién avisar."""
 
-    uc: GestionarOverridesUseCase
+    uc: ManageOverridesUseCase
     get_channel_context: Callable[[], ChannelContext | None]
-    tiene_outbound: Callable[[str], bool]
+    has_outbound: Callable[[str], bool]
 
 
-_DESCRIPCION_LECTURA = (
+_DESCRIPTION_READ = (
     "Read the agent's own live configuration: the parameters currently loaded "
     "in memory, not what is written in the config files. "
     "Required parameter: 'operation', one of: "
@@ -96,14 +96,14 @@ _DESCRIPCION_LECTURA = (
     "Use 'list' without a prefix to discover the top-level sections. "
 )
 
-_DESCRIPCION_SOLO_LECTURA = (
-    _DESCRIPCION_LECTURA
+_DESCRIPTION_READ_ONLY = (
+    _DESCRIPTION_READ
     + "This tool is read-only. Values marked [runtime] were changed at runtime and are "
     "lost on a manual reload or a restart. "
 )
 
-_DESCRIPCION_CON_ESCRITURA = (
-    _DESCRIPCION_LECTURA + "Reading ('get', 'list') is open to everyone. "
+_DESCRIPTION_WITH_WRITE = (
+    _DESCRIPTION_READ + "Reading ('get', 'list') is open to everyone. "
     "'set' CHANGES one of your own parameters at runtime (needs 'path' and 'value'): it is "
     "Operator only, it runs only when the turn comes from the operator (for example, the "
     "operator in a private chat); otherwise it is refused. "
@@ -117,14 +117,14 @@ _DESCRIPCION_CON_ESCRITURA = (
     "show the origin [runtime]. "
 )
 
-_DESCRIPCION_CREDENCIALES = (
+_DESCRIPTION_CREDENTIALS = (
     "Credentials (API keys, tokens, passwords) are always redacted: you can report "
     "whether one is set or missing, never its value."
 )
 
 # Disparadores multilingües SOLO para el embedding del semantic routing
 # (no van al schema del LLM). Cómo un humano pregunta por la config.
-_KEYWORDS_LECTURA = (
+_KEYWORDS_READ = (
     "qué modelo estás usando, con qué configuración corrés, cuál es tu temperatura, "
     "qué parámetros tenés cargados, mostrame tu configuración, cómo estás configurado, "
     "qué proveedor de llm usás, tenés la api key puesta, qué credenciales te faltan, "
@@ -137,7 +137,7 @@ _KEYWORDS_LECTURA = (
     "quel fournisseur llm utilises-tu, as-tu la clé api configurée."
 )
 
-_KEYWORDS_ESCRITURA = (
+_KEYWORDS_WRITE = (
     " cambiá tu modelo a, usá otro modelo, poné la temperatura en, bajá la temperatura, "
     "subí el límite de tokens, cambiá la configuración, desactivá la consolidación de "
     "memoria, cambiá tu zona horaria. "
@@ -151,7 +151,7 @@ _SCHEMA_BASE: dict[str, Any] = {
     "properties": {
         "operation": {
             "type": "string",
-            "enum": list(_OPERACIONES_LECTURA),
+            "enum": list(_READ_OPERATIONS),
             "description": "The action to perform.",
         },
         "path": {
@@ -171,7 +171,7 @@ _SCHEMA_BASE: dict[str, Any] = {
     "required": ["operation"],
 }
 
-_PROPIEDAD_VALUE: dict[str, Any] = {
+_PROPERTY_VALUE: dict[str, Any] = {
     "type": ["string", "number", "integer", "boolean", "array", "object", "null"],
     "description": (
         "With 'set': the new value. A map changes only the keys you give; a list replaces "
@@ -188,38 +188,38 @@ class ConfigTool(ITool):
         self,
         runtime_config: RuntimeConfigUseCase,
         *,
-        escritura: EscrituraDeConfig | None = None,
+        write: ConfigWrite | None = None,
     ) -> None:
         self._uc = runtime_config
-        self._escritura = escritura
+        self._write = write
         # Atributos de INSTANCIA: con o sin `set` la tool es otra (schema, privilegio).
         schema = copy.deepcopy(_SCHEMA_BASE)
-        if escritura is None:
-            self.description = _DESCRIPCION_SOLO_LECTURA + _DESCRIPCION_CREDENCIALES
-            self.routing_keywords = _KEYWORDS_LECTURA
+        if write is None:
+            self.description = _DESCRIPTION_READ_ONLY + _DESCRIPTION_CREDENTIALS
+            self.routing_keywords = _KEYWORDS_READ
         else:
-            schema["properties"]["operation"]["enum"].append(_OPERACION_ESCRITURA)
-            schema["properties"]["value"] = copy.deepcopy(_PROPIEDAD_VALUE)
-            self.description = _DESCRIPCION_CON_ESCRITURA + _DESCRIPCION_CREDENCIALES
-            self.routing_keywords = _KEYWORDS_LECTURA + _KEYWORDS_ESCRITURA
+            schema["properties"]["operation"]["enum"].append(_WRITE_OPERATION)
+            schema["properties"]["value"] = copy.deepcopy(_PROPERTY_VALUE)
+            self.description = _DESCRIPTION_WITH_WRITE + _DESCRIPTION_CREDENTIALS
+            self.routing_keywords = _KEYWORDS_READ + _KEYWORDS_WRITE
             self.requires_operator = True
-            self.unlocked_operations = frozenset(_OPERACIONES_LECTURA)
+            self.unlocked_operations = frozenset(_READ_OPERATIONS)
         self.parameters_schema = schema
 
-    def _fail(self, mensaje: str) -> ToolResult:
+    def _fail(self, message: str) -> ToolResult:
         # Consultar config no tiene fallos transitorios: el snapshot está en
         # memoria. Un reintento devolvería exactamente lo mismo.
         return ToolResult(
             tool_name=self.name,
-            output=mensaje,
+            output=message,
             success=False,
-            error=mensaje,
+            error=message,
             retryable=False,
         )
 
     @staticmethod
-    def _formatear(campo: CampoRuntime) -> str:
-        return f"{campo.path} = {campo.valor!r}  [{campo.origen}]"
+    def _format_value(field: RuntimeField) -> str:
+        return f"{field.path} = {field.value!r}  [{field.source}]"
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         # Despacho y autorización salen de la MISMA función (`operation_of`).
@@ -231,61 +231,59 @@ class ConfigTool(ITool):
             return self._get(str(kwargs.get("path") or "").strip())
         if operation == "list":
             return self._list(str(kwargs.get("prefix") or "").strip())
-        if operation == _OPERACION_ESCRITURA and self._escritura is not None:
+        if operation == _WRITE_OPERATION and self._write is not None:
             return self._set(kwargs)
-        validas = (
-            "Use 'get', 'list' or 'set'." if self._escritura is not None else "Use 'get' or 'list'."
-        )
-        return self._fail(f"Unknown operation '{operation}'. {validas}")
+        valid = "Use 'get', 'list' or 'set'." if self._write is not None else "Use 'get' or 'list'."
+        return self._fail(f"Unknown operation '{operation}'. {valid}")
 
     def _get(self, path: str) -> ToolResult:
         if not path:
             return self._fail("'path' is required for operation 'get'.")
 
-        campo = self._uc.get(path)
-        if campo is None:
+        field = self._uc.get(path)
+        if field is None:
             # Decir "no existe" a secas empuja al modelo a inventar el valor que
             # no encontró. Nombrar los paths vecinos le da el siguiente paso.
-            sugerencias = self._uc.sugerencias(path)
-            pista = (
-                f" Did you mean one of: {', '.join(sugerencias)}?"
-                if sugerencias
+            suggestions = self._uc.suggestions(path)
+            hint = (
+                f" Did you mean one of: {', '.join(suggestions)}?"
+                if suggestions
                 else " Use operation 'list' to see the available sections."
             )
-            return self._fail(f"No configuration parameter at '{path}'.{pista}")
+            return self._fail(f"No configuration parameter at '{path}'.{hint}")
 
-        lineas = [self._formatear(campo)]
-        if campo.origen == ORIGEN_RUNTIME:
-            lineas.append(
+        lines = [self._format_value(field)]
+        if field.source == ORIGIN_RUNTIME:
+            lines.append(
                 "This value was changed at runtime with operation 'set'. It is kept in memory "
                 "only: a manual /reload, a service restart or a failed restart discards it."
             )
-        if campo.es_secreto:
-            lineas.append(
+        if field.is_secret:
+            lines.append(
                 "This is a credential: its value is never exposed. Report only whether it is set."
             )
-        return ToolResult(tool_name=self.name, output="\n".join(lineas), success=True)
+        return ToolResult(tool_name=self.name, output="\n".join(lines), success=True)
 
     def _list(self, prefix: str) -> ToolResult:
-        campos = self._uc.listar(prefix or None)
-        if not campos:
-            sugerencias = self._uc.sugerencias(prefix)
-            pista = f" Did you mean one of: {', '.join(sugerencias)}?" if sugerencias else ""
-            return self._fail(f"No configuration parameters under '{prefix}'.{pista}")
+        fields = self._uc.list_items(prefix or None)
+        if not fields:
+            suggestions = self._uc.suggestions(prefix)
+            hint = f" Did you mean one of: {', '.join(suggestions)}?" if suggestions else ""
+            return self._fail(f"No configuration parameters under '{prefix}'.{hint}")
 
-        titulo = (
-            f"{len(campos)} parameter(s) under '{prefix}'"
+        title = (
+            f"{len(fields)} parameter(s) under '{prefix}'"
             if prefix
-            else f"{len(campos)} parameter(s) loaded"
+            else f"{len(fields)} parameter(s) loaded"
         )
-        lineas = [f"{titulo} (value [origin: which config layer set it]):"]
-        lineas += [self._formatear(c) for c in campos[:_MAX_CAMPOS]]
-        if len(campos) > _MAX_CAMPOS:
-            lineas.append(f"... {len(campos) - _MAX_CAMPOS} more. Narrow the search with 'prefix'.")
-        return ToolResult(tool_name=self.name, output="\n".join(lineas), success=True)
+        lines = [f"{title} (value [origin: which config layer set it]):"]
+        lines += [self._format_value(c) for c in fields[:_MAX_FIELDS]]
+        if len(fields) > _MAX_FIELDS:
+            lines.append(f"... {len(fields) - _MAX_FIELDS} more. Narrow the search with 'prefix'.")
+        return ToolResult(tool_name=self.name, output="\n".join(lines), success=True)
 
     def _set(self, kwargs: dict[str, Any]) -> ToolResult:
-        assert self._escritura is not None  # lo garantiza `execute`
+        assert self._write is not None  # lo garantiza `execute`
         path = str(kwargs.get("path") or "").strip()
         if not path:
             return self._fail("'path' is required.")
@@ -293,65 +291,65 @@ class ConfigTool(ITool):
             # `null` es un valor (desactiva); la ausencia es un error del LLM.
             return self._fail("'value' is required (use null to disable).")
 
-        aviso_a = self._chat_al_que_avisar()
-        resultado = self._escritura.uc.set(path, kwargs["value"], aviso_a=aviso_a)
-        return self._traducir(resultado, avisara=aviso_a is not None)
+        warning_for = self._chat_to_warn()
+        result = self._write.uc.set(path, kwargs["value"], warning_for=warning_for)
+        return self._translate(result, will_warn=warning_for is not None)
 
-    def _chat_al_que_avisar(self) -> tuple[str, str] | None:
+    def _chat_to_warn(self) -> tuple[str, str] | None:
         """``(canal, chat_id)`` del turno, solo si ese canal puede mandar el aviso después.
 
         REST/CLI ya vieron el output de la tool; sin contexto (invocación admin) no hay a quién.
         """
-        assert self._escritura is not None
-        contexto = self._escritura.get_channel_context()
-        if contexto is None or not self._escritura.tiene_outbound(contexto.channel_type):
+        assert self._write is not None
+        context = self._write.get_channel_context()
+        if context is None or not self._write.has_outbound(context.channel_type):
             return None
-        return contexto.channel_type, contexto.context_id
+        return context.channel_type, context.context_id
 
-    def _traducir(self, r: ResultadoSet, *, avisara: bool) -> ToolResult:
-        if r.estado is EstadoSet.ACEPTADO:
-            confirmacion = "; you will get a confirmation here when it is back" if avisara else ""
-            salida = f"Accepted: {r.path} = {r.valor!r} (was {r.anterior!r}). " + _REINICIO.format(
-                confirmacion=confirmacion
+    def _translate(self, r: SetResult, *, will_warn: bool) -> ToolResult:
+        if r.status is SetStatus.ACCEPTED:
+            confirmation = "; you will get a confirmation here when it is back" if will_warn else ""
+            output = f"Accepted: {r.path} = {r.value!r} (was {r.previous!r}). " + _RESTART.format(
+                confirmation=confirmation
             )
-            return ToolResult(tool_name=self.name, output=salida, success=True)
-        if r.estado is EstadoSet.SIN_CAMBIO:
+            return ToolResult(tool_name=self.name, output=output, success=True)
+        if r.status is SetStatus.NO_CHANGE:
             return ToolResult(
                 tool_name=self.name,
-                output=f"{r.path} is already {r.valor!r}. Nothing to change.",
+                output=f"{r.path} is already {r.value!r}. Nothing to change.",
                 success=True,
             )
-        return self._fail(self._motivo(r))
+        return self._fail(self._reason(r))
 
     @staticmethod
-    def _motivo(r: ResultadoSet) -> str:
-        motivo = r.motivo
-        if motivo is MotivoRechazo.RELOAD_MANUAL:
+    def _reason(r: SetResult) -> str:
+        reason = r.reason
+        if reason is RejectionReason.RELOAD_MANUAL:
             return (
                 "A manual reload is in progress and runtime changes are being discarded. "
                 "Try again after the restart."
             )
-        if motivo is MotivoRechazo.PATH_FIJO:
+        if reason is RejectionReason.FIXED_PATH:
             return (
                 f"'{r.path}' cannot be changed at runtime: it is a protected setting "
                 "(credentials, file paths and databases, the system prompt, workspace "
                 "containment, embedding, channels, providers or the admin server). "
                 "Edit the config files and restart instead."
             )
-        if motivo is MotivoRechazo.PATH_DESCONOCIDO:
-            pista = (
-                f" Did you mean one of: {', '.join(r.sugerencias)}?"
-                if r.sugerencias
+        if reason is RejectionReason.UNKNOWN_PATH:
+            hint = (
+                f" Did you mean one of: {', '.join(r.suggestions)}?"
+                if r.suggestions
                 else " Use the 'config' tool (operation 'list') to see the available sections."
             )
-            return f"No configuration parameter at '{r.path}'.{pista}"
-        if motivo is MotivoRechazo.CONFIG_INVALIDA:
-            return f"{_RECHAZADO}the configuration would not load with this change. {r.detalle}"
-        if motivo is MotivoRechazo.CONSTRUCCION_RECHAZADA:
-            return f"{_RECHAZADO}{r.detalle}"
-        if motivo is MotivoRechazo.DISCO_ROTO:
+            return f"No configuration parameter at '{r.path}'.{hint}"
+        if reason is RejectionReason.INVALID_CONFIG:
+            return f"{_REJECTED}the configuration would not load with this change. {r.detail}"
+        if reason is RejectionReason.CONSTRUCTION_REJECTED:
+            return f"{_REJECTED}{r.detail}"
+        if reason is RejectionReason.BROKEN_DISK:
             return (
-                f"{_RECHAZADO}the config files on disk do not load right now "
-                f"(were they edited without a reload?). {r.detalle}"
+                f"{_REJECTED}the config files on disk do not load right now "
+                f"(were they edited without a reload?). {r.detail}"
             )
-        return f"{_RECHAZADO}{r.detalle}"
+        return f"{_REJECTED}{r.detail}"

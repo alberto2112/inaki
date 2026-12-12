@@ -10,7 +10,7 @@ from __future__ import annotations
 from inaki.channels.telegram.rate_limit import GroupRateLimit
 
 
-class _Reloj:
+class _Clock:
     """Fuente de tiempo inyectable: los cooldowns se prueban sin dormir."""
 
     def __init__(self) -> None:
@@ -19,27 +19,27 @@ class _Reloj:
     def __call__(self) -> float:
         return self.t
 
-    def avanzar(self, segundos: float) -> None:
-        self.t += segundos
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
 
 
 def _policy(
     *, enabled: bool = True, max_count: int = 2, window: int = 60
-) -> tuple[GroupRateLimit, _Reloj]:
-    reloj = _Reloj()
+) -> tuple[GroupRateLimit, _Clock]:
+    clock = _Clock()
     return (
         GroupRateLimit(
             enabled=enabled,
             agent_id="dev",
             max_count=max_count,
             window_seconds=window,
-            _now=reloj,
+            _now=clock,
         ),
-        reloj,
+        clock,
     )
 
 
-def test_deshabilitada_todo_es_no_op() -> None:
+def test_disabled_everything_is_noop() -> None:
     p, _ = _policy(enabled=False, max_count=1)
     assert not p.enabled
     for _ in range(5):
@@ -47,38 +47,38 @@ def test_deshabilitada_todo_es_no_op() -> None:
         assert p.cooldown("-1") is None, "sin behavior=autonomous no se limita nada"
 
 
-def test_responde_hasta_max_count_seguidas_y_entra_en_cooldown() -> None:
+def test_replies_up_to_max_count_in_a_row_and_enters_cooldown() -> None:
     p, _ = _policy(max_count=2)
     assert p.cooldown("-1") is None
     p.record_response("-1")
     assert p.cooldown("-1") is None, "la primera no agota el presupuesto"
     p.record_response("-1")
-    enfriando = p.cooldown("-1")
-    assert enfriando is not None
-    assert enfriando.consecutive == 2
-    assert enfriando.retry_in == 60.0
+    cooling_down = p.cooldown("-1")
+    assert cooling_down is not None
+    assert cooling_down.consecutive == 2
+    assert cooling_down.retry_in == 60.0
     assert p.cooldown("-2") is None, "el presupuesto es por chat"
 
 
-def test_el_cooldown_se_cuenta_desde_la_ultima_intervencion() -> None:
+def test_cooldown_counts_from_last_intervention() -> None:
     """La diferencia con la ventana fija: el reloj lo arranca el agente al hablar."""
-    p, reloj = _policy(max_count=2, window=200)
+    p, clock = _policy(max_count=2, window=200)
     p.record_response("-1")
-    reloj.avanzar(180.0)  # el otro bot marcó el ritmo durante 3 minutos
+    clock.advance(180.0)  # el otro bot marcó el ritmo durante 3 minutos
     p.record_response("-1")
 
-    enfriando = p.cooldown("-1")
-    assert enfriando is not None and enfriando.retry_in == 200.0, (
+    cooling_down = p.cooldown("-1")
+    assert cooling_down is not None and cooling_down.retry_in == 200.0, (
         "el cooldown dura la ventana entera desde la 2da respuesta, "
         "no lo que quedaba de una ventana abierta en el primer mensaje"
     )
-    reloj.avanzar(199.9)
+    clock.advance(199.9)
     assert p.cooldown("-1") is not None
-    reloj.avanzar(0.2)
+    clock.advance(0.2)
     assert p.cooldown("-1") is None, "vencido, se re-arma solo"
 
 
-def test_humano_rearma_al_instante() -> None:
+def test_human_rearms_instantly() -> None:
     p, _ = _policy(max_count=1)
     p.record_response("-1")
     assert p.cooldown("-1") is not None
@@ -88,7 +88,7 @@ def test_humano_rearma_al_instante() -> None:
     assert p.cooldown("-1") is not None, "el contador arrancó de cero, no de uno"
 
 
-def test_un_humano_en_un_chat_no_rearma_otro() -> None:
+def test_human_in_one_chat_does_not_rearm_another() -> None:
     p, _ = _policy(max_count=1)
     p.record_response("-1")
     p.record_response("-2")
@@ -97,7 +97,7 @@ def test_un_humano_en_un_chat_no_rearma_otro() -> None:
     assert p.cooldown("-2") is not None
 
 
-def test_solo_lo_emitido_cuenta() -> None:
+def test_only_what_was_emitted_counts() -> None:
     """``cooldown()`` es un gate sin efectos: preguntar no gasta presupuesto."""
     p, _ = _policy(max_count=2)
     for _ in range(10):
@@ -106,28 +106,28 @@ def test_solo_lo_emitido_cuenta() -> None:
     assert p.cooldown("-1") is None
 
 
-def test_loop_bot_a_bot_termina_sin_humano() -> None:
+def test_bot_to_bot_loop_ends_without_human() -> None:
     """Regresión del incidente: dos autónomos turnándose no se cortaban nunca.
 
     Con la ventana fija, el ciclo bot-a-bot (~70s) giraba la ventana antes de
     agotarla y el contador volvía a 1 solo. Con intervenciones consecutivas, el
     agente se calla y NO vuelve hasta que pase el cooldown entero.
     """
-    p, reloj = _policy(max_count=2, window=300)
-    respuestas = 0
+    p, clock = _policy(max_count=2, window=300)
+    answers = 0
     for _ in range(40):  # 40 turnos del otro bot, ~47 minutos de reloj
         if p.cooldown("-1") is None:
             p.record_response("-1")
-            respuestas += 1
-        reloj.avanzar(70.0)
-    assert respuestas == 14, (
+            answers += 1
+        clock.advance(70.0)
+    assert answers == 14, (
         "de 40 turnos del otro bot solo 14 se contestan: 2 seguidas y a enfriar. "
         "Sin humano el caudal queda acotado por la config, no por el ritmo que "
         "impone el otro bot (con la ventana fija se contestaban los 40)"
     )
 
 
-def test_set_y_restore_defaults_mutan_count_y_cooldown() -> None:
+def test_set_and_restore_defaults_mutate_count_and_cooldown() -> None:
     p, _ = _policy(max_count=5, window=60)
 
     p.set(7, 300)

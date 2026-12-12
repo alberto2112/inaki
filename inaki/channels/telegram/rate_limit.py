@@ -43,11 +43,11 @@ class CooldownSignal:
 
 
 @dataclass
-class _EstadoChat:
+class _ChatState:
     """Estado por chat: cuántas seguidas van y hasta cuándo dura el cooldown."""
 
     consecutive: int = 0
-    cooldown_hasta: float | None = None
+    cooldown_until: float | None = None
 
 
 class GroupRateLimit:
@@ -63,7 +63,7 @@ class GroupRateLimit:
         self._enabled = enabled
         self._agent_id = agent_id
         self._now = _now
-        self._estados: dict[str, _EstadoChat] = {}
+        self._states: dict[str, _ChatState] = {}
         self.max_count = max_count
         self._window_seconds = float(window_seconds)
         # Defaults preservados desde config para ``/ratelimit reset``. Las
@@ -88,7 +88,7 @@ class GroupRateLimit:
         """
         if not self._enabled:
             return
-        if self._estados.pop(chat_id, None) is not None:
+        if self._states.pop(chat_id, None) is not None:
             logger.debug("ratelimit.reset.humano agent=%s chat_id=%s", self._agent_id, chat_id)
 
     def cooldown(self, chat_id: str) -> CooldownSignal | None:
@@ -99,13 +99,13 @@ class GroupRateLimit:
         """
         if not self._enabled:
             return None
-        estado = self._estados.get(chat_id)
-        if estado is None or estado.cooldown_hasta is None:
+        status = self._states.get(chat_id)
+        if status is None or status.cooldown_until is None:
             return None
-        restante = estado.cooldown_hasta - self._now()
-        if restante <= 0:
+        remaining = status.cooldown_until - self._now()
+        if remaining <= 0:
             # Cooldown vencido: se re-arma solo, con el contador en cero.
-            del self._estados[chat_id]
+            del self._states[chat_id]
             logger.info(
                 "ratelimit.rearme.por_tiempo agent=%s chat_id=%s window=%ds",
                 self._agent_id,
@@ -116,8 +116,8 @@ class GroupRateLimit:
         return CooldownSignal(
             agent_id=self._agent_id,
             chat_id=chat_id,
-            consecutive=estado.consecutive,
-            retry_in=restante,
+            consecutive=status.consecutive,
+            retry_in=remaining,
         )
 
     def record_response(self, chat_id: str) -> None:
@@ -130,15 +130,15 @@ class GroupRateLimit:
         """
         if not self._enabled:
             return
-        estado = self._estados.setdefault(chat_id, _EstadoChat())
-        estado.consecutive += 1
-        if estado.consecutive >= self.max_count:
-            estado.cooldown_hasta = self._now() + self._window_seconds
+        status = self._states.setdefault(chat_id, _ChatState())
+        status.consecutive += 1
+        if status.consecutive >= self.max_count:
+            status.cooldown_until = self._now() + self._window_seconds
             logger.info(
                 "ratelimit.cooldown agent=%s chat_id=%s consecutive=%d window=%ds",
                 self._agent_id,
                 chat_id,
-                estado.consecutive,
+                status.consecutive,
                 self.window_seconds,
             )
 

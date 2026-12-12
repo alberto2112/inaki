@@ -31,14 +31,14 @@ def resolve_dirs():
     acá todo deriva de ``get_inaki_home()``. No hay override de config_dir suelto: el único
     knob de relocalización es el home (ver docs/instance-home.md)."""
     from inaki.config import ensure_user_config
-    from inaki.config.boundary import borde_de_config
+    from inaki.config.boundary import config_boundary
 
     config_dir = get_config_dir()
     agents_dir = get_agents_dir()
     # Las migraciones releen y reescriben los YAML con ruamel: un fichero que ni
     # parsea (indentación, clave duplicada) revienta ACÁ, antes de que ningún
     # loader llegue a validar nada.
-    with borde_de_config(str(get_inaki_home())):
+    with config_boundary(str(get_inaki_home())):
         ensure_user_config(config_dir, agents_dir)
     return config_dir, agents_dir
 
@@ -55,11 +55,11 @@ def build_daemon_client(
     """
     from inaki.cli.client import DaemonClient
     from inaki.config import load_global_config
-    from inaki.config.boundary import borde_de_config
+    from inaki.config.boundary import config_boundary
 
     # Mismo borde que `_bootstrap`: este es el camino de `inaki` / `inaki chat`,
     # o sea el primer comando que tipea el operador cuando algo no anda.
-    with borde_de_config(str(config_dir)):
+    with config_boundary(str(config_dir)):
         global_config, _ = load_global_config(config_dir)
     admin = global_config.admin
     if remote_url:

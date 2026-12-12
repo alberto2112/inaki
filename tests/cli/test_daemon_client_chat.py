@@ -40,7 +40,7 @@ def client() -> DaemonClient:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_turn_serializa_body_correcto(client: DaemonClient) -> None:
+def test_chat_turn_serializes_correct_body(client: DaemonClient) -> None:
     """chat_turn envía el body JSON correcto con agent_id, session_id y message."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -58,7 +58,7 @@ def test_chat_turn_serializa_body_correcto(client: DaemonClient) -> None:
     assert kwargs["json"]["message"] == "hola"
 
 
-def test_chat_turn_envia_x_admin_key(client: DaemonClient) -> None:
+def test_chat_turn_sends_x_admin_key(client: DaemonClient) -> None:
     """chat_turn incluye X-Admin-Key en los headers."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -70,7 +70,7 @@ def test_chat_turn_envia_x_admin_key(client: DaemonClient) -> None:
     assert kwargs["headers"]["X-Admin-Key"] == "test-key"
 
 
-def test_chat_turn_parsea_reply(client: DaemonClient) -> None:
+def test_chat_turn_parses_reply(client: DaemonClient) -> None:
     """chat_turn retorna el campo 'reply' del JSON de respuesta."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -86,7 +86,7 @@ def test_chat_turn_parsea_reply(client: DaemonClient) -> None:
     assert result.intermediates == []
 
 
-def test_chat_turn_parsea_intermediates(client: DaemonClient) -> None:
+def test_chat_turn_parses_intermediates(client: DaemonClient) -> None:
     """chat_turn retorna los bloques intermedios cuando el daemon los incluye."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -103,7 +103,7 @@ def test_chat_turn_parsea_intermediates(client: DaemonClient) -> None:
     assert result.intermediates == ["ok, voy a buscar", "tengo los datos"]
 
 
-def test_chat_turn_usa_chat_timeout(client: DaemonClient) -> None:
+def test_chat_turn_uses_chat_timeout(client: DaemonClient) -> None:
     """chat_turn usa el chat_timeout configurado (300s por defecto)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -185,7 +185,7 @@ def test_chat_turn_5xx_raises_client_error(client: DaemonClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_task_turn_serializa_body_minimo(client: DaemonClient) -> None:
+def test_task_turn_serializes_minimal_body(client: DaemonClient) -> None:
     """task_turn sin scope envía body con solo agent_id y message (sin channel/chat_id)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -202,7 +202,7 @@ def test_task_turn_serializa_body_minimo(client: DaemonClient) -> None:
     assert body.get("chat_id") is None
 
 
-def test_task_turn_serializa_scope_completo(client: DaemonClient) -> None:
+def test_task_turn_serializes_full_scope(client: DaemonClient) -> None:
     """task_turn con channel + chat_id envía ambos en el body JSON."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -216,7 +216,7 @@ def test_task_turn_serializa_scope_completo(client: DaemonClient) -> None:
     assert body["chat_id"] == "-1001582404077"
 
 
-def test_task_turn_url_correcta(client: DaemonClient) -> None:
+def test_task_turn_correct_url(client: DaemonClient) -> None:
     """task_turn hace POST a /admin/chat/task."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -228,7 +228,7 @@ def test_task_turn_url_correcta(client: DaemonClient) -> None:
     assert args[0].endswith("/admin/chat/task")
 
 
-def test_task_turn_parsea_reply_e_intermediates(client: DaemonClient) -> None:
+def test_task_turn_parses_reply_and_intermediates(client: DaemonClient) -> None:
     """task_turn retorna reply + intermediates del JSON de respuesta."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -249,7 +249,7 @@ def test_task_turn_parsea_reply_e_intermediates(client: DaemonClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_history_parsea_lista_mensajes(client: DaemonClient) -> None:
+def test_chat_history_parses_message_list(client: DaemonClient) -> None:
     """chat_history retorna list[dict] con role, content y timestamp desde el JSON."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -272,7 +272,7 @@ def test_chat_history_parsea_lista_mensajes(client: DaemonClient) -> None:
     assert result[1]["role"] == "assistant"
 
 
-def test_chat_history_historia_vacia(client: DaemonClient) -> None:
+def test_chat_history_empty_history(client: DaemonClient) -> None:
     """chat_history retorna lista vacía si no hay mensajes."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -283,7 +283,7 @@ def test_chat_history_historia_vacia(client: DaemonClient) -> None:
     assert result == []
 
 
-def test_chat_history_envia_agent_id_como_query_param(client: DaemonClient) -> None:
+def test_chat_history_sends_agent_id_as_query_param(client: DaemonClient) -> None:
     """chat_history envía agent_id como query param."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -296,7 +296,7 @@ def test_chat_history_envia_agent_id_como_query_param(client: DaemonClient) -> N
     assert kwargs["params"]["agent_id"] == "dev"
 
 
-def test_chat_history_envia_auth_header(client: DaemonClient) -> None:
+def test_chat_history_sends_auth_header(client: DaemonClient) -> None:
     """chat_history incluye X-Admin-Key en los headers."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -333,7 +333,7 @@ def test_chat_history_connect_error(client: DaemonClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_clear_envía_delete_con_agent_id(client: DaemonClient) -> None:
+def test_chat_clear_sends_delete_with_agent_id(client: DaemonClient) -> None:
     """chat_clear envía DELETE con agent_id como query param."""
     with patch("httpx.delete") as mock_delete:
         mock_resp = MagicMock(status_code=204)
@@ -345,7 +345,7 @@ def test_chat_clear_envía_delete_con_agent_id(client: DaemonClient) -> None:
     assert kwargs["params"]["agent_id"] == "dev"
 
 
-def test_chat_clear_envia_auth_header(client: DaemonClient) -> None:
+def test_chat_clear_sends_auth_header(client: DaemonClient) -> None:
     """chat_clear incluye X-Admin-Key en los headers."""
     with patch("httpx.delete") as mock_delete:
         mock_resp = MagicMock(status_code=204)
@@ -356,7 +356,7 @@ def test_chat_clear_envia_auth_header(client: DaemonClient) -> None:
     assert kwargs["headers"]["X-Admin-Key"] == "test-key"
 
 
-def test_chat_clear_retorna_none_en_204(client: DaemonClient) -> None:
+def test_chat_clear_returns_none_on_204(client: DaemonClient) -> None:
     """chat_clear retorna None en éxito (204).
 
     Nota: la signature ya declara `-> None`. El test verifica que el método
@@ -367,7 +367,7 @@ def test_chat_clear_retorna_none_en_204(client: DaemonClient) -> None:
         client.chat_clear("dev")
 
 
-def test_chat_clear_retorna_none_en_200(client: DaemonClient) -> None:
+def test_chat_clear_returns_none_on_200(client: DaemonClient) -> None:
     """chat_clear retorna None en éxito (200) — ver nota en test_204."""
     with patch("httpx.delete") as mock_delete:
         mock_resp = MagicMock(status_code=200)
@@ -411,7 +411,7 @@ def test_chat_clear_401_raises_auth_error(client: DaemonClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_list_agents_retorna_lista_de_ids(client: DaemonClient) -> None:
+def test_list_agents_returns_id_list(client: DaemonClient) -> None:
     """list_agents retorna lista de IDs de agentes desde /admin/agents."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -448,7 +448,7 @@ def test_list_agents_401_raises_auth_error(client: DaemonClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_turn_401_preserva_status_code(client: DaemonClient) -> None:
+def test_chat_turn_401_preserves_status_code(client: DaemonClient) -> None:
     """HTTP 401 → DaemonAuthError con status_code=401 (no hardcodeado)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=401)
@@ -459,7 +459,7 @@ def test_chat_turn_401_preserva_status_code(client: DaemonClient) -> None:
     assert exc_info.value.status_code == 401
 
 
-def test_chat_turn_403_preserva_status_code(client: DaemonClient) -> None:
+def test_chat_turn_403_preserves_status_code(client: DaemonClient) -> None:
     """HTTP 403 → DaemonAuthError con status_code=403 (no hardcodeado como 401)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=403)

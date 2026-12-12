@@ -3,7 +3,7 @@
 from inaki.config.loader import resolve_inherit
 
 
-def test_inherit_true_hereda_bloque_completo() -> None:
+def test_inherit_true_inherits_whole_block() -> None:
     parent = {"llm": {"provider": "openrouter", "model": "gpt-x", "temperature": 0.7}}
     child = {"llm": {"inherit": True}}
 
@@ -12,7 +12,7 @@ def test_inherit_true_hereda_bloque_completo() -> None:
     assert result == {"llm": {"provider": "openrouter", "model": "gpt-x", "temperature": 0.7}}
 
 
-def test_inherit_true_con_override_de_campos() -> None:
+def test_inherit_true_with_field_override() -> None:
     parent = {"llm": {"provider": "openrouter", "model": "gpt-x", "temperature": 0.7}}
     child = {"llm": {"inherit": True, "model": "gpt-y"}}
 
@@ -21,7 +21,7 @@ def test_inherit_true_con_override_de_campos() -> None:
     assert result == {"llm": {"provider": "openrouter", "model": "gpt-y", "temperature": 0.7}}
 
 
-def test_inherit_false_no_hereda() -> None:
+def test_inherit_false_does_not_inherit() -> None:
     parent = {"llm": {"provider": "openrouter", "model": "gpt-x"}}
     child = {"llm": {"inherit": False, "model": "gpt-z"}}
 
@@ -30,7 +30,7 @@ def test_inherit_false_no_hereda() -> None:
     assert result == {"llm": {"model": "gpt-z"}}
 
 
-def test_bloque_sin_inherit_no_hereda() -> None:
+def test_block_without_inherit_does_not_inherit() -> None:
     parent = {"llm": {"provider": "openrouter", "model": "gpt-x"}}
     child = {"llm": {"model": "gpt-z"}}
 
@@ -39,7 +39,7 @@ def test_bloque_sin_inherit_no_hereda() -> None:
     assert result == {"llm": {"model": "gpt-z"}}
 
 
-def test_inherit_true_con_override_anidado() -> None:
+def test_inherit_true_with_nested_override() -> None:
     parent = {
         "memories": {
             "consolidation": {"enabled": True, "delay_seconds": 60},
@@ -63,7 +63,7 @@ def test_inherit_true_con_override_anidado() -> None:
     }
 
 
-def test_strip_de_inherit_siempre_se_aplica() -> None:
+def test_inherit_strip_always_applies() -> None:
     parent = {"llm": {"provider": "openrouter"}}
     child = {"llm": {"inherit": True}, "channels": {"inherit": False, "telegram": {}}}
 
@@ -73,7 +73,7 @@ def test_strip_de_inherit_siempre_se_aplica() -> None:
         assert "inherit" not in block
 
 
-def test_bloques_no_dict_pasan_intactos() -> None:
+def test_non_dict_blocks_pass_intact() -> None:
     parent = {"name": "padre"}
     child = {"name": "hijo", "delegation": {"inherit": True}}
 
@@ -83,7 +83,7 @@ def test_bloques_no_dict_pasan_intactos() -> None:
     assert result["delegation"] == {}
 
 
-def test_parent_sin_el_bloque_hereda_vacio_mas_override() -> None:
+def test_parent_without_block_inherits_empty_plus_override() -> None:
     parent: dict = {}
     child = {"llm": {"inherit": True, "model": "gpt-z"}}
 

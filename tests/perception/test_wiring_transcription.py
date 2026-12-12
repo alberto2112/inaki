@@ -38,7 +38,7 @@ def _reset_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TranscriptionProviderFactory, "_registry", {})
 
 
-def test_create_retorna_instancia_registrada(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_create_returns_registered_instance(monkeypatch: pytest.MonkeyPatch) -> None:
     # Simulamos que el auto-discovery ya cargó el registry con un fake.
     monkeypatch.setattr(
         TranscriptionProviderFactory,
@@ -57,7 +57,7 @@ def test_create_retorna_instancia_registrada(monkeypatch: pytest.MonkeyPatch) ->
     assert provider.cfg.api_key == "K"
 
 
-def test_create_lanza_unknown_provider_si_no_registrado(
+def test_create_raises_unknown_provider_if_not_registered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -76,7 +76,7 @@ def test_create_lanza_unknown_provider_si_no_registrado(
     assert "groq" in str(exc_info.value)
 
 
-def test_create_sin_entry_y_adapter_exige_creds_falla(
+def test_create_without_entry_and_adapter_requires_creds_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """REQUIRES_CREDENTIALS=True y sin entrada en providers → ConfigError."""

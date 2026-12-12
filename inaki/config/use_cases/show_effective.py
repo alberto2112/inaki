@@ -27,60 +27,60 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from inaki.config.merge import Capa, merge_capas
+from inaki.config.merge import Layer, merge_layers
 
 if TYPE_CHECKING:
     from inaki.config.ports import IConfigRepository
 
-REDACTADO = "********"
+REDACTED = "********"
 """Marca de un secreto con valor. Nunca se emite el valor real."""
 
-SIN_CONFIGURAR = "(sin configurar)"
+UNCONFIGURED = "(sin configurar)"
 """Marca de un secreto declarado por el schema pero todavía sin valor."""
 
-_NOMBRES_SENSIBLES = frozenset(
+_SENSITIVE_NAMES = frozenset(
     {"api_key", "token", "auth", "auth_key", "password", "passwd", "secret", "credentials"}
 )
-_SUFIJOS_SENSIBLES = ("_key", "_token", "_secret", "_password")
+_SENSITIVE_SUFFIXES = ("_key", "_token", "_secret", "_password")
 
 
 @dataclass(frozen=True)
-class CampoEfectivo:
+class EffectiveField:
     """Un valor de la config efectiva, con su procedencia."""
 
     path: str
     """Ruta punteada del campo. Ej: ``llm.model``."""
 
-    valor: Any
+    value: Any
     """Valor efectivo. Redactado si el campo es secreto."""
 
-    origen: str
+    source: str
     """Capa que aportó el valor: ``default`` | ``global`` | ``agent``."""
 
-    es_secreto: bool = False
+    is_secret: bool = False
     """Si el schema lo marca como credencial (``json_schema_extra={"secret": True}``)."""
 
-    configurado: bool = True
+    configured: bool = True
     """Solo informativo para secretos: ``False`` si no tiene valor todavía."""
 
 
 @dataclass(frozen=True)
-class ConfigConOrigen:
+class ConfigWithOrigin:
     """La config efectiva completa, campo por campo y ordenada por path."""
 
     agent_id: str | None
-    campos: list[CampoEfectivo]
+    fields: list[EffectiveField]
 
-    def secretos(self) -> list[CampoEfectivo]:
+    def secrets(self) -> list[EffectiveField]:
         """Solo los campos marcados como credenciales.
 
         Es la vista transversal "qué tengo configurado y qué me falta" sin
         tener que navegar el árbol entero.
         """
-        return [c for c in self.campos if c.es_secreto]
+        return [c for c in self.fields if c.is_secret]
 
 
-def es_path_secreto(path: str, paths_secretos: frozenset[str]) -> bool:
+def is_secret_path(path: str, secret_paths: frozenset[str]) -> bool:
     """``True`` si ``path`` matchea una ruta secreta declarada O huele a credencial.
 
     La segunda red importa: los paths del schema solo cubren la config VÁLIDA,
@@ -96,29 +96,29 @@ def es_path_secreto(path: str, paths_secretos: frozenset[str]) -> bool:
     (``RuntimeConfigUseCase``). Dos implementaciones sería una de las dos
     filtrando credenciales el día que alguien toque solo la otra.
     """
-    segmentos = path.split(".")
-    for patron in paths_secretos:
-        partes = patron.split(".")
-        if len(partes) != len(segmentos):
+    segments = path.split(".")
+    for pattern in secret_paths:
+        parts = pattern.split(".")
+        if len(parts) != len(segments):
             continue
-        if all(p == "*" or p == s for p, s in zip(partes, segmentos)):
+        if all(p == "*" or p == s for p, s in zip(parts, segments)):
             return True
-    hoja = segmentos[-1].lower()
-    return hoja in _NOMBRES_SENSIBLES or hoja.endswith(_SUFIJOS_SENSIBLES)
+    leaf = segments[-1].lower()
+    return leaf in _SENSITIVE_NAMES or leaf.endswith(_SENSITIVE_SUFFIXES)
 
 
-def aplanar(nodo: Any, path: tuple[str, ...] = ()) -> dict[str, Any]:
+def flatten(node: Any, path: tuple[str, ...] = ()) -> dict[str, Any]:
     """Aplana un dict anidado a ``{"a.b.c": valor}``.
 
     Un dict VACÍO es una hoja: declarar ``groups: {}`` es una decisión del
     operador y tiene que verse en el dump.
     """
-    if isinstance(nodo, dict) and nodo:
-        salida: dict[str, Any] = {}
-        for clave, sub in nodo.items():
-            salida.update(aplanar(sub, path + (str(clave),)))
-        return salida
-    return {".".join(path): nodo}
+    if isinstance(node, dict) and node:
+        output: dict[str, Any] = {}
+        for key, sub in node.items():
+            output.update(flatten(sub, path + (str(key),)))
+        return output
+    return {".".join(path): node}
 
 
 class ShowEffectiveConfigUseCase:
@@ -137,13 +137,13 @@ class ShowEffectiveConfigUseCase:
         self,
         repo: "IConfigRepository",
         defaults: dict[str, Any] | None = None,
-        paths_secretos: frozenset[str] = frozenset(),
+        secret_paths: frozenset[str] = frozenset(),
     ) -> None:
         self._repo = repo
         self._defaults = defaults or {}
-        self._paths_secretos = paths_secretos
+        self._secret_paths = secret_paths
 
-    def execute(self, agent_id: str | None = None) -> ConfigConOrigen:
+    def execute(self, agent_id: str | None = None) -> ConfigWithOrigin:
         """Arma la config efectiva. ``agent_id=None`` → solo la capa global.
 
         Raises:
@@ -154,8 +154,8 @@ class ShowEffectiveConfigUseCase:
         from inaki.config.ports import LayerName
         from inaki.shared.errors import AgentNotFoundError
 
-        capas = [Capa("default", self._defaults)]
-        capas.append(Capa("global", self._repo.read_layer(LayerName.GLOBAL)))
+        layers = [Layer("default", self._defaults)]
+        layers.append(Layer("global", self._repo.read_layer(LayerName.GLOBAL)))
         if agent_id is not None:
             if self._repo.layer_exists(LayerName.AGENT, agent_id=agent_id):
                 layer = LayerName.AGENT
@@ -165,19 +165,19 @@ class ShowEffectiveConfigUseCase:
                 raise AgentNotFoundError(
                     f"No existe agents/main/{agent_id}/ ni agents/sub/{agent_id}/."
                 )
-            capas.append(Capa("agent", self._repo.read_layer(layer, agent_id=agent_id)))
+            layers.append(Layer("agent", self._repo.read_layer(layer, agent_id=agent_id)))
 
-        resultado = merge_capas(capas)
-        plano = aplanar(resultado.datos)
-        self._agregar_secretos_pendientes(plano, resultado.datos)
+        result = merge_layers(layers)
+        flat = flatten(result.data)
+        self._add_pending_secrets(flat, result.data)
 
-        campos = [
-            self._construir_campo(path, valor, resultado.procedencia.get(path, "default"))
-            for path, valor in sorted(plano.items())
+        fields = [
+            self._build_field(path, value, result.provenance.get(path, "default"))
+            for path, value in sorted(flat.items())
         ]
-        return ConfigConOrigen(agent_id=agent_id, campos=campos)
+        return ConfigWithOrigin(agent_id=agent_id, fields=fields)
 
-    def _agregar_secretos_pendientes(self, plano: dict[str, Any], datos: dict) -> None:
+    def _add_pending_secrets(self, flat: dict[str, Any], data: dict) -> None:
         """Suma los secretos que el schema declara y el YAML todavía no tiene.
 
         Sin esto, un ``providers.openai: {}`` sin ``api_key`` no aparecería en
@@ -189,48 +189,48 @@ class ShowEffectiveConfigUseCase:
         vista en ruido de features no usadas (mismo criterio que tenía la
         ``SecretsPage``).
         """
-        for patron in self._paths_secretos:
-            if "*" not in patron:
-                if patron not in plano and self._seccion_declarada(datos, patron):
-                    plano[patron] = None
+        for pattern in self._secret_paths:
+            if "*" not in pattern:
+                if pattern not in flat and self._declared_section(data, pattern):
+                    flat[pattern] = None
                 continue
 
-            prefijo, _, resto = patron.partition(".*.")
-            contenedor = self._navegar(datos, prefijo.split("."))
-            if not isinstance(contenedor, dict):
+            prefix, _, rest = pattern.partition(".*.")
+            container = self._navigate(data, prefix.split("."))
+            if not isinstance(container, dict):
                 continue
-            for clave in contenedor:
-                path = f"{prefijo}.{clave}.{resto}"
-                if path not in plano:
-                    plano[path] = None
+            for key in container:
+                path = f"{prefix}.{key}.{rest}"
+                if path not in flat:
+                    flat[path] = None
 
     @classmethod
-    def _seccion_declarada(cls, datos: dict, patron: str) -> bool:
+    def _declared_section(cls, data: dict, pattern: str) -> bool:
         """``True`` si el bloque que contiene a ``patron`` existe en la config."""
-        padre = patron.split(".")[:-1]
-        return not padre or isinstance(cls._navegar(datos, padre), dict)
+        parent = pattern.split(".")[:-1]
+        return not parent or isinstance(cls._navigate(data, parent), dict)
 
     @staticmethod
-    def _navegar(datos: dict, segmentos: list[str]) -> Any:
-        nodo: Any = datos
-        for seg in segmentos:
-            if not isinstance(nodo, dict) or seg not in nodo:
+    def _navigate(data: dict, segments: list[str]) -> Any:
+        node: Any = data
+        for seg in segments:
+            if not isinstance(node, dict) or seg not in node:
                 return None
-            nodo = nodo[seg]
-        return nodo
+            node = node[seg]
+        return node
 
-    def _construir_campo(self, path: str, valor: Any, origen: str) -> CampoEfectivo:
-        if not self._es_secreto(path):
-            return CampoEfectivo(path=path, valor=valor, origen=origen)
+    def _build_field(self, path: str, value: Any, source: str) -> EffectiveField:
+        if not self._is_secret(path):
+            return EffectiveField(path=path, value=value, source=source)
 
-        configurado = valor not in (None, "", [], {})
-        return CampoEfectivo(
+        configured = value not in (None, "", [], {})
+        return EffectiveField(
             path=path,
-            valor=REDACTADO if configurado else SIN_CONFIGURAR,
-            origen=origen,
-            es_secreto=True,
-            configurado=configurado,
+            value=REDACTED if configured else UNCONFIGURED,
+            source=source,
+            is_secret=True,
+            configured=configured,
         )
 
-    def _es_secreto(self, path: str) -> bool:
-        return es_path_secreto(path, self._paths_secretos)
+    def _is_secret(self, path: str) -> bool:
+        return is_secret_path(path, self._secret_paths)

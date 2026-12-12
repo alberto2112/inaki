@@ -107,7 +107,7 @@ def _msg(text: str, chat_id: str = "-100123", agent_id: str = "anacleto") -> Bro
 # ---------------------------------------------------------------------------
 
 
-async def test_subscribe_broadcast_trigger_registra_en_autonomous(
+async def test_subscribe_broadcast_trigger_registers_in_autonomous(
     agent_cfg_autonomous, mock_container, mock_receiver
 ):
     """autonomous + receiver → se registra el callback."""
@@ -116,7 +116,9 @@ async def test_subscribe_broadcast_trigger_registra_en_autonomous(
     mock_receiver.subscribe.assert_awaited_once_with(bot._ingress.on_received)
 
 
-async def test_subscribe_broadcast_trigger_sin_receiver_noop(agent_cfg_autonomous, mock_container):
+async def test_subscribe_broadcast_trigger_without_receiver_noop(
+    agent_cfg_autonomous, mock_container
+):
     """Sin receiver no hace nada (no explota)."""
     bot = _build_bot(agent_cfg_autonomous, mock_container, receiver=None)
     await bot.subscribe_broadcast_trigger()  # no raises
@@ -145,7 +147,7 @@ async def test_subscribe_broadcast_trigger_mention_noop(mock_container, mock_rec
 # ---------------------------------------------------------------------------
 
 
-async def test_on_broadcast_persiste_en_historial_y_programa_flush(
+async def test_on_broadcast_persists_in_history_and_schedules_flush(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """Un broadcast válido se persiste vía record_user_message y se crea un flush task."""
@@ -176,7 +178,7 @@ async def test_on_broadcast_persiste_en_historial_y_programa_flush(
         pass
 
 
-async def test_on_broadcast_no_invoca_llm_directamente(
+async def test_on_broadcast_does_not_invoke_llm_directly(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """El callback NO llama a execute() — eso lo hace el flush task tras el delay."""
@@ -199,7 +201,7 @@ async def test_on_broadcast_no_invoca_llm_directamente(
             pass
 
 
-async def test_on_broadcast_assistant_response_respeta_rate_limiter(
+async def test_on_broadcast_assistant_response_respects_rate_limiter(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter
 ):
     """En cooldown → persiste igual pero NO programa flush.
@@ -298,7 +300,7 @@ async def test_on_broadcast_user_input_photo_no_consume_rate_limiter(
         pass
 
 
-async def test_on_broadcast_es_idempotente_si_hay_flush_activo(
+async def test_on_broadcast_is_idempotent_if_flush_active(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """Si ya hay un flush task corriendo para el chat, los broadcasts se acumulan en
@@ -336,7 +338,7 @@ async def test_on_broadcast_es_idempotente_si_hay_flush_activo(
 # ---------------------------------------------------------------------------
 
 
-async def test_on_broadcast_user_input_voice_persiste_con_prefijo_audio(
+async def test_on_broadcast_user_input_voice_persists_with_audio_prefix(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """user_input_voice se persiste con prefijo '{sender} (audio): {content}'."""
@@ -358,8 +360,8 @@ async def test_on_broadcast_user_input_voice_persiste_con_prefijo_audio(
     await bot._ingress.on_received(msg)
 
     mock_container.history.record_user_message.assert_awaited_once()
-    contenido = mock_container.history.record_user_message.await_args.args[0]
-    assert contenido == "alberto (audio): cuánto es 5+5"
+    content = mock_container.history.record_user_message.await_args.args[0]
+    assert content == "alberto (audio): cuánto es 5+5"
     # Flush programado
     assert "-100123" in bot._groups.pending_tasks
     bot._groups.pending_tasks["-100123"].cancel()
@@ -369,7 +371,7 @@ async def test_on_broadcast_user_input_voice_persiste_con_prefijo_audio(
         pass
 
 
-async def test_on_broadcast_user_input_photo_persiste_con_prefijo_foto(
+async def test_on_broadcast_user_input_photo_persists_with_photo_prefix(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """user_input_photo se persiste con prefijo '{sender} (foto): {content}'."""
@@ -391,8 +393,8 @@ async def test_on_broadcast_user_input_photo_persiste_con_prefijo_foto(
     await bot._ingress.on_received(msg)
 
     mock_container.history.record_user_message.assert_awaited_once()
-    contenido = mock_container.history.record_user_message.await_args.args[0]
-    assert contenido == "alberto (foto): persona caminando"
+    content = mock_container.history.record_user_message.await_args.args[0]
+    assert content == "alberto (foto): persona caminando"
     assert "-100123" in bot._groups.pending_tasks
     bot._groups.pending_tasks["-100123"].cancel()
     try:
@@ -401,7 +403,7 @@ async def test_on_broadcast_user_input_photo_persiste_con_prefijo_foto(
         pass
 
 
-async def test_on_broadcast_assistant_response_mantiene_prefijo_legacy(
+async def test_on_broadcast_assistant_response_keeps_legacy_prefix(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """assistant_response sigue persistiendo con '{agent_id} said: {content}' (backward-compat)."""
@@ -421,8 +423,8 @@ async def test_on_broadcast_assistant_response_mantiene_prefijo_legacy(
     )
     await bot._ingress.on_received(msg)
 
-    contenido = mock_container.history.record_user_message.await_args.args[0]
-    assert contenido == "anacleto said: hola humano"
+    content = mock_container.history.record_user_message.await_args.args[0]
+    assert content == "anacleto said: hola humano"
     bot._groups.pending_tasks["-100123"].cancel()
     try:
         await bot._groups.pending_tasks["-100123"]
@@ -435,7 +437,7 @@ async def test_on_broadcast_assistant_response_mantiene_prefijo_legacy(
 # ---------------------------------------------------------------------------
 
 
-async def test_on_broadcast_chat_no_autorizado_no_persiste_ni_flushea(
+async def test_on_broadcast_unauthorized_chat_neither_persists_nor_flushes(
     agent_cfg_autonomous, mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """Un broadcast de un chat FUERA de allowed_chat_ids se ignora por completo.
@@ -463,7 +465,7 @@ async def test_on_broadcast_chat_no_autorizado_no_persiste_ni_flushea(
     assert rate_limit.cooldown("-999") is None
 
 
-async def test_on_broadcast_allowed_chat_ids_vacio_ignora_todo(
+async def test_on_broadcast_empty_allowed_chat_ids_ignores_everything(
     mock_container, mock_receiver, mock_emitter, rate_limit
 ):
     """allowed_chat_ids vacío = no responde en grupos = ignora todo broadcast.

@@ -53,7 +53,7 @@ def _make_task(
 
 
 class TestBackgroundTask:
-    def test_construye_con_todos_los_campos(self) -> None:
+    def test_builds_with_all_fields(self) -> None:
         task = _make_task()
 
         assert task.id == "bg-1"
@@ -65,12 +65,12 @@ class TestBackgroundTask:
         assert task.chat_id == "42"
         assert task.status == "queued"
 
-    def test_status_solo_acepta_valores_literales(self) -> None:
+    def test_status_only_accepts_values_literals(self) -> None:
         # status="completed" no está en el Literal — pydantic debe rechazarlo
         with pytest.raises(ValidationError):
             _make_task(status="completed")
 
-    def test_es_mutable_para_transicion_de_estado(self) -> None:
+    def test_is_mutable_transition_state(self) -> None:
         """El consumer del adapter muta status de 'queued' a 'running' en sitio."""
         task = _make_task(status="queued")
 
@@ -86,7 +86,7 @@ class TestBackgroundTaskViewFromTask:
     las reglas de truncado y elapsed.
     """
 
-    def test_prompt_corto_se_mantiene_intacto(self) -> None:
+    def test_prompt_short_keeps_intact(self) -> None:
         task = _make_task(prompt="dame el saldo")
         now = task.started_at + timedelta(seconds=5)
 
@@ -94,7 +94,7 @@ class TestBackgroundTaskViewFromTask:
 
         assert view.prompt_preview == "dame el saldo"
 
-    def test_prompt_de_exactamente_80_chars_se_mantiene_intacto(self) -> None:
+    def test_prompt_exactly_80_chars_keeps_intact(self) -> None:
         prompt_80 = "a" * 80
         task = _make_task(prompt=prompt_80)
         now = task.started_at + timedelta(seconds=1)
@@ -104,7 +104,7 @@ class TestBackgroundTaskViewFromTask:
         assert view.prompt_preview == prompt_80
         assert len(view.prompt_preview) == 80
 
-    def test_prompt_de_81_chars_se_trunca_con_elipsis(self) -> None:
+    def test_prompt_81_chars_truncates_with_ellipsis(self) -> None:
         prompt_81 = "a" * 81
         task = _make_task(prompt=prompt_81)
         now = task.started_at + timedelta(seconds=1)
@@ -115,18 +115,18 @@ class TestBackgroundTaskViewFromTask:
         assert view.prompt_preview == ("a" * 79) + "…"
         assert len(view.prompt_preview) == 80
 
-    def test_prompt_muy_largo_se_trunca_a_80_con_elipsis(self) -> None:
-        prompt_largo = "investigá esto en muchas fuentes y avisame con detalle " * 10
-        task = _make_task(prompt=prompt_largo)
+    def test_prompt_very_long_truncates_80_with_ellipsis(self) -> None:
+        long_prompt = "investigá esto en muchas fuentes y avisame con detalle " * 10
+        task = _make_task(prompt=long_prompt)
         now = task.started_at + timedelta(seconds=1)
 
         view = BackgroundTaskView.from_task(task, now=now)
 
         assert len(view.prompt_preview) == 80
         assert view.prompt_preview.endswith("…")
-        assert view.prompt_preview[:-1] == prompt_largo[:79]
+        assert view.prompt_preview[:-1] == long_prompt[:79]
 
-    def test_elapsed_seconds_truncado_a_int(self) -> None:
+    def test_elapsed_seconds_truncated_int(self) -> None:
         task = _make_task()
         now = task.started_at + timedelta(seconds=42, milliseconds=750)
 
@@ -134,7 +134,7 @@ class TestBackgroundTaskViewFromTask:
 
         assert view.elapsed_seconds == 42
 
-    def test_elapsed_seconds_cero_cuando_now_igual_started_at(self) -> None:
+    def test_elapsed_seconds_zero_when_now_equal_started_at(self) -> None:
         task = _make_task()
         now = task.started_at
 
@@ -142,7 +142,7 @@ class TestBackgroundTaskViewFromTask:
 
         assert view.elapsed_seconds == 0
 
-    def test_view_propaga_id_target_y_status(self) -> None:
+    def test_view_propagates_id_target_and_status(self) -> None:
         task = _make_task(id="bg-7", status="running")
         now = task.started_at + timedelta(seconds=10)
 
@@ -157,7 +157,7 @@ class TestBackgroundTaskViewFromTask:
 # bg-delegation-transcript — estados, fallo clasificado, inspección
 # ---------------------------------------------------------------------------
 
-_TODOS_LOS_ESTADOS = (
+_ALL_STATES = (
     "queued",
     "running",
     "delivering",
@@ -170,14 +170,14 @@ _TODOS_LOS_ESTADOS = (
 )
 
 
-class TestEstadosPersistidos:
+class TestPersistedStates:
     """REQ-BGP-4 / REQ-BGD-9: nueve estados; los terminales ya no se purgan."""
 
-    @pytest.mark.parametrize("estado", _TODOS_LOS_ESTADOS)
-    def test_la_task_acepta_los_nueve_estados(self, estado: str) -> None:
-        assert _make_task(status=estado).status == estado
+    @pytest.mark.parametrize("status", _ALL_STATES)
+    def test_task_accepts_nine_states(self, status: str) -> None:
+        assert _make_task(status=status).status == status
 
-    def test_campos_nuevos_tienen_default_y_no_rompen_construccion_existente(self) -> None:
+    def test_fields_new_have_default_and_no_break_construction_existing(self) -> None:
         task = _make_task()
 
         assert task.run_started_at is None
@@ -190,15 +190,15 @@ class TestEstadosPersistidos:
         # barridas como interrumpidas se marcan notified=False.
         assert task.notified is True
 
-    @pytest.mark.parametrize("estado", ["queued", "running", "delivering", "delivery_failed"])
-    def test_view_acepta_los_estados_vivos(self, estado: str) -> None:
-        task = _make_task(status=estado)
+    @pytest.mark.parametrize("status", ["queued", "running", "delivering", "delivery_failed"])
+    def test_view_accepts_states_live(self, status: str) -> None:
+        task = _make_task(status=status)
 
         view = BackgroundTaskView.from_task(task, now=task.started_at)
 
-        assert view.status == estado
+        assert view.status == status
 
-    def test_view_acepta_interrupted_pendiente_de_aviso(self) -> None:
+    def test_view_accepts_interrupted_pending_notice(self) -> None:
         """REQ-BGD-4 S1: una interrumpida sin avisar sigue visible para el padre."""
         task = _make_task(status="interrupted")
 
@@ -206,7 +206,7 @@ class TestEstadosPersistidos:
 
         assert view.status == "interrupted"
 
-    def test_view_acepta_awaiting_input(self) -> None:
+    def test_view_accepts_awaiting_input(self) -> None:
         """REQ-BGD-4/7: una pausa esperando respuesta sigue siendo asunto del padre."""
         task = _make_task(status="awaiting_input")
 
@@ -214,32 +214,32 @@ class TestEstadosPersistidos:
 
         assert view.status == "awaiting_input"
 
-    @pytest.mark.parametrize("estado", ["delivered", "cancelled", "dismissed"])
-    def test_view_rechaza_los_terminales(self, estado: str) -> None:
+    @pytest.mark.parametrize("status", ["delivered", "cancelled", "dismissed"])
+    def test_view_rejects_terminal(self, status: str) -> None:
         """REQ-BGD-4 S2: lo terminal se consulta con inspect, nunca viaja al prompt."""
-        task = _make_task(status=estado)
+        task = _make_task(status=status)
 
         with pytest.raises(ValidationError):
             BackgroundTaskView.from_task(task, now=task.started_at)
 
 
 class TestDelegationFailure:
-    def test_detail_y_kind_son_obligatorios_el_resto_tiene_default(self) -> None:
-        falla = DelegationFailure(kind="timeout", detail="TimeoutError (no message)")
+    def test_detail_and_kind_are_required_rest_has_default(self) -> None:
+        failure = DelegationFailure(kind="timeout", detail="TimeoutError (no message)")
 
-        assert falla.iterations_used == 0
-        assert falla.elapsed_seconds == 0
-        assert falla.last_step == ""
-        assert falla.in_flight_tool is None
-        assert falla.not_started_tools == []
+        assert failure.iterations_used == 0
+        assert failure.elapsed_seconds == 0
+        assert failure.last_step == ""
+        assert failure.in_flight_tool is None
+        assert failure.not_started_tools == []
 
-    def test_kind_solo_acepta_los_cinco_literales(self) -> None:
+    def test_kind_only_accepts_five_literals(self) -> None:
         with pytest.raises(ValidationError):
             DelegationFailure(kind="boom", detail="x")  # type: ignore[arg-type]
 
-    def test_roundtrip_json_conserva_la_tool_en_vuelo(self) -> None:
+    def test_roundtrip_json_keeps_tool_flight(self) -> None:
         """El store guarda ``failure_json``: lo que entra tiene que salir igual."""
-        falla = DelegationFailure(
+        failure = DelegationFailure(
             kind="timeout",
             detail="TimeoutError (no message)",
             iterations_used=3,
@@ -251,39 +251,39 @@ class TestDelegationFailure:
             not_started_tools=["write_file"],
         )
 
-        vuelta = DelegationFailure.model_validate_json(falla.model_dump_json())
+        lap = DelegationFailure.model_validate_json(failure.model_dump_json())
 
-        assert vuelta == falla
-        assert vuelta.in_flight_tool is not None
-        assert vuelta.in_flight_tool.name == "shell_exec"
-        assert vuelta.not_started_tools == ["write_file"]
+        assert lap == failure
+        assert lap.in_flight_tool is not None
+        assert lap.in_flight_tool.name == "shell_exec"
+        assert lap.not_started_tools == ["write_file"]
 
-    def test_la_task_serializa_su_failure(self) -> None:
+    def test_task_serializes_its_failure(self) -> None:
         task = _make_task(status="delivery_failed")
         task.failure = DelegationFailure(kind="exception", detail="RuntimeError (no message)")
 
-        copia = BackgroundTask.model_validate(task.model_dump())
+        copy = BackgroundTask.model_validate(task.model_dump())
 
-        assert copia.failure is not None
-        assert copia.failure.kind == "exception"
+        assert copy.failure is not None
+        assert copy.failure.kind == "exception"
 
 
 class TestCancelOutcomeFinished:
-    def test_finished_lleva_el_estado_terminal_de_la_task(self) -> None:
+    def test_finished_carries_state_terminal_task(self) -> None:
         res = CancelOutcome(outcome="finished", task_id="bg-1000", status="delivered")
 
         assert res.outcome == "finished"
         assert res.status == "delivered"
 
-    def test_status_es_opcional_para_los_otros_desenlaces(self) -> None:
+    def test_status_is_optional_other_outcomes(self) -> None:
         res = CancelOutcome(outcome="not_found", task_id="bg-1")
 
         assert res.status is None
 
 
 class TestTaskInspection:
-    def test_agrupa_task_pasos_y_si_esta_persistida(self) -> None:
-        paso = TranscriptEntry(
+    def test_groups_task_steps_and_if_persisted(self) -> None:
+        step = TranscriptEntry(
             seq=1,
             role=Role.USER,
             content="investigá X",
@@ -291,7 +291,7 @@ class TestTaskInspection:
         )
 
         insp = TaskInspection(
-            task=_make_task(id="bg-1000"), messages=[paso], messages_total=4, persisted=True
+            task=_make_task(id="bg-1000"), messages=[step], messages_total=4, persisted=True
         )
 
         assert insp.task.id == "bg-1000"
@@ -299,20 +299,20 @@ class TestTaskInspection:
         assert insp.messages_total == 4
         assert insp.persisted is True
         # defaults del paso: sin tool_calls ni recorte
-        assert paso.tool_calls is None
-        assert paso.tool_call_id is None
-        assert paso.original_chars is None
+        assert step.tool_calls is None
+        assert step.tool_call_id is None
+        assert step.original_chars is None
 
 
-class TestTranscriptIncompleto:
+class TestIncompleteTranscript:
     """El flag de transcript cortado viaja en la task (persistido) y en la inspección."""
 
-    def test_una_task_nueva_no_esta_incompleta(self) -> None:
+    def test_task_new_no_incomplete(self) -> None:
         assert _make_task().transcript_incomplete is False
 
-    def test_la_inspeccion_lo_expone_con_default_falso(self) -> None:
-        sin = TaskInspection(task=_make_task(), messages=[], messages_total=0, persisted=True)
-        con = TaskInspection(
+    def test_inspection_exposes_with_default_false(self) -> None:
+        without = TaskInspection(task=_make_task(), messages=[], messages_total=0, persisted=True)
+        with_ = TaskInspection(
             task=_make_task(),
             messages=[],
             messages_total=0,
@@ -320,39 +320,39 @@ class TestTranscriptIncompleto:
             transcript_incomplete=True,
         )
 
-        assert sin.transcript_incomplete is False
-        assert con.transcript_incomplete is True
+        assert without.transcript_incomplete is False
+        assert with_.transcript_incomplete is True
 
 
 class TestWorkdirEnBackgroundTask:
     """REQ-BGW-3 / REQ-BGW-14: la fila guarda la ruta absoluta y los basenames de los insumos."""
 
-    def test_sin_workdir_ni_insumos_por_defecto(self) -> None:
+    def test_without_workdir_nor_inputs_default(self) -> None:
         task = _make_task()
 
         assert task.workdir is None
         assert task.input_files == []
 
-    def test_guarda_workdir_e_insumos_y_los_serializa(self) -> None:
+    def test_saves_workdir_inputs_and_serializes(self) -> None:
         task = _make_task()
         task.workdir = "/home/pi/ws/dwss/x7k2p9qa"
         task.input_files = ["a.md", "b.csv"]
 
-        copia = BackgroundTask.model_validate(task.model_dump())
+        copy = BackgroundTask.model_validate(task.model_dump())
 
-        assert copia.workdir == "/home/pi/ws/dwss/x7k2p9qa"
-        assert copia.input_files == ["a.md", "b.csv"]
+        assert copy.workdir == "/home/pi/ws/dwss/x7k2p9qa"
+        assert copy.input_files == ["a.md", "b.csv"]
 
-    def test_la_lista_de_insumos_no_se_comparte_entre_instancias(self) -> None:
-        una, otra = _make_task(), _make_task()
+    def test_list_inputs_no_shares_between_instances(self) -> None:
+        one, other = _make_task(), _make_task()
 
-        una.input_files.append("a.md")
+        one.input_files.append("a.md")
 
-        assert otra.input_files == []
+        assert other.input_files == []
 
 
 class TestEnqueuedTask:
-    def test_defaults_sin_workdir(self) -> None:
+    def test_defaults_without_workdir(self) -> None:
         res = EnqueuedTask(task_id="bg-1000")
 
         assert res.task_id == "bg-1000"
@@ -360,7 +360,7 @@ class TestEnqueuedTask:
         assert res.workdir_unavailable is False
         assert res.input_files == []
 
-    def test_con_workdir_e_insumos(self) -> None:
+    def test_with_workdir_inputs(self) -> None:
         res = EnqueuedTask(
             task_id="bg-1001", workdir="/ws/dwss/abcd1234", input_files=["a.md", "b.csv"]
         )
@@ -368,7 +368,7 @@ class TestEnqueuedTask:
         assert res.workdir == "/ws/dwss/abcd1234"
         assert res.input_files == ["a.md", "b.csv"]
 
-    def test_workdir_unavailable_marca_que_no_se_pudo_crear(self) -> None:
+    def test_workdir_unavailable_marker_no_could_create(self) -> None:
         res = EnqueuedTask(task_id="bg-m1", workdir_unavailable=True)
 
         assert res.workdir is None
@@ -376,19 +376,19 @@ class TestEnqueuedTask:
 
 
 class TestWorkdirState:
-    def test_entrada_de_archivo_con_tamano_y_directorio_sin_tamano(self) -> None:
-        archivo = WorkdirEntry(name="informe.md", kind="file", size_bytes=120)
-        carpeta = WorkdirEntry(name="datos", kind="dir", size_bytes=None)
+    def test_entry_file_with_size_and_directory_without_size(self) -> None:
+        file_path = WorkdirEntry(name="informe.md", kind="file", size_bytes=120)
+        directory = WorkdirEntry(name="datos", kind="dir", size_bytes=None)
 
-        assert archivo.size_bytes == 120
-        assert carpeta.size_bytes is None
+        assert file_path.size_bytes == 120
+        assert directory.size_bytes is None
 
-    def test_tipo_de_entrada_invalido_se_rechaza(self) -> None:
+    def test_type_entry_invalid_rejects(self) -> None:
         with pytest.raises(ValidationError):
             WorkdirEntry(name="x", kind="socket", size_bytes=None)  # type: ignore[arg-type]
 
-    def test_estado_de_un_workdir_existente(self) -> None:
-        estado = WorkdirState(
+    def test_state_workdir_existing(self) -> None:
+        status = WorkdirState(
             path="/ws/dwss/abcd1234",
             relative_path="dwss/abcd1234/",
             exists=True,
@@ -396,12 +396,12 @@ class TestWorkdirState:
             entries_total=1,
         )
 
-        assert estado.exists is True
-        assert estado.note is None
-        assert estado.entries[0].name == "a.md"
+        assert status.exists is True
+        assert status.note is None
+        assert status.entries[0].name == "a.md"
 
-    def test_estado_de_un_workdir_borrado_lleva_la_nota(self) -> None:
-        estado = WorkdirState(
+    def test_state_workdir_deleted_carries_note(self) -> None:
+        status = WorkdirState(
             path="/ws/dwss/abcd1234",
             relative_path="dwss/abcd1234/",
             exists=False,
@@ -410,12 +410,12 @@ class TestWorkdirState:
             note="workdir no longer exists",
         )
 
-        assert estado.exists is False
-        assert estado.note == "workdir no longer exists"
+        assert status.exists is False
+        assert status.note == "workdir no longer exists"
 
-    def test_task_inspection_lleva_workdir_opcional(self) -> None:
-        sin = TaskInspection(task=_make_task(), messages=[], messages_total=0, persisted=True)
-        con = TaskInspection(
+    def test_task_inspection_carries_workdir_optional(self) -> None:
+        without = TaskInspection(task=_make_task(), messages=[], messages_total=0, persisted=True)
+        with_ = TaskInspection(
             task=_make_task(),
             messages=[],
             messages_total=0,
@@ -429,34 +429,34 @@ class TestWorkdirState:
             ),
         )
 
-        assert sin.workdir is None
-        assert con.workdir is not None
-        assert con.workdir.relative_path == "dwss/abcd1234/"
+        assert without.workdir is None
+        assert with_.workdir is not None
+        assert with_.workdir.relative_path == "dwss/abcd1234/"
 
 
 class TestInputFilesRejected:
     """REQ-BGW-11..13: el rechazo lleva un ``reason`` estable y la ruta ofensora."""
 
-    def test_lleva_reason_y_path(self) -> None:
+    def test_carries_reason_and_path(self) -> None:
         exc = InputFilesRejected("input_file_not_found", "notas/falta.md")
 
         assert exc.reason == "input_file_not_found"
         assert exc.path == "notas/falta.md"
 
-    def test_el_mensaje_esta_en_ingles_y_nombra_la_ruta(self) -> None:
+    def test_message_english_and_names_path(self) -> None:
         exc = InputFilesRejected("input_file_outside_workspace", "../../etc/passwd")
 
         assert "outside your workspace" in str(exc)
         assert "../../etc/passwd" in str(exc)
 
-    def test_es_una_excepcion(self) -> None:
+    def test_is_exception(self) -> None:
         with pytest.raises(InputFilesRejected) as info:
             raise InputFilesRejected("input_file_not_a_file", "notas")
 
         assert "notas" in str(info.value)
 
     @pytest.mark.parametrize(
-        ("reason", "fragmento"),
+        ("reason", "fragment"),
         [
             ("input_files_require_background", "background mode"),
             ("input_files_require_workdir", "grant_workdir"),
@@ -470,35 +470,35 @@ class TestInputFilesRejected:
             ("input_file_copy_failed", "copy"),
         ],
     )
-    def test_cada_reason_tiene_su_mensaje_por_defecto(self, reason: str, fragmento: str) -> None:
+    def test_each_reason_has_its_message_default(self, reason: str, fragment: str) -> None:
         exc = InputFilesRejected(reason, "x.md")  # type: ignore[arg-type]
 
-        assert fragmento in str(exc)
+        assert fragment in str(exc)
 
-    def test_el_mensaje_puede_darse_explicito(self) -> None:
+    def test_message_can_be_given_explicit(self) -> None:
         exc = InputFilesRejected("input_files_too_many", message="Too many input files (21 > 20).")
 
         assert str(exc) == "Too many input files (21 > 20)."
         assert exc.path is None
 
-    def test_reason_desconocido_cae_con_valueerror(self) -> None:
+    def test_reason_unknown_falls_with_valueerror(self) -> None:
         with pytest.raises(ValueError):
             InputFilesRejected("nope")  # type: ignore[arg-type]
 
 
-class TestPreguntaPendiente:
+class TestPendingQuestion:
     """REQ-RES-4 / REQ-BGD-4/7 S3: la pregunta de una task en ``awaiting_input``."""
 
-    def test_una_task_nueva_no_tiene_pregunta(self) -> None:
+    def test_task_new_no_question(self) -> None:
         assert _make_task().question is None
 
-    def test_la_pregunta_vive_en_memoria_y_no_es_un_campo_persistido_obligatorio(self) -> None:
+    def test_question_lives_memory_and_no_is_field_persisted_required(self) -> None:
         task = _make_task(status="awaiting_input")
         task.question = "¿Cuál cuenta uso?"
 
         assert task.question == "¿Cuál cuenta uso?"
 
-    def test_la_view_trunca_una_pregunta_de_400_chars_a_120_con_elipsis(self) -> None:
+    def test_view_truncates_question_400_chars_120_with_ellipsis(self) -> None:
         task = _make_task(status="awaiting_input")
         task.question = "q" * 400
 
@@ -509,24 +509,24 @@ class TestPreguntaPendiente:
         assert view.question_preview.endswith("…")
         assert view.question_preview[:-1] == "q" * 119
 
-    def test_la_view_deja_intacta_una_pregunta_corta_y_una_de_exactamente_120(self) -> None:
-        corta = _make_task(status="awaiting_input")
-        corta.question = "¿Cuál cuenta?"
-        justa = _make_task(status="awaiting_input")
-        justa.question = "x" * 120
+    def test_view_leaves_intact_question_short_and_exactly_120(self) -> None:
+        short = _make_task(status="awaiting_input")
+        short.question = "¿Cuál cuenta?"
+        exact = _make_task(status="awaiting_input")
+        exact.question = "x" * 120
 
-        assert BackgroundTaskView.from_task(corta, now=corta.started_at).question_preview == (
+        assert BackgroundTaskView.from_task(short, now=short.started_at).question_preview == (
             "¿Cuál cuenta?"
         )
-        assert BackgroundTaskView.from_task(justa, now=justa.started_at).question_preview == (
+        assert BackgroundTaskView.from_task(exact, now=exact.started_at).question_preview == (
             "x" * 120
         )
 
-    @pytest.mark.parametrize("estado", ["queued", "running", "delivering", "interrupted"])
-    def test_en_otros_estados_no_hay_question_preview_aunque_la_task_tenga_pregunta(
-        self, estado: str
+    @pytest.mark.parametrize("status", ["queued", "running", "delivering", "interrupted"])
+    def test_other_states_has_no_question_preview_even_if_task_has_question(
+        self, status: str
     ) -> None:
-        task = _make_task(status=estado)
+        task = _make_task(status=status)
         task.question = "residuo"
 
         view = BackgroundTaskView.from_task(task, now=task.started_at)
@@ -534,26 +534,26 @@ class TestPreguntaPendiente:
         assert view.question_preview is None
         assert view.resumable is None
 
-    def test_awaiting_input_sin_pregunta_en_memoria_no_inventa_una(self) -> None:
+    def test_awaiting_input_without_question_memory_no_invents(self) -> None:
         task = _make_task(status="awaiting_input")
 
         view = BackgroundTaskView.from_task(task, now=task.started_at)
 
         assert view.question_preview is None
 
-    def test_awaiting_input_es_reanudable_salvo_transcript_incompleto(self) -> None:
-        sana = _make_task(status="awaiting_input")
-        rota = _make_task(status="awaiting_input")
-        rota.transcript_incomplete = True
+    def test_awaiting_input_is_resumable_except_transcript_incomplete(self) -> None:
+        healthy = _make_task(status="awaiting_input")
+        broken = _make_task(status="awaiting_input")
+        broken.transcript_incomplete = True
 
-        assert BackgroundTaskView.from_task(sana, now=sana.started_at).resumable is True
-        assert BackgroundTaskView.from_task(rota, now=rota.started_at).resumable is False
+        assert BackgroundTaskView.from_task(healthy, now=healthy.started_at).resumable is True
+        assert BackgroundTaskView.from_task(broken, now=broken.started_at).resumable is False
 
 
 class TestResumeOutcome:
     """REQ-RES-7: el port ``resume`` devuelve uno de diez desenlaces honestos."""
 
-    _LOS_DIEZ = (
+    _THE_TEN = (
         "resumed",
         "not_found",
         "not_awaiting",
@@ -566,23 +566,23 @@ class TestResumeOutcome:
         "unavailable",
     )
 
-    def test_expone_exactamente_los_diez_desenlaces(self) -> None:
+    def test_exposes_exactly_ten_outcomes(self) -> None:
         from typing import get_args
 
         from inaki.kernel.domain.background_task import ResumeOutcomeKind
 
-        assert set(get_args(ResumeOutcomeKind)) == set(self._LOS_DIEZ)
+        assert set(get_args(ResumeOutcomeKind)) == set(self._THE_TEN)
         assert len(get_args(ResumeOutcomeKind)) == 10
 
-    @pytest.mark.parametrize("outcome", _LOS_DIEZ)
-    def test_acepta_cada_desenlace(self, outcome: str) -> None:
+    @pytest.mark.parametrize("outcome", _THE_TEN)
+    def test_accepts_each_outcome(self, outcome: str) -> None:
         assert ResumeOutcome(outcome=outcome, task_id="bg-1").outcome == outcome  # type: ignore[arg-type]
 
-    def test_un_desenlace_desconocido_se_rechaza(self) -> None:
+    def test_outcome_unknown_rejects(self) -> None:
         with pytest.raises(ValidationError):
             ResumeOutcome(outcome="boom", task_id="bg-1")  # type: ignore[arg-type]
 
-    def test_los_campos_opcionales_tienen_default_none(self) -> None:
+    def test_fields_optional_have_default_none(self) -> None:
         res = ResumeOutcome(outcome="not_found", task_id="bg-1")
 
         assert res.status is None
@@ -590,7 +590,7 @@ class TestResumeOutcome:
         assert res.iterations_left is None
         assert res.detail is None
 
-    def test_resumed_lleva_las_iteraciones_restantes(self) -> None:
+    def test_resumed_carries_iterations_remaining(self) -> None:
         res = ResumeOutcome(
             outcome="resumed", task_id="bg-1", target_agent_id="researcher", iterations_left=6
         )
@@ -598,16 +598,16 @@ class TestResumeOutcome:
         assert res.iterations_left == 6
         assert res.target_agent_id == "researcher"
 
-    def test_not_awaiting_nombra_el_estado_en_que_esta(self) -> None:
+    def test_not_awaiting_names_state(self) -> None:
         res = ResumeOutcome(outcome="not_awaiting", task_id="bg-1", status="delivered")
 
         assert res.status == "delivered"
 
 
-class TestAwaitingInputNoEsTerminal:
+class TestAwaitingInputIsNotTerminal:
     """REQ-RES-4: ``awaiting_input`` es un estado vivo, no terminal ni terminado."""
 
-    def test_no_es_un_estado_terminal_ni_terminado(self) -> None:
+    def test_no_is_state_terminal_nor_finished(self) -> None:
         from typing import get_args
 
         from inaki.kernel.domain.background_task import (
@@ -618,7 +618,7 @@ class TestAwaitingInputNoEsTerminal:
         assert "awaiting_input" in get_args(LiveBackgroundTaskStatus)
         assert "awaiting_input" not in get_args(FinishedBackgroundTaskStatus)
 
-    def test_cancel_puede_reportar_awaiting_input_como_estado_de_la_task(self) -> None:
+    def test_cancel_can_report_awaiting_input_as_state_task(self) -> None:
         res = CancelOutcome(outcome="dismissed", task_id="bg-1", status="awaiting_input")
 
         assert res.status == "awaiting_input"

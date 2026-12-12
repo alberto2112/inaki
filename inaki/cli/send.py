@@ -71,8 +71,8 @@ def send(
         )
         raise typer.Exit(code=2)
 
-    canal, chat_id = destination.split(":", 1)
-    if not canal or not chat_id:
+    channel, chat_id = destination.split(":", 1)
+    if not channel or not chat_id:
         print(
             f"Error: destino malformado '{destination}'. "
             "Tanto el canal como el chat_id deben ser no vacíos (ej. telegram:4879536).",
@@ -81,7 +81,7 @@ def send(
         raise typer.Exit(code=2)
 
     # --- Validar flags de contenido (mutex, exactamente 1) -------------------
-    flags_contenido = {
+    content_flags = {
         "text": text,
         "photo": photo,
         "audio": audio,
@@ -89,27 +89,27 @@ def send(
         "file": file_,
         "album": album if album else None,
     }
-    flags_activos = [nombre for nombre, val in flags_contenido.items() if val is not None]
+    active_flags = [name for name, val in content_flags.items() if val is not None]
 
-    if len(flags_activos) == 0:
+    if len(active_flags) == 0:
         print(
             "Error: especificá uno de: --text, --photo, --audio, --video, --file, --album.",
             file=sys.stderr,
         )
         raise typer.Exit(code=2)
 
-    if len(flags_activos) > 1:
+    if len(active_flags) > 1:
         print(
-            f"Error: --{flags_activos[0]} y --{flags_activos[1]} son mutuamente excluyentes. "
+            f"Error: --{active_flags[0]} y --{active_flags[1]} son mutuamente excluyentes. "
             "Usá solo uno a la vez.",
             file=sys.stderr,
         )
         raise typer.Exit(code=2)
 
-    tipo_activo = flags_activos[0]
+    active_type = active_flags[0]
 
     # --- Validar --caption no combinado con --text ---------------------------
-    if caption is not None and tipo_activo == "text":
+    if caption is not None and active_type == "text":
         print(
             "Error: --caption no es válido junto a --text. "
             "Usá --caption solo con media (--photo, --audio, --video, --file, --album).",
@@ -123,30 +123,30 @@ def send(
     config_dir, _ = _common.resolve_dirs()
 
     # --- Validar paths locales (solo si no es daemon remoto) -----------------
-    es_remoto = bool(remote_url)
-    paths_a_validar: list[Path] = []
-    if tipo_activo == "photo" and photo:
-        paths_a_validar = [photo]
-    elif tipo_activo == "audio" and audio:
-        paths_a_validar = [audio]
-    elif tipo_activo == "video" and video:
-        paths_a_validar = [video]
-    elif tipo_activo == "file" and file_:
-        paths_a_validar = [file_]
-    elif tipo_activo == "album":
-        paths_a_validar = list(album)
+    is_remote = bool(remote_url)
+    paths_to_validate: list[Path] = []
+    if active_type == "photo" and photo:
+        paths_to_validate = [photo]
+    elif active_type == "audio" and audio:
+        paths_to_validate = [audio]
+    elif active_type == "video" and video:
+        paths_to_validate = [video]
+    elif active_type == "file" and file_:
+        paths_to_validate = [file_]
+    elif active_type == "album":
+        paths_to_validate = list(album)
 
-    if paths_a_validar:
-        if es_remoto:
+    if paths_to_validate:
+        if is_remote:
             print(
                 "Advertencia: operando contra daemon remoto — paths no validados localmente.",
                 file=sys.stderr,
             )
         else:
-            for ruta in paths_a_validar:
-                if not ruta.exists() or not ruta.is_file():
+            for path in paths_to_validate:
+                if not path.exists() or not path.is_file():
                     print(
-                        f"Error: el archivo '{ruta}' no existe o no es un archivo válido.",
+                        f"Error: el archivo '{path}' no existe o no es un archivo válido.",
                         file=sys.stderr,
                     )
                     raise typer.Exit(code=2)
@@ -157,7 +157,7 @@ def send(
     agent_id = agent or global_config.app.default_agent
 
     # --- Construir parámetros de envío --------------------------------------
-    kind = tipo_activo
+    kind = active_type
     kwargs: dict[str, Any] = {}
 
     if kind == "text":
@@ -184,6 +184,6 @@ def send(
             kwargs["caption"] = caption
 
     _common.handle_daemon_errors(
-        lambda: client.send_message_via(agent_id, canal, chat_id, kind, **kwargs)
+        lambda: client.send_message_via(agent_id, channel, chat_id, kind, **kwargs)
     )
-    print(f"✓ enviado a {canal}:{chat_id} ({kind})")
+    print(f"✓ enviado a {channel}:{chat_id} ({kind})")

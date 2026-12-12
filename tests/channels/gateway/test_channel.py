@@ -12,7 +12,7 @@ import pytest
 
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
-from tests.channels.gateway.conftest import agente_falso
+from tests.channels.gateway.conftest import fake_agent
 from tests.conftest import FakeIdentityGate
 
 
@@ -25,341 +25,339 @@ def _home(tmp_path: Path):
     set_inaki_home(None)
 
 
-def _puerto_libre() -> int:
+def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
 
 
-def _canal(port: int, host: str = "127.0.0.1") -> GatewayChannel:
+def _channel(port: int, host: str = "127.0.0.1") -> GatewayChannel:
     cfg = GatewayListenerConfig(host=host, port=port)
-    return GatewayChannel(cfg, {"dev": agente_falso("dev")}, FakeIdentityGate())
+    return GatewayChannel(cfg, {"dev": fake_agent("dev")}, FakeIdentityGate())
 
 
-async def test_arranca_sirve_y_para_idempotente() -> None:
-    puerto = _puerto_libre()
-    canal = _canal(puerto)
+async def test_starts_serves_and_stops_idempotent() -> None:
+    port = _free_port()
+    channel = _channel(port)
 
-    await canal.start()
+    await channel.start()
     try:
         async with httpx.AsyncClient(verify=False) as c:
-            r = await c.get(f"https://127.0.0.1:{puerto}/v1/me")
+            r = await c.get(f"https://127.0.0.1:{port}/v1/me")
             assert r.status_code == 401
-            r = await c.get(f"https://127.0.0.1:{puerto}/admin")
+            r = await c.get(f"https://127.0.0.1:{port}/admin")
             assert r.status_code == 404
     finally:
-        await canal.stop()
-        await canal.stop()  # idempotente
+        await channel.stop()
+        await channel.stop()  # idempotente
 
     with pytest.raises(httpx.TransportError):
         async with httpx.AsyncClient(verify=False) as c:
-            await c.get(f"https://127.0.0.1:{puerto}/v1/me")
+            await c.get(f"https://127.0.0.1:{port}/v1/me")
 
 
-async def test_puerto_ocupado_falla_en_start() -> None:
-    with socket.socket() as ocupado:
-        ocupado.bind(("127.0.0.1", 0))
-        ocupado.listen()
-        canal = _canal(int(ocupado.getsockname()[1]))
+async def test_port_occupied_fails_in_start() -> None:
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        channel = _channel(int(busy.getsockname()[1]))
 
         with pytest.raises(OSError):
-            await canal.start()
-    await canal.stop()  # stop tras un start fallido tampoco rompe
+            await channel.start()
+    await channel.stop()  # stop tras un start fallido tampoco rompe
 
 
-async def test_stop_sin_start_es_inofensivo() -> None:
-    await _canal(_puerto_libre()).stop()
+async def test_stop_without_start_is_harmless() -> None:
+    await _channel(_free_port()).stop()
 
 
-async def test_bind_no_loopback_avisa_de_cf_connecting_ip(
+async def test_bind_no_loopback_warns_cf_connecting_ip(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
-    canal = _canal(_puerto_libre(), host="0.0.0.0")  # noqa: S104
-    await canal.start()
+    channel = _channel(_free_port(), host="0.0.0.0")  # noqa: S104
+    await channel.start()
     try:
-        avisos = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("CF-Connecting-IP" in r.getMessage() for r in avisos)
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("CF-Connecting-IP" in r.getMessage() for r in warnings)
     finally:
-        await canal.stop()
+        await channel.stop()
 
 
-async def test_bind_loopback_no_avisa(caplog: pytest.LogCaptureFixture) -> None:
+async def test_bind_loopback_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING)
-    canal = _canal(_puerto_libre())
-    await canal.start()
+    channel = _channel(_free_port())
+    await channel.start()
     try:
         assert not any("CF-Connecting-IP" in r.getMessage() for r in caplog.records)
     finally:
-        await canal.stop()
+        await channel.stop()
 
 
-async def test_stop_avisa_server_restarting_y_cierra_el_sse_sin_colgar_el_apagado(
+async def test_stop_warns_server_restarting_and_closes_sse_without_hanging_shutdown(
     tmp_path: Path,
 ) -> None:
     from inaki.channels.gateway.auth import hash_token
-    from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+    from inaki.kernel.domain.identity import UserRole, ResolvedUser
 
-    puerto = _puerto_libre()
+    port = _free_port()
     gate = FakeIdentityGate()
-    cfg = GatewayListenerConfig(host="127.0.0.1", port=puerto, sse_heartbeat_seconds=1)
-    canal = GatewayChannel(cfg, {"dev": agente_falso("dev")}, gate)
-    await canal.start()
-    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
-    await canal._store.crear("d1", "Pixel", hash_token("tok"))  # noqa: SLF001
-    gate.registrar("gateway", "d1", marta)
+    cfg = GatewayListenerConfig(host="127.0.0.1", port=port, sse_heartbeat_seconds=1)
+    channel = GatewayChannel(cfg, {"dev": fake_agent("dev")}, gate)
+    await channel.start()
+    marta = ResolvedUser(user_id="marta", name="Marta", role=UserRole.OPERATOR, agents=None)
+    await channel._store.create("d1", "Pixel", hash_token("tok"))  # noqa: SLF001
+    gate.register("gateway", "d1", marta)
 
-    lineas: list[str] = []
+    lines: list[str] = []
     async with httpx.AsyncClient(timeout=10, verify=False) as c:
         async with c.stream(
             "GET",
-            f"https://127.0.0.1:{puerto}/v1/events",
+            f"https://127.0.0.1:{port}/v1/events",
             headers={"Authorization": "Bearer tok"},
         ) as r:
             assert r.status_code == 200
-            await canal.hub.publicar("marta", "turn.started", {"session_id": "s1"}, False)
-            parada = asyncio.create_task(canal.stop())
-            async for linea in r.aiter_lines():
-                lineas.append(linea)
-            await asyncio.wait_for(parada, timeout=10)
+            await channel.hub.publish("marta", "turn.started", {"session_id": "s1"}, False)
+            stopped = asyncio.create_task(channel.stop())
+            async for line in r.aiter_lines():
+                lines.append(line)
+            await asyncio.wait_for(stopped, timeout=10)
 
-    assert "event: turn.started" in lineas
-    assert "event: server.restarting" in lineas
-    assert not any(linea.startswith("id:") for linea in lineas)
+    assert "event: turn.started" in lines
+    assert "event: server.restarting" in lines
+    assert not any(line.startswith("id:") for line in lines)
 
 
-async def test_start_purga_los_eventos_vencidos_y_stop_cancela_la_purga(tmp_path: Path) -> None:
+async def test_start_purges_events_expired_and_stop_cancels_purges(tmp_path: Path) -> None:
     from datetime import datetime, timedelta, timezone
 
-    cfg = GatewayListenerConfig(host="127.0.0.1", port=_puerto_libre(), event_retention_hours=1)
-    canal = GatewayChannel(cfg, {"dev": agente_falso("dev")}, FakeIdentityGate())
-    viejo = datetime.now(timezone.utc) - timedelta(hours=5)
-    await canal._sesiones.agregar_evento("marta", "session.created", {}, viejo)  # noqa: SLF001
+    cfg = GatewayListenerConfig(host="127.0.0.1", port=_free_port(), event_retention_hours=1)
+    channel = GatewayChannel(cfg, {"dev": fake_agent("dev")}, FakeIdentityGate())
+    old = datetime.now(timezone.utc) - timedelta(hours=5)
+    await channel._sessions.add_event("marta", "session.created", {}, old)  # noqa: SLF001
 
-    await canal.start()
+    await channel.start()
     try:
         for _ in range(100):  # la purga inicial corre en una tarea de fondo
-            if not await canal._sesiones.eventos_desde("marta", 0):  # noqa: SLF001
+            if not await channel._sessions.events_since("marta", 0):  # noqa: SLF001
                 break
             await asyncio.sleep(0.02)
-        assert await canal._sesiones.eventos_desde("marta", 0) == []  # noqa: SLF001
+        assert await channel._sessions.events_since("marta", 0) == []  # noqa: SLF001
     finally:
-        await canal.stop()
-    assert canal._purga is None  # noqa: SLF001
+        await channel.stop()
+    assert channel._purge is None  # noqa: SLF001
 
 
-async def test_stop_drena_el_turno_en_vuelo_antes_de_cerrar_los_flujos(
-    tmp_path: Path, historial
-) -> None:
+async def test_stop_drains_turn_in_flight_before_close_streams(tmp_path: Path, history) -> None:
     """Contrato de ``IChannel.stop``: la respuesta que se le debe al usuario sale antes."""
     from inaki.agents.scope_registry import InMemoryScopeRegistryAdapter
     from inaki.kernel.conversation_history import ConversationHistory
-    from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+    from inaki.kernel.domain.identity import UserRole, ResolvedUser
 
-    liberar = asyncio.Event()
-    arranco = asyncio.Event()
+    release = asyncio.Event()
+    has_started = asyncio.Event()
 
     class _RunAgent:
         async def execute(self, **kw: object) -> str:
-            arranco.set()
-            await liberar.wait()
+            has_started.set()
+            await release.wait()
             return "respuesta tardía"
 
-    agente = agente_falso(
+    agent = fake_agent(
         "dev",
-        historial,
+        history,
         run_agent=_RunAgent(),
         scope_registry=InMemoryScopeRegistryAdapter(),
-        history=ConversationHistory(historial, "dev"),
+        history=ConversationHistory(history, "dev"),
     )
-    canal = GatewayChannel(
-        GatewayListenerConfig(port=_puerto_libre()),
-        {"dev": agente},  # type: ignore[dict-item]
+    channel = GatewayChannel(
+        GatewayListenerConfig(port=_free_port()),
+        {"dev": agent},  # type: ignore[dict-item]
         FakeIdentityGate(),
-        espera_drenaje=5.0,
+        drain_wait=5.0,
     )
-    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
-    sesion = await canal.entrega._servicio.crear("marta", "dev")
-    await canal.turnos.iniciar(marta, sesion, "hola")
-    await asyncio.wait_for(arranco.wait(), 2)
+    marta = ResolvedUser(user_id="marta", name="Marta", role=UserRole.OPERATOR, agents=None)
+    session = await channel.delivery._service.create("marta", "dev")
+    await channel.turns.start(marta, session, "hola")
+    await asyncio.wait_for(has_started.wait(), 2)
 
-    asyncio.get_running_loop().call_later(0.05, liberar.set)
-    await canal.stop()
+    asyncio.get_running_loop().call_later(0.05, release.set)
+    await channel.stop()
 
-    eventos = await canal._sesiones.eventos_desde("marta", 0)
-    assert [e.tipo for e in eventos][-2:] == ["message.created", "turn.finished"]
-    assert eventos[-2].payload["message"]["content"] == "respuesta tardía"
+    events = await channel._sessions.events_since("marta", 0)
+    assert [e.kind for e in events][-2:] == ["message.created", "turn.finished"]
+    assert events[-2].payload["message"]["content"] == "respuesta tardía"
 
 
-async def test_stop_cancela_los_turnos_efimeros_y_el_barrido() -> None:
+async def test_stop_cancels_turns_ephemeral_and_sweep() -> None:
     """``stop()`` drena los efímeros (cancelando los que no terminan) y para el barrido."""
-    entrada = asyncio.Event()
-    liberar = asyncio.Event()
+    entry = asyncio.Event()
+    release = asyncio.Event()
 
-    class _Agente:
-        async def execute_inyectado(self, **_: object) -> object:
-            entrada.set()
-            await liberar.wait()
+    class _Agent:
+        async def execute_injected(self, **_: object) -> object:
+            entry.set()
+            await release.wait()
             raise AssertionError("no debió terminar")
 
-    from tests.channels.gateway.test_efimeros import MARTA
+    from tests.channels.gateway.test_ephemeral import MARTA
 
-    cfg = GatewayListenerConfig(host="127.0.0.1", port=_puerto_libre())
-    canal = GatewayChannel(
+    cfg = GatewayListenerConfig(host="127.0.0.1", port=_free_port())
+    channel = GatewayChannel(
         cfg,
-        {"dev": agente_falso("dev", run_agent=_Agente())},
+        {"dev": fake_agent("dev", run_agent=_Agent())},
         FakeIdentityGate(),  # type: ignore[arg-type]
     )
-    await canal.start()
-    assert canal._barrido is not None and not canal._barrido.done()
-    barrido = canal._barrido
+    await channel.start()
+    assert channel._sweep is not None and not channel._sweep.done()
+    sweep = channel._sweep
 
-    flujo = await canal.efimeros.iniciar(
-        MARTA, "dev", "eph-0123456789", historial=[], estado=None, tamano_datos=2, texto="hola"
+    stream = await channel.ephemerals.start(
+        MARTA, "dev", "eph-0123456789", history=[], status=None, data_size=2, text="hola"
     )
-    eventos: list[str] = []
+    events: list[str] = []
 
-    async def leer() -> None:
-        async for trozo in flujo:
-            eventos.append(trozo)
+    async def read() -> None:
+        async for chunk in stream:
+            events.append(chunk)
 
-    lector = asyncio.create_task(leer())
-    await asyncio.wait_for(entrada.wait(), 2)
+    reader = asyncio.create_task(read())
+    await asyncio.wait_for(entry.wait(), 2)
 
-    canal._espera_drenaje = 0.05
-    await canal.stop()
-    await asyncio.wait_for(lector, 2)
-    await canal.stop()  # idempotente
+    channel._drain_wait = 0.05
+    await channel.stop()
+    await asyncio.wait_for(reader, 2)
+    await channel.stop()  # idempotente
 
-    assert barrido.done()
-    assert any("turn.failed" in e and "cancelado" in e for e in eventos)
+    assert sweep.done()
+    assert any("turn.failed" in e and "cancelado" in e for e in events)
 
 
-async def test_stop_drena_persistentes_y_efimeros_a_la_vez() -> None:
+async def test_stop_drains_persistent_and_ephemeral_to_time() -> None:
     """El peor caso de ``stop()`` es UNA espera de drenaje, no la suma de las dos."""
-    arrancaron: list[str] = []
-    ambos = asyncio.Event()
+    started: list[str] = []
+    both = asyncio.Event()
 
-    def _falso(nombre: str):
-        async def drenar(_: float) -> None:
-            arrancaron.append(nombre)
-            if len(arrancaron) == 2:
-                ambos.set()
-            await asyncio.wait_for(ambos.wait(), 1)  # solo sale si el otro también arrancó
+    def _fake(name: str):
+        async def drain(_: float) -> None:
+            started.append(name)
+            if len(started) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 1)  # solo sale si el otro también arrancó
 
-        return drenar
+        return drain
 
-    canal = _canal(_puerto_libre())
-    canal.turnos.drenar = _falso("turnos")  # type: ignore[method-assign]
-    canal.efimeros.drenar = _falso("efimeros")  # type: ignore[method-assign]
-    await canal.start()
-    await canal.stop()
-    assert sorted(arrancaron) == ["efimeros", "turnos"]
+    channel = _channel(_free_port())
+    channel.turns.drain = _fake("turnos")  # type: ignore[method-assign]
+    channel.ephemerals.drain = _fake("efimeros")  # type: ignore[method-assign]
+    await channel.start()
+    await channel.stop()
+    assert sorted(started) == ["efimeros", "turnos"]
 
 
-async def test_sirve_tls_con_el_certificado_del_home_y_lo_conserva_al_reiniciar(
+async def test_serves_tls_with_certificate_home_and_keeps_restart(
     tmp_path: Path,
 ) -> None:
     import ssl
 
     from cryptography import x509
 
-    from inaki.channels.gateway.tls import cargar_certificado, pin
+    from inaki.channels.gateway.tls import load_certificate, pin
 
-    puerto = _puerto_libre()
-    canal = _canal(puerto)
-    await canal.start()
+    port = _free_port()
+    channel = _channel(port)
+    await channel.start()
     try:
-        servido = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", puerto))
+        served = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", port))
     finally:
-        await canal.stop()
-    guardado = cargar_certificado(tmp_path / "data" / "gateway_tls")
-    assert guardado is not None
-    assert pin(x509.load_pem_x509_certificate(servido.encode())) == pin(guardado)
+        await channel.stop()
+    saved = load_certificate(tmp_path / "data" / "gateway_tls")
+    assert saved is not None
+    assert pin(x509.load_pem_x509_certificate(served.encode())) == pin(saved)
 
-    canal = _canal(puerto)
-    await canal.start()
+    channel = _channel(port)
+    await channel.start()
     try:
-        otra_vez = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", puerto))
+        again = await asyncio.to_thread(ssl.get_server_certificate, ("127.0.0.1", port))
     finally:
-        await canal.stop()
-    assert otra_vez == servido
+        await channel.stop()
+    assert again == served
 
 
-async def test_en_claro_no_se_atiende() -> None:
-    puerto = _puerto_libre()
-    canal = _canal(puerto)
-    await canal.start()
+async def test_in_plaintext_not_served() -> None:
+    port = _free_port()
+    channel = _channel(port)
+    await channel.start()
     try:
         with pytest.raises(httpx.TransportError):
             async with httpx.AsyncClient() as c:
-                await c.get(f"http://127.0.0.1:{puerto}/v1/me")
+                await c.get(f"http://127.0.0.1:{port}/v1/me")
     finally:
-        await canal.stop()
+        await channel.stop()
 
 
-async def _dos_peticiones_con_cf_distinta(host: str) -> int:
+async def _two_requests_with_different_cf(host: str) -> int:
     """Status de la 2.ª petición desde el mismo socket con otra ``CF-Connecting-IP``."""
-    puerto = _puerto_libre()
-    cfg = GatewayListenerConfig(host=host, port=puerto, rate_limit_per_minute=1)
-    canal = GatewayChannel(cfg, {"dev": agente_falso("dev")}, FakeIdentityGate())
-    await canal.start()
+    port = _free_port()
+    cfg = GatewayListenerConfig(host=host, port=port, rate_limit_per_minute=1)
+    channel = GatewayChannel(cfg, {"dev": fake_agent("dev")}, FakeIdentityGate())
+    await channel.start()
     try:
         async with httpx.AsyncClient(verify=False) as c:
-            url = f"https://127.0.0.1:{puerto}/v1/me"
+            url = f"https://127.0.0.1:{port}/v1/me"
             await c.get(url, headers={"CF-Connecting-IP": "203.0.113.1"})
             r = await c.get(url, headers={"CF-Connecting-IP": "203.0.113.2"})
             return r.status_code
     finally:
-        await canal.stop()
+        await channel.stop()
 
 
-async def test_en_interfaz_publica_el_rate_limit_usa_la_ip_del_socket() -> None:
-    assert await _dos_peticiones_con_cf_distinta("0.0.0.0") == 429  # noqa: S104
+async def test_in_interface_publishes_rate_limit_uses_ip_socket() -> None:
+    assert await _two_requests_with_different_cf("0.0.0.0") == 429  # noqa: S104
 
 
-async def test_en_loopback_el_rate_limit_confia_en_cf_connecting_ip() -> None:
-    assert await _dos_peticiones_con_cf_distinta("127.0.0.1") == 401
+async def test_in_loopback_rate_limit_trusts_in_cf_connecting_ip() -> None:
+    assert await _two_requests_with_different_cf("127.0.0.1") == 401
 
 
-async def test_stop_no_corta_una_descarga_en_curso() -> None:
+async def test_stop_does_not_cut_download_in_progress() -> None:
     from starlette.responses import StreamingResponse
 
-    puerto = _puerto_libre()
-    canal = _canal(puerto)
-    trozo, trozos = b"x" * 65536, 30
+    port = _free_port()
+    channel = _channel(port)
+    chunk, chunks = b"x" * 65536, 30
 
-    async def _lento():  # ~2 s: más que la gracia de cierre
-        for _ in range(trozos):
-            yield trozo
+    async def _slow():  # ~2 s: más que la gracia de cierre
+        for _ in range(chunks):
+            yield chunk
             await asyncio.sleep(0.07)
 
-    canal._app.add_api_route(  # noqa: SLF001
-        "/v1/lento", lambda: StreamingResponse(_lento()), methods=["GET"]
+    channel._app.add_api_route(  # noqa: SLF001
+        "/v1/lento", lambda: StreamingResponse(_slow()), methods=["GET"]
     )
-    await canal.start()
-    recibido = 0
-    parada: asyncio.Task[None] | None = None
+    await channel.start()
+    received = 0
+    stopped: asyncio.Task[None] | None = None
     try:
         async with httpx.AsyncClient(verify=False, timeout=20) as c:
-            async with c.stream("GET", f"https://127.0.0.1:{puerto}/v1/lento") as r:
-                async for bloque in r.aiter_bytes():
-                    recibido += len(bloque)
-                    if parada is None:
-                        parada = asyncio.create_task(canal.stop())
+            async with c.stream("GET", f"https://127.0.0.1:{port}/v1/lento") as r:
+                async for block in r.aiter_bytes():
+                    received += len(block)
+                    if stopped is None:
+                        stopped = asyncio.create_task(channel.stop())
     finally:
-        if parada is not None:
-            await parada
-        await canal.stop()
+        if stopped is not None:
+            await stopped
+        await channel.stop()
 
-    assert recibido == len(trozo) * trozos
+    assert received == len(chunk) * chunks
 
 
-async def test_en_interfaz_publica_uvicorn_no_lee_cabeceras_de_proxy() -> None:
-    canal = _canal(_puerto_libre(), host="0.0.0.0")  # noqa: S104
-    await canal.start()
+async def test_in_interface_publishes_uvicorn_does_not_read_headers_proxy() -> None:
+    channel = _channel(_free_port(), host="0.0.0.0")  # noqa: S104
+    await channel.start()
     try:
-        assert canal._server is not None  # noqa: SLF001
-        assert canal._server.config.proxy_headers is False  # noqa: SLF001
+        assert channel._server is not None  # noqa: SLF001
+        assert channel._server.config.proxy_headers is False  # noqa: SLF001
     finally:
-        await canal.stop()
+        await channel.stop()

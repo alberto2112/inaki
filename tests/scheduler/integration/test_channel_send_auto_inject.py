@@ -58,15 +58,15 @@ def _make_tool(
 # ---------------------------------------------------------------------------
 
 
-async def test_channel_send_inyecta_target_desde_contexto(
+async def test_channel_send_injects_target_from_context(
     uc: ScheduleTaskUseCase,
     repo: SQLiteSchedulerRepo,
 ) -> None:
     """Sin user_id del LLM → target viene del routing_key del contexto."""
-    contexto = ChannelContext(channel_type="telegram", user_id="987654")
-    tool = _make_tool(uc, contexto)
+    context = ChannelContext(channel_type="telegram", user_id="987654")
+    tool = _make_tool(uc, context)
 
-    resultado = await tool.execute(
+    result = await tool.execute(
         operation="create",
         name="recordatorio",
         task_kind="one_shot",
@@ -75,26 +75,26 @@ async def test_channel_send_inyecta_target_desde_contexto(
         trigger_payload={"text": "Hola mundo"},
     )
 
-    assert resultado.success, f"La tool falló: {resultado.error}"
-    datos = json.loads(resultado.output)
-    task_id = datos["id"]
+    assert result.success, f"La tool falló: {result.error}"
+    data = json.loads(result.output)
+    task_id = data["id"]
 
-    tarea = await repo.get_task(task_id)
-    assert tarea is not None
-    assert isinstance(tarea.trigger_payload, ChannelSendPayload)
-    assert tarea.trigger_payload.target == "telegram:987654"
-    assert tarea.trigger_payload.text == "Hola mundo"
+    task = await repo.get_task(task_id)
+    assert task is not None
+    assert isinstance(task.trigger_payload, ChannelSendPayload)
+    assert task.trigger_payload.target == "telegram:987654"
+    assert task.trigger_payload.text == "Hola mundo"
 
 
-async def test_channel_send_user_id_explicito_reemplaza_contexto(
+async def test_channel_send_user_id_explicit_replaces_context(
     uc: ScheduleTaskUseCase,
     repo: SQLiteSchedulerRepo,
 ) -> None:
     """Con user_id del LLM → target usa ese user_id pero mantiene el channel_type del contexto."""
-    contexto = ChannelContext(channel_type="telegram", user_id="987654")
-    tool = _make_tool(uc, contexto)
+    context = ChannelContext(channel_type="telegram", user_id="987654")
+    tool = _make_tool(uc, context)
 
-    resultado = await tool.execute(
+    result = await tool.execute(
         operation="create",
         name="recordatorio-otro-usuario",
         task_kind="one_shot",
@@ -103,25 +103,25 @@ async def test_channel_send_user_id_explicito_reemplaza_contexto(
         trigger_payload={"text": "Mensaje para otro", "user_id": "111222"},
     )
 
-    assert resultado.success, f"La tool falló: {resultado.error}"
-    datos = json.loads(resultado.output)
-    task_id = datos["id"]
+    assert result.success, f"La tool falló: {result.error}"
+    data = json.loads(result.output)
+    task_id = data["id"]
 
-    tarea = await repo.get_task(task_id)
-    assert tarea is not None
-    assert isinstance(tarea.trigger_payload, ChannelSendPayload)
-    assert tarea.trigger_payload.target == "telegram:111222"
-    assert tarea.trigger_payload.user_id == "111222"
-    assert tarea.trigger_payload.text == "Mensaje para otro"
+    task = await repo.get_task(task_id)
+    assert task is not None
+    assert isinstance(task.trigger_payload, ChannelSendPayload)
+    assert task.trigger_payload.target == "telegram:111222"
+    assert task.trigger_payload.user_id == "111222"
+    assert task.trigger_payload.text == "Mensaje para otro"
 
 
-async def test_channel_send_sin_contexto_retorna_error(
+async def test_channel_send_without_context_returns_error(
     uc: ScheduleTaskUseCase,
 ) -> None:
     """Sin contexto de canal disponible → la tool retorna error descriptivo."""
     tool = _make_tool(uc, context=None)
 
-    resultado = await tool.execute(
+    result = await tool.execute(
         operation="create",
         name="tarea-sin-contexto",
         task_kind="one_shot",
@@ -130,20 +130,20 @@ async def test_channel_send_sin_contexto_retorna_error(
         trigger_payload={"text": "Este debería fallar"},
     )
 
-    assert not resultado.success
-    assert "No hay contexto de canal" in (resultado.error or "")
+    assert not result.success
+    assert "No hay contexto de canal" in (result.error or "")
 
 
-async def test_channel_send_target_explicito_se_respeta(
+async def test_channel_send_target_explicit_respects(
     uc: ScheduleTaskUseCase,
     repo: SQLiteSchedulerRepo,
 ) -> None:
     """Si el LLM envía un 'target' explícito 'canal:id', se RESPETA — permite
     programar un envío a un chat distinto del de la conversación (ej. un grupo)."""
-    contexto = ChannelContext(channel_type="telegram", user_id="987654")  # conversación
-    tool = _make_tool(uc, contexto)
+    context = ChannelContext(channel_type="telegram", user_id="987654")  # conversación
+    tool = _make_tool(uc, context)
 
-    resultado = await tool.execute(
+    result = await tool.execute(
         operation="create",
         name="aviso-grupo",
         task_kind="one_shot",
@@ -152,12 +152,12 @@ async def test_channel_send_target_explicito_se_respeta(
         trigger_payload={"text": "Prueba", "target": "telegram:-1001582404077"},
     )
 
-    assert resultado.success, f"La tool falló: {resultado.error}"
-    datos = json.loads(resultado.output)
-    task_id = datos["id"]
+    assert result.success, f"La tool falló: {result.error}"
+    data = json.loads(result.output)
+    task_id = data["id"]
 
-    tarea = await repo.get_task(task_id)
-    assert tarea is not None
-    assert isinstance(tarea.trigger_payload, ChannelSendPayload)
+    task = await repo.get_task(task_id)
+    assert task is not None
+    assert isinstance(task.trigger_payload, ChannelSendPayload)
     # El target explícito del LLM gana sobre el de la conversación
-    assert tarea.trigger_payload.target == "telegram:-1001582404077"
+    assert task.trigger_payload.target == "telegram:-1001582404077"

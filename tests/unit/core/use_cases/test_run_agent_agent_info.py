@@ -18,7 +18,7 @@ from inaki.app.settings import build_run_agent_settings
 
 
 @pytest.fixture
-def caso_uso(
+def use_case(
     agent_config, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ) -> RunAgentUseCase:
     """Instancia de RunAgentUseCase con todos los colaboradores mockeados."""
@@ -38,27 +38,27 @@ def caso_uso(
 # ---------------------------------------------------------------------------
 
 
-def test_get_agent_info_retorna_id(caso_uso: RunAgentUseCase, agent_config) -> None:
+def test_get_agent_info_returns_id(use_case: RunAgentUseCase, agent_config) -> None:
     """get_agent_info() expone el id del agente sin acceso a _cfg."""
-    info = caso_uso.get_agent_info()
+    info = use_case.get_agent_info()
     assert info.id == agent_config.id
 
 
-def test_get_agent_info_retorna_name(caso_uso: RunAgentUseCase, agent_config) -> None:
+def test_get_agent_info_returns_name(use_case: RunAgentUseCase, agent_config) -> None:
     """get_agent_info() expone el nombre del agente."""
-    info = caso_uso.get_agent_info()
+    info = use_case.get_agent_info()
     assert info.name == agent_config.name
 
 
-def test_get_agent_info_retorna_description(caso_uso: RunAgentUseCase, agent_config) -> None:
+def test_get_agent_info_returns_description(use_case: RunAgentUseCase, agent_config) -> None:
     """get_agent_info() expone la descripción del agente."""
-    info = caso_uso.get_agent_info()
+    info = use_case.get_agent_info()
     assert info.description == agent_config.description
 
 
-def test_get_agent_info_retorna_tipo_correcto(caso_uso: RunAgentUseCase) -> None:
+def test_get_agent_info_returns_correct_type(use_case: RunAgentUseCase) -> None:
     """get_agent_info() retorna un objeto con los tres campos esperados."""
-    info = caso_uso.get_agent_info()
+    info = use_case.get_agent_info()
     assert hasattr(info, "id")
     assert hasattr(info, "name")
     assert hasattr(info, "description")

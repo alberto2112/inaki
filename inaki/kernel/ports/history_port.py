@@ -23,16 +23,16 @@ class ToolOutputArchive:
 
 
 @dataclass(frozen=True)
-class LotePendiente:
+class PendingBatch:
     """Mensajes pendientes de consolidar que comparten una identidad.
 
     ``ids`` son TODAS las filas pendientes del lote (el rastro ``tool`` incluido);
     ``mensajes`` son esas mismas filas, en el mismo orden.
     """
 
-    identidad: IdentityScope
+    identity: IdentityScope
     ids: tuple[int, ...]
-    mensajes: tuple[Message, ...]
+    messages: tuple[Message, ...]
 
 
 class IHistoryStore(ABC):
@@ -178,7 +178,7 @@ class IHistoryStore(ABC):
         """Mensajes ``role=user`` del scope con id > ``after_id``, en orden.
 
         Primitiva del drainage in-flight: devuelve ``(nuevo_cursor, mensajes)``
-        donde ``nuevo_cursor`` es el id de la última fila devuelta — o
+        donde ``new_cursor`` es el id de la última fila devuelta — o
         ``after_id`` intacto si no hay filas nuevas. Consulta por rowid, NUNCA
         sobre la ventana ``max_messages`` (ver ``last_row_id``).
         """
@@ -242,12 +242,12 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
-    async def load_uninfused_por_identidad(
+    async def load_uninfused_by_identity(
         self,
         agent_id: str,
         channels: list[str] | None = None,
-        conversacion: IdentityScope | None = None,
-    ) -> list[LotePendiente]:
+        conversation: IdentityScope | None = None,
+    ) -> list[PendingBatch]:
         """
         Retorna los mensajes que aún no han pasado por el extractor de recuerdos
         (flag ``infused=0``), agrupados en lotes por IDENTIDAD efectiva.
@@ -258,7 +258,7 @@ class IHistoryStore(ABC):
         UN lote. Los lotes salen en orden de aparición (por el primer id) y los
         mensajes de cada lote, por id ascendente.
 
-        ``LotePendiente.ids`` lleva TODAS las filas pendientes del lote (el rastro
+        ``PendingBatch.ids`` lleva TODAS las filas pendientes del lote (el rastro
         ``tool`` incluido), para marcarlas con ``mark_infused_ids``.
 
         Args:
@@ -272,7 +272,7 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
-    async def count_uninfused(self, agent_id: str, conversacion: IdentityScope) -> int:
+    async def count_uninfused(self, agent_id: str, conversation: IdentityScope) -> int:
         """
         Cuántos mensajes CONVERSACIONALES de ``conversacion`` siguen sin consolidar.
 
@@ -383,8 +383,8 @@ class IHistoryStore(ABC):
     async def save_identity(
         self,
         agent_id: str,
-        conversacion: IdentityScope,
-        identidad: IdentityScope,
+        conversation: IdentityScope,
+        identity: IdentityScope,
     ) -> None:
         """Guarda (upsert) la identidad de la conversación ``conversacion``.
 

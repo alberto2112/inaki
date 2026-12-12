@@ -26,7 +26,7 @@ from inaki.scheduler.domain.task import (
     TriggerPayload,
 )
 from inaki.scheduler.domain.time_parser import parse_schedule
-from inaki.scheduler.tools._context import Contexto, error
+from inaki.scheduler.tools._context import Context, error
 
 logger = logging.getLogger(__name__)
 
@@ -68,19 +68,19 @@ def coerce_to_dict(value: Any) -> Any:
     return value
 
 
-def parsear_entero(params: dict[str, Any], nombre: str) -> int | ToolResult:
+def parse_integer(params: dict[str, Any], name: str) -> int | ToolResult:
     """``task_id`` / ``log_id``: obligatorio y entero. Devuelve el error listo si no."""
-    raw = params.get(nombre)
+    raw = params.get(name)
     if raw is None:
-        return error(f"Missing required parameter '{nombre}'.")
+        return error(f"Missing required parameter '{name}'.")
     try:
         return int(raw)
     except (TypeError, ValueError):
-        return error(f"Invalid '{nombre}': '{raw}'. Must be an integer.")
+        return error(f"Invalid '{name}': '{raw}'. Must be an integer.")
 
 
-def parsear_schedule(
-    schedule_raw: str, *, es_recurrente: bool, user_timezone: str
+def resolve_schedule_param(
+    schedule_raw: str, *, is_recurring: bool, user_timezone: str
 ) -> str | ToolResult:
     """Normaliza el ``schedule`` según el kind EFECTIVO de la tarea.
 
@@ -91,7 +91,7 @@ def parsear_schedule(
       siempre es un typo de fecha o un "hoy a las 9" cuando ya son las 10.
     """
     if schedule_raw.startswith("+"):
-        if es_recurrente:
+        if is_recurring:
             return error("Recurring tasks require a cron expression, not a relative time offset.")
         try:
             return parse_schedule(schedule_raw, user_timezone).isoformat()
@@ -101,7 +101,7 @@ def parsear_schedule(
                 f"Use format: +Xd, +Xh, +Xm or combinations (e.g. +2d3h30m). "
                 f"Detail: {exc}"
             )
-    if es_recurrente:
+    if is_recurring:
         return schedule_raw
     try:
         dt = parse_schedule(schedule_raw, user_timezone)
@@ -117,11 +117,11 @@ def parsear_schedule(
 
 
 def resolver_trigger_payload(
-    ctx: Contexto,
+    ctx: Context,
     trigger_type: str,
     payload_raw: dict[str, Any],
     *,
-    existente: ScheduledTask | None,
+    existing: ScheduledTask | None,
 ) -> TriggerPayload | ToolResult:
     """Completa y valida un ``trigger_payload`` contra ``trigger_type`` (el EFECTIVO).
 
@@ -135,9 +135,9 @@ def resolver_trigger_payload(
         if err is not None:
             return err
         if target is None:
-            previo = existente.trigger_payload if existente is not None else None
-            if isinstance(previo, ChannelSendPayload):
-                target = previo.target
+            previous = existing.trigger_payload if existing is not None else None
+            if isinstance(previous, ChannelSendPayload):
+                target = previous.target
             else:
                 context = ctx.get_channel_context()
                 if context is None:
@@ -155,38 +155,38 @@ def resolver_trigger_payload(
         raw_agent_id = payload_raw.get("agent_id")
         if raw_agent_id is None or str(raw_agent_id).strip().lower() == "self":
             payload_raw["agent_id"] = ctx.agent_id
-        explicito = payload_raw.get("output_channel")
-        if isinstance(explicito, str) and explicito.strip():
-            candidato = explicito.strip()
-            prefijo, sep, destino = candidato.partition(":")
-            if not (sep and prefijo and destino):
+        explicit = payload_raw.get("output_channel")
+        if isinstance(explicit, str) and explicit.strip():
+            candidate = explicit.strip()
+            prefix, sep, resolved_target = candidate.partition(":")
+            if not (sep and prefix and resolved_target):
                 return error(
-                    f"Invalid 'output_channel': '{candidato}'. Use the form 'channel:id' "
+                    f"Invalid 'output_channel': '{candidate}'. Use the form 'channel:id' "
                     f"(e.g. 'telegram:-1001582404077'). Omit it to keep the task's current "
                     f"output channel (or the current conversation)."
                 )
-            payload_raw["output_channel"] = candidato
+            payload_raw["output_channel"] = candidate
         else:
             payload_raw.pop("output_channel", None)
         if payload_raw.get("output_channel") is None:
-            previo = existente.trigger_payload if existente is not None else None
-            if isinstance(previo, AgentSendPayload) and previo.output_channel:
-                payload_raw["output_channel"] = previo.output_channel
+            previous = existing.trigger_payload if existing is not None else None
+            if isinstance(previous, AgentSendPayload) and previous.output_channel:
+                payload_raw["output_channel"] = previous.output_channel
             else:
                 context = ctx.get_channel_context()
                 if context is not None:
                     payload_raw["output_channel"] = context.routing_key
 
-    modelo = TRIGGER_PAYLOAD_MODELS[trigger_type]
+    model = TRIGGER_PAYLOAD_MODELS[trigger_type]
     try:
         payload_raw["type"] = trigger_type
-        return cast(TriggerPayload, modelo.model_validate(payload_raw))
+        return cast(TriggerPayload, model.model_validate(payload_raw))
     except Exception as exc:  # noqa: BLE001
         return error(f"Invalid trigger_payload for '{trigger_type}': {exc}")
 
 
 def _resolver_target_channel_send(
-    ctx: Contexto, payload_raw: dict[str, Any]
+    ctx: Context, payload_raw: dict[str, Any]
 ) -> tuple[str | None, ToolResult | None]:
     """Destino de un ``channel_send`` a partir del payload del LLM.
 

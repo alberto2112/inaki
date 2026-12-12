@@ -29,9 +29,9 @@ logger = logging.getLogger(__name__)
 # (401 api_key inválida, 400 payload roto) fallan al instante — reintentarlos
 # sería al pedo. Backoff exponencial + jitter, mismo idioma que broadcast/tcp.py.
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
-_MAX_INTENTOS = 4
-_ESPERA_BASE_SEG = 1.0
-_ESPERA_MAX_SEG = 30.0
+_MAX_ATTEMPTS = 4
+_BASE_WAIT_SEC = 1.0
+_MAX_WAIT_SEC = 30.0
 
 # Tope de la entrada, en CARACTERES (FIX bg-delivery-sin-routing). text-embedding-3-small
 # acepta 8192 tokens y rechaza con 400 lo que pase; un resultado de delegación de 60.388
@@ -41,19 +41,19 @@ _ESPERA_MAX_SEG = 30.0
 # conserva la CABEZA: la intención de una consulta y el tema de un recuerdo viven al
 # principio. Lo que aun así se pase (emoji, CJK, base64: <2 chars/token) lo absorbe la
 # red de seguridad de ``_embed`` (reintento con la mitad).
-MAX_CHARS_ENTRADA = 24_000
-_MAX_RECORTES_POR_400 = 2
+MAX_INPUT_CHARS = 24_000
+_MAX_TRIMS_PER_400 = 2
 
 # Largo máximo del cuerpo de la respuesta de error que se vuelca al mensaje: lo bastante
 # para ver el motivo que da OpenAI, sin llenar el log. Nunca se incluyen headers.
-_MAX_CHARS_CUERPO_ERROR = 300
+_MAX_ERROR_BODY_CHARS = 300
 
 
-class _ContextoExcedido(EmbeddingError):
+class _ContextExceeded(EmbeddingError):
     """OpenAI rechazó la entrada por exceder el contexto del modelo (400 específico)."""
 
 
-def _es_contexto_excedido(resp: httpx.Response) -> bool:
+def _is_context_exceeded(resp: httpx.Response) -> bool:
     """¿Es este 400 un "la entrada es demasiado larga"?
 
     Forma real de OpenAI: ``{"error": {"message": ..., "type": "invalid_request_error",
@@ -71,19 +71,19 @@ def _es_contexto_excedido(resp: httpx.Response) -> bool:
         return False
     if error.get("code") == "context_length_exceeded":
         return True
-    mensaje = str(error.get("message") or "").lower()
+    message = str(error.get("message") or "").lower()
     return any(
-        pista in mensaje
-        for pista in ("maximum context length", "maximum input length", "reduce your prompt")
+        hint in message
+        for hint in ("maximum context length", "maximum input length", "reduce your prompt")
     )
 
 
-def _cuerpo_resumido(resp: httpx.Response) -> str:
+def _summarized_body(resp: httpx.Response) -> str:
     """Cuerpo de la respuesta truncado, para que el error se pueda diagnosticar."""
-    texto = resp.text.strip()
-    if len(texto) > _MAX_CHARS_CUERPO_ERROR:
-        return texto[:_MAX_CHARS_CUERPO_ERROR] + "…"
-    return texto
+    text = resp.text.strip()
+    if len(text) > _MAX_ERROR_BODY_CHARS:
+        return text[:_MAX_ERROR_BODY_CHARS] + "…"
+    return text
 
 
 class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
@@ -100,46 +100,46 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
         }
 
     async def _embed(self, text: str, *, es_passage: bool) -> list[float]:
-        """Embebe ``text`` acotado a ``MAX_CHARS_ENTRADA``, con red de seguridad ante 400.
+        """Embebe ``text`` acotado a ``MAX_INPUT_CHARS``, con red de seguridad ante 400.
 
         Truncar una query es lo normal (DEBUG); truncar un passage pierde contenido
         que se indexa (WARNING, con los dos largos).
         """
         original = len(text)
-        if original > MAX_CHARS_ENTRADA:
-            text = text[:MAX_CHARS_ENTRADA]
-            self._avisar_recorte(es_passage, original, len(text))
-        for recorte in range(_MAX_RECORTES_POR_400 + 1):
+        if original > MAX_INPUT_CHARS:
+            text = text[:MAX_INPUT_CHARS]
+            self._warn_trim(es_passage, original, len(text))
+        for trim in range(_MAX_TRIMS_PER_400 + 1):
             try:
-                return await self._solicitar(text)
-            except _ContextoExcedido:
-                if recorte == _MAX_RECORTES_POR_400:
+                return await self._request(text)
+            except _ContextExceeded:
+                if trim == _MAX_TRIMS_PER_400:
                     raise
-                anterior = len(text)
-                text = text[: anterior // 2]
-                self._avisar_recorte(es_passage, original, len(text))
+                previous = len(text)
+                text = text[: previous // 2]
+                self._warn_trim(es_passage, original, len(text))
         # Inalcanzable: el último intento retorna o lanza. Guard para mypy.
         raise EmbeddingError("OpenAI embeddings: reintentos agotados sin resultado")
 
     @staticmethod
-    def _avisar_recorte(es_passage: bool, original: int, recortado: int) -> None:
+    def _warn_trim(es_passage: bool, original: int, trimmed: int) -> None:
         if es_passage:
             logger.warning(
                 "OpenAI embeddings: passage recortado de %d a %d chars; el embedding "
                 "no cubre el final del contenido indexado",
                 original,
-                recortado,
+                trimmed,
             )
         else:
-            logger.debug("OpenAI embeddings: query recortada de %d a %d chars", original, recortado)
+            logger.debug("OpenAI embeddings: query recortada de %d a %d chars", original, trimmed)
 
-    async def _solicitar(self, text: str) -> list[float]:
+    async def _request(self, text: str) -> list[float]:
         payload = {
             "model": self._cfg.model,
             "input": text,
             "dimensions": self._cfg.dimension,
         }
-        for intento in range(1, _MAX_INTENTOS + 1):
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 async with httpx.AsyncClient(timeout=30) as client:
                     resp = await client.post(
@@ -151,49 +151,49 @@ class OpenAIEmbeddingProvider(BaseEmbeddingProvider):
                     return resp.json()["data"][0]["embedding"]
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                detalle = f"{exc} — respuesta: {_cuerpo_resumido(exc.response)}"
-                if status == 400 and _es_contexto_excedido(exc.response):
-                    raise _ContextoExcedido(f"OpenAI embeddings HTTP error: {detalle}") from exc
+                detail = f"{exc} — respuesta: {_summarized_body(exc.response)}"
+                if status == 400 and _is_context_exceeded(exc.response):
+                    raise _ContextExceeded(f"OpenAI embeddings HTTP error: {detail}") from exc
                 # Permanente (401/400/etc.) o último intento agotado → fallar ya.
-                if status not in _RETRYABLE_STATUS or intento == _MAX_INTENTOS:
-                    raise EmbeddingError(f"OpenAI embeddings HTTP error: {detalle}") from exc
-                espera = self._espera_reintento(intento, exc.response)
+                if status not in _RETRYABLE_STATUS or attempt == _MAX_ATTEMPTS:
+                    raise EmbeddingError(f"OpenAI embeddings HTTP error: {detail}") from exc
+                wait = self._retry_wait(attempt, exc.response)
                 logger.warning(
                     "OpenAI embeddings %s transitorio, reintento %d/%d en %.1fs",
                     status,
-                    intento,
-                    _MAX_INTENTOS,
-                    espera,
+                    attempt,
+                    _MAX_ATTEMPTS,
+                    wait,
                 )
-                await asyncio.sleep(espera)
+                await asyncio.sleep(wait)
             except httpx.HTTPError as exc:
                 # Errores de transporte (timeout, conexión): transitorios también.
-                if intento == _MAX_INTENTOS:
+                if attempt == _MAX_ATTEMPTS:
                     raise EmbeddingError(f"OpenAI embeddings HTTP error: {exc}") from exc
-                espera = self._espera_reintento(intento, None)
+                wait = self._retry_wait(attempt, None)
                 logger.warning(
                     "OpenAI embeddings error de transporte, reintento %d/%d en %.1fs: %s",
-                    intento,
-                    _MAX_INTENTOS,
-                    espera,
+                    attempt,
+                    _MAX_ATTEMPTS,
+                    wait,
                     exc,
                 )
-                await asyncio.sleep(espera)
+                await asyncio.sleep(wait)
 
         # Inalcanzable: el loop retorna o lanza en cada rama. Guard para mypy.
         raise EmbeddingError("OpenAI embeddings: reintentos agotados sin resultado")
 
     @staticmethod
-    def _espera_reintento(intento: int, resp: httpx.Response | None) -> float:
+    def _retry_wait(attempt: int, resp: httpx.Response | None) -> float:
         """Backoff exponencial + jitter; respeta `Retry-After` si OpenAI lo manda."""
         if resp is not None:
             retry_after = resp.headers.get("Retry-After")
             if retry_after:
                 try:
-                    return min(float(retry_after), _ESPERA_MAX_SEG)
+                    return min(float(retry_after), _MAX_WAIT_SEC)
                 except ValueError:
                     pass  # header en formato fecha HTTP — caemos al backoff.
-        base = min(_ESPERA_BASE_SEG * (2 ** (intento - 1)), _ESPERA_MAX_SEG)
+        base = min(_BASE_WAIT_SEC * (2 ** (attempt - 1)), _MAX_WAIT_SEC)
         return base + random.uniform(0, base * 0.2)
 
     async def embed_query(self, text: str) -> list[float]:

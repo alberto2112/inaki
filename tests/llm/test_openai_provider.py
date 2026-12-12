@@ -446,7 +446,7 @@ async def test_complete_wraps_http_error_as_llm_error(monkeypatch):
     assert "model not found" in str(exc_info.value)
 
 
-async def test_complete_respeta_timeout_seconds_de_la_config(monkeypatch, fake_response_payload):
+async def test_complete_respects_config_timeout_seconds(monkeypatch, fake_response_payload):
     """El timeout del cliente HTTP sale de ``cfg.timeout_seconds``, no de un literal."""
     captured: dict = {}
 
@@ -476,7 +476,7 @@ async def test_complete_respeta_timeout_seconds_de_la_config(monkeypatch, fake_r
     assert captured["timeout"] == 300
 
 
-async def test_error_de_transporte_nombra_tipo_y_timeout(monkeypatch):
+async def test_transport_error_names_type_and_timeout(monkeypatch):
     """``ReadTimeout`` puede venir con ``__str__`` vacío: el mensaje igual tiene
     que decir QUÉ falló y con qué timeout, o el operador no puede diagnosticar."""
 
@@ -500,7 +500,7 @@ async def test_error_de_transporte_nombra_tipo_y_timeout(monkeypatch):
     assert "timeout=45s" in str(exc_info.value)
 
 
-def test_error_sin_api_key_nombra_la_entrada_del_registry() -> None:
+def test_error_without_api_key_names_registry_entry() -> None:
     """El mensaje apunta a la entrada que el operador tiene que completar
     (``providers.{key}``), que puede no llamarse ``openai``."""
     with pytest.raises(LLMError, match=r"providers\.openai-work\.api_key"):

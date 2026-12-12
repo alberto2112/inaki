@@ -2,9 +2,9 @@
 UpdateAgentLayerUseCase — escribe cambios en la capa de agente.
 
 Gestiona el tri-estado de ``memory.llm.*`` (Inherit / Override / Override-to-null):
-- ``TristadoValor.INHERIT`` → elimina la clave del YAML (ausente = heredar de global).
-- ``TristadoValor.OVERRIDE_VALOR`` → escribe el valor explícito.
-- ``TristadoValor.OVERRIDE_NULL`` → escribe la clave con valor ``null`` explícito.
+- ``TristateValue.INHERIT`` → elimina la clave del YAML (ausente = heredar de global).
+- ``TristateValue.OVERRIDE_VALUE`` → escribe el valor explícito.
+- ``TristateValue.OVERRIDE_NULL`` → escribe la clave con valor ``null`` explícito.
 """
 
 from __future__ import annotations
@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any
 
 from inaki.config.ports import LayerName
 from inaki.config.use_cases.intent import (
-    CampoTriestado,
-    TristadoValor,
-    deep_merge_con_eliminaciones,
-    resolver_tristados,
+    TristateField,
+    TristateValue,
+    deep_merge_with_deletions,
+    resolve_tristates,
 )
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 # Re-exportados desde ``intent`` para no romper imports existentes (los tests
 # los toman de acá).
-__all__ = ["CampoTriestado", "TristadoValor", "UpdateAgentLayerUseCase"]
+__all__ = ["TristateField", "TristateValue", "UpdateAgentLayerUseCase"]
 
 
 class UpdateAgentLayerUseCase:
@@ -32,7 +32,7 @@ class UpdateAgentLayerUseCase:
     Actualiza campos en la capa de agente indicada.
 
     Soporta tri-estado en ``memory.llm.*``: si el caller pasa un
-    ``CampoTriestado`` para un sub-campo de ``memory.llm``, el use case
+    ``TristateField`` para un sub-campo de ``memory.llm``, el use case
     lo resuelve correctamente (INHERIT = eliminar clave; OVERRIDE_NULL =
     escribir ``null`` explícito).
     """
@@ -43,7 +43,7 @@ class UpdateAgentLayerUseCase:
     def execute(
         self,
         agent_id: str,
-        cambios: dict[str, Any],
+        changes: dict[str, Any],
         layer: LayerName = LayerName.AGENT,
     ) -> None:
         """
@@ -52,7 +52,7 @@ class UpdateAgentLayerUseCase:
         Args:
             agent_id: Id del agente cuya capa se modifica.
             cambios: Dict con los campos a actualizar.
-                     Los valores pueden ser ``CampoTriestado`` para campos
+                     Los valores pueden ser ``TristateField`` para campos
                      bajo ``memory.llm.*`` que usan tri-estado.
             layer: Solo capas de agente son válidas: ``AGENT`` o ``SUB_AGENT``.
 
@@ -64,7 +64,7 @@ class UpdateAgentLayerUseCase:
                 f"UpdateAgentLayerUseCase solo acepta capas de agente, recibió: {layer!r}"
             )
 
-        datos_actuales = self._repo.read_layer(layer, agent_id=agent_id)
-        datos_resueltos = resolver_tristados(cambios)
-        datos_nuevos = deep_merge_con_eliminaciones(datos_actuales, datos_resueltos)
-        self._repo.write_layer(layer, datos_nuevos, agent_id=agent_id)
+        current_data = self._repo.read_layer(layer, agent_id=agent_id)
+        resolved_data = resolve_tristates(changes)
+        new_data = deep_merge_with_deletions(current_data, resolved_data)
+        self._repo.write_layer(layer, new_data, agent_id=agent_id)

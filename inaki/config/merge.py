@@ -7,7 +7,7 @@ no idénticas, y ninguno sabía de los otros:
 |---|---|---|
 | ``_deep_merge`` | ``infrastructure/config_loader.py`` | carril de carga; NO sabía borrar claves |
 | ``_deep_merge`` | ``core/use_cases/config/get_effective_config.py`` | copia literal del anterior |
-| ``deep_merge_con_eliminaciones`` | ``core/use_cases/config/_merge.py`` | carril de edición; SÍ borra vía sentinel |
+| ``deep_merge_with_deletions`` | ``core/use_cases/config/_merge.py`` | carril de edición; SÍ borra vía sentinel |
 | ``resolve_inherit`` | ``infrastructure/config_loader.py`` | herencia opt-in por bloque |
 | ``build_ephemeral_child`` | ``infrastructure/container.py`` (hoy ``inaki/agents/wiring.py``) | 5ª capa en runtime, invisible a toda UI |
 
@@ -30,7 +30,7 @@ base, el hijo pisa).
 | clave ausente en override | hereda el valor de base |
 | lista ⊕ lista | **reemplazo total** — nunca concatena ni mergea por índice |
 | ``None`` explícito | pisa (es "desactivar", no "ausente") |
-| ``SENTINEL_ELIMINAR`` | borra la clave del resultado |
+| ``SENTINEL_DELETE`` | borra la clave del resultado |
 | escalar ⊕ dict (o al revés) | **error ruidoso** — antes era reemplazo silencioso |
 
 El footgun de las listas es real y conocido: ``knowledge.sources`` es una lista
@@ -49,24 +49,24 @@ from typing import Any, Iterable, Sequence
 from inaki.shared.errors import ConfigError
 
 __all__ = [
-    "SENTINEL_ELIMINAR",
-    "Capa",
-    "ConfigMergeada",
+    "SENTINEL_DELETE",
+    "Layer",
+    "MergedConfig",
     "deep_merge",
-    "merge_capas",
+    "merge_layers",
     "resolver_inherit",
 ]
 
 
-class _SentinelEliminar:
+class _SentinelDelete:
     """Marca "borrá esta clave", distinta de "no la toques" y de ``None``."""
 
-    _instancia: "_SentinelEliminar | None" = None
+    _instance: "_SentinelDelete | None" = None
 
-    def __new__(cls) -> "_SentinelEliminar":
-        if cls._instancia is None:
-            cls._instancia = super().__new__(cls)
-        return cls._instancia
+    def __new__(cls) -> "_SentinelDelete":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
 
     def __repr__(self) -> str:
         return "<SENTINEL_ELIMINAR>"
@@ -75,23 +75,23 @@ class _SentinelEliminar:
         return False
 
 
-SENTINEL_ELIMINAR = _SentinelEliminar()
+SENTINEL_DELETE = _SentinelDelete()
 """Sentinel de borrado. Un ``None`` significa "escribí null"; esto significa
 "sacá la clave", que es lo que hace que el valor vuelva a heredarse."""
 
 
-def _es_conflicto_de_forma(previo: Any, nuevo: Any) -> bool:
+def _is_shape_conflict(previous: Any, new_value: Any) -> bool:
     """``True`` si ``nuevo`` reemplaza a ``previo`` cambiando de forma.
 
     ``None`` nunca es conflicto: apagar un bloque (``transcription: null``) o
     encenderlo desde nada son operaciones legítimas y explícitas.
     """
-    if previo is None or nuevo is None:
+    if previous is None or new_value is None:
         return False
-    return isinstance(previo, dict) != isinstance(nuevo, dict)
+    return isinstance(previous, dict) != isinstance(new_value, dict)
 
 
-def _ruta(path: tuple[str, ...]) -> str:
+def _format_path(path: tuple[str, ...]) -> str:
     return ".".join(path) if path else "(raíz)"
 
 
@@ -110,42 +110,42 @@ def deep_merge(
     Raises:
         ConfigError: si una clave pasa de escalar a dict (o al revés) entre capas.
     """
-    resultado = dict(base)
-    for clave, valor in override.items():
-        sub_path = _path + (str(clave),)
+    result = dict(base)
+    for key, value in override.items():
+        sub_path = _path + (str(key),)
 
-        if valor is SENTINEL_ELIMINAR:
-            resultado.pop(clave, None)
+        if value is SENTINEL_DELETE:
+            result.pop(key, None)
             continue
 
-        previo = resultado.get(clave)
-        if isinstance(previo, dict) and isinstance(valor, dict):
-            resultado[clave] = deep_merge(previo, valor, _path=sub_path)
+        previous = result.get(key)
+        if isinstance(previous, dict) and isinstance(value, dict):
+            result[key] = deep_merge(previous, value, _path=sub_path)
             continue
 
-        if clave in resultado and _es_conflicto_de_forma(previo, valor):
-            esperado = "un bloque de config (mapa)" if isinstance(previo, dict) else "un valor"
-            recibido = "un bloque de config (mapa)" if isinstance(valor, dict) else "un valor"
+        if key in result and _is_shape_conflict(previous, value):
+            expected = "un bloque de config (mapa)" if isinstance(previous, dict) else "un valor"
+            received = "un bloque de config (mapa)" if isinstance(value, dict) else "un valor"
             raise ConfigError(
-                f"Conflicto de tipos en '{_ruta(sub_path)}': una capa declara {esperado} "
-                f"y otra {recibido}. Una clave no puede cambiar de forma entre capas — "
+                f"Conflicto de tipos en '{_format_path(sub_path)}': una capa declara {expected} "
+                f"y otra {received}. Una clave no puede cambiar de forma entre capas — "
                 f"revisá cuál de las dos está mal escrita."
             )
 
-        resultado[clave] = valor
-    return resultado
+        result[key] = value
+    return result
 
 
 @dataclass(frozen=True)
-class Capa:
+class Layer:
     """Una capa con nombre, para poder decir DE DÓNDE salió cada valor."""
 
-    nombre: str
-    datos: dict
+    name: str
+    data: dict
 
 
 @dataclass(frozen=True)
-class ConfigMergeada:
+class MergedConfig:
     """Resultado del merge con la procedencia de cada hoja.
 
     ``procedencia`` mapea el path punteado de cada hoja al nombre de la capa que
@@ -153,34 +153,34 @@ class ConfigMergeada:
     "¿de dónde sale este valor?" sin volver a abrir los ficheros.
     """
 
-    datos: dict
-    procedencia: dict[str, str]
+    data: dict
+    provenance: dict[str, str]
 
 
-def _registrar_procedencia(
-    valor: Any,
+def _record_provenance(
+    value: Any,
     path: tuple[str, ...],
-    capa: str,
-    destino: dict[str, str],
+    layer: str,
+    target: dict[str, str],
 ) -> None:
     """Anota ``capa`` como origen de cada hoja bajo ``valor``."""
-    if isinstance(valor, dict) and valor:
-        for clave, sub in valor.items():
-            _registrar_procedencia(sub, path + (str(clave),), capa, destino)
+    if isinstance(value, dict) and value:
+        for key, sub in value.items():
+            _record_provenance(sub, path + (str(key),), layer, target)
     else:
         # Las hojas incluyen los dicts VACÍOS: declarar `groups: {}` es una
         # decisión del operador y tiene origen, aunque no tenga contenido.
-        destino[_ruta(path)] = capa
+        target[_format_path(path)] = layer
 
 
-def _podar_procedencia(destino: dict[str, str], path: tuple[str, ...]) -> None:
+def _prune_provenance(target: dict[str, str], path: tuple[str, ...]) -> None:
     """Olvida la procedencia de un subárbol borrado por el sentinel."""
-    prefijo = _ruta(path)
-    for clave in [k for k in destino if k == prefijo or k.startswith(prefijo + ".")]:
-        del destino[clave]
+    prefix = _format_path(path)
+    for key in [k for k in target if k == prefix or k.startswith(prefix + ".")]:
+        del target[key]
 
 
-def merge_capas(capas: Sequence[Capa] | Iterable[Capa]) -> ConfigMergeada:
+def merge_layers(layers: Sequence[Layer] | Iterable[Layer]) -> MergedConfig:
     """Mergea las capas EN ORDEN (la primera es la base) y rastrea el origen.
 
     El orden importa y es siempre el mismo que el del sistema: ``global.yaml``
@@ -190,46 +190,46 @@ def merge_capas(capas: Sequence[Capa] | Iterable[Capa]) -> ConfigMergeada:
         ConfigError: si una clave cambia de forma entre capas (con el nombre de
             la capa que introdujo el conflicto).
     """
-    datos: dict = {}
-    procedencia: dict[str, str] = {}
+    data: dict = {}
+    provenance: dict[str, str] = {}
 
-    for capa in capas:
-        if not capa.datos:
+    for layer in layers:
+        if not layer.data:
             continue
         try:
-            datos = deep_merge(datos, capa.datos)
+            data = deep_merge(data, layer.data)
         except ConfigError as exc:
-            raise ConfigError(f"{exc} (al aplicar la capa '{capa.nombre}')") from exc
-        _rastrear_capa(capa, datos, procedencia)
+            raise ConfigError(f"{exc} (al aplicar la capa '{layer.name}')") from exc
+        _trace_layer(layer, data, provenance)
 
-    return ConfigMergeada(datos=datos, procedencia=procedencia)
+    return MergedConfig(data=data, provenance=provenance)
 
 
-def _rastrear_capa(capa: Capa, datos: dict, procedencia: dict[str, str]) -> None:
+def _trace_layer(layer: Layer, data: dict, provenance: dict[str, str]) -> None:
     """Actualiza ``procedencia`` con lo que aportó ``capa``, ya mergeado."""
 
-    def _recorrer(nodo: Any, path: tuple[str, ...]) -> None:
-        if nodo is SENTINEL_ELIMINAR:
-            _podar_procedencia(procedencia, path)
+    def _walk(node: Any, path: tuple[str, ...]) -> None:
+        if node is SENTINEL_DELETE:
+            _prune_provenance(provenance, path)
             return
-        if isinstance(nodo, dict) and nodo:
-            for clave, sub in nodo.items():
-                _recorrer(sub, path + (str(clave),))
+        if isinstance(node, dict) and node:
+            for key, sub in node.items():
+                _walk(sub, path + (str(key),))
             return
         # Solo anotamos lo que realmente sobrevivió al merge: una clave que el
         # sentinel borró en la misma capa no tiene procedencia que registrar.
-        if _existe_en(datos, path):
-            _registrar_procedencia(nodo, path, capa.nombre, procedencia)
+        if _exists_in(data, path):
+            _record_provenance(node, path, layer.name, provenance)
 
-    _recorrer(capa.datos, ())
+    _walk(layer.data, ())
 
 
-def _existe_en(datos: dict, path: tuple[str, ...]) -> bool:
-    nodo: Any = datos
-    for clave in path:
-        if not isinstance(nodo, dict) or clave not in nodo:
+def _exists_in(data: dict, path: tuple[str, ...]) -> bool:
+    node: Any = data
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
             return False
-        nodo = nodo[clave]
+        node = node[key]
     return True
 
 
@@ -245,19 +245,19 @@ def resolver_inherit(child_raw: dict, parent_raw: dict) -> dict:
     La clave ``inherit`` SIEMPRE se strippea del resultado: es una instrucción
     de merge, no un dato de dominio, así que nunca debe llegar a un modelo.
     """
-    resultado: dict = {}
-    for clave, valor in child_raw.items():
-        if not isinstance(valor, dict) or "inherit" not in valor:
-            resultado[clave] = valor
+    result: dict = {}
+    for key, value in child_raw.items():
+        if not isinstance(value, dict) or "inherit" not in value:
+            result[key] = value
             continue
 
-        bloque_hijo = {k: v for k, v in valor.items() if k != "inherit"}
-        if valor.get("inherit") is not True:
-            resultado[clave] = bloque_hijo
+        child_block = {k: v for k, v in value.items() if k != "inherit"}
+        if value.get("inherit") is not True:
+            result[key] = child_block
             continue
 
-        bloque_padre = parent_raw.get(clave)
-        if not isinstance(bloque_padre, dict):
-            bloque_padre = {}
-        resultado[clave] = deep_merge(bloque_padre, bloque_hijo, _path=(str(clave),))
-    return resultado
+        parent_block = parent_raw.get(key)
+        if not isinstance(parent_block, dict):
+            parent_block = {}
+        result[key] = deep_merge(parent_block, child_block, _path=(str(key),))
+    return result

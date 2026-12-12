@@ -18,7 +18,7 @@ def _make_tool(
     return tool
 
 
-async def test_routing_keywords_se_incluyen_en_texto_embebido():
+async def test_routing_keywords_include_text_embedded():
     """El texto que se embebe combina description + routing_keywords."""
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
@@ -34,7 +34,7 @@ async def test_routing_keywords_se_incluyen_en_texto_embebido():
     assert "buscar, recherche" in embedded_text
 
 
-async def test_routing_keywords_vacio_embebe_solo_description():
+async def test_routing_keywords_empty_embeds_only_description():
     """Sin routing_keywords, el texto embebido es exactamente la description."""
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
@@ -47,7 +47,7 @@ async def test_routing_keywords_vacio_embebe_solo_description():
     assert embedded_text == "Solo descripción"
 
 
-async def test_keywords_cambiados_generan_miss():
+async def test_keywords_changed_generate_miss():
     """Cambiar routing_keywords (con misma description) invalida el cache."""
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
@@ -98,7 +98,7 @@ async def test_cache_hit_no_llama_embed():
     assert registry._embeddings["test_tool"] == cached_embedding
 
 
-async def test_descripcion_cambiada_genera_miss():
+async def test_description_changed_generates_miss():
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
     cache = AsyncMock()
@@ -120,7 +120,7 @@ async def test_descripcion_cambiada_genera_miss():
     assert hashes[0] != hashes[1]
 
 
-async def test_sin_cache_comportamiento_original():
+async def test_without_cache_behavior_original():
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
 

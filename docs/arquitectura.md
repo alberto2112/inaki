@@ -20,12 +20,12 @@ Inaki is a multi-agent AI assistant following **strict hexagonal architecture**:
 - **`inaki/kernel/`** — El kernel. El turno (`run_agent`, tool loop), the ports it consumes, entities, value objects and domain services. **NEVER imports a feature module or the composition root**. Allowed imports: stdlib, `inaki/shared`, and the third-party allowlist `pydantic` + `croniter` + `numpy` (numpy: 512-float face embeddings on Pi 5 — pure Python would be unviable).
 - **módulos de `inaki/`** — Un paquete por feature (`llm`, `embedding`, `tools`, `skills`, `memory`, `knowledge`, `scheduler`, `agents`, `perception`, `extensions`, `config`, `observability`) y un paquete por canal bajo `inaki/channels/`. Implementan los ports que el kernel declara. **NUNCA importan el composition root** ni otro módulo salvo lo que su contrato de `import-linter` permite — si un módulo "necesita" el container o el schema, declara un Protocol/Settings VO de lo que usa y el composition root se lo inyecta.
 - **`wiring.py` de cada módulo** — La factory que compone los adapters del módulo desde la config (`inaki/llm/wiring.py`, `inaki/embedding/wiring.py`, `inaki/perception/wiring.py`): el ÚNICO fichero de un módulo con permiso para importar `inaki.config`, declarado como excepción en su contrato.
-- **`inaki/app/assembly.py`** — El composition root: `ensamblar()` llama al `wiring.py` de cada módulo en cinco pasadas explícitas y entrega runtimes tipados e inmutables (`inaki/app/runtime.py`: `AgentRuntime`, `HarnessRuntime`). No instancia adapters: eso lo hace cada módulo; este fichero decide cuándo y con qué se inyectan into use cases.
+- **`inaki/app/assembly.py`** — El composition root: `assemble()` llama al `wiring.py` de cada módulo en cinco pasadas explícitas y entrega runtimes tipados e inmutables (`inaki/app/runtime.py`: `AgentRuntime`, `HarnessRuntime`). No instancia adapters: eso lo hace cada módulo; este fichero decide cuándo y con qué se inyectan into use cases.
 - **`inaki/`** — **Composition root** (entry points). `inaki/cli/` tiene un módulo por comando (`chat`, `daemon`, `admin`, `tool`, `send`, `scheduler`, `knowledge`) con los helpers en `_common`; `inaki/app/` tiene el bootstrap, el runner del daemon y el reloader. Está FUERA de la regla hexagonal: un composition root importando a todos es legítimo — es su trabajo ensamblar. Los entry points NUEVOS van a `inaki/cli/`; los canales (Telegram, REST admin, CLI interactivo) son paquetes bajo `inaki/channels/`.
 - **`ext/`** — User extensions auto-discovered via `manifest.py`: shared (`app.ext_dirs`) and private to a main agent (`agents/main/<id>/ext/`).
 
 Dependency direction: `composition root (inaki/app, inaki/cli) → módulos → kernel`. Never reversed.
-Enforced by two tools. `lint-imports` (`[tool.importlinter]` in `pyproject.toml`) is the law between modules: what each one may import, and which ones are independent of each other. `tests/kernel/test_terceros_del_kernel.py` (incluye TYPE_CHECKING e imports locales) guards the one rule import-linter cannot express: terceros en el kernel limitados al allowlist. Es **ratchet**: `DEUDA_TERCEROS_KERNEL` quedó **vacía** el 2026-06-13. NUNCA agregar entradas a `DEUDA_*`: resolver el acoplamiento (Settings VOs, Protocols estructurales, o reubicar composition-roots a `inaki/`).
+Enforced by two tools. `lint-imports` (`[tool.importlinter]` in `pyproject.toml`) is the law between modules: what each one may import, and which ones are independent of each other. `tests/kernel/test_kernel_third_parties.py` (incluye TYPE_CHECKING e imports locales) guards the one rule import-linter cannot express: terceros en el kernel limitados al allowlist. Es **ratchet**: `KERNEL_THIRD_PARTY_DEBT` quedó **vacía** el 2026-06-13. NUNCA agregar entradas a `DEUDA_*`: resolver el acoplamiento (Settings VOs, Protocols estructurales, o reubicar composition-roots a `inaki/`).
 
 ## La ley, contrato por contrato
 
@@ -34,7 +34,7 @@ verifica. Los quince contratos, en palabras:
 
 | Quién | Puede conocer | Verificado por |
 |---|---|---|
-| `inaki/kernel` | solo `inaki/shared` (+ terceros `pydantic`, `croniter`, `numpy`) | contrato `forbidden` + `tests/kernel/test_terceros_del_kernel.py` (ratchet, `DEUDA_*` vacía) |
+| `inaki/kernel` | solo `inaki/shared` (+ terceros `pydantic`, `croniter`, `numpy`) | contrato `forbidden` + `tests/kernel/test_kernel_third_parties.py` (ratchet, `DEUDA_*` vacía) |
 | `inaki/shared`, `inaki/extensions` | nadie del proyecto | `forbidden` |
 | `inaki/observability`, `inaki/config` | el kernel (ports) y `shared` | `forbidden` |
 | `inaki/llm`, `inaki/perception`, `inaki/embedding`, `inaki/scheduler`, `inaki/agents` | el kernel y `shared` | `forbidden` |
@@ -147,9 +147,9 @@ regla escrita).
   `inaki/identity/wiring solo conoce el kernel, shared y config` (el único fichero con permiso
   para importar `inaki.config`). Los canales tienen `inaki.identity` prohibido: lo que
   necesitan lo declara el kernel en `inaki/kernel/ports/identity_port.py`.
-  `IIdentityGate` (`resolver`, `esta_bloqueado`, `canjear`) es lo que la compuerta de un canal
+  `IIdentityGate` (`resolver`, `is_blocked`, `redeem`) es lo que la compuerta de un canal
   consume, sin caché, para que el CLI y el daemon nunca vean estados distintos.
-  `IReetiquetadorDeIdentidad` (`reetiquetar(agent_id, origen, destino)`) lo implementa cada
+  `IIdentityRelabeler` (`reetiquetar(agent_id, origen, destino)`) lo implementa cada
   agente (memoria, digest y contexto por entidad); el ensamblador se lo reparte a identity
   por el enlace tardío de la pasada 3, porque identity se construye antes que los agentes.
   → `identidad-de-usuario`
@@ -166,17 +166,17 @@ regla escrita).
 
 - **Canales: por agente o globales** — Un canal también cae en uno de los dos tiers.
   Telegram es **per-agente**: un `IChannel` por agente con la sección configurada (cableado
-  en la pasada 3 por la tabla `_CANALES_POR_AGENTE` de `inaki/app/assembly.py`; su `IChannel`,
+  en la pasada 3 por la tabla `_PER_AGENT_CHANNELS` de `inaki/app/assembly.py`; su `IChannel`,
   en la pasada 4). El gateway es **global**: un listener
-  HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_CANALES_GLOBALES` con
+  HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_GLOBAL_CHANNELS` con
   los agentes que declaran `channels.gateway`; su config de servidor vive en
   `GlobalConfig.listeners.<canal>` (un canal la registra con
   `registrar_canal(..., modelo_global=)`; `inaki.config` no lo conoce) y la de cada agente en
   `channels.<canal>`. Un listener que abre un puerto NUNCA es per-agente: dos agentes
   disputarían el mismo `bind()`. El ensamblador no conoce a ningún canal: recorre las dos
   tablas, y las capacidades que un bloque de config declara por estructura (`ConVoz`: hay
-  que construir el transcriptor; `ConTimestamp`: el prompt antepone la hora, en
-  `inaki/shared/channel_capacidades.py`) las lee preguntando al bloque, no al canal.
+  que construir el transcriptor; `WithTimestamp`: el prompt antepone la hora, en
+  `inaki/shared/channel_capabilities.py`) las lee preguntando al bloque, no al canal.
   → `canal-android`
 
 **Regla al agregar un recurso con estado nuevo:** decidí su tier ANTES de escribir
@@ -186,7 +186,7 @@ un `knowledge` o `scheduler` per-agente: rompe el tier y multiplica recursos.
 
 ## Reglas de wiring (DI)
 
-- **`inaki/app/assembly.py` + `inaki/app/runtime.py`** — `ensamblar()` (five passes, see `flujo_ejecucion.md`) produces an `AgentRuntime` per agent and one `HarnessRuntime`. A new tool, provider or repo is built by its module's `wiring.py`; the assembler only decides where in the order it goes.
+- **`inaki/app/assembly.py` + `inaki/app/runtime.py`** — `assemble()` (five passes, see `flujo_ejecucion.md`) produces an `AgentRuntime` per agent and one `HarnessRuntime`. A new tool, provider or repo is built by its module's `wiring.py`; the assembler only decides where in the order it goes.
 - **Settings VOs** — Los use cases NO reciben `AgentConfig`: cada uno declara sus parámetros en un VO de `inaki/kernel/domain/agent_settings.py` (`RunAgentSettings`, `OneShotSettings`, `MemorySettings`, `PhotosSettings`). El mapeo config→VO vive en `inaki/app/settings.py` (`build_run_agent_settings`, `build_one_shot_settings`) y en el `wiring.py` del módulo dueño (`build_memory_settings`, `build_photos_settings`) — los únicos puntos donde ambos mundos se tocan. Para exponer un campo nuevo de config a un use case: agregarlo al VO + al builder.
 - **DTOs de adapters outbound** — Mismo patrón hacia el otro lado: los `Resolved*Config` (`ResolvedLLMConfig`, `ResolvedEmbeddingConfig`, `ResolvedTranscriptionConfig`) viven en el `base.py` de su módulo (`inaki/llm`, `inaki/embedding`, transcripción en `inaki/perception`), y los Settings VOs `HistoryStoreSettings` / `ChannelFallbackSettings` junto a su adapter. El `wiring.py` de cada módulo los compone desde el schema YAML (`LLMProviderFactory.resolve`). NUNCA moverlos de vuelta a `inaki/config/`: un módulo de providers no conoce `inaki.config` fuera de su `wiring.py`.
 - **Provider discovery** — LLM, embedding and transcription providers are auto-discovered by scanning modules for a `PROVIDER_NAME` module-level constant. No manual registration needed. Los tres registries son **independientes** (escanean paquetes distintos: `inaki/llm/`, `inaki/embedding/`, `inaki/perception/adapters/transcription/`): que un vendor exista como LLM NO lo hace disponible para transcripción. Transcripción hoy: `groq` y `openai`, ambos OpenAI-compatible (`/audio/transcriptions`), comparten `BaseTranscriptionProvider` — cada concreto solo declara `_DEFAULT_BASE_URL` + `_PROVIDER_LABEL`.
@@ -198,10 +198,10 @@ un `knowledge` o `scheduler` per-agente: rompe el tier y multiplica recursos.
 Dos reglas del kernel nacidas del chat efímero del canal gateway (referencia en
 [`canal-gateway.md`](canal-gateway.md)); valen para cualquier canal que las necesite.
 
-- **Un solo camino de turno.** `execute()` (historial persistido) y `execute_inyectado()`
+- **Un solo camino de turno.** `execute()` (historial persistido) y `execute_injected()`
   (historial que manda el cliente, memoria de solo lectura, nada se escribe) comparten
   `_execute_turn`. Lo único que cambia es la **fuente de historia** que reciben
-  (`_HistoriaPersistida` / `_HistoriaInyectada`): qué ve el LLM, qué se persiste y qué cola de
+  (`_PersistedHistory` / `_InjectedHistory`): qué ve el LLM, qué se persiste y qué cola de
   mensajes en vuelo drena. **NUNCA** un segundo `_execute_turn` "para el caso efímero": el
   camino que no usa el turno normal diverge en silencio.
 - **"No deja rastro" es una capacidad de la tool, cumplida por el kernel.** Gemelo de
@@ -225,7 +225,7 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    call-sites (`formato-en-el-borde-del-transporte`).
 2. **Traducir la entrada a un turno.** El inbound recibe su I/O nativo, autoriza, y llama a
    `run_agent.execute()` con un `ChannelContext`; en chats uno-a-uno pasa por
-   `dispatch_inbound_turn` (inyección in-flight). Decidí `es_operador` con TU auth y pasalo
+   `dispatch_inbound_turn` (inyección in-flight). Decidí `is_operator` con TU auth y pasalo
    por `execute()`; si tu canal no puede atribuir un turno a una persona, es `False` (las
    tools u operaciones privilegiadas, como `config` con `operation: set`, se rechazan en ese turno). Tu `IChannel.stop()`
    tiene que cumplir el contrato de drenaje: esperar los turnos en vuelo y su entrega antes
@@ -243,11 +243,11 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    paquete que importa `inaki.config`.
 5. **El composition root** (`inaki/app/assembly.py`) lo cablea en la pasada 3 (outbound y
    tools propias del canal, registrados en el `ChannelOutboundRegistry` del agente) y en
-   la pasada 4 (`_construir_canales`: un `IChannel` por agente con la sección configurada).
+   la pasada 4 (`_build_channels`: un `IChannel` por agente con la sección configurada).
    El runner (`inaki/app/runner.py::_start_channels`) arranca cada `IChannel` sin saber
    cuál es; uno que falle al arrancar no tumba a los demás.
    Un canal que abre un puerto propio (como el gateway) es **global**: se registra en
-   `_CANALES_GLOBALES` (pasada 5), su config de servidor va en `listeners.<canal>` con
+   `_GLOBAL_CHANNELS` (pasada 5), su config de servidor va en `listeners.<canal>` con
    `registrar_canal(..., modelo_global=)` y lo arranca cualquier agente que declare
    `channels.<canal>`.
 6. **La ley**: agregá el paquete al contrato `independence` de los canales en

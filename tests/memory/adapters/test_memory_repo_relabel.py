@@ -8,8 +8,8 @@ from inaki.kernel.domain.memory import MemoryEntry
 from inaki.memory.adapters.sqlite_memory_repo import SQLiteMemoryRepository
 from inaki.shared.identity import IdentityScope
 
-_ORIGEN = IdentityScope("telegram", "123")
-_DESTINO = IdentityScope("user", "alberto")
+_SOURCE = IdentityScope("telegram", "123")
+_TARGET = IdentityScope("user", "alberto")
 
 
 class _FakeEmbedder:
@@ -37,50 +37,50 @@ def _entry(content: str, *, agent_id: str = "a1", channel: str, chat_id: str) ->
     )
 
 
-async def _scope_de(repo, agent_id: str, channel: str, chat_id: str) -> list[str]:
-    entradas = await repo.get_recent(50, agent_id=agent_id, channel=channel, chat_id=chat_id)
-    return sorted(e.content for e in entradas)
+async def _scope_of(repo, agent_id: str, channel: str, chat_id: str) -> list[str]:
+    entries = await repo.get_recent(50, agent_id=agent_id, channel=channel, chat_id=chat_id)
+    return sorted(e.content for e in entries)
 
 
-async def test_mueve_solo_scope_origen(repo):
+async def test_moves_only_source_scope(repo):
     await repo.store(_entry("mio 1", channel="telegram", chat_id="123"))
     await repo.store(_entry("mio 2", channel="telegram", chat_id="123"))
     await repo.store(_entry("ajeno", channel="telegram", chat_id="999"))
 
-    movidos = await repo.relabel_scope("a1", _ORIGEN, _DESTINO)
+    moved = await repo.relabel_scope("a1", _SOURCE, _TARGET)
 
-    assert movidos == 2
-    assert await _scope_de(repo, "a1", "user", "alberto") == ["mio 1", "mio 2"]
-    assert await _scope_de(repo, "a1", "telegram", "123") == []
-    assert await _scope_de(repo, "a1", "telegram", "999") == ["ajeno"]
+    assert moved == 2
+    assert await _scope_of(repo, "a1", "user", "alberto") == ["mio 1", "mio 2"]
+    assert await _scope_of(repo, "a1", "telegram", "123") == []
+    assert await _scope_of(repo, "a1", "telegram", "999") == ["ajeno"]
 
 
-async def test_no_toca_otro_agente(repo):
+async def test_does_not_touch_other_agent(repo):
     await repo.store(_entry("de a1", agent_id="a1", channel="telegram", chat_id="123"))
     await repo.store(_entry("de a2", agent_id="a2", channel="telegram", chat_id="123"))
 
-    movidos = await repo.relabel_scope("a1", _ORIGEN, _DESTINO)
+    moved = await repo.relabel_scope("a1", _SOURCE, _TARGET)
 
-    assert movidos == 1
-    assert await _scope_de(repo, "a2", "telegram", "123") == ["de a2"]
-    assert await _scope_de(repo, "a2", "user", "alberto") == []
+    assert moved == 1
+    assert await _scope_of(repo, "a2", "telegram", "123") == ["de a2"]
+    assert await _scope_of(repo, "a2", "user", "alberto") == []
 
 
-async def test_grupos_intactos(repo):
+async def test_groups_intact(repo):
     await repo.store(_entry("privado", channel="telegram", chat_id="123"))
     await repo.store(_entry("grupo", channel="telegram", chat_id="-100123"))
 
-    await repo.relabel_scope("a1", _ORIGEN, _DESTINO)
+    await repo.relabel_scope("a1", _SOURCE, _TARGET)
 
-    assert await _scope_de(repo, "a1", "telegram", "-100123") == ["grupo"]
-    assert await _scope_de(repo, "a1", "user", "alberto") == ["privado"]
+    assert await _scope_of(repo, "a1", "telegram", "-100123") == ["grupo"]
+    assert await _scope_of(repo, "a1", "user", "alberto") == ["privado"]
 
 
-async def test_idempotente(repo):
+async def test_idempotent(repo):
     await repo.store(_entry("mio", channel="telegram", chat_id="123"))
 
-    primero = await repo.relabel_scope("a1", _ORIGEN, _DESTINO)
-    segundo = await repo.relabel_scope("a1", _ORIGEN, _DESTINO)
+    first = await repo.relabel_scope("a1", _SOURCE, _TARGET)
+    second = await repo.relabel_scope("a1", _SOURCE, _TARGET)
 
-    assert (primero, segundo) == (1, 0)
-    assert await _scope_de(repo, "a1", "user", "alberto") == ["mio"]
+    assert (first, second) == (1, 0)
+    assert await _scope_of(repo, "a1", "user", "alberto") == ["mio"]

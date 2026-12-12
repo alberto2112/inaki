@@ -8,7 +8,7 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, TimedOut
 
 from inaki.channels.telegram.message_mapper import (
-    _envio_no_llego,
+    _send_did_not_arrive,
     format_caption,
     format_response,
     send_caption_or_plain,
@@ -157,7 +157,7 @@ def test_realistic_llm_response():
 # ---------------------------------------------------------------------------
 
 
-def test_blockquote_corto_no_expande():
+def test_short_blockquote_does_not_expand():
     """Una cita breve queda como <blockquote> normal (el caso ya cubierto arriba,
     explícito acá para fijar el borde inferior del umbral)."""
     result = format_response("> dato breve")
@@ -165,7 +165,7 @@ def test_blockquote_corto_no_expande():
     assert "expandable" not in result
 
 
-def test_blockquote_largo_por_lineas_es_expandable():
+def test_long_blockquote_by_lines_is_expandable():
     """Cita de 4+ líneas → <blockquote expandable> (cierre sigue siendo </blockquote>)."""
     md = "> linea uno\n> linea dos\n> linea tres\n> linea cuatro"
     result = format_response(md)
@@ -173,7 +173,7 @@ def test_blockquote_largo_por_lineas_es_expandable():
     assert result.endswith("</blockquote>")
 
 
-def test_blockquote_multilinea_corto_no_expande():
+def test_short_multiline_blockquote_does_not_expand():
     """Dos líneas no alcanzan el umbral de 4 → cita normal."""
     md = "> linea uno\n> linea dos"
     result = format_response(md)
@@ -181,10 +181,10 @@ def test_blockquote_multilinea_corto_no_expande():
     assert "expandable" not in result
 
 
-def test_blockquote_largo_por_chars_es_expandable():
+def test_long_blockquote_by_chars_is_expandable():
     """Una sola línea pero muy larga (>= 280 chars) también colapsa."""
-    cita = ("palabra " * 40).strip()  # ~319 chars
-    result = format_response(f"> {cita}")
+    quote = ("palabra " * 40).strip()  # ~319 chars
+    result = format_response(f"> {quote}")
     assert "<blockquote expandable>" in result
 
 
@@ -193,46 +193,46 @@ def test_blockquote_largo_por_chars_es_expandable():
 # ---------------------------------------------------------------------------
 
 
-async def test_send_html_or_plain_happy_envia_html():
+async def test_send_html_or_plain_happy_sends_html():
     """Sin error: un solo envío, con HTML formateado y ParseMode.HTML."""
-    llamadas: list[tuple[str, ParseMode | None]] = []
+    calls: list[tuple[str, ParseMode | None]] = []
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        llamadas.append((text, pm))
+        calls.append((text, pm))
 
     await send_html_or_plain(send, "**hola**")
 
-    assert llamadas == [("<b>hola</b>", ParseMode.HTML)]
+    assert calls == [("<b>hola</b>", ParseMode.HTML)]
 
 
-async def test_send_html_or_plain_fallback_a_texto_plano():
+async def test_send_html_or_plain_falls_back_to_plain_text():
     """Si Telegram rechaza el parseo, reintenta con el markdown CRUDO sin parse_mode."""
-    llamadas: list[tuple[str, ParseMode | None]] = []
+    calls: list[tuple[str, ParseMode | None]] = []
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        llamadas.append((text, pm))
-        if len(llamadas) == 1:
+        calls.append((text, pm))
+        if len(calls) == 1:
             raise BadRequest("Can't parse entities: unsupported start tag")
 
     await send_html_or_plain(send, "roto < sin cerrar")
 
-    assert len(llamadas) == 2
-    assert llamadas[0][1] == ParseMode.HTML  # 1er intento: HTML
-    assert llamadas[1] == ("roto < sin cerrar", None)  # 2do: crudo, sin parse_mode
+    assert len(calls) == 2
+    assert calls[0][1] == ParseMode.HTML  # 1er intento: HTML
+    assert calls[1] == ("roto < sin cerrar", None)  # 2do: crudo, sin parse_mode
 
 
-async def test_send_html_or_plain_reraise_si_no_es_error_de_parseo():
+async def test_send_html_or_plain_reraises_if_not_parse_error():
     """Un BadRequest ajeno al parseo (chat inexistente, etc.) se re-lanza sin fallback."""
-    llamadas: list[tuple[str, ParseMode | None]] = []
+    calls: list[tuple[str, ParseMode | None]] = []
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        llamadas.append((text, pm))
+        calls.append((text, pm))
         raise BadRequest("Chat not found")
 
     with pytest.raises(BadRequest, match="Chat not found"):
         await send_html_or_plain(send, "hola")
 
-    assert len(llamadas) == 1  # NO hubo segundo intento
+    assert len(calls) == 1  # NO hubo segundo intento
 
 
 # ---------------------------------------------------------------------------
@@ -240,81 +240,81 @@ async def test_send_html_or_plain_reraise_si_no_es_error_de_parseo():
 # ---------------------------------------------------------------------------
 
 
-def _timed_out_from(causa: BaseException) -> TimedOut:
+def _timed_out_from(cause: BaseException) -> TimedOut:
     """TimedOut con ``__cause__`` = causa, como lo arma ptb con ``raise ... from err``."""
     exc = TimedOut()
-    exc.__cause__ = causa
+    exc.__cause__ = cause
     return exc
 
 
-def test_envio_no_llego_true_para_connect_y_pool():
+def test_send_not_delivered_true_for_connect_and_pool():
     """Conexión no establecida / request no salió del pool → el mensaje NO llegó."""
-    assert _envio_no_llego(_timed_out_from(httpx.ConnectTimeout("x"))) is True
-    assert _envio_no_llego(_timed_out_from(httpx.PoolTimeout("x"))) is True
-    assert _envio_no_llego(_timed_out_from(httpx.ConnectError("x"))) is True
+    assert _send_did_not_arrive(_timed_out_from(httpx.ConnectTimeout("x"))) is True
+    assert _send_did_not_arrive(_timed_out_from(httpx.PoolTimeout("x"))) is True
+    assert _send_did_not_arrive(_timed_out_from(httpx.ConnectError("x"))) is True
 
 
-def test_envio_no_llego_false_para_read_y_write():
+def test_send_not_delivered_false_for_read_and_write():
     """ReadTimeout/WriteTimeout: el request PUDO entregarse → reintentar duplicaría."""
-    assert _envio_no_llego(_timed_out_from(httpx.ReadTimeout("x"))) is False
-    assert _envio_no_llego(_timed_out_from(httpx.WriteTimeout("x"))) is False
+    assert _send_did_not_arrive(_timed_out_from(httpx.ReadTimeout("x"))) is False
+    assert _send_did_not_arrive(_timed_out_from(httpx.WriteTimeout("x"))) is False
 
 
-def test_envio_no_llego_detecta_pool_por_mensaje_sin_cause():
+def test_send_not_delivered_detects_pool_by_message_without_cause():
     """Defensa: ptb marca el PoolTimeout con este texto aunque se pierda __cause__."""
     exc = TimedOut(
         message="Pool timeout: All connections in the connection pool are occupied. "
         "Request was *not* sent to Telegram. Consider adjusting the connection pool size."
     )
-    assert _envio_no_llego(exc) is True
+    assert _send_did_not_arrive(exc) is True
 
 
-async def test_send_reintenta_ante_timeout_seguro_y_entrega(monkeypatch):
+async def test_send_retries_on_safe_timeout_and_delivers(monkeypatch):
     """Dos ConnectTimeout y al 3er intento entrega: 3 llamadas, sin excepción."""
     monkeypatch.setattr("inaki.channels.telegram.message_mapper._SEND_RETRY_BASE_DELAY", 0.0)
-    intentos = 0
+    attempts = 0
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        nonlocal intentos
-        intentos += 1
-        if intentos < 3:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
             raise _timed_out_from(httpx.ConnectTimeout("boom"))
 
     await send_html_or_plain(send, "hola")
 
-    assert intentos == 3
+    assert attempts == 3
 
 
-async def test_send_agota_reintentos_y_propaga(monkeypatch):
+async def test_send_exhausts_retries_and_propagates(monkeypatch):
     """Timeout seguro persistente: reintenta 3 veces y luego re-lanza el TimedOut."""
     monkeypatch.setattr("inaki.channels.telegram.message_mapper._SEND_RETRY_BASE_DELAY", 0.0)
-    intentos = 0
+    attempts = 0
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        nonlocal intentos
-        intentos += 1
+        nonlocal attempts
+        attempts += 1
         raise _timed_out_from(httpx.ConnectTimeout("boom"))
 
     with pytest.raises(TimedOut):
         await send_html_or_plain(send, "hola")
 
-    assert intentos == 3
+    assert attempts == 3
 
 
-async def test_send_no_reintenta_ante_read_timeout(monkeypatch):
+async def test_send_does_not_retry_on_read_timeout(monkeypatch):
     """ReadTimeout (posible entrega): un solo intento, sin reintento (no duplicar)."""
     monkeypatch.setattr("inaki.channels.telegram.message_mapper._SEND_RETRY_BASE_DELAY", 0.0)
-    intentos = 0
+    attempts = 0
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        nonlocal intentos
-        intentos += 1
+        nonlocal attempts
+        attempts += 1
         raise _timed_out_from(httpx.ReadTimeout("boom"))
 
     with pytest.raises(TimedOut):
         await send_html_or_plain(send, "hola")
 
-    assert intentos == 1
+    assert attempts == 1
 
 
 # ---------------------------------------------------------------------------
@@ -322,51 +322,51 @@ async def test_send_no_reintenta_ante_read_timeout(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_split_message_texto_corto_intacto():
+def test_split_message_short_text_intact():
     """Texto que entra en un mensaje → se devuelve igual, sin trocear."""
     assert split_message("hola mundo", limit=100) == ["hola mundo"]
 
 
-def test_split_message_corta_por_lineas():
+def test_split_message_cuts_by_lines():
     """Trocea respetando límites de línea, cada fragmento ≤ limit."""
-    texto = "\n".join(f"linea {i}" for i in range(20))  # ~140 chars
-    fragmentos = split_message(texto, limit=40)
+    text = "\n".join(f"linea {i}" for i in range(20))  # ~140 chars
+    fragments = split_message(text, limit=40)
 
-    assert len(fragmentos) > 1
-    assert all(len(f) <= 40 for f in fragmentos)
+    assert len(fragments) > 1
+    assert all(len(f) <= 40 for f in fragments)
     # No se pierde ni se duplica contenido: reconstruir devuelve el original.
-    assert "\n".join(fragmentos) == texto
+    assert "\n".join(fragments) == text
 
 
-def test_split_message_linea_mas_larga_que_el_limite_corta_duro():
+def test_split_message_line_longer_than_limit_hard_cuts():
     """Una sola línea que excede el límite se parte en pedazos ≤ limit."""
-    texto = "x" * 250
-    fragmentos = split_message(texto, limit=100)
+    text = "x" * 250
+    fragments = split_message(text, limit=100)
 
-    assert len(fragmentos) == 3
-    assert [len(f) for f in fragmentos] == [100, 100, 50]
-    assert "".join(fragmentos) == texto
+    assert len(fragments) == 3
+    assert [len(f) for f in fragments] == [100, 100, 50]
+    assert "".join(fragments) == text
 
 
-def test_split_message_usa_limite_default_grande():
+def test_split_message_uses_large_default_limit():
     """Con el límite real (~3500) un texto chico nunca se trocea."""
     assert split_message("respuesta normal") == ["respuesta normal"]
 
 
-async def test_send_html_or_plain_trocea_respuesta_larga():
+async def test_send_html_or_plain_splits_long_reply():
     """Una respuesta larga se envía como varios mensajes independientes."""
-    llamadas: list[tuple[str, ParseMode | None]] = []
+    calls: list[tuple[str, ParseMode | None]] = []
 
     async def send(text: str, pm: ParseMode | None) -> None:
-        llamadas.append((text, pm))
+        calls.append((text, pm))
 
-    larga = "\n".join(f"parrafo {i} " + "palabra " * 50 for i in range(20))
-    assert len(larga) > 3500  # supera un mensaje
+    long = "\n".join(f"parrafo {i} " + "palabra " * 50 for i in range(20))
+    assert len(long) > 3500  # supera un mensaje
 
-    await send_html_or_plain(send, larga)
+    await send_html_or_plain(send, long)
 
-    assert len(llamadas) > 1  # se troceó
-    assert all(pm == ParseMode.HTML for _, pm in llamadas)
+    assert len(calls) > 1  # se troceó
+    assert all(pm == ParseMode.HTML for _, pm in calls)
 
 
 # ---------------------------------------------------------------------------
@@ -374,43 +374,43 @@ async def test_send_html_or_plain_trocea_respuesta_larga():
 # ---------------------------------------------------------------------------
 
 
-def test_format_caption_renderiza_markdown_con_parse_mode():
+def test_format_caption_renders_markdown_with_parse_mode():
     assert format_caption("mirá el **gráfico**") == ("mirá el <b>gráfico</b>", ParseMode.HTML)
 
 
-def test_format_caption_none_pasa_derecho_sin_parse_mode():
+def test_format_caption_none_passes_through_without_parse_mode():
     """Un media sin caption no debe inventar un caption vacío ni un parse_mode."""
     assert format_caption(None) == (None, None)
 
 
-def test_format_caption_vacio_no_activa_parse_mode():
+def test_format_caption_empty_does_not_activate_parse_mode():
     assert format_caption("   ") == ("   ", None)
 
 
-def test_format_caption_degrada_a_crudo_si_el_html_no_entra_en_1024():
+def test_format_caption_degrades_to_raw_if_html_does_not_fit_in_1024():
     """LA guarda anti-regresión: el render EXPANDE, y un caption no se puede trocear.
 
     300 ``<`` crudos entran holgados en el límite de Telegram; escapados a
     ``&lt;`` ocupan 1200 y lo pasan. Formatear a ciegas rompería un envío que
     hoy funciona — peor que el bug que vinimos a arreglar.
     """
-    crudo = "<" * 300
-    assert len(crudo) <= 1024
-    assert len(format_response(crudo)) > 1024, "Fixture inválida: el HTML debe pasarse"
+    raw = "<" * 300
+    assert len(raw) <= 1024
+    assert len(format_response(raw)) > 1024, "Fixture inválida: el HTML debe pasarse"
 
-    texto, modo = format_caption(crudo)
+    text, mode = format_caption(raw)
 
-    assert texto == crudo, "Debe devolver el caption CRUDO, no el HTML que no entra"
-    assert modo is None, "Sin render no puede haber parse_mode"
+    assert text == raw, "Debe devolver el caption CRUDO, no el HTML que no entra"
+    assert mode is None, "Sin render no puede haber parse_mode"
 
 
-def test_format_caption_acepta_el_borde_exacto_de_1024():
+def test_format_caption_accepts_exact_1024_boundary():
     """Un HTML de exactamente 1024 chars entra: el límite es inclusivo."""
-    crudo = "a" * 1014 + " **bc**"  # -> "aaa... <b>bc</b>" = 1014 + 1 + 9 = 1024
-    texto, modo = format_caption(crudo)
+    raw = "a" * 1014 + " **bc**"  # -> "aaa... <b>bc</b>" = 1014 + 1 + 9 = 1024
+    text, mode = format_caption(raw)
 
-    assert len(texto) == 1024
-    assert modo == ParseMode.HTML
+    assert len(text) == 1024
+    assert mode == ParseMode.HTML
 
 
 # ---------------------------------------------------------------------------
@@ -429,74 +429,74 @@ class _FakeHandle:
 
 
 async def test_send_caption_or_plain_happy_path():
-    llamadas: list[tuple[str | None, ParseMode | None]] = []
+    calls: list[tuple[str | None, ParseMode | None]] = []
 
-    async def send(texto: str | None, pm: ParseMode | None) -> None:
-        llamadas.append((texto, pm))
+    async def send(text: str | None, pm: ParseMode | None) -> None:
+        calls.append((text, pm))
 
     await send_caption_or_plain(send, "la **foto**")
 
-    assert llamadas == [("la <b>foto</b>", ParseMode.HTML)]
+    assert calls == [("la <b>foto</b>", ParseMode.HTML)]
 
 
-async def test_send_caption_or_plain_fallback_rebobina_el_handle():
+async def test_send_caption_or_plain_fallback_rewinds_the_handle():
     """Sin ``seek(0)`` el reintento subiría un fichero VACÍO: ptb ya lo consumió."""
     handle = _FakeHandle()
-    llamadas: list[tuple[str | None, ParseMode | None]] = []
+    calls: list[tuple[str | None, ParseMode | None]] = []
 
-    async def send(texto: str | None, pm: ParseMode | None) -> None:
-        llamadas.append((texto, pm))
-        if len(llamadas) == 1:
+    async def send(text: str | None, pm: ParseMode | None) -> None:
+        calls.append((text, pm))
+        if len(calls) == 1:
             raise BadRequest("Can't parse entities: unsupported start tag")
 
     await send_caption_or_plain(send, "roto **abierto", media=handle)
 
-    assert llamadas[1] == ("roto **abierto", None), "El reintento manda el caption crudo"
+    assert calls[1] == ("roto **abierto", None), "El reintento manda el caption crudo"
     assert handle.seeks == [0], "El handle debe rebobinarse antes del reintento"
 
 
-async def test_send_caption_or_plain_reraise_si_no_es_error_de_parseo():
+async def test_send_caption_or_plain_reraises_if_not_parse_error():
     """Un BadRequest ajeno (chat inexistente) sube tal cual, sin reintento."""
     handle = _FakeHandle()
-    llamadas: list[tuple[str | None, ParseMode | None]] = []
+    calls: list[tuple[str | None, ParseMode | None]] = []
 
-    async def send(texto: str | None, pm: ParseMode | None) -> None:
-        llamadas.append((texto, pm))
+    async def send(text: str | None, pm: ParseMode | None) -> None:
+        calls.append((text, pm))
         raise BadRequest("Chat not found")
 
     with pytest.raises(BadRequest, match="Chat not found"):
         await send_caption_or_plain(send, "la **foto**", media=handle)
 
-    assert len(llamadas) == 1
+    assert len(calls) == 1
     assert handle.seeks == [], "No hubo reintento: nada que rebobinar"
 
 
-async def test_send_caption_or_plain_sin_parse_mode_no_reintenta():
+async def test_send_caption_or_plain_without_parse_mode_does_not_retry():
     """Si el caption ya iba crudo, un error de parseo no es culpa nuestra: sube.
 
     Reintentar lo MISMO sería un bucle inútil y un segundo envío del media.
     """
-    llamadas: list[tuple[str | None, ParseMode | None]] = []
+    calls: list[tuple[str | None, ParseMode | None]] = []
 
-    async def send(texto: str | None, pm: ParseMode | None) -> None:
-        llamadas.append((texto, pm))
+    async def send(text: str | None, pm: ParseMode | None) -> None:
+        calls.append((text, pm))
         raise BadRequest("Can't parse entities")
 
     with pytest.raises(BadRequest):
         await send_caption_or_plain(send, None)
 
-    assert len(llamadas) == 1
+    assert len(calls) == 1
 
 
-async def test_send_caption_or_plain_tolera_media_no_seekable():
+async def test_send_caption_or_plain_tolerates_non_seekable_media():
     """Un ``file_id`` string o una URL no tienen ``seek``: el reintento va igual."""
-    llamadas: list[tuple[str | None, ParseMode | None]] = []
+    calls: list[tuple[str | None, ParseMode | None]] = []
 
-    async def send(texto: str | None, pm: ParseMode | None) -> None:
-        llamadas.append((texto, pm))
-        if len(llamadas) == 1:
+    async def send(text: str | None, pm: ParseMode | None) -> None:
+        calls.append((text, pm))
+        if len(calls) == 1:
             raise BadRequest("Can't parse entities")
 
     await send_caption_or_plain(send, "la **foto**", media="AgACAgEAAxkBAAI")
 
-    assert llamadas[1] == ("la **foto**", None)
+    assert calls[1] == ("la **foto**", None)

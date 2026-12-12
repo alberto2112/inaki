@@ -7,11 +7,11 @@ esa extracción se desincroniza del schema, el dump miente — o peor, filtra.
 
 from __future__ import annotations
 
-from inaki.config.introspection import defaults_del_schema, paths_secretos
+from inaki.config.introspection import schema_defaults, secret_paths
 
 
-def test_los_defaults_traen_lo_que_el_runtime_usa_sin_yaml() -> None:
-    defaults = defaults_del_schema()
+def test_defaults_bring_what_runtime_uses_without_yaml() -> None:
+    defaults = schema_defaults()
 
     # Bloques con default en el schema: sin ellos el dump mostraría solo lo escrito.
     assert defaults["llm"]["temperature"] == 0.7
@@ -19,42 +19,42 @@ def test_los_defaults_traen_lo_que_el_runtime_usa_sin_yaml() -> None:
     assert defaults["tools"]["semantic_routing_top_k"] > 0
 
 
-def test_los_defaults_no_inventan_bloques_opcionales() -> None:
+def test_defaults_do_not_invent_optional_blocks() -> None:
     """``transcription``/``photos`` son ``None`` por default: no son "config efectiva"."""
-    defaults = defaults_del_schema()
+    defaults = schema_defaults()
 
     assert "transcription" not in defaults
     assert "photos" not in defaults
 
 
-def test_se_detectan_las_credenciales_declaradas_en_el_schema() -> None:
-    paths = paths_secretos()
+def test_credentials_declared_in_schema_are_detected() -> None:
+    paths = secret_paths()
 
     assert "admin.auth_key" in paths
     assert "channels.telegram.token" in paths
     assert "channels.telegram.broadcast.auth" in paths, "el secreto anidado también cuenta"
 
 
-def test_los_dicts_indexados_por_el_operador_usan_comodin() -> None:
+def test_operator_keyed_dicts_use_wildcard() -> None:
     """La clave de ``providers`` la elige el operador: el schema no la conoce."""
-    paths = paths_secretos()
+    paths = secret_paths()
 
     assert "providers.*.api_key" in paths
 
 
-def test_no_se_inventan_paths_que_ningun_yaml_puede_tener() -> None:
+def test_no_invented_paths_that_no_yaml_can_have() -> None:
     """Descender por un dict indexado daría ``providers.api_key`` — un path falso.
 
     Si aparece, el dump listaría una credencial pendiente que no existe y el
     operador iría a buscar dónde configurarla.
     """
-    paths = paths_secretos()
+    paths = secret_paths()
 
     assert "providers.api_key" not in paths
     assert "channels.api_key" not in paths
 
 
-def test_toda_credencial_del_schema_queda_cubierta() -> None:
+def test_every_schema_credential_is_covered() -> None:
     """Barrido: ningún campo marcado ``secret`` puede quedar fuera de la lista.
 
     Un secreto no cubierto se imprimiría EN CLARO en ``config show``.
@@ -65,17 +65,17 @@ def test_toda_credencial_del_schema_queda_cubierta() -> None:
 
     import inaki.config.schema as schema
 
-    paths = paths_secretos()
-    hojas_cubiertas = {p.split(".")[-1] for p in paths}
+    paths = secret_paths()
+    covered_leaves = {p.split(".")[-1] for p in paths}
 
-    faltantes: list[str] = []
-    for _, clase in inspect.getmembers(schema, inspect.isclass):
-        if not issubclass(clase, BaseModel) or clase.__module__ != schema.__name__:
+    missing: list[str] = []
+    for _, kind in inspect.getmembers(schema, inspect.isclass):
+        if not issubclass(kind, BaseModel) or kind.__module__ != schema.__name__:
             continue
-        for nombre, field in clase.model_fields.items():
+        for name, field in kind.model_fields.items():
             extra = field.json_schema_extra or {}
             if isinstance(extra, dict) and extra.get("secret"):
-                if nombre not in hojas_cubiertas:
-                    faltantes.append(f"{clase.__name__}.{nombre}")
+                if name not in covered_leaves:
+                    missing.append(f"{kind.__name__}.{name}")
 
-    assert not faltantes, f"credenciales que `config show` imprimiría en claro: {faltantes}"
+    assert not missing, f"credenciales que `config show` imprimiría en claro: {missing}"

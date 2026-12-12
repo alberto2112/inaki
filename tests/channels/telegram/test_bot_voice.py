@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.errors import TranscriptionError
 
@@ -60,7 +60,7 @@ def agent_cfg() -> MagicMock:
 @pytest.fixture
 def mock_container(mock_transcription) -> MagicMock:
     container = MagicMock()
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.transcription = mock_transcription
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="Respuesta del agente")
@@ -159,8 +159,8 @@ def _mk_voice(bytes_result: bytes = b"audio-data", file_size: int = 1024):
 # ---------------------------------------------------------------------------
 
 
-async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> None:
-    mock_container.identity_gate = GateAbierto(desvinculados=("999",))
+async def test_unauthorized_user_silent_drop(agent_cfg, mock_container) -> None:
+    mock_container.identity_gate = OpenGate(unlinked=("999",))
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(user_id=999, voice=_mk_voice())
     update.effective_chat.send_message = AsyncMock()
@@ -173,7 +173,7 @@ async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> 
     update.message.reply_text.assert_not_called()
 
 
-async def test_sin_transcriptor_persiste_marcador_sin_transcribir(
+async def test_without_transcriber_persists_marker_without_transcribing(
     agent_cfg, mock_container
 ) -> None:
     """Si el agente no transcribe (``transcription`` ausente o apagado) NO se transcribe
@@ -221,14 +221,14 @@ async def test_happy_path_transcribe_y_pipeline(agent_cfg, mock_container) -> No
     assert reactions_sent == ["👀"]
 
 
-async def test_audio_en_grupo_se_prefija_con_sender(agent_cfg, mock_container) -> None:
+async def test_audio_in_group_is_prefixed_with_sender(agent_cfg, mock_container) -> None:
     """En grupos, el bloque se inyecta al pipeline con el prefijo
     ``"{sender} (audio):"`` — mismo espíritu que `_format_history_prefix`
     aplica a los broadcasts entrantes. Se persiste y entra al buffer de grupo
-    (``disparar``) como cualquier mensaje: nunca un ``execute()`` directo."""
+    (``fire``) como cualquier mensaje: nunca un ``execute()`` directo."""
     bot = _build_bot(agent_cfg, mock_container)
-    bot._groups.dispara_turno = MagicMock(return_value=True)
-    bot._groups.disparar = AsyncMock()
+    bot._groups.triggers_turn = MagicMock(return_value=True)
+    bot._groups.fire = AsyncMock()
     voice = _mk_voice(bytes_result=b"audio-bytes", file_size=500)
     update = _mk_update(voice=voice)
     update.message.chat.type = "supergroup"
@@ -243,12 +243,12 @@ async def test_audio_en_grupo_se_prefija_con_sender(agent_cfg, mock_container) -
     user_input = mock_container.history.record_user_message.await_args.args[0]
     assert user_input.startswith("@alberto (audio):\n@audio")
     assert "@transcription: cuánto es 5+5" in user_input
-    disparo = bot._groups.disparar.await_args
-    assert disparo is not None
-    assert disparo.kwargs["consulta"] == user_input
+    firing = bot._groups.fire.await_args
+    assert firing is not None
+    assert firing.kwargs["query"] == user_input
 
 
-async def test_audio_en_privado_no_se_prefija(agent_cfg, mock_container) -> None:
+async def test_audio_in_private_is_not_prefixed(agent_cfg, mock_container) -> None:
     """En privado el bloque va crudo — no hay otros remitentes que requieran
     identificar al sender."""
     bot = _build_bot(agent_cfg, mock_container)
@@ -267,7 +267,7 @@ async def test_audio_en_privado_no_se_prefija(agent_cfg, mock_container) -> None
     assert "@transcription: hola mundo" in user_input
 
 
-async def test_audio_demasiado_grande_no_llama_provider(agent_cfg, mock_container) -> None:
+async def test_audio_too_large_does_not_call_provider(agent_cfg, mock_container) -> None:
     agent_cfg.transcription.max_audio_mb = 1  # 1 MB
     bot = _build_bot(agent_cfg, mock_container)
     # file_size > 1 MB
@@ -311,7 +311,7 @@ async def test_provider_raises_transcription_error(agent_cfg, mock_container) ->
     assert "👎" in reactions_sent
 
 
-async def test_audio_no_presente_noop(agent_cfg, mock_container) -> None:
+async def test_audio_not_present_noop(agent_cfg, mock_container) -> None:
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update()  # sin voice/audio/video_note
     context = MagicMock()
@@ -322,7 +322,7 @@ async def test_audio_no_presente_noop(agent_cfg, mock_container) -> None:
     mock_container.run_agent.execute.assert_not_called()
 
 
-async def test_video_note_se_procesa_igual_que_voice(agent_cfg, mock_container) -> None:
+async def test_video_note_is_processed_same_as_voice(agent_cfg, mock_container) -> None:
     bot = _build_bot(agent_cfg, mock_container)
     vn = _mk_voice(bytes_result=b"vn-bytes", file_size=200)
     update = _mk_update(video_note=vn)
@@ -339,7 +339,7 @@ async def test_video_note_se_procesa_igual_que_voice(agent_cfg, mock_container) 
     assert user_input.startswith("@video")
 
 
-async def test_audio_file_se_procesa(agent_cfg, mock_container) -> None:
+async def test_audio_file_is_processed(agent_cfg, mock_container) -> None:
     bot = _build_bot(agent_cfg, mock_container)
     audio = _mk_voice(bytes_result=b"mp3", file_size=300)
     audio.mime_type = "audio/mpeg"
@@ -360,7 +360,7 @@ async def test_audio_file_se_procesa(agent_cfg, mock_container) -> None:
     assert mime_value == "audio/mpeg"
 
 
-async def test_document_con_mime_audio_rutea_al_pipeline_de_voz(agent_cfg, mock_container) -> None:
+async def test_document_with_audio_mime_routes_to_voice_pipeline(agent_cfg, mock_container) -> None:
     """Un mp3 adjuntado 'como archivo' llega como document con mime audio/* —
     _handle_silent_media debe delegarlo al pipeline de voz, no tratarlo como
     depósito de archivo genérico (bug del 'audio viejo')."""
@@ -383,7 +383,7 @@ async def test_document_con_mime_audio_rutea_al_pipeline_de_voz(agent_cfg, mock_
     assert "@transcription: contenido del mp3" in user_input
 
 
-async def test_reactions_false_no_envia_set_reaction(mock_container) -> None:
+async def test_reactions_false_does_not_send_set_reaction(mock_container) -> None:
     agent_cfg = _mk_agent_cfg(reactions=False)
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(voice=_mk_voice())
@@ -396,7 +396,7 @@ async def test_reactions_false_no_envia_set_reaction(mock_container) -> None:
     update.message.set_reaction.assert_not_called()
 
 
-def test_bot_registra_handlers_voice_audio_video_note(agent_cfg, mock_container) -> None:
+def test_bot_registers_voice_audio_video_note_handlers(agent_cfg, mock_container) -> None:
     """Task 3.7: el __init__ del bot engancha un MessageHandler por cada filtro
     de audio (VOICE, AUDIO, VIDEO_NOTE) apuntando a `_handle_voice_message`."""
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
@@ -420,7 +420,7 @@ def test_bot_registra_handlers_voice_audio_video_note(agent_cfg, mock_container)
     )
 
 
-def test_sin_transcriptor_registra_handlers_para_persistencia(mock_container) -> None:
+def test_without_transcriber_registers_handlers_for_persistence(mock_container) -> None:
     """Los handlers de voz se registran SIEMPRE: tener transcriptor decide solo
     si transcribir, NO si persistir el ``file_id`` en ``telegram_files.db``.
 
@@ -448,7 +448,7 @@ def test_sin_transcriptor_registra_handlers_para_persistencia(mock_container) ->
     )
 
 
-def test_handlers_de_voz_se_registran_antes_que_handler_de_texto(agent_cfg, mock_container) -> None:
+def test_voice_handlers_are_registered_before_text_handler(agent_cfg, mock_container) -> None:
     """Spec: los handlers de voz deben registrarse ANTES del handler de texto
     para que python-telegram-bot los despache correctamente."""
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
@@ -479,9 +479,7 @@ def test_handlers_de_voz_se_registran_antes_que_handler_de_texto(agent_cfg, mock
     )
 
 
-async def test_audio_demasiado_grande_loguea_warning_con_tamano(
-    agent_cfg, mock_container, caplog
-) -> None:
+async def test_audio_too_large_logs_warning_with_size(agent_cfg, mock_container, caplog) -> None:
     """SUG: cuando el audio supera el límite el handler debe loguear WARNING
     con el tamaño efectivo y el límite, para trazabilidad operativa."""
     import logging
@@ -504,12 +502,14 @@ async def test_audio_demasiado_grande_loguea_warning_con_tamano(
     )
 
 
-async def test_audio_en_grupo_sin_mencion_se_persiste_sin_turno(agent_cfg, mock_container) -> None:
+async def test_audio_in_group_without_mention_is_persisted_without_turn(
+    agent_cfg, mock_container
+) -> None:
     """Modo ``mention`` sin mención: el audio se transcribe y persiste como
     contexto del grupo, pero NO dispara turno ni reacciona ni le habla al chat."""
     bot = _build_bot(agent_cfg, mock_container)
-    bot._groups.dispara_turno = MagicMock(return_value=False)
-    bot._groups.disparar = AsyncMock()
+    bot._groups.triggers_turn = MagicMock(return_value=False)
+    bot._groups.fire = AsyncMock()
     voice = _mk_voice(bytes_result=b"audio-bytes", file_size=500)
     update = _mk_update(voice=voice)
     update.message.chat.type = "supergroup"
@@ -519,18 +519,18 @@ async def test_audio_en_grupo_sin_mencion_se_persiste_sin_turno(agent_cfg, mock_
 
     await bot._media.handle_voice(update, MagicMock())
 
-    persistido = mock_container.history.record_user_message.await_args.args[0]
-    assert "@transcription: mañana llueve" in persistido
-    bot._groups.disparar.assert_not_awaited()
+    persisted = mock_container.history.record_user_message.await_args.args[0]
+    assert "@transcription: mañana llueve" in persisted
+    bot._groups.fire.assert_not_awaited()
     mock_container.run_agent.execute.assert_not_called()
     update.message.set_reaction.assert_not_awaited()
     update.message.reply_text.assert_not_awaited()
 
 
-async def test_audio_en_grupo_dirigido_a_otro_se_descarta(agent_cfg, mock_container) -> None:
+async def test_audio_in_group_directed_at_other_is_discarded(agent_cfg, mock_container) -> None:
     """Lo dirigido a otro (reply a otro bot) no se transcribe ni se persiste."""
     bot = _build_bot(agent_cfg, mock_container)
-    bot._groups.es_para_otro = MagicMock(return_value=True)
+    bot._groups.is_for_other = MagicMock(return_value=True)
     voice = _mk_voice(bytes_result=b"audio-bytes", file_size=500)
     update = _mk_update(voice=voice)
     update.message.chat.type = "supergroup"

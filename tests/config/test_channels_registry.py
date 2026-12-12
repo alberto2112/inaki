@@ -5,12 +5,12 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
-from inaki.config.channels import registrar_canal
+from inaki.config.channels import register_channel
 
 
-def test_canal_user_reservado() -> None:
-    class _Modelo(BaseModel):
+def test_user_channel_reserved() -> None:
+    class _Model(BaseModel):
         pass
 
     with pytest.raises(ValueError, match="user"):
-        registrar_canal("user", _Modelo)
+        register_channel("user", _Model)

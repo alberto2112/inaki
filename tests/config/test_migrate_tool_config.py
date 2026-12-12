@@ -9,7 +9,7 @@ import yaml
 
 from inaki.config.loader import migrate_tool_config_to_own_file
 
-_SECRETS_CON_TOOL_CONFIG = """\
+_SECRETS_WITH_TOOL_CONFIG = """\
 # credenciales del operador
 providers:
   openai:
@@ -28,9 +28,9 @@ def _read(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
-def test_mueve_el_bloque_y_limpia_el_secrets(tmp_path: Path):
+def test_moves_block_and_cleans_secrets(tmp_path: Path):
     secrets = tmp_path / "global.secrets.yaml"
-    secrets.write_text(_SECRETS_CON_TOOL_CONFIG, encoding="utf-8")
+    secrets.write_text(_SECRETS_WITH_TOOL_CONFIG, encoding="utf-8")
 
     migrate_tool_config_to_own_file(tmp_path)
 
@@ -47,8 +47,8 @@ def test_mueve_el_bloque_y_limpia_el_secrets(tmp_path: Path):
     assert secrets_doc["providers"]["openai"]["api_key"] == "sk-123"
 
 
-def test_archivo_nuevo_queda_0600(tmp_path: Path):
-    (tmp_path / "global.secrets.yaml").write_text(_SECRETS_CON_TOOL_CONFIG, encoding="utf-8")
+def test_new_file_ends_up_0600(tmp_path: Path):
+    (tmp_path / "global.secrets.yaml").write_text(_SECRETS_WITH_TOOL_CONFIG, encoding="utf-8")
 
     migrate_tool_config_to_own_file(tmp_path)
 
@@ -56,10 +56,10 @@ def test_archivo_nuevo_queda_0600(tmp_path: Path):
     assert stat.S_IMODE(store_path.stat().st_mode) == 0o600
 
 
-def test_idempotente_no_pisa_si_ya_existe_el_archivo_propio(tmp_path: Path):
+def test_idempotent_does_not_overwrite_if_own_file_already_exists(tmp_path: Path):
     """Si tool_config.yaml ya existe, la migración no toca nada (segunda corrida)."""
     secrets = tmp_path / "global.secrets.yaml"
-    secrets.write_text(_SECRETS_CON_TOOL_CONFIG, encoding="utf-8")
+    secrets.write_text(_SECRETS_WITH_TOOL_CONFIG, encoding="utf-8")
     store_path = tmp_path / "tool_config.yaml"
     store_path.write_text("tool_config:\n  ya_migrado:\n    flag: true\n", encoding="utf-8")
 
@@ -71,7 +71,7 @@ def test_idempotente_no_pisa_si_ya_existe_el_archivo_propio(tmp_path: Path):
     assert "tool_config" in _read(secrets)
 
 
-def test_noop_si_secrets_no_tiene_bloque(tmp_path: Path):
+def test_noop_if_secrets_has_no_block(tmp_path: Path):
     secrets = tmp_path / "global.secrets.yaml"
     secrets.write_text("providers:\n  openai:\n    api_key: sk-123\n", encoding="utf-8")
 
@@ -81,6 +81,6 @@ def test_noop_si_secrets_no_tiene_bloque(tmp_path: Path):
     assert _read(secrets)["providers"]["openai"]["api_key"] == "sk-123"
 
 
-def test_noop_si_no_existe_secrets(tmp_path: Path):
+def test_noop_if_secrets_does_not_exist(tmp_path: Path):
     migrate_tool_config_to_own_file(tmp_path)  # no debe explotar
     assert not (tmp_path / "tool_config.yaml").exists()

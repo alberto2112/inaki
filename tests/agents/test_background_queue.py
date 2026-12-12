@@ -2,7 +2,7 @@
 
 El adapter implementa IBackgroundDelegationQueue; estos tests lo corren SIN store (modo en
 memoria: ids ``bg-m{N}``). La integración con el store durable vive en
-``test_background_queue_persistencia.py``.
+``test_background_queue_persistence.py``.
 - enqueue: registra task, devuelve bg-N en <50ms (REQ-BGD-2)
 - snapshot_inflight: lista tasks queued/running del caller (REQ-BGD-4)
 - start/stop: ciclo del consumer (REQ-BGD-1, 8)
@@ -75,7 +75,7 @@ def _build_sender(*, sink: object | None = None) -> MagicMock:
 
 
 class TestEnqueue:
-    async def test_enqueue_devuelve_bg_m1_la_primera_vez(self) -> None:
+    async def test_enqueue_returns_bg_m1_first_time(self) -> None:
         """Sin store el id es en memoria (``bg-m{N}``): no se confunde con un id durable."""
         adapter, _ = _build_adapter()
 
@@ -94,7 +94,7 @@ class TestEnqueue:
 
         assert task_id == "bg-m1"
 
-    async def test_enqueue_counter_monotonico(self) -> None:
+    async def test_enqueue_counter_monotonic(self) -> None:
         """Triangulación: cada llamada incrementa el counter (REQ-BGD-2)."""
         adapter, _ = _build_adapter()
 
@@ -137,11 +137,11 @@ class TestEnqueue:
 
         assert (id1, id2, id3) == ("bg-m1", "bg-m2", "bg-m3")
 
-    async def test_enqueue_completa_en_menos_de_50ms(self) -> None:
+    async def test_enqueue_completes_in_under_50ms(self) -> None:
         """REQ-BGD-2: latencia <50ms (no espera al hijo)."""
         adapter, _ = _build_adapter()
 
-        inicio = time.perf_counter()
+        start = time.perf_counter()
         await adapter.enqueue(
             caller_agent_id="inaki",
             target_agent_id="r",
@@ -152,18 +152,18 @@ class TestEnqueue:
             max_iterations=5,
             timeout_seconds=30,
         )
-        elapsed = time.perf_counter() - inicio
+        elapsed = time.perf_counter() - start
 
         assert elapsed < 0.050, f"enqueue tardó {elapsed * 1000:.2f}ms (>50ms)"
 
 
 class TestSnapshotInflight:
-    async def test_snapshot_vacio_inicialmente(self) -> None:
+    async def test_snapshot_initially_empty(self) -> None:
         adapter, _ = _build_adapter()
 
         assert adapter.snapshot_inflight("inaki") == []
 
-    async def test_snapshot_contiene_task_recien_encolada(self) -> None:
+    async def test_snapshot_contains_just_enqueued_task(self) -> None:
         adapter, _ = _build_adapter()
 
         task_id = (
@@ -186,7 +186,7 @@ class TestSnapshotInflight:
         assert snap[0].status in {"queued", "running"}
         assert "investigá el saldo de Galicia" in snap[0].prompt_preview
 
-    async def test_snapshot_aisla_por_caller(self) -> None:
+    async def test_snapshot_isolates_by_caller(self) -> None:
         """Triangulación: snapshot de un caller no incluye tasks de otros."""
         adapter, _ = _build_adapter()
 
@@ -217,7 +217,7 @@ class TestSnapshotInflight:
         assert len(snap_alberto) == 1
         assert snap_inaki[0].id != snap_alberto[0].id
 
-    async def test_snapshot_para_caller_sin_tasks_es_lista_vacia(self) -> None:
+    async def test_snapshot_for_caller_without_tasks_is_empty_list(self) -> None:
         adapter, _ = _build_adapter()
 
         await adapter.enqueue(
@@ -239,10 +239,10 @@ class TestSnapshotInflight:
 # ---------------------------------------------------------------------------
 
 
-def _json_ok(resumen: str) -> str:
+def _json_ok(summary: str) -> str:
     """Respuesta del hijo que respeta el footer: bloque JSON de éxito (REQ-BGD-5)."""
     return (
-        '```json\n{"status": "success", "summary": "' + resumen + '", '
+        '```json\n{"status": "success", "summary": "' + summary + '", '
         '"details": null, "reason": null}\n```'
     )
 
@@ -269,7 +269,7 @@ def _one_shot_sleeping(seconds: float, value: str = "done") -> MagicMock:
 
 
 class TestLifecycle:
-    async def test_start_lanza_consumer_task(self) -> None:
+    async def test_start_launches_consumer_task(self) -> None:
         adapter, _ = _build_adapter()
 
         await adapter.start()
@@ -279,7 +279,7 @@ class TestLifecycle:
 
         await adapter.stop()
 
-    async def test_start_es_idempotente(self) -> None:
+    async def test_start_is_idempotent(self) -> None:
         """Segunda llamada a start() no debe crear un consumer adicional."""
         adapter, _ = _build_adapter()
 
@@ -290,7 +290,7 @@ class TestLifecycle:
         assert adapter._consumer_task is primer_task
         await adapter.stop()
 
-    async def test_stop_cancela_consumer(self) -> None:
+    async def test_stop_cancels_consumer(self) -> None:
         adapter, _ = _build_adapter()
         await adapter.start()
         consumer = adapter._consumer_task
@@ -300,13 +300,13 @@ class TestLifecycle:
         assert consumer is not None and consumer.done()
         assert adapter._consumer_task is None
 
-    async def test_stop_antes_de_start_es_no_op(self) -> None:
+    async def test_stop_before_start_is_no_op(self) -> None:
         adapter, _ = _build_adapter()
 
         # No debe lanzar
         await adapter.stop()
 
-    async def test_stop_abandona_tasks_in_flight_sin_dispatchar(self) -> None:
+    async def test_stop_abandons_in_flight_tasks_without_dispatching(self) -> None:
         """REQ-BGD-8: stop() durante una task in-flight NO debe dispatchar el
         resultado (la task se abandona)."""
         slow_one_shot = _one_shot_sleeping(10.0)
@@ -335,8 +335,8 @@ class TestLifecycle:
 # ---------------------------------------------------------------------------
 
 
-class TestSemaphoreYFIFO:
-    async def test_cuarta_task_queda_queued_mientras_3_corren(self) -> None:
+class TestSemaphoreAndFIFO:
+    async def test_fourth_task_stays_queued_while_3_run(self) -> None:
         """REQ-BGD-3: solo 3 tasks pueden estar ``running`` simultáneamente."""
         slow = _one_shot_sleeping(0.2)
         adapter, _ = _build_adapter(one_shot_for={"r": slow})
@@ -365,7 +365,7 @@ class TestSemaphoreYFIFO:
 
         await adapter.stop()
 
-    async def test_orden_fifo_de_dispatch(self) -> None:
+    async def test_dispatch_fifo_order(self) -> None:
         """REQ-BGD-3: las tasks completan en el mismo orden que se encolaron."""
         fast = _one_shot_sleeping(0.02)
         adapter, dispatcher = _build_adapter(
@@ -375,13 +375,13 @@ class TestSemaphoreYFIFO:
 
         await adapter.start()
         ids = []
-        for letra in ["a", "b", "c"]:
+        for letter in ["a", "b", "c"]:
             ids.append(
                 (
                     await adapter.enqueue(
                         caller_agent_id="inaki",
                         target_agent_id="r",
-                        prompt=letra,
+                        prompt=letter,
                         system_prompt=None,
                         channel="",
                         chat_id="",
@@ -396,13 +396,11 @@ class TestSemaphoreYFIFO:
         await adapter.stop()
 
         # Orden de calls al dispatcher coincide con orden de enqueue
-        prompts_dispatchados = [
-            call.kwargs["prompt"] for call in dispatcher.dispatch.await_args_list
-        ]
+        dispatched_prompts = [call.kwargs["prompt"] for call in dispatcher.dispatch.await_args_list]
         # Cada uno empieza con [bg-N] — verifico orden por N
-        assert len(prompts_dispatchados) == 3
+        assert len(dispatched_prompts) == 3
         for idx, expected_id in enumerate(ids):
-            assert prompts_dispatchados[idx].startswith(f"[{expected_id}] ")
+            assert dispatched_prompts[idx].startswith(f"[{expected_id}] ")
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +409,7 @@ class TestSemaphoreYFIFO:
 
 
 class TestHappyPathDispatch:
-    async def test_dispatch_invocado_con_marker_y_resultado(self) -> None:
+    async def test_dispatch_invoked_with_marker_and_result(self) -> None:
         """REQ-BGD-5 + REQ-DG-11: prompt dispatcheado tiene formato [bg-N] <result>."""
         one_shot = _one_shot_returning(_json_ok("Saldo $5.420"))
         adapter, dispatcher = _build_adapter(one_shot_for={"researcher": one_shot})
@@ -442,7 +440,7 @@ class TestHappyPathDispatch:
             skip_routing=True,  # un [bg-N] es un resultado, no una intención del usuario
         )
 
-    async def test_cada_task_corre_con_el_presupuesto_de_su_caller(self) -> None:
+    async def test_each_task_runs_with_its_caller_budget(self) -> None:
         """La cola es una sola para el arnés: el presupuesto viaja con la task.
 
         Si la cola usara un presupuesto propio, el ``delegation`` per-agente se
@@ -452,7 +450,7 @@ class TestHappyPathDispatch:
         adapter, _ = _build_adapter(one_shot_for={"r": one_shot})
 
         await adapter.start()
-        for caller, iteraciones, timeout in (("rapido", 2, 15), ("paciente", 20, 600)):
+        for caller, iterations, timeout in (("rapido", 2, 15), ("paciente", 20, 600)):
             await adapter.enqueue(
                 caller_agent_id=caller,
                 target_agent_id="r",
@@ -460,19 +458,19 @@ class TestHappyPathDispatch:
                 system_prompt=None,
                 channel="telegram",
                 chat_id="42",
-                max_iterations=iteraciones,
+                max_iterations=iterations,
                 timeout_seconds=timeout,
             )
         await asyncio.sleep(0.05)
         await adapter.stop()
 
-        presupuestos = sorted(
+        budgets = sorted(
             (c.kwargs["max_iterations"], c.kwargs["timeout_seconds"])
             for c in one_shot.execute.await_args_list
         )
-        assert presupuestos == [(2, 15), (20, 600)]
+        assert budgets == [(2, 15), (20, 600)]
 
-    async def test_dispatch_propaga_channel_y_chat_id_originales(self) -> None:
+    async def test_dispatch_propagates_original_channel_and_chat_id(self) -> None:
         """Triangulación: el resultado vuelve al scope ORIGINAL, no al default."""
         one_shot = _one_shot_returning("ok")
         adapter, dispatcher = _build_adapter(one_shot_for={"r": one_shot})
@@ -496,7 +494,7 @@ class TestHappyPathDispatch:
         assert kwargs["channel"] == "cli"
         assert kwargs["chat_id"] == "local"
 
-    async def test_task_purgada_tras_dispatch_exitoso(self) -> None:
+    async def test_task_purged_after_successful_dispatch(self) -> None:
         """FIX silent-death: la task se purga DESPUÉS de un dispatch exitoso.
 
         En el momento del dispatch la task TODAVÍA está en `_tasks` (aún no se
@@ -506,14 +504,14 @@ class TestHappyPathDispatch:
         one_shot = _one_shot_returning("ok")
         adapter, dispatcher = _build_adapter(one_shot_for={"r": one_shot})
 
-        capturado: dict = {}
+        captured: dict = {}
 
-        async def captura_y_devuelve(**kw) -> str:
+        async def capture_and_return(**kw) -> str:
             # Snapshot del estado del adapter EN el momento del dispatch
-            capturado["snap"] = list(adapter._tasks.keys())
+            captured["snap"] = list(adapter._tasks.keys())
             return ""
 
-        dispatcher.dispatch.side_effect = captura_y_devuelve
+        dispatcher.dispatch.side_effect = capture_and_return
 
         await adapter.start()
         task_id = (
@@ -532,11 +530,11 @@ class TestHappyPathDispatch:
         await adapter.stop()
 
         # Durante el dispatch la task todavía estaba presente...
-        assert task_id in capturado["snap"]
+        assert task_id in captured["snap"]
         # ...y tras un dispatch exitoso se purgó.
         assert task_id not in adapter._tasks
 
-    async def test_task_no_purgada_si_dispatch_falla(self) -> None:
+    async def test_task_not_purged_if_dispatch_fails(self) -> None:
         """FIX silent-death: si el dispatch falla en todos los intentos, la task
         NO se purga — queda visible en snapshot para que el agente no la dé por
         perdida ni la relance a ciegas.
@@ -567,28 +565,28 @@ class TestHappyPathDispatch:
         # delivery_failed (NO como running: el hijo ya terminó), con el error.
         assert task_id in adapter._tasks
         snap = adapter.snapshot_inflight("inaki")
-        vista = next(v for v in snap if v.id == task_id)
-        assert vista.status == "delivery_failed"
-        assert vista.error == "RuntimeError: dispatch boom"
+        view = next(v for v in snap if v.id == task_id)
+        assert view.status == "delivery_failed"
+        assert view.error == "RuntimeError: dispatch boom"
         # El resultado del hijo NO se pierde: queda guardado en la task.
         assert adapter._tasks[task_id].result == f"[{task_id}] success: ok"
 
-    async def test_dispatch_se_reintenta_y_eventualmente_entrega(self) -> None:
+    async def test_dispatch_retries_and_eventually_delivers(self) -> None:
         """FIX silent-death: un fallo transitorio de dispatch se reintenta; si un
         intento posterior tiene éxito, la task se entrega y se purga.
         """
         one_shot = _one_shot_returning("ok")
         adapter, dispatcher = _build_adapter(one_shot_for={"r": one_shot})
 
-        intentos = {"n": 0}
+        attempts = {"n": 0}
 
-        async def falla_una_vez(**kw) -> str:
-            intentos["n"] += 1
-            if intentos["n"] == 1:
+        async def fails_once(**kw) -> str:
+            attempts["n"] += 1
+            if attempts["n"] == 1:
                 raise RuntimeError("transient")
             return ""
 
-        dispatcher.dispatch.side_effect = falla_una_vez
+        dispatcher.dispatch.side_effect = fails_once
 
         await adapter.start()
         task_id = (
@@ -606,7 +604,7 @@ class TestHappyPathDispatch:
         await asyncio.sleep(1.0)
         await adapter.stop()
 
-        assert intentos["n"] >= 2  # hubo al menos un reintento
+        assert attempts["n"] >= 2  # hubo al menos un reintento
         assert task_id not in adapter._tasks  # se entregó y purgó
 
 
@@ -616,12 +614,12 @@ class TestHappyPathDispatch:
 
 
 class TestErrorPath:
-    async def test_exception_en_one_shot_se_serializa_en_el_marker(self) -> None:
+    async def test_exception_in_one_shot_is_serialized_in_marker(self) -> None:
         """REQ-BGD-5 / REQ-BGP-5: cualquier exception del hijo se reporta como
         `[bg-N] failed (exception): ...` con tipo y mensaje (nunca texto vacío)."""
-        roto = MagicMock()
-        roto.execute = AsyncMock(side_effect=RuntimeError("boom"))
-        adapter, dispatcher = _build_adapter(one_shot_for={"r": roto})
+        broken = MagicMock()
+        broken.execute = AsyncMock(side_effect=RuntimeError("boom"))
+        adapter, dispatcher = _build_adapter(one_shot_for={"r": broken})
 
         await adapter.start()
         task_id = (
@@ -643,7 +641,7 @@ class TestErrorPath:
         assert prompt.startswith(f"[{task_id}] failed (exception)")
         assert "RuntimeError: boom" in prompt
 
-    async def test_target_desconocido_reporta_unknown_target_agent(self) -> None:
+    async def test_unknown_target_reports_unknown_target_agent(self) -> None:
         """Triangulación: si el resolver devuelve None, el adapter no crashea —
         reporta el fallo via dispatch con un mensaje específico."""
         adapter, dispatcher = _build_adapter(one_shot_for={})  # sin targets
@@ -669,13 +667,13 @@ class TestErrorPath:
             prompt == f"[{task_id}] failed (unknown_target): 'fantasma' is not a known sub-agent."
         )
 
-    async def test_purga_ocurre_aun_si_one_shot_lanza(self) -> None:
+    async def test_purge_happens_even_if_one_shot_raises(self) -> None:
         """El path de error también se purga: el fallo del hijo se serializa en el
         marker `[bg-N] failed: ...`, se dispatcha con éxito (mock) y la task se
         purga igual que en el happy path."""
-        roto = MagicMock()
-        roto.execute = AsyncMock(side_effect=ValueError("nope"))
-        adapter, _ = _build_adapter(one_shot_for={"r": roto})
+        broken = MagicMock()
+        broken.execute = AsyncMock(side_effect=ValueError("nope"))
+        adapter, _ = _build_adapter(one_shot_for={"r": broken})
 
         await adapter.start()
         task_id = (
@@ -727,7 +725,7 @@ async def _enqueue_and_run(
 
 
 class TestResultDelivery:
-    async def test_respuesta_del_padre_se_envia_al_canal_original(self) -> None:
+    async def test_parent_reply_is_sent_to_original_channel(self) -> None:
         """FIX bg-result-delivery: el return del dispatch (la respuesta digerida
         del padre) se entrega al ``channel:chat_id`` original — antes se
         descartaba y el usuario nunca veía el anuncio."""
@@ -749,7 +747,7 @@ class TestResultDelivery:
         )
         assert task_id not in adapter._tasks
 
-    async def test_skip_response_no_se_envia(self) -> None:
+    async def test_skip_response_is_not_sent(self) -> None:
         """El padre puede optar por silencio deliberado: una respuesta __SKIP__
         (aun con preámbulo, detección tolerante) no se entrega al canal."""
         sender = _build_sender()
@@ -765,7 +763,7 @@ class TestResultDelivery:
         sender.send_message.assert_not_called()
         assert task_id not in adapter._tasks  # el turno SÍ se dispatchó y purgó
 
-    async def test_respuesta_vacia_no_se_envia(self) -> None:
+    async def test_empty_reply_is_not_sent(self) -> None:
         sender = _build_sender()
         adapter, dispatcher = _build_adapter(
             one_shot_for={"r": _one_shot_returning("ok")},
@@ -778,7 +776,7 @@ class TestResultDelivery:
 
         sender.send_message.assert_not_called()
 
-    async def test_canal_no_conversacional_no_envia(self) -> None:
+    async def test_non_conversational_channel_does_not_send(self) -> None:
         """Scope de origen CLI/REST (canal fuera de los sinks nativos): el
         dispatch corre igual (historial) pero no hay entrega a canal."""
         sender = _build_sender()
@@ -795,7 +793,7 @@ class TestResultDelivery:
         sender.send_message.assert_not_called()
         sender.build_intermediate_sink.assert_not_called()
 
-    async def test_respuesta_sin_destino_deja_warning(self, caplog) -> None:
+    async def test_reply_without_target_leaves_warning(self, caplog) -> None:
         """FIX bg-scope-del-turno: una respuesta que no llega a nadie no puede
         salir en silencio. El bug del scope ("", "") no dejó ni una línea."""
         sender = _build_sender()
@@ -810,12 +808,12 @@ class TestResultDelivery:
             task_id = await _enqueue_and_run(adapter, channel="", chat_id="")
 
         sender.send_message.assert_not_called()
-        avisos = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert len(avisos) == 1
-        assert task_id in avisos[0].getMessage()
-        assert "nadie la recibe" in avisos[0].getMessage()
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert task_id in warnings[0].getMessage()
+        assert "nadie la recibe" in warnings[0].getMessage()
 
-    async def test_live_sink_se_pasa_al_dispatch_en_canal_conversacional(self) -> None:
+    async def test_live_sink_passed_to_dispatch_in_conversational_channel(self) -> None:
         """La narración intermedia del turno fluye en vivo por el sink del
         sender (mismo patrón que agent_send en el scheduler)."""
         sink_sentinel = object()
@@ -831,7 +829,7 @@ class TestResultDelivery:
         sender.build_intermediate_sink.assert_called_once_with("telegram:42", agent_id="inaki")
         assert dispatcher.dispatch.await_args.kwargs["intermediate_sink"] is sink_sentinel
 
-    async def test_fallo_del_send_no_bloquea_la_purga(self) -> None:
+    async def test_send_failure_does_not_block_purge(self) -> None:
         """La entrega es best-effort: si el send falla, la respuesta ya quedó en
         el historial — la task se purga igual (reintentar re-correría el turno
         del LLM y duplicaría historial)."""
@@ -871,7 +869,7 @@ async def _enqueue(adapter: BackgroundDelegationQueueAdapter, caller: str = "ina
 
 
 class TestCancel:
-    async def test_cancela_task_running_sin_dispatchar(self) -> None:
+    async def test_cancels_running_task_without_dispatching(self) -> None:
         adapter, dispatcher = _build_adapter(one_shot_for={"r": _one_shot_sleeping(10.0)})
         await adapter.start()
         task_id = await _enqueue(adapter)
@@ -887,26 +885,26 @@ class TestCancel:
         assert task_id not in adapter._handles
         dispatcher.dispatch.assert_not_called()
 
-    async def test_cancelar_running_libera_el_slot_del_semaforo(self) -> None:
+    async def test_cancel_running_releases_semaphore_slot(self) -> None:
         """Con max_concurrent=1, cancelar la que corre deja pasar a la encolada."""
         adapter, dispatcher = _build_adapter(
             one_shot_for={"r": _one_shot_sleeping(10.0)}, max_concurrent=1
         )
         await adapter.start()
-        primera = await _enqueue(adapter)
-        segunda = await _enqueue(adapter)
+        first = await _enqueue(adapter)
+        second = await _enqueue(adapter)
         await asyncio.sleep(0.05)
-        estados = {v.id: v.status for v in adapter.snapshot_inflight("inaki")}
-        assert estados == {primera: "running", segunda: "queued"}
+        statuses = {v.id: v.status for v in adapter.snapshot_inflight("inaki")}
+        assert statuses == {first: "running", second: "queued"}
 
-        await adapter.cancel(primera, "inaki")
+        await adapter.cancel(first, "inaki")
         await asyncio.sleep(0.05)
-        estados = {v.id: v.status for v in adapter.snapshot_inflight("inaki")}
+        statuses = {v.id: v.status for v in adapter.snapshot_inflight("inaki")}
         await adapter.stop()
 
-        assert estados == {segunda: "running"}
+        assert statuses == {second: "running"}
 
-    async def test_cancela_task_queued_antes_de_start(self) -> None:
+    async def test_cancels_queued_task_before_start(self) -> None:
         """Una task que todavía no levantó el consumer tampoco debe correr."""
         one_shot = _one_shot_returning("ok")
         adapter, dispatcher = _build_adapter(one_shot_for={"r": one_shot})
@@ -921,7 +919,7 @@ class TestCancel:
         one_shot.execute.assert_not_called()
         dispatcher.dispatch.assert_not_called()
 
-    async def test_descarta_delivery_failed_devolviendo_el_resultado(self) -> None:
+    async def test_discards_delivery_failed_returning_the_result(self) -> None:
         adapter, dispatcher = _build_adapter(
             one_shot_for={"r": _one_shot_returning(_json_ok("informe"))}
         )
@@ -938,31 +936,31 @@ class TestCancel:
         assert res.error == "RuntimeError: provider caído"
         assert adapter.snapshot_inflight("inaki") == []
 
-    async def test_no_cancela_mientras_se_entrega(self) -> None:
+    async def test_does_not_cancel_while_delivering(self) -> None:
         """``delivering`` corre un turno del padre: cortarlo lo dejaría a mitad."""
         adapter, dispatcher = _build_adapter(one_shot_for={"r": _one_shot_returning("ok")})
-        liberar = asyncio.Event()
+        release = asyncio.Event()
 
-        async def dispatch_lento(**_kw) -> str:
-            await liberar.wait()
+        async def slow_dispatch(**_kw) -> str:
+            await release.wait()
             return ""
 
-        dispatcher.dispatch.side_effect = dispatch_lento
+        dispatcher.dispatch.side_effect = slow_dispatch
         await adapter.start()
         task_id = await _enqueue(adapter)
         await asyncio.sleep(0.05)
 
         res = await adapter.cancel(task_id, "inaki")
-        estado = adapter.snapshot_inflight("inaki")[0].status
-        liberar.set()
+        status = adapter.snapshot_inflight("inaki")[0].status
+        release.set()
         await asyncio.sleep(0.05)
         await adapter.stop()
 
         assert res.outcome == "delivering"
-        assert estado == "delivering"
+        assert status == "delivering"
         assert task_id not in adapter._tasks  # la entrega terminó y se purgó
 
-    async def test_otro_caller_no_puede_cancelar(self) -> None:
+    async def test_other_caller_cannot_cancel(self) -> None:
         adapter, _ = _build_adapter(one_shot_for={"r": _one_shot_sleeping(10.0)})
         task_id = await _enqueue(adapter, caller="inaki")
 
@@ -971,16 +969,16 @@ class TestCancel:
         assert res.outcome == "not_found"
         assert [v.id for v in adapter.snapshot_inflight("inaki")] == [task_id]
 
-    async def test_id_desconocido_es_not_found(self) -> None:
+    async def test_unknown_id_is_not_found(self) -> None:
         adapter, _ = _build_adapter()
 
         assert (await adapter.cancel("bg-99", "inaki")).outcome == "not_found"
 
 
-class TestInspectSinStore:
+class TestInspectWithoutStore:
     """Sin store (modo en memoria) ``inspect`` solo conoce lo que está vivo, y lo dice."""
 
-    async def test_una_task_viva_se_inspecciona_sin_transcript(self) -> None:
+    async def test_live_task_is_inspected_without_transcript(self) -> None:
         adapter, _ = _build_adapter(one_shot_for={"r": _one_shot_sleeping(10.0)})
         task_id = await _enqueue(adapter)
 
@@ -991,7 +989,7 @@ class TestInspectSinStore:
         assert insp.messages == []
         assert insp.task.status == "queued"
 
-    async def test_una_task_de_otro_caller_o_inexistente_es_none(self) -> None:
+    async def test_task_of_other_caller_or_nonexistent_is_none(self) -> None:
         adapter, _ = _build_adapter(one_shot_for={"r": _one_shot_sleeping(10.0)})
         task_id = await _enqueue(adapter)
 

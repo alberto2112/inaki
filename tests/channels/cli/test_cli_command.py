@@ -23,7 +23,7 @@ from inaki.config.home import set_inaki_home
 
 
 @pytest.fixture(autouse=True)
-def _home_aislado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _home_isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Aísla el home de la instancia: cada comando ``inaki`` corre ``ensure_user_config``,
     que aplica las migraciones sobre el home. Sin esto la suite reescribía el
     ``~/.inaki`` real del desarrollador. Se quita ``INAKI_HOME`` porque el callback
@@ -54,7 +54,7 @@ def _make_mock_client(health_ok: bool = True) -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_command_no_instancia_app_container() -> None:
+def test_chat_command_no_instance_app_container() -> None:
     """El path `chat` NO debe ensamblar el proceso (habla con el daemon por HTTP)."""
     from inaki.cli import app
 
@@ -67,14 +67,14 @@ def test_chat_command_no_instancia_app_container() -> None:
         return_value=(mock_client, MagicMock(app=MagicMock(default_agent="dev"))),
     ):
         with patch("inaki.channels.cli.runner.run_cli"):
-            with patch("inaki.app.assembly.ensamblar") as mock_ensamblar:
+            with patch("inaki.app.assembly.assemble") as mock_assemble:
                 runner.invoke(app, ["chat", "--agent", "dev"])
-                assert not mock_ensamblar.called, (
+                assert not mock_assemble.called, (
                     "el proceso se ensambló en el path chat — violación del diseño"
                 )
 
 
-def test_chat_command_pasa_agent_id_al_runner() -> None:
+def test_chat_command_passes_agent_id_runner() -> None:
     """El comando `chat --agent dev` pasa 'dev' al runner."""
     from inaki.cli import app
 
@@ -95,7 +95,7 @@ def test_chat_command_pasa_agent_id_al_runner() -> None:
     assert args[1] == "dev"
 
 
-def test_chat_command_usa_default_agent_si_no_se_pasa_flag() -> None:
+def test_chat_command_uses_default_agent_if_does_not_pass_flag() -> None:
     """Sin --agent, el comando usa global_config.app.default_agent."""
     from inaki.cli import app
 
@@ -115,7 +115,7 @@ def test_chat_command_usa_default_agent_si_no_se_pasa_flag() -> None:
     assert args[1] == "general"
 
 
-def test_chat_command_pasa_client_al_runner() -> None:
+def test_chat_command_passes_client_runner() -> None:
     """El comando `chat` pasa el DaemonClient construido al runner."""
     from inaki.cli import app
 
@@ -139,7 +139,7 @@ def test_chat_command_pasa_client_al_runner() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_daemon_inalcanzable_sale_no_zero() -> None:
+def test_chat_daemon_unreachable_exits_no_zero() -> None:
     """Daemon inalcanzable → salida con código no-zero."""
     from inaki.cli import app
 
@@ -158,7 +158,7 @@ def test_chat_daemon_inalcanzable_sale_no_zero() -> None:
     mock_run_cli.assert_not_called()
 
 
-def test_chat_daemon_inalcanzable_imprime_mensaje_accionable() -> None:
+def test_chat_daemon_unreachable_prints_message_actionable() -> None:
     """Daemon inalcanzable → imprime mensaje con instrucción para `inaki daemon`."""
     from inaki.cli import app
 
@@ -190,7 +190,7 @@ def _make_mock_task_client() -> MagicMock:
     return client
 
 
-def test_task_sin_scope_invoca_task_turn_sin_channel_chat_id() -> None:
+def test_task_without_scope_invokes_task_turn_without_channel_chat_id() -> None:
     """`inaki --task "x"` invoca task_turn(agent_id, "x") sin channel/chat_id."""
     from inaki.cli import app
 
@@ -208,14 +208,14 @@ def test_task_sin_scope_invoca_task_turn_sin_channel_chat_id() -> None:
     mock_client.task_turn.assert_called_once()
     args, kwargs = mock_client.task_turn.call_args
     # Acepta firma posicional o por kwargs
-    todos = {**dict(zip(("agent_id", "mensaje"), args)), **kwargs}
-    assert todos["agent_id"] == "dev"
-    assert todos["mensaje"] == "hola"
-    assert todos.get("channel") is None
-    assert todos.get("chat_id") is None
+    all_items = {**dict(zip(("agent_id", "mensaje"), args)), **kwargs}
+    assert all_items["agent_id"] == "dev"
+    assert all_items["mensaje"] == "hola"
+    assert all_items.get("channel") is None
+    assert all_items.get("chat_id") is None
 
 
-def test_task_con_channel_y_chat_id_invoca_task_turn_con_scope() -> None:
+def test_task_with_channel_and_chat_id_invokes_task_turn_with_scope() -> None:
     """`inaki --task "x" --channel=telegram --chat-id=-1001...` propaga scope a task_turn."""
     from inaki.cli import app
 
@@ -239,12 +239,12 @@ def test_task_con_channel_y_chat_id_invoca_task_turn_con_scope() -> None:
 
     assert result.exit_code == 0
     args, kwargs = mock_client.task_turn.call_args
-    todos = {**dict(zip(("agent_id", "mensaje"), args)), **kwargs}
-    assert todos["channel"] == "telegram"
-    assert todos["chat_id"] == "-1001582404077"
+    all_items = {**dict(zip(("agent_id", "mensaje"), args)), **kwargs}
+    assert all_items["channel"] == "telegram"
+    assert all_items["chat_id"] == "-1001582404077"
 
 
-def test_task_chat_id_negativo_con_forma_igual_no_se_interpreta_como_flag() -> None:
+def test_task_chat_id_negative_with_shape_anyway_not_interpreted_as_flag() -> None:
     """El chat_id negativo (Telegram grupos) NO debe ser interpretado como flag por Click cuando se usa la forma `--chat-id=-1001...`."""
     from inaki.cli import app
 

@@ -95,7 +95,7 @@ def _human_update(
 # ---------------------------------------------------------------------------
 
 
-async def test_handle_group_message_snapshot_sender_humano(agent_cfg_autonomous, mock_container):
+async def test_handle_group_message_snapshot_human_sender(agent_cfg_autonomous, mock_container):
     """``_handle_group_message`` debe poblar ``_last_group_sender[chat_id]`` con
     sender_name/username/first_name/last_name cuando llega un humano."""
     bot = _build_bot(agent_cfg_autonomous, mock_container)
@@ -118,7 +118,7 @@ async def test_handle_group_message_snapshot_sender_humano(agent_cfg_autonomous,
     assert snap["sender_name"] is not None  # compose_sender_identity arma algo no vacío
 
 
-async def test_handle_group_message_no_snapshot_si_remitente_es_bot(
+async def test_handle_group_message_no_snapshot_if_sender_is_bot(
     agent_cfg_autonomous, mock_container
 ):
     """Bots no actualizan ``_last_group_sender`` — la heurística es "última persona humana"."""
@@ -145,7 +145,7 @@ async def test_handle_group_message_no_snapshot_si_remitente_es_bot(
     assert snap["username"] == "maria"
 
 
-async def test_handle_group_message_ultimo_sobrescribe(agent_cfg_autonomous, mock_container):
+async def test_handle_group_message_last_overwrites(agent_cfg_autonomous, mock_container):
     """Llegan dos humanos consecutivos: el último gana."""
     bot = _build_bot(agent_cfg_autonomous, mock_container)
     bot._groups.bot_username = "inaki_bot"
@@ -168,7 +168,7 @@ async def test_handle_group_message_ultimo_sobrescribe(agent_cfg_autonomous, moc
 # ---------------------------------------------------------------------------
 
 
-async def test_run_group_pipeline_inyecta_sender_desde_snapshot(
+async def test_run_group_pipeline_injects_sender_from_snapshot(
     agent_cfg_autonomous, mock_container
 ):
     """``_run_group_pipeline`` debe leer ``_last_group_sender`` y armar el
@@ -195,7 +195,7 @@ async def test_run_group_pipeline_inyecta_sender_desde_snapshot(
     assert ctx.last_name == "Pérez"
 
 
-async def test_run_group_pipeline_sin_snapshot_deja_sender_none(
+async def test_run_group_pipeline_without_snapshot_leaves_sender_none(
     agent_cfg_autonomous, mock_container
 ):
     """Si ``_last_group_sender`` no tiene entrada para el chat, los 4 sender_*
@@ -220,7 +220,7 @@ async def test_run_group_pipeline_sin_snapshot_deja_sender_none(
 # ---------------------------------------------------------------------------
 
 
-async def test_handle_group_message_preformatted_persiste_el_bloque(
+async def test_handle_group_message_preformatted_persists_the_block(
     agent_cfg_autonomous, mock_container
 ):
     """Con ``preformatted=True`` (bloques de attachments de media.py) se persiste
@@ -233,16 +233,16 @@ async def test_handle_group_message_preformatted_persiste_el_bloque(
     bot._groups.schedule_flush = MagicMock()
 
     update = _human_update(chat_id=-100123, username="juan", text=None)
-    bloque = "@album (2 items):\n@photo at /ws/1.jpg\n@photo at /ws/2.jpg"
+    block = "@album (2 items):\n@photo at /ws/1.jpg\n@photo at /ws/2.jpg"
 
-    await bot._groups.handle_message(update, bloque, "supergroup", preformatted=True)
+    await bot._groups.handle_message(update, block, "supergroup", preformatted=True)
 
     mock_container.history.record_user_message.assert_awaited_once()
-    persistido = mock_container.history.record_user_message.await_args.args[0]
-    assert persistido == f"@juan (Juan Pérez) sent:\n{bloque}"
+    persisted = mock_container.history.record_user_message.await_args.args[0]
+    assert persisted == f"@juan (Juan Pérez) sent:\n{block}"
 
 
-async def test_handle_group_message_texto_plano_sigue_usando_format_group_message(
+async def test_handle_group_message_plain_text_still_uses_format_group_message(
     agent_cfg_autonomous, mock_container
 ):
     """Sin ``preformatted`` el path legacy no cambia: el contenido persistido
@@ -256,5 +256,5 @@ async def test_handle_group_message_texto_plano_sigue_usando_format_group_messag
 
     await bot._groups.handle_message(update, "hola grupo", "supergroup")
 
-    persistido = mock_container.history.record_user_message.await_args.args[0]
-    assert persistido == "@juan (Juan Pérez) said: hola grupo"
+    persisted = mock_container.history.record_user_message.await_args.args[0]
+    assert persisted == "@juan (Juan Pérez) said: hola grupo"

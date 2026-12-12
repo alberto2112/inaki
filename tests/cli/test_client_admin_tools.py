@@ -77,7 +77,7 @@ def test_list_tools_happy_path(client: DaemonClient) -> None:
     assert kwargs["params"]["agent_id"] == "dev"
 
 
-def test_list_tools_envia_auth_header(client: DaemonClient) -> None:
+def test_list_tools_sends_auth_header(client: DaemonClient) -> None:
     """list_tools incluye X-Admin-Key en headers."""
     with patch("httpx.get") as mock_get:
         mock_resp = MagicMock(status_code=200)
@@ -145,7 +145,7 @@ def test_invoke_tool_happy_path(client: DaemonClient) -> None:
     assert kwargs["json"]["args"] == {"query": "Python"}
 
 
-def test_invoke_tool_body_correcto_sin_args(client: DaemonClient) -> None:
+def test_invoke_tool_correct_body_without_args(client: DaemonClient) -> None:
     """invoke_tool sin args envía args={} en el body."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -162,7 +162,7 @@ def test_invoke_tool_body_correcto_sin_args(client: DaemonClient) -> None:
     assert kwargs["json"]["args"] == {}
 
 
-def test_invoke_tool_usa_chat_timeout(client: DaemonClient) -> None:
+def test_invoke_tool_uses_chat_timeout(client: DaemonClient) -> None:
     """invoke_tool usa chat_timeout (tools pueden tardar)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -179,7 +179,7 @@ def test_invoke_tool_usa_chat_timeout(client: DaemonClient) -> None:
     assert kwargs["timeout"] == 300.0
 
 
-def test_invoke_tool_envia_auth_header(client: DaemonClient) -> None:
+def test_invoke_tool_sends_auth_header(client: DaemonClient) -> None:
     """invoke_tool incluye X-Admin-Key en headers."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -196,7 +196,7 @@ def test_invoke_tool_envia_auth_header(client: DaemonClient) -> None:
     assert kwargs["headers"]["X-Admin-Key"] == "test-key"
 
 
-def test_invoke_tool_retorna_success_false(client: DaemonClient) -> None:
+def test_invoke_tool_returns_success_false(client: DaemonClient) -> None:
     """invoke_tool retorna success=False cuando la tool no existe (HTTP 200)."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -280,7 +280,7 @@ def test_send_message_via_text_happy(client: DaemonClient) -> None:
     assert "caption" not in body
 
 
-def test_send_message_via_photo_incluye_sources(client: DaemonClient) -> None:
+def test_send_message_via_photo_includes_sources(client: DaemonClient) -> None:
     """send_message_via kind=photo incluye sources en el body."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -306,7 +306,7 @@ def test_send_message_via_photo_incluye_sources(client: DaemonClient) -> None:
     assert body["caption"] == "Mi foto"
 
 
-def test_send_message_via_campos_none_no_se_incluyen(client: DaemonClient) -> None:
+def test_send_message_via_none_fields_not_included(client: DaemonClient) -> None:
     """Los campos None (sources, caption, text) no aparecen en el body enviado."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -333,7 +333,7 @@ def test_send_message_via_campos_none_no_se_incluyen(client: DaemonClient) -> No
     assert "caption" not in body
 
 
-def test_send_message_via_url_correcta(client: DaemonClient) -> None:
+def test_send_message_via_correct_url(client: DaemonClient) -> None:
     """send_message_via hace POST a /admin/send."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)
@@ -350,7 +350,7 @@ def test_send_message_via_url_correcta(client: DaemonClient) -> None:
     assert args[0].endswith("/admin/send")
 
 
-def test_send_message_via_envia_auth_header(client: DaemonClient) -> None:
+def test_send_message_via_sends_auth_header(client: DaemonClient) -> None:
     """send_message_via incluye X-Admin-Key en headers."""
     with patch("httpx.post") as mock_post:
         mock_resp = MagicMock(status_code=200)

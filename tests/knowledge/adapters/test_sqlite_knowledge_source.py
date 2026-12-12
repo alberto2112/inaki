@@ -35,8 +35,8 @@ def _make_vec(val: float, dim: int = EXPECTED_EMBEDDING_DIM) -> list[float]:
     """Genera un vector L2-normalizado de dimensión `dim`."""
     vec = [0.0] * dim
     vec[0] = val
-    norma = (sum(x**2 for x in vec)) ** 0.5 or 1.0
-    return [x / norma for x in vec]
+    norm = (sum(x**2 for x in vec)) ** 0.5 or 1.0
+    return [x / norm for x in vec]
 
 
 def _create_valid_db(db_path: Path, dim: int = EXPECTED_EMBEDDING_DIM) -> None:
@@ -111,13 +111,13 @@ class TestSqliteKnowledgeSourceValid:
             db_path=str(db_path),
         )
 
-        resultados = await source.search(vec, top_k=5, min_score=0.0)
+        results = await source.search(vec, top_k=5, min_score=0.0)
 
-        assert len(resultados) == 1
-        assert resultados[0].content == "contenido de prueba"
-        assert resultados[0].source_id == "test-sqlite"
-        assert -1.0 <= resultados[0].score <= 1.0
-        assert resultados[0].metadata["source_path"] == "/ruta/doc.md"
+        assert len(results) == 1
+        assert results[0].content == "contenido de prueba"
+        assert results[0].source_id == "test-sqlite"
+        assert -1.0 <= results[0].score <= 1.0
+        assert results[0].metadata["source_path"] == "/ruta/doc.md"
 
     async def test_source_id_propagates(self, tmp_path: Path) -> None:
         """source_id debe aparecer en todos los KnowledgeChunks retornados."""
@@ -134,10 +134,10 @@ class TestSqliteKnowledgeSourceValid:
             db_path=str(db_path),
         )
 
-        resultados = await source.search(vec, top_k=10, min_score=0.0)
+        results = await source.search(vec, top_k=10, min_score=0.0)
 
-        assert len(resultados) == 2
-        assert all(r.source_id == "mi-fuente" for r in resultados)
+        assert len(results) == 2
+        assert all(r.source_id == "mi-fuente" for r in results)
 
     async def test_min_score_clamp(self, tmp_path: Path) -> None:
         """Resultados con score < min_score deben ser descartados."""
@@ -145,9 +145,9 @@ class TestSqliteKnowledgeSourceValid:
         _create_valid_db(db_path)
 
         # Vectores opuestos → score ≈ -1 (muy baja similitud)
-        vec_indexado = _make_vec(1.0)
+        indexed_vec = _make_vec(1.0)
         vec_query = _make_vec(-1.0)
-        _insert_chunk(db_path, "contenido opuesto", vec_indexado)
+        _insert_chunk(db_path, "contenido opuesto", indexed_vec)
 
         source = SqliteKnowledgeSource(
             source_id="minscore-src",
@@ -156,8 +156,8 @@ class TestSqliteKnowledgeSourceValid:
         )
 
         # Con min_score=0.9, los resultados de baja similitud se descartan
-        resultados = await source.search(vec_query, top_k=5, min_score=0.9)
-        assert resultados == []
+        results = await source.search(vec_query, top_k=5, min_score=0.9)
+        assert results == []
 
     async def test_empty_query_vec_returns_empty(self, tmp_path: Path) -> None:
         """Un query_vec vacío retorna lista vacía sin explotar."""
@@ -170,8 +170,8 @@ class TestSqliteKnowledgeSourceValid:
             db_path=str(db_path),
         )
 
-        resultados = await source.search([], top_k=5, min_score=0.0)
-        assert resultados == []
+        results = await source.search([], top_k=5, min_score=0.0)
+        assert results == []
 
     async def test_metadata_json_propagates(self, tmp_path: Path) -> None:
         """Los campos de metadata_json deben aparecer en KnowledgeChunk.metadata."""
@@ -192,11 +192,11 @@ class TestSqliteKnowledgeSourceValid:
             db_path=str(db_path),
         )
 
-        resultados = await source.search(vec, top_k=5, min_score=0.0)
+        results = await source.search(vec, top_k=5, min_score=0.0)
 
-        assert len(resultados) == 1
-        assert resultados[0].metadata["capitulo"] == "intro"
-        assert resultados[0].metadata["pagina"] == 1
+        assert len(results) == 1
+        assert results[0].metadata["capitulo"] == "intro"
+        assert results[0].metadata["pagina"] == 1
 
 
 class TestSqliteKnowledgeSourceValidationErrors:

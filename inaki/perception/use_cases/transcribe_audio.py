@@ -47,7 +47,7 @@ class TranscribeAudioUseCase:
             TranscriptionError: fallo del provider (red, formato, cuota).
         """
         self.check_size(declared_size or len(audio))
-        texto = await self._provider.transcribe(audio, mime_type, language=self._settings.language)
-        if not texto or not texto.strip():
+        text = await self._provider.transcribe(audio, mime_type, language=self._settings.language)
+        if not text or not text.strip():
             raise EmptyTranscriptionError("La transcripción vino vacía.")
-        return texto
+        return text

@@ -127,40 +127,38 @@ class EmbeddingDimensionMismatchError(FaceRegistryError):
     borrar faces.db y re-enrolar todas las personas.
     """
 
-    def __init__(self, esperada: int, encontrada: int, modelo: str) -> None:
+    def __init__(self, expected: int, found: int, model: str) -> None:
         super().__init__(
             f"Dimensión de embedding incompatible: la base de datos faces.db espera "
-            f"{esperada} dimensiones (modelo '{modelo}' del schema guardado), "
-            f"pero el modelo configurado produce {encontrada}. "
+            f"{expected} dimensiones (modelo '{model}' del schema guardado), "
+            f"pero el modelo configurado produce {found}. "
             f"Para resolver: detener el daemon, borrar ~/.inaki/data/faces.db y "
             f"reiniciar. Se perderán todas las caras registradas — volver a enrolar."
         )
-        self.esperada = esperada
-        self.encontrada = encontrada
-        self.modelo = modelo
+        self.expected = expected
+        self.found = found
+        self.model = model
 
 
 class UnknownVisionProviderError(VisionError):
     """El proveedor de visión solicitado no está registrado en la factory."""
 
-    def __init__(self, provider: str, disponibles: list[str]) -> None:
-        super().__init__(
-            f"Proveedor de visión desconocido: '{provider}'. Disponibles: {disponibles}"
-        )
+    def __init__(self, provider: str, available: list[str]) -> None:
+        super().__init__(f"Proveedor de visión desconocido: '{provider}'. Disponibles: {available}")
         self.provider = provider
-        self.disponibles = disponibles
+        self.available = available
 
 
 class UnknownSceneProviderError(SceneDescriptionError):
     """El proveedor de descripción de escena solicitado no está registrado en la factory."""
 
-    def __init__(self, provider: str, disponibles: list[str]) -> None:
+    def __init__(self, provider: str, available: list[str]) -> None:
         super().__init__(
             f"Proveedor de descripción de escena desconocido: '{provider}'. "
-            f"Disponibles: {disponibles}"
+            f"Disponibles: {available}"
         )
         self.provider = provider
-        self.disponibles = disponibles
+        self.available = available
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +224,7 @@ class DaemonAuthError(DaemonClientError):
 # ---------------------------------------------------------------------------
 
 
-class AgentYaExisteError(InakiError):
+class AgentAlreadyExistsError(InakiError):
     """El id de agente ya está ocupado — no se puede crear un agente con ese id."""
 
     def __init__(self, agent_id: str) -> None:
@@ -234,34 +232,34 @@ class AgentYaExisteError(InakiError):
         self.agent_id = agent_id
 
 
-class ReferenciaInvalidaError(InakiError):
+class InvalidReferenceError(InakiError):
     """Una referencia cruzada en la config apunta a un recurso inexistente."""
 
-    def __init__(self, campo: str, valor: str, disponibles: list[str]) -> None:
+    def __init__(self, field: str, value: str, available: list[str]) -> None:
         super().__init__(
-            f"Referencia inválida: '{campo}' apunta a '{valor}', "
-            f"que no existe. Disponibles: {disponibles}"
+            f"Referencia inválida: '{field}' apunta a '{value}', "
+            f"que no existe. Disponibles: {available}"
         )
-        self.campo = campo
-        self.valor = valor
-        self.disponibles = disponibles
+        self.field = field
+        self.value = value
+        self.available = available
 
 
 class IdentityError(InakiError):
     """Base de los errores de identidad de usuario."""
 
 
-class TokenInvalidoError(IdentityError):
+class InvalidTokenError(IdentityError):
     """El token de registro no existe, venció, ya se usó o no es canjeable."""
 
 
-class CanjesAgotadosError(IdentityError):
+class RedemptionsExhaustedError(IdentityError):
     """Se superó el límite de canjes fallidos por hora."""
 
 
-class UsuarioYaExisteError(IdentityError):
+class UserAlreadyExistsError(IdentityError):
     """Ya existe un usuario con ese slug."""
 
 
-class UsuarioNoEncontradoError(IdentityError):
+class UserNotFoundError(IdentityError):
     """El usuario pedido no existe."""

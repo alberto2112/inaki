@@ -1,7 +1,7 @@
 """Fixtures de los tests de camino dorado (red de seguridad del refactor modular).
 
 Principio: piezas REALES en todo lo que el refactor va a mover (loader de config,
-``ensamblar``, use cases, SQLite de historial/memoria/scheduler, scope registry),
+``assemble``, use cases, SQLite de historial/memoria/scheduler, scope registry),
 y fakes SOLO en los bordes externos que no dependen de nosotros: el LLM, el
 embedder (modelo ONNX) y la API de Telegram.
 
@@ -23,7 +23,7 @@ from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.shared.message import Message
-from tests.agentes_en_disco import escribir_agente
+from tests.agents_on_disk import write_agent
 
 # Nombre que ``resolve_provider_name`` lee del módulo del embedder (clave del cache).
 PROVIDER_NAME = "fake-golden"
@@ -31,15 +31,15 @@ PROVIDER_NAME = "fake-golden"
 AGENT_ID = "asistente"
 USER_ID = "42"
 TELEGRAM_TOKEN = "123456:fake-token-golden"
-RESPUESTA_LLM = "Hola, soy la respuesta del LLM falso."
+LLM_RESPONSE = "Hola, soy la respuesta del LLM falso."
 
 
 class FakeLLM(ILLMProvider):
     """Devuelve siempre la misma respuesta de texto y registra lo que le pidieron."""
 
-    def __init__(self, respuesta: str = RESPUESTA_LLM) -> None:
-        self.respuesta = respuesta
-        self.llamadas: list[dict] = []
+    def __init__(self, response: str = LLM_RESPONSE) -> None:
+        self.response = response
+        self.calls: list[dict] = []
 
     async def complete(
         self,
@@ -47,13 +47,13 @@ class FakeLLM(ILLMProvider):
         system_prompt: str,
         tools: list[dict] | None = None,
     ) -> LLMResponse:
-        self.llamadas.append(
+        self.calls.append(
             {"messages": list(messages), "system_prompt": system_prompt, "tools": tools}
         )
-        return LLMResponse.of_text(self.respuesta)
+        return LLMResponse.of_text(self.response)
 
     async def stream(self, messages: list[Message], system_prompt: str) -> AsyncIterator[str]:
-        yield self.respuesta
+        yield self.response
 
 
 class FakeEmbedder(IEmbeddingProvider):
@@ -115,7 +115,7 @@ def config_files(home: Path) -> tuple[Path, Path]:
         ),
         encoding="utf-8",
     )
-    escribir_agente(
+    write_agent(
         agents_dir,
         AGENT_ID,
         textwrap.dedent(
@@ -138,7 +138,7 @@ def fake_llm() -> FakeLLM:
 
 
 @pytest.fixture
-def bordes_externos(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLM) -> FakeLLM:
+def external_edges(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLM) -> FakeLLM:
     """Sustituye las factories de LLM y embedding por los fakes.
 
     Se parchea la clase en el ``wiring.py`` de su módulo: es el único sitio que
@@ -153,13 +153,13 @@ def bordes_externos(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLM) -> FakeL
 
 
 @pytest.fixture
-def app_container(config_files: tuple[Path, Path], bordes_externos: FakeLLM):
+def app_container(config_files: tuple[Path, Path], external_edges: FakeLLM):
     """El composition root REAL: mismo camino que ``inaki daemon``."""
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
-    from inaki.app.assembly import ensamblar
+    from inaki.app.assembly import assemble
 
     config_dir, agents_dir = config_files
     ensure_user_config(config_dir, agents_dir)
     global_config, global_raw = load_global_config(config_dir)
     registry = AgentRegistry(agents_dir, global_raw)
-    return ensamblar(global_config, registry, config_dir=config_dir)
+    return assemble(global_config, registry, config_dir=config_dir)

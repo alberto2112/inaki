@@ -22,7 +22,7 @@ TOOL_NAME = "scheduler"
 
 
 @dataclass(frozen=True)
-class Contexto:
+class Context:
     """Colaboradores de la tool, compartidos por todas las operaciones.
 
     ``uc`` es el CRUD (``ISchedulerUseCase``); ``runner`` el motor de ejecución

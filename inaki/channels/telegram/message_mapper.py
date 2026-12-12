@@ -101,10 +101,10 @@ async def extract_photo_payload(message) -> tuple[bytes, str, int] | None:
 
 
 # Telegram limita first_name/last_name a 64 caracteres; el tope cubre el nombre completo.
-_MAX_NOMBRE_REMITENTE = 64
+_MAX_SENDER_NAME = 64
 
 
-def _sanear_nombre(nombre: str) -> str:
+def _sanitize_name(name: str) -> str:
     """Neutraliza un nombre visible para embeberlo en el prefijo del historial.
 
     El ``username`` de Telegram es ``[a-zA-Z0-9_]`` y único; el nombre visible es
@@ -113,10 +113,10 @@ def _sanear_nombre(nombre: str) -> str:
     turno falso en el historial. Se colapsan espacios y saltos de línea, se
     quitan los paréntesis y los caracteres de control, y se trunca.
     """
-    limpio = "".join(c for c in nombre if c.isprintable() or c.isspace())
-    limpio = limpio.replace("(", "").replace(")", "")
-    limpio = " ".join(limpio.split())
-    return limpio[:_MAX_NOMBRE_REMITENTE].strip()
+    clean = "".join(c for c in name if c.isprintable() or c.isspace())
+    clean = clean.replace("(", "").replace(")", "")
+    clean = " ".join(clean.split())
+    return clean[:_MAX_SENDER_NAME].strip()
 
 
 def format_sender(
@@ -138,17 +138,17 @@ def format_sender(
     emisor de un grupo.
     """
 
-    def _texto(valor: object) -> str:
+    def _text(value: object) -> str:
         # Solo strings: un stub (o un campo ausente) no debe colarse como texto.
-        return valor if isinstance(valor, str) else ""
+        return value if isinstance(value, str) else ""
 
-    handle = _texto(username).strip().lstrip("@")
-    nombre = _sanear_nombre(f"{_texto(first_name)} {_texto(last_name)}")
-    if handle and nombre:
-        return f"@{handle} ({nombre})"
+    handle = _text(username).strip().lstrip("@")
+    name = _sanitize_name(f"{_text(first_name)} {_text(last_name)}")
+    if handle and name:
+        return f"@{handle} ({name})"
     if handle:
         return f"@{handle}"
-    return nombre or None
+    return name or None
 
 
 def extract_sender_name(message) -> str:
@@ -163,12 +163,12 @@ def extract_sender_name(message) -> str:
     from_user = getattr(message, "from_user", None)
     if from_user is None:
         return "anonimo"
-    rotulo = format_sender(
+    label = format_sender(
         getattr(from_user, "username", None),
         getattr(from_user, "first_name", None),
         getattr(from_user, "last_name", None),
     )
-    return rotulo or "anonimo"
+    return label or "anonimo"
 
 
 def compose_sender_identity(message) -> str | None:
@@ -205,10 +205,10 @@ def compose_sender_identity(message) -> str | None:
     username = (getattr(from_user, "username", None) or "").strip()
 
     if first_name:
-        nombre = f"{first_name} {last_name}".strip() if last_name else first_name
+        name = f"{first_name} {last_name}".strip() if last_name else first_name
         if username:
-            return f"{nombre} (@{username})"
-        return nombre
+            return f"{name} (@{username})"
+        return name
 
     # Defensa: first_name es requerido por la API real de Telegram, pero los stubs
     # de test pueden omitirlo. Si igual hay username, lo devolvemos como @handle.
@@ -240,38 +240,38 @@ def format_group_message(message) -> str:
     """
     location = getattr(message, "location", None)
     if location and not getattr(location, "live_period", None):
-        texto = f"{{GPS:{location.latitude},{location.longitude}}}"
+        text = f"{{GPS:{location.latitude},{location.longitude}}}"
     else:
-        texto = (message.text or "").strip()
+        text = (message.text or "").strip()
 
-    remitente = extract_sender_name(message)
+    sender = extract_sender_name(message)
 
     reply = getattr(message, "reply_to_message", None)
     if reply is not None:
-        nombre_original = extract_sender_name(reply)
-        texto_original = (getattr(reply, "text", None) or "").strip()[:64]
-        return f"{remitente} reply to {nombre_original} [{texto_original}]: {texto}"
+        original_name = extract_sender_name(reply)
+        original_text = (getattr(reply, "text", None) or "").strip()[:64]
+        return f"{sender} reply to {original_name} [{original_text}]: {text}"
 
-    return f"{remitente} said: {texto}"
+    return f"{sender} said: {text}"
 
 
-def _texto_y_entidades(message) -> tuple[str, list]:
+def _text_and_entities(message) -> tuple[str, list]:
     """Texto del mensaje y sus entidades — o el caption y las suyas si es un media.
 
     Telegram separa las dos: una foto con "@bot ¿qué es esto?" trae la mención en
     ``caption_entities`` y ``entities`` vacío. Sin esto, mencionar al bot en el
     caption de una foto, audio o álbum no contaba como mención.
     """
-    texto = getattr(message, "text", None)
-    if isinstance(texto, str) and texto:
-        return texto, list(getattr(message, "entities", None) or [])
+    text = getattr(message, "text", None)
+    if isinstance(text, str) and text:
+        return text, list(getattr(message, "entities", None) or [])
     caption = getattr(message, "caption", None)
     if isinstance(caption, str) and caption:
         return caption, list(getattr(message, "caption_entities", None) or [])
-    return texto or "", list(getattr(message, "entities", None) or [])
+    return text or "", list(getattr(message, "entities", None) or [])
 
 
-def hay_menciones(message) -> bool:
+def has_mentions(message) -> bool:
     """Devuelve ``True`` si el mensaje contiene al menos una entidad de tipo mención.
 
     Detecta ``mention`` (``@usuario``) y ``text_mention`` (usuario sin username público).
@@ -281,7 +281,7 @@ def hay_menciones(message) -> bool:
     Args:
         message: Objeto ``telegram.Message`` con ``entities`` (o ``caption_entities``).
     """
-    _, entities = _texto_y_entidades(message)
+    _, entities = _text_and_entities(message)
     return any(getattr(e, "type", None) in ("mention", "text_mention") for e in entities)
 
 
@@ -299,29 +299,29 @@ def detect_mention(message, bot_username: str) -> bool:
     Returns:
         ``True`` si alguna entidad menciona al bot; ``False`` en caso contrario.
     """
-    texto, entities = _texto_y_entidades(message)
+    text, entities = _text_and_entities(message)
 
     for entity in entities:
-        tipo = getattr(entity, "type", None)
+        kind = getattr(entity, "type", None)
 
-        if tipo == "mention":
+        if kind == "mention":
             # La entidad incluye el '@' — extraemos el substring y comparamos sin '@'.
-            fragmento = texto[entity.offset : entity.offset + entity.length]
-            if fragmento.lstrip("@") == bot_username:
+            fragment = text[entity.offset : entity.offset + entity.length]
+            if fragment.lstrip("@") == bot_username:
                 return True
 
-        elif tipo == "text_mention":
+        elif kind == "text_mention":
             # Usuario sin username público — comparamos por username del objeto User.
-            usuario = getattr(entity, "user", None)
-            if usuario is not None:
-                username_entidad = getattr(usuario, "username", None)
-                if username_entidad == bot_username:
+            user = getattr(entity, "user", None)
+            if user is not None:
+                entity_username = getattr(user, "username", None)
+                if entity_username == bot_username:
                     return True
 
     return False
 
 
-def es_reply_a(message, bot_username: str) -> bool:
+def is_reply_to(message, bot_username: str) -> bool:
     """Devuelve ``True`` si el mensaje es un reply a un mensaje del bot indicado."""
     reply = getattr(message, "reply_to_message", None)
     if reply is None:
@@ -332,7 +332,7 @@ def es_reply_a(message, bot_username: str) -> bool:
     return getattr(reply_from, "username", None) == bot_username
 
 
-def es_reply_a_bot(message) -> bool:
+def is_reply_to_bot(message) -> bool:
     """Devuelve ``True`` si el mensaje es un reply a CUALQUIER usuario marcado como bot."""
     reply = getattr(message, "reply_to_message", None)
     if reply is None:
@@ -343,23 +343,23 @@ def es_reply_a_bot(message) -> bool:
     return bool(getattr(reply_from, "is_bot", False))
 
 
-def dirigido_a(message, bot_username: str) -> bool:
+def addressed_to(message, bot_username: str) -> bool:
     """Devuelve ``True`` si el mensaje está dirigido al bot indicado.
 
     Un mensaje está dirigido a un bot si lo menciona explícitamente (``@username``)
     o si es un reply a un mensaje suyo. Reply ≡ mención implícita.
     """
-    return detect_mention(message, bot_username) or es_reply_a(message, bot_username)
+    return detect_mention(message, bot_username) or is_reply_to(message, bot_username)
 
 
-def hay_destinatario_explicito(message) -> bool:
+def has_explicit_recipient(message) -> bool:
     """Devuelve ``True`` si el mensaje apunta a un destinatario concreto.
 
     Cuenta como destinatario explícito:
     - Una mención (``@usuario`` o text_mention).
     - Un reply a un usuario marcado como bot.
     """
-    return hay_menciones(message) or es_reply_a_bot(message)
+    return has_mentions(message) or is_reply_to_bot(message)
 
 
 def format_response(response: str) -> str:
@@ -389,10 +389,10 @@ _PARSE_ERROR_HINTS: tuple[str, ...] = (
 )
 
 
-def es_error_de_parseo(exc: BadRequest) -> bool:
+def is_parse_error(exc: BadRequest) -> bool:
     """``True`` si el ``BadRequest`` viene de un HTML que Telegram no pudo parsear."""
-    mensaje = str(exc).lower()
-    return any(hint in mensaje for hint in _PARSE_ERROR_HINTS)
+    message = str(exc).lower()
+    return any(hint in message for hint in _PARSE_ERROR_HINTS)
 
 
 # Límite duro de Telegram para el texto de un mensaje (4096 chars). El formateo a
@@ -415,21 +415,21 @@ def split_message(text: str, limit: int = _CHUNK_CHARS) -> list[str]:
 
     chunks: list[str] = []
     actual = ""
-    for linea in text.split("\n"):
+    for line in text.split("\n"):
         # Una línea sola más larga que el límite → cortarla en pedazos duros.
-        while len(linea) > limit:
+        while len(line) > limit:
             if actual:
                 chunks.append(actual)
                 actual = ""
-            chunks.append(linea[:limit])
-            linea = linea[limit:]
-        candidato = f"{actual}\n{linea}" if actual else linea
-        if len(candidato) <= limit:
-            actual = candidato
+            chunks.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{actual}\n{line}" if actual else line
+        if len(candidate) <= limit:
+            actual = candidate
         else:
             if actual:
                 chunks.append(actual)
-            actual = linea
+            actual = line
     if actual:
         chunks.append(actual)
     return chunks
@@ -462,19 +462,19 @@ async def send_html_or_plain(
             ``bot.send_message`` (cada call-site pasa su propio closure).
         response: la respuesta markdown del LLM, sin formatear.
     """
-    for fragmento in split_message(response):
-        await _send_fragmento(send, fragmento)
+    for fragment in split_message(response):
+        await _send_fragment(send, fragment)
 
 
 # Reintentos de red al ENTREGAR un mensaje. Solo se reintenta cuando tenemos
-# CERTEZA de que el request no llegó a Telegram (ver ``_envio_no_llego``): un
+# CERTEZA de que el request no llegó a Telegram (ver ``_send_did_not_arrive``): un
 # ReadTimeout/WriteTimeout pudo haberse entregado y reintentar duplicaría el
 # mensaje en el chat — Telegram no tiene idempotency keys para ``sendMessage``.
 _SEND_RETRY_ATTEMPTS = 3
 _SEND_RETRY_BASE_DELAY = 0.5
 
 
-def _envio_no_llego(exc: NetworkError) -> bool:
+def _send_did_not_arrive(exc: NetworkError) -> bool:
     """``True`` si el fallo garantiza que el mensaje NUNCA llegó a Telegram.
 
     Casos seguros de reintentar: la conexión no se estableció (``ConnectTimeout`` /
@@ -485,8 +485,8 @@ def _envio_no_llego(exc: NetworkError) -> bool:
     mensaje. La discriminación se hace por ``__cause__`` (la excepción ``httpx``
     original que ptb preserva con ``raise TimedOut from err``).
     """
-    causa = exc.__cause__
-    if isinstance(causa, (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError)):
+    cause = exc.__cause__
+    if isinstance(cause, (httpx.PoolTimeout, httpx.ConnectTimeout, httpx.ConnectError)):
         return True
     # Defensa por si ``__cause__`` se perdiera: ptb marca el PoolTimeout con el
     # texto "Request was *not* sent to Telegram" (los asteriscos rompen "not sent",
@@ -494,26 +494,26 @@ def _envio_no_llego(exc: NetworkError) -> bool:
     return "sent to Telegram" in str(exc)
 
 
-async def _send_con_reintento(make_send: Callable[[], Awaitable[Any]]) -> Any:
+async def _send_with_retry(make_send: Callable[[], Awaitable[Any]]) -> Any:
     """Ejecuta ``make_send()`` reintentando SOLO fallos de red donde el mensaje no llegó.
 
     ``BadRequest`` (HTML mal formado, chat inexistente) se re-lanza sin reintentar:
     reintentar un request malformado es inútil y su fallback a texto plano lo
-    maneja ``_send_fragmento``. Backoff lineal (0.5s, 1s) entre intentos.
+    maneja ``_send_fragment``. Backoff lineal (0.5s, 1s) entre intentos.
     """
-    for intento in range(1, _SEND_RETRY_ATTEMPTS + 1):
+    for attempt in range(1, _SEND_RETRY_ATTEMPTS + 1):
         try:
             return await make_send()
         except BadRequest:
             raise
         except (TimedOut, NetworkError) as exc:
-            if intento == _SEND_RETRY_ATTEMPTS or not _envio_no_llego(exc):
+            if attempt == _SEND_RETRY_ATTEMPTS or not _send_did_not_arrive(exc):
                 raise
-            delay = _SEND_RETRY_BASE_DELAY * intento
+            delay = _SEND_RETRY_BASE_DELAY * attempt
             logger.warning(
                 "Telegram: envío falló (intento %d/%d, el mensaje no llegó), "
                 "reintento en %.1fs: %s",
-                intento,
+                attempt,
                 _SEND_RETRY_ATTEMPTS,
                 delay,
                 exc,
@@ -521,18 +521,18 @@ async def _send_con_reintento(make_send: Callable[[], Awaitable[Any]]) -> Any:
             await asyncio.sleep(delay)
 
 
-async def _send_fragmento(
+async def _send_fragment(
     send: Callable[[str, ParseMode | None], Awaitable[Any]],
-    fragmento: str,
+    fragment: str,
 ) -> None:
     """Envía UN fragmento: HTML primero, fallback a texto plano ante error de parseo."""
     try:
-        await _send_con_reintento(lambda: send(format_response(fragmento), ParseMode.HTML))
+        await _send_with_retry(lambda: send(format_response(fragment), ParseMode.HTML))
     except BadRequest as exc:
-        if not es_error_de_parseo(exc):
+        if not is_parse_error(exc):
             raise
         logger.warning("Telegram rechazó el HTML; reintento en texto plano: %s", exc)
-        await _send_con_reintento(lambda: send(fragmento, None))
+        await _send_with_retry(lambda: send(fragment, None))
 
 
 # Límite duro de Telegram para el caption de un media (1024 chars) — MUY por
@@ -566,13 +566,13 @@ def format_caption(caption: str | None) -> tuple[str | None, ParseMode | None]:
     """
     if caption is None or not caption.strip():
         return caption, None
-    renderizado = format_response(caption)
-    if not renderizado or len(renderizado) > _TELEGRAM_MAX_CAPTION_CHARS:
+    rendered = format_response(caption)
+    if not rendered or len(rendered) > _TELEGRAM_MAX_CAPTION_CHARS:
         return caption, None
-    return renderizado, ParseMode.HTML
+    return rendered, ParseMode.HTML
 
 
-def rebobinar(media: Any) -> None:
+def rewind(media: Any) -> None:
     """Devuelve un handle de fichero al byte 0, si es que lo es y se puede.
 
     Reintentar un envío de media SIN rebobinar sube un fichero VACÍO:
@@ -609,15 +609,15 @@ async def send_caption_or_plain(
         media: el payload del media, para rebobinarlo antes de reintentar. Se
             ignora si no es un handle seekable.
     """
-    texto, modo = format_caption(caption)
+    text, mode = format_caption(caption)
     try:
-        await send(texto, modo)
+        await send(text, mode)
     except BadRequest as exc:
         # Sin parse_mode no hay HTML que culpar: el fallo es otro y sube tal cual.
-        if modo is None or not es_error_de_parseo(exc):
+        if mode is None or not is_parse_error(exc):
             raise
         logger.warning("Telegram rechazó el caption HTML; reintento en texto plano: %s", exc)
-        rebobinar(media)
+        rewind(media)
         await send(caption, None)
 
 
@@ -669,16 +669,14 @@ def _render_inline(token: Token) -> str:
 # Una cita pasa a colapsable (<blockquote expandable>) cuando es lo bastante larga
 # como para comerse la pantalla: Telegram la pliega con un "mostrar más". Umbrales
 # por criterio — sin knob de config (uso doméstico, ver CLAUDE.md).
-_BLOCKQUOTE_EXPAND_MIN_LINEAS = 4
+_BLOCKQUOTE_EXPAND_MIN_LINES = 4
 _BLOCKQUOTE_EXPAND_MIN_CHARS = 280
 
 
-def _cita_es_larga(inner_html: str) -> bool:
+def _quote_is_long(inner_html: str) -> bool:
     """``True`` si la cita amerita render colapsable por su largo."""
-    lineas = inner_html.count("\n") + 1
-    return (
-        lineas >= _BLOCKQUOTE_EXPAND_MIN_LINEAS or len(inner_html) >= _BLOCKQUOTE_EXPAND_MIN_CHARS
-    )
+    lines = inner_html.count("\n") + 1
+    return lines >= _BLOCKQUOTE_EXPAND_MIN_LINES or len(inner_html) >= _BLOCKQUOTE_EXPAND_MIN_CHARS
 
 
 def _render(tokens: list[Token]) -> str:
@@ -767,7 +765,7 @@ def _render(tokens: list[Token]) -> str:
                 inner.append(tokens[j])
                 j += 1
             inner_html = _render(inner).strip()
-            tag = "blockquote expandable" if _cita_es_larga(inner_html) else "blockquote"
+            tag = "blockquote expandable" if _quote_is_long(inner_html) else "blockquote"
             out.append(f"<{tag}>{inner_html}</blockquote>\n\n")
             i = j + 1
             continue
@@ -788,7 +786,7 @@ def _render(tokens: list[Token]) -> str:
 
 
 # Tipos de chat que Telegram considera "grupos" (no privados).
-_TIPOS_GRUPO = {"group", "supergroup", "channel"}
+_GROUP_TYPES = {"group", "supergroup", "channel"}
 
 
 def _safe_optional_str(val: object) -> str | None:

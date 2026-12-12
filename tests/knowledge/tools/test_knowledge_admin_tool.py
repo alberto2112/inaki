@@ -45,7 +45,7 @@ def _make_uc() -> MagicMock:
     return uc
 
 
-class TestRuteo:
+class TestRouting:
     async def test_ingest_ok(self) -> None:
         uc = _make_uc()
         tool = KnowledgeAdminTool(manage_knowledge=uc)
@@ -57,7 +57,7 @@ class TestRuteo:
         args, kwargs = uc.ingest.call_args
         assert args[0] == Path("/tmp/x.md")
 
-    async def test_ingest_sin_path_falla(self) -> None:
+    async def test_ingest_without_path_fails(self) -> None:
         tool = KnowledgeAdminTool(manage_knowledge=_make_uc())
         res = await tool.execute(operation="ingest")
         assert not res.success
@@ -89,7 +89,7 @@ class TestRuteo:
         assert res.success
         uc.delete_document.assert_awaited_once_with("a.md", source_id=None, remove_physical=True)
 
-    async def test_delete_sin_file_path_falla(self) -> None:
+    async def test_delete_without_file_path_fails(self) -> None:
         tool = KnowledgeAdminTool(manage_knowledge=_make_uc())
         res = await tool.execute(operation="delete")
         assert not res.success
@@ -102,19 +102,19 @@ class TestRuteo:
         assert "docs" in res.output
 
 
-class TestErrores:
-    async def test_operation_requerida(self) -> None:
+class TestErrors:
+    async def test_operation_required(self) -> None:
         tool = KnowledgeAdminTool(manage_knowledge=_make_uc())
         res = await tool.execute()
         assert not res.success
 
-    async def test_operation_desconocida(self) -> None:
+    async def test_unknown_operation(self) -> None:
         tool = KnowledgeAdminTool(manage_knowledge=_make_uc())
         res = await tool.execute(operation="frobnicate")
         assert not res.success
         assert "Unknown operation" in res.output
 
-    async def test_knowledge_error_se_mapea(self) -> None:
+    async def test_knowledge_error_is_mapped(self) -> None:
         uc = _make_uc()
         uc.reindex = AsyncMock(side_effect=KnowledgeError("no hay fuentes"))
         tool = KnowledgeAdminTool(manage_knowledge=uc)
@@ -122,7 +122,7 @@ class TestErrores:
         assert not res.success
         assert "no hay fuentes" in res.output
 
-    async def test_file_not_found_se_mapea(self) -> None:
+    async def test_file_not_found_is_mapped(self) -> None:
         uc = _make_uc()
         uc.ingest = AsyncMock(side_effect=FileNotFoundError("/tmp/x.md"))
         tool = KnowledgeAdminTool(manage_knowledge=uc)

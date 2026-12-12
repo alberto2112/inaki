@@ -1,7 +1,7 @@
 """Autorización de CHATS del bot de Telegram: desde qué grupos puede hablar.
 
 Objeto puro (sin PTB, sin I/O). Quién es el remitente de un mensaje (identidad y
-privilegio de operador) ya NO se decide acá: lo decide ``CompuertaTelegram``
+privilegio de operador) ya NO se decide acá: lo decide ``TelegramGate``
 (``compuerta.py``) con el ``IIdentityGate`` del kernel. Esta clase solo conserva
 ``allowed_chat_ids`` (``is_allowed_chat``), que consultan la compuerta y el ingress de
 broadcast (que llega sin ``Update``).

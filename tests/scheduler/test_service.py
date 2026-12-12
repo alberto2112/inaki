@@ -104,7 +104,7 @@ async def test_recover_marks_missed_oneshot_as_missed(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_recover_recomputes_recurrent_next_run_sin_tocar_last_run(
+async def test_recover_recomputes_recurrent_next_run_without_touch_last_run(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     task = _make_task(
@@ -130,7 +130,7 @@ async def test_recover_recomputes_recurrent_next_run_sin_tocar_last_run(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_recover_oneshot_atrapado_en_running_pasa_a_failed(
+async def test_recover_oneshot_stuck_running_passes_failed(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """Un oneshot RUNNING al arrancar (daemon murió a mitad) → FAILED + log."""
@@ -147,7 +147,7 @@ async def test_recover_oneshot_atrapado_en_running_pasa_a_failed(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_recover_recurrente_atrapada_en_running_avanza_al_proximo_slot(
+async def test_recover_recurring_stuck_running_advances_next_slot(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """Una recurrente RUNNING al arrancar → vuelve a pending con next_run futuro."""
@@ -223,7 +223,7 @@ async def test_finalize_oneshot_sets_completed(
 
 
 @freeze_time("2025-07-01 04:00:00")  # = 06:00 en Madrid (CEST, UTC+2)
-async def test_finalize_recurrent_recomputa_cron_en_timezone_usuario(
+async def test_finalize_recurrent_recomputes_cron_timezone_user(
     mock_repo: AsyncMock,
 ) -> None:
     """Regresión del bug de doble ejecución: una task `0 6 * * *` con
@@ -252,7 +252,7 @@ async def test_finalize_recurrent_recomputa_cron_en_timezone_usuario(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_execute_recurrent_fallida_avanza_sin_morir(
+async def test_execute_recurrent_failed_advances_without_die(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     task = _make_task(task_id=120, task_kind=TaskKind.RECURRENT)
@@ -361,7 +361,7 @@ def _make_channel_task() -> ScheduledTask:
     )
 
 
-async def test_channel_send_propaga_metadata_a_tasklog(
+async def test_channel_send_propagates_metadata_tasklog(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """Tras un channel_send, el TaskLog persistido por _finalize_task debe
@@ -390,7 +390,7 @@ async def test_channel_send_propaga_metadata_a_tasklog(
     }
 
 
-async def test_dispatch_trigger_channel_send_devuelve_metadata(
+async def test_dispatch_trigger_channel_send_returns_metadata(
     service: SchedulerService,
 ) -> None:
     task = _make_channel_task()
@@ -404,7 +404,7 @@ async def test_dispatch_trigger_channel_send_devuelve_metadata(
     assert metadata == {"original_target": "cli:local", "resolved_target": "null:"}
 
 
-async def test_dispatch_trigger_consolidate_devuelve_metadata_none(
+async def test_dispatch_trigger_consolidate_returns_metadata_none(
     service: SchedulerService,
 ) -> None:
     """Payloads que no son channel_send no tienen metadata de routing."""
@@ -421,7 +421,7 @@ async def test_dispatch_trigger_consolidate_devuelve_metadata_none(
 # ---------------------------------------------------------------------------
 
 
-async def test_channel_send_persiste_en_historial_del_agente_dueno(
+async def test_channel_send_persists_history_agent_owner(
     service: SchedulerService,
 ) -> None:
     """channel_send con created_by → el envío sale por el outbound del agente dueño
@@ -437,7 +437,7 @@ async def test_channel_send_persiste_en_historial_del_agente_dueno(
     sender.assert_awaited_once_with("cli:local", "hola", agent_id="main", record_history=True)
 
 
-async def test_channel_send_agent_id_override_gana_a_created_by(
+async def test_channel_send_agent_id_override_wins_created_by(
     service: SchedulerService,
 ) -> None:
     """payload.agent_id explícito → el envío se persiste en el historial de ESE
@@ -461,7 +461,7 @@ async def test_channel_send_agent_id_override_gana_a_created_by(
     sender.assert_awaited_once_with("telegram:42", "hola", agent_id="anacleto", record_history=True)
 
 
-async def test_channel_send_agent_id_sin_created_by_persiste(
+async def test_channel_send_agent_id_without_created_by_persists(
     service: SchedulerService,
 ) -> None:
     """payload.agent_id presente aunque created_by esté vacío (origen CLI con
@@ -483,7 +483,7 @@ async def test_channel_send_agent_id_sin_created_by_persiste(
     sender.assert_awaited_once_with("telegram:42", "hola", agent_id="anacleto", record_history=True)
 
 
-async def test_channel_send_sin_created_by_no_persiste(
+async def test_channel_send_without_created_by_no_persists(
     service: SchedulerService,
 ) -> None:
     """channel_send de origen CLI (created_by vacío) → no hay agente dueño:
@@ -499,7 +499,7 @@ async def test_channel_send_sin_created_by_no_persiste(
     assert sender.await_args.kwargs["agent_id"] is None  # type: ignore[union-attr]
 
 
-async def test_channel_send_ephemeral_no_persiste(
+async def test_channel_send_ephemeral_no_persists(
     service: SchedulerService,
 ) -> None:
     """Una corrida manual (ephemeral=True) NO debe ensuciar el historial real,
@@ -537,7 +537,7 @@ def _make_agent_task(output_channel: str | None) -> ScheduledTask:
     )
 
 
-async def test_agent_send_con_output_channel_pasa_sink_construido_al_dispatcher(
+async def test_agent_send_with_output_channel_passes_sink_built_dispatcher(
     service: SchedulerService,
 ) -> None:
     """Con output_channel: ChannelRouter.build_intermediate_sink se invoca y el
@@ -564,7 +564,7 @@ async def test_agent_send_con_output_channel_pasa_sink_construido_al_dispatcher(
     assert call_kwargs["intermediate_sink"] is sentinel_sink
 
 
-async def test_agent_send_sin_output_channel_no_construye_sink(
+async def test_agent_send_without_output_channel_no_builds_sink(
     service: SchedulerService,
 ) -> None:
     """Sin output_channel: no hay sink — el dispatcher recibe None."""
@@ -584,7 +584,7 @@ async def test_agent_send_sin_output_channel_no_construye_sink(
 # ---------------------------------------------------------------------------
 
 
-async def test_run_task_now_task_inexistente_levanta_not_found(
+async def test_run_task_now_task_nonexistent_raises_not_found(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     mock_repo.get_task.return_value = None
@@ -593,7 +593,7 @@ async def test_run_task_now_task_inexistente_levanta_not_found(
         await service.run_task_now(999)
 
 
-async def test_run_task_now_no_toca_estado_de_scheduling_oneshot(
+async def test_run_task_now_no_touches_state_scheduling_oneshot(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """LA garantía clave: un oneshot disparado a mano NO pasa a COMPLETED ni se
@@ -612,7 +612,7 @@ async def test_run_task_now_no_toca_estado_de_scheduling_oneshot(
     mock_repo.save_task.assert_not_awaited()
 
 
-async def test_run_task_now_no_toca_estado_de_scheduling_recurrente(
+async def test_run_task_now_no_touches_state_scheduling_recurring(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """Una recurrente disparada a mano NO avanza next_run ni decrementa
@@ -626,7 +626,7 @@ async def test_run_task_now_no_toca_estado_de_scheduling_recurrente(
     mock_repo.update_status.assert_not_awaited()
 
 
-async def test_run_task_now_loguea_marcador_manual(
+async def test_run_task_now_logs_marker_manual(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """La corrida manual deja un TaskLog con metadata {'trigger': 'manual'}."""
@@ -650,7 +650,7 @@ async def test_run_task_now_loguea_marcador_manual(
     }
 
 
-async def test_run_task_now_falla_un_solo_intento_sin_reintentos(
+async def test_run_task_now_fails_only_attempt_without_retries(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """A diferencia de _execute_task, el run manual NO reintenta: un solo
@@ -673,7 +673,7 @@ async def test_run_task_now_falla_un_solo_intento_sin_reintentos(
     assert log.metadata == {"trigger": "manual"}
 
 
-async def test_run_task_now_respeta_log_disabled(
+async def test_run_task_now_respects_log_disabled(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """Con log_enabled=False no se persiste TaskLog (igual que el loop normal)."""
@@ -688,7 +688,7 @@ async def test_run_task_now_respeta_log_disabled(
     mock_repo.save_log.assert_not_awaited()
 
 
-async def test_run_task_now_agent_send_dispatch_es_ephemeral(
+async def test_run_task_now_agent_send_dispatch_is_ephemeral(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """LA garantía pedida: un agent_send disparado a mano NO persiste el turno —
@@ -703,7 +703,7 @@ async def test_run_task_now_agent_send_dispatch_es_ephemeral(
     assert call_kwargs["ephemeral"] is True
 
 
-async def test_execute_task_programado_agent_send_dispatch_no_es_ephemeral(
+async def test_execute_task_scheduled_agent_send_dispatch_no_is_ephemeral(
     service: SchedulerService, mock_repo: AsyncMock
 ) -> None:
     """La corrida PROGRAMADA persiste como siempre: ephemeral=False (default).

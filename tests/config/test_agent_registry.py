@@ -8,7 +8,7 @@ import pytest
 
 from inaki.config import AgentRegistry
 from inaki.shared.errors import ConfigError
-from tests.agentes_en_disco import carpeta_de_agente, escribir_agente
+from tests.agents_on_disk import agent_dir, write_agent
 
 _GLOBAL_RAW: dict = {
     "llm": {"provider": "openrouter", "model": "anthropic/claude-3-5-haiku"},
@@ -21,7 +21,7 @@ _GLOBAL_RAW: dict = {
 def _write_agent(
     agents_dir: Path, agent_id: str, name: str = "Test Agent", *, sub: bool = False
 ) -> None:
-    escribir_agente(
+    write_agent(
         agents_dir,
         agent_id,
         {
@@ -73,10 +73,10 @@ def _write_agent_with_channels(
         'system_prompt: "soy un test"\n'
         "channels:\n"
     )
-    escribir_agente(agents_dir, agent_id, header + channels_block, sub=sub)
+    write_agent(agents_dir, agent_id, header + channels_block, sub=sub)
 
 
-def test_registry_rechaza_token_telegram_duplicado(tmp_path: Path) -> None:
+def test_registry_rejects_duplicate_telegram_token(tmp_path: Path) -> None:
     """Dos agentes con el mismo token Telegram levantarían pollings en conflicto."""
     agents_dir = tmp_path / "agents"
     block = '  telegram:\n    token: "SAME-TOKEN"\n'
@@ -92,7 +92,7 @@ def test_registry_rechaza_token_telegram_duplicado(tmp_path: Path) -> None:
     assert "delegate" in msg  # guía al shape correcto
 
 
-def test_registry_permite_un_solo_agente_con_telegram(tmp_path: Path) -> None:
+def test_registry_allows_single_agent_with_telegram(tmp_path: Path) -> None:
     """Happy path: solo el agente principal declara channels.telegram."""
     agents_dir = tmp_path / "agents"
     _write_agent_with_channels(agents_dir, "principal", '  telegram:\n    token: "UNIQUE-TOKEN"\n')
@@ -189,7 +189,7 @@ def _write_sub_agent_with_memory(agents_dir: Path, agent_id: str, memory_block: 
     body = f'name: "{agent_id}"\ndescription: "sub agente"\nsystem_prompt: "soy un test"\n'
     if memory_block is not None:
         body += memory_block
-    escribir_agente(agents_dir, agent_id, body, sub=True)
+    write_agent(agents_dir, agent_id, body, sub=True)
 
 
 def test_sub_agent_memory_default_false_when_not_specified(tmp_path: Path) -> None:
@@ -319,12 +319,12 @@ def test_regular_agent_memory_default_inherited_from_global(tmp_path: Path) -> N
 def _write_raw(agents_dir: Path, agent_id: str, extra_yaml: str, *, sub: bool = False) -> None:
     """Agente de prueba con un bloque YAML extra en su ``config.yaml``."""
     _write_agent(agents_dir, agent_id, sub=sub)
-    config = carpeta_de_agente(agents_dir, agent_id, sub=sub) / "config.yaml"
-    previo = config.read_text(encoding="utf-8") if config.exists() else ""
-    config.write_text(previo + extra_yaml, encoding="utf-8")
+    config = agent_dir(agents_dir, agent_id, sub=sub) / "config.yaml"
+    previous = config.read_text(encoding="utf-8") if config.exists() else ""
+    config.write_text(previous + extra_yaml, encoding="utf-8")
 
 
-def test_presupuestos_de_delegacion_del_global_arrancan_y_se_heredan(tmp_path: Path) -> None:
+def test_global_delegation_budgets_start_and_are_inherited(tmp_path: Path) -> None:
     """Regresión: ``delegation.timeout_seconds`` en el global abortaba TODOS los agentes.
 
     El merge arrastraba el bloque global al ``AgentDelegationConfig``, que no
@@ -344,7 +344,7 @@ def test_presupuestos_de_delegacion_del_global_arrancan_y_se_heredan(tmp_path: P
     assert registry.get("worker").delegation.timeout_seconds == 120
 
 
-def test_el_agente_pisa_los_presupuestos_del_global(tmp_path: Path) -> None:
+def test_agent_overrides_global_budgets(tmp_path: Path) -> None:
     agents_dir = tmp_path / "agents"
     _write_raw(agents_dir, "coordinador", "delegation:\n  enabled: true\n  timeout_seconds: 300\n")
     _write_agent(agents_dir, "otro")
@@ -355,32 +355,32 @@ def test_el_agente_pisa_los_presupuestos_del_global(tmp_path: Path) -> None:
 
     registry = AgentRegistry(agents_dir, global_raw)
 
-    coordinador = registry.get("coordinador").delegation
-    assert coordinador.timeout_seconds == 300
-    assert coordinador.max_iterations_per_sub == 4  # no lo declara: hereda
+    coordinator = registry.get("coordinador").delegation
+    assert coordinator.timeout_seconds == 300
+    assert coordinator.max_iterations_per_sub == 4  # no lo declara: hereda
     assert registry.get("otro").delegation.timeout_seconds == 120
 
 
-@pytest.mark.parametrize("campo", ["timeout_seconds", "max_iterations_per_sub"])
-def test_presupuesto_de_delegacion_en_un_sub_agente_aborta(tmp_path: Path, campo: str) -> None:
+@pytest.mark.parametrize("field", ["timeout_seconds", "max_iterations_per_sub"])
+def test_delegation_budget_in_sub_agent_aborts(tmp_path: Path, field: str) -> None:
     """El sub no delega: el presupuesto lo fija el caller. Ignorarlo mentiría."""
     agents_dir = tmp_path / "agents"
     _write_agent(agents_dir, "principal")
-    _write_raw(agents_dir, "worker", f"delegation:\n  {campo}: 300\n", sub=True)
+    _write_raw(agents_dir, "worker", f"delegation:\n  {field}: 300\n", sub=True)
 
     with pytest.raises(ConfigError) as exc:
         AgentRegistry(agents_dir, _GLOBAL_RAW)
 
-    mensaje = str(exc.value)
-    assert f"delegation.{campo}" in mensaje
-    assert "sub/worker" in mensaje
-    assert "agente que delega" in mensaje
+    message = str(exc.value)
+    assert f"delegation.{field}" in message
+    assert "sub/worker" in message
+    assert "agente que delega" in message
 
 
 # --- delegation.grant_workdir (REQ-BGW-1): lo fija el caller, igual que los presupuestos ------
 
 
-def test_grant_workdir_del_global_se_hereda_y_el_agente_lo_pisa(tmp_path: Path) -> None:
+def test_global_grant_workdir_is_inherited_and_agent_overrides_it(tmp_path: Path) -> None:
     """REQ-BGW-1 S2: default en ``global.yaml``, override en ``agents/main/<id>/config.yaml``."""
     agents_dir = tmp_path / "agents"
     _write_raw(agents_dir, "ana", "delegation:\n  enabled: true\n  grant_workdir: true\n")
@@ -388,20 +388,20 @@ def test_grant_workdir_del_global_se_hereda_y_el_agente_lo_pisa(tmp_path: Path) 
     _write_agent(agents_dir, "carla")
     global_raw = {**_GLOBAL_RAW, "delegation": {"grant_workdir": False}}
 
-    sin_global = AgentRegistry(agents_dir, global_raw)
+    without_global = AgentRegistry(agents_dir, global_raw)
 
-    assert sin_global.get("ana").delegation.grant_workdir is True
-    assert sin_global.get("beto").delegation.grant_workdir is False
-    assert sin_global.get("carla").delegation.grant_workdir is False
+    assert without_global.get("ana").delegation.grant_workdir is True
+    assert without_global.get("beto").delegation.grant_workdir is False
+    assert without_global.get("carla").delegation.grant_workdir is False
 
-    con_global = AgentRegistry(agents_dir, {**_GLOBAL_RAW, "delegation": {"grant_workdir": True}})
+    with_global = AgentRegistry(agents_dir, {**_GLOBAL_RAW, "delegation": {"grant_workdir": True}})
 
-    assert con_global.get("ana").delegation.grant_workdir is True
-    assert con_global.get("beto").delegation.grant_workdir is False  # el agente pisa al global
-    assert con_global.get("carla").delegation.grant_workdir is True  # hereda
+    assert with_global.get("ana").delegation.grant_workdir is True
+    assert with_global.get("beto").delegation.grant_workdir is False  # el agente pisa al global
+    assert with_global.get("carla").delegation.grant_workdir is True  # hereda
 
 
-def test_grant_workdir_sin_declarar_es_false(tmp_path: Path) -> None:
+def test_undeclared_grant_workdir_is_false(tmp_path: Path) -> None:
     agents_dir = tmp_path / "agents"
     _write_agent(agents_dir, "principal")
 
@@ -410,7 +410,7 @@ def test_grant_workdir_sin_declarar_es_false(tmp_path: Path) -> None:
     assert registry.get("principal").delegation.grant_workdir is False
 
 
-def test_grant_workdir_en_un_sub_agente_aborta_nombrando_el_campo(tmp_path: Path) -> None:
+def test_grant_workdir_in_sub_agent_aborts_naming_the_field(tmp_path: Path) -> None:
     """REQ-BGW-1 S3: el sub no delega, así que ahí el flag no tendría efecto."""
     agents_dir = tmp_path / "agents"
     _write_agent(agents_dir, "principal")
@@ -419,7 +419,7 @@ def test_grant_workdir_en_un_sub_agente_aborta_nombrando_el_campo(tmp_path: Path
     with pytest.raises(ConfigError) as exc:
         AgentRegistry(agents_dir, _GLOBAL_RAW)
 
-    mensaje = str(exc.value)
-    assert "delegation.grant_workdir" in mensaje
-    assert "sub/worker" in mensaje
-    assert "lo fija el agente que delega" in mensaje
+    message = str(exc.value)
+    assert "delegation.grant_workdir" in message
+    assert "sub/worker" in message
+    assert "lo fija el agente que delega" in message

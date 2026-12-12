@@ -44,16 +44,16 @@ from inaki.memory.tools.memory_tool import MemoryTool
 from inaki.memory.tools.search_history_tool import SearchHistoryTool
 from inaki.memory.tools.tool_output_tool import ToolOutputTool
 from inaki.memory.use_cases.digest import DigestWriter
-from inaki.kernel.ports.identity_port import IReetiquetadorDeIdentidad
+from inaki.kernel.ports.identity_port import IIdentityRelabeler
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
 from inaki.memory.wiring import (
     MemoryJobs,
-    SubAgenteDeMemoria,
+    MemorySubAgent,
     build_memory_jobs,
     build_memory_settings,
     build_memory_tools,
-    build_reetiquetador,
-    wire_sub_agentes_de_memoria,
+    build_relabeler,
+    wire_memory_sub_agents,
 )
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ def _make_global_config() -> GlobalConfig:
 # ---------------------------------------------------------------------------
 
 
-def test_build_memory_settings_propaga_campos_reconcile() -> None:
+def test_build_memory_settings_propagates_reconcile_fields() -> None:
     """Los campos de reconciliación del MemoriesConfig deben aparecer en MemorySettings.
 
     El VO ``MemorySettings.reconciliation`` solo lleva ``similarity_threshold`` y
@@ -173,7 +173,7 @@ def test_build_memory_settings_defaults_reconcile() -> None:
     assert settings.reconciliation.top_k == 10
 
 
-def test_build_memory_settings_propaga_campos_capture() -> None:
+def test_build_memory_settings_propagates_capture_fields() -> None:
     """Los campos de ``memories.capture`` deben aparecer en ``MemorySettings.capture``."""
     mem_cfg = MemoriesConfig(
         db_filename=":memory:",
@@ -216,7 +216,7 @@ def test_build_memory_settings_defaults_capture() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_build_reconcile_memory_task_propiedades() -> None:
+def test_build_reconcile_memory_task_properties() -> None:
     """La builtin task tiene las propiedades esperadas."""
     schedule = "0 4 * * 1"
     agent_id = "mi_agente"
@@ -232,12 +232,12 @@ def test_build_reconcile_memory_task_propiedades() -> None:
     assert task.executions_remaining is None  # recurrente sin límite
 
 
-def test_build_reconcile_memory_task_id_base_es_10() -> None:
+def test_build_reconcile_memory_task_id_base_is_10() -> None:
     """El ID base de reconciliación debe ser 10 (evita colisión con user tasks en 100)."""
     assert _RECONCILE_MEMORY_BASE_ID == 10
 
 
-def test_build_reconcile_memory_task_ids_distintos_por_agente() -> None:
+def test_build_reconcile_memory_task_ids_differ_per_agent() -> None:
     """Dos agentes distintos reciben IDs de task distintos."""
     t1 = build_reconcile_memory_task("0 4 * * 1", "agente_a", _RECONCILE_MEMORY_BASE_ID)
     t2 = build_reconcile_memory_task("0 4 * * 1", "agente_b", _RECONCILE_MEMORY_BASE_ID + 1)
@@ -246,7 +246,7 @@ def test_build_reconcile_memory_task_ids_distintos_por_agente() -> None:
     assert t1.name != t2.name
 
 
-def test_build_reconcile_memory_task_schedule_configurado() -> None:
+def test_build_reconcile_memory_task_configured_schedule() -> None:
     """El schedule que se pasa es el que aparece en la tarea (no un hardcoded)."""
     schedule_custom = "30 2 * * 5"  # viernes 2:30am
     task = build_reconcile_memory_task(schedule_custom, "agente", 10)
@@ -266,10 +266,10 @@ async def test_reconcile_dispatch_adapter_llama_use_case() -> None:
 
     adapter = ReconcileDispatchAdapter({"agente_x": mock_uc})
 
-    resultado = await adapter.reconcile("agente_x")
+    result = await adapter.reconcile("agente_x")
 
     mock_uc.execute.assert_awaited_once()
-    assert "Reconciliación" in resultado
+    assert "Reconciliación" in result
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +277,7 @@ async def test_reconcile_dispatch_adapter_llama_use_case() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_reconcile_dispatch_adapter_lanza_por_agent_id_inexistente() -> None:
+async def test_reconcile_dispatch_adapter_raises_for_nonexistent_agent_id() -> None:
     """Si el agent_id no tiene use case, ReconcileDispatchAdapter lanza ValueError."""
     adapter = ReconcileDispatchAdapter({})
 
@@ -308,18 +308,18 @@ def _jobs(mem_cfg: MemoriesConfig) -> MemoryJobs:
     )
 
 
-def test_reconcile_se_construye_cuando_esta_habilitado() -> None:
+def test_reconcile_built_when_enabled() -> None:
     jobs = _jobs(_make_memory_config(enabled=True, reconcile_enabled=True))
     assert isinstance(jobs.reconcile, ReconcileMemoryUseCase)
     assert jobs.consolidate is not None
 
 
-def test_reconcile_no_se_construye_cuando_esta_deshabilitado() -> None:
+def test_reconcile_not_built_when_disabled() -> None:
     jobs = _jobs(_make_memory_config(enabled=True, reconcile_enabled=False))
     assert jobs.reconcile is None and jobs.consolidate is not None
 
 
-def test_reconcile_se_construye_aunque_la_consolidacion_este_apagada() -> None:
+def test_reconcile_built_even_if_consolidation_is_off() -> None:
     """La reconciliación dejó de depender de la consolidación: alcanza con
     ``reconciliation.enabled=True`` para reconciliar recuerdos preexistentes."""
     jobs = _jobs(_make_memory_config(enabled=False, reconcile_enabled=True))
@@ -331,20 +331,20 @@ def test_reconcile_se_construye_aunque_la_consolidacion_este_apagada() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_wire_sub_agentes_llama_set_reconciler_con_el_sub_agente_valido() -> None:
+def test_wire_sub_agents_calls_set_reconciler_with_valid_sub_agent() -> None:
     mem_cfg = _make_memory_config(
         enabled=True, reconcile_enabled=True, reconcile_agent_id="memory_reconciler"
     )
     mock_uc = MagicMock(spec=ReconcileMemoryUseCase)
     mock_uc.set_reconciler = MagicMock()
-    sub = SubAgenteDeMemoria(one_shot=MagicMock(), system_prompt="Test prompt")
+    sub = MemorySubAgent(one_shot=MagicMock(), system_prompt="Test prompt")
 
-    wire_sub_agentes_de_memoria(
+    wire_memory_sub_agents(
         "agente_principal",
         MemoryJobs(consolidate=None, reconcile=mock_uc),
         mem_cfg,
-        agentes={"memory_reconciler": sub},
-        es_sub_agente=lambda aid: aid == "memory_reconciler",
+        agents={"memory_reconciler": sub},
+        is_sub_agent=lambda aid: aid == "memory_reconciler",
         max_iterations=10,
         timeout_seconds=60,
     )
@@ -355,7 +355,7 @@ def test_wire_sub_agentes_llama_set_reconciler_con_el_sub_agente_valido() -> Non
     )
 
 
-def test_wire_sub_agentes_loguea_error_si_el_id_no_es_un_sub_agente(caplog) -> None:
+def test_wire_sub_agents_logs_error_if_id_is_not_a_sub_agent(caplog) -> None:
     mem_cfg = _make_memory_config(
         enabled=True, reconcile_enabled=True, reconcile_agent_id="regular"
     )
@@ -363,12 +363,12 @@ def test_wire_sub_agentes_loguea_error_si_el_id_no_es_un_sub_agente(caplog) -> N
     mock_uc.set_reconciler = MagicMock()
 
     with caplog.at_level("ERROR"):
-        wire_sub_agentes_de_memoria(
+        wire_memory_sub_agents(
             "agente_principal",
             MemoryJobs(consolidate=None, reconcile=mock_uc),
             mem_cfg,
-            agentes={"regular": SubAgenteDeMemoria(one_shot=MagicMock(), system_prompt="")},
-            es_sub_agente=lambda aid: False,
+            agents={"regular": MemorySubAgent(one_shot=MagicMock(), system_prompt="")},
+            is_sub_agent=lambda aid: False,
             max_iterations=10,
             timeout_seconds=60,
         )
@@ -382,7 +382,7 @@ def test_wire_sub_agentes_loguea_error_si_el_id_no_es_un_sub_agente(caplog) -> N
 # ---------------------------------------------------------------------------
 
 
-def test_build_memory_tools_devuelve_memory_search_history_y_tool_output() -> None:
+def test_build_memory_tools_returns_memory_search_history_and_tool_output() -> None:
     """La tríada vieja (search_memory/delete_memory/update_memory) desapareció:
     ``build_memory_tools`` devuelve exactamente ``memory`` (tool única) y
     ``search_history`` (sin cambios), más ``tool_output`` (lectura del output
@@ -397,7 +397,7 @@ def test_build_memory_tools_devuelve_memory_search_history_y_tool_output() -> No
         memory=memory,
         embedder=FakeEmbedder(),
         history=AsyncMock(),
-        get_identidad=lambda: None,
+        get_identity=lambda: None,
         digest=digest,
     )
 
@@ -407,17 +407,15 @@ def test_build_memory_tools_devuelve_memory_search_history_y_tool_output() -> No
     assert isinstance(tools[2], ToolOutputTool)
 
 
-def test_build_reetiquetador_arma_el_use_case_con_el_digest_del_agente() -> None:
+def test_build_relabeler_builds_use_case_with_agent_digest() -> None:
     memory = MagicMock()
     digest = DigestWriter(
         memory, agent_id="test-agent", settings=build_memory_settings(_make_memory_config())
     )
 
-    uc = build_reetiquetador(
-        _make_agent_config(), memory=memory, history=AsyncMock(), digest=digest
-    )
+    uc = build_relabeler(_make_agent_config(), memory=memory, history=AsyncMock(), digest=digest)
 
-    assert isinstance(uc, IReetiquetadorDeIdentidad)
+    assert isinstance(uc, IIdentityRelabeler)
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +424,7 @@ def test_build_reetiquetador_arma_el_use_case_con_el_digest_del_agente() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_build_memory_jobs_comparte_la_instancia_de_digest_con_el_caller() -> None:
+def test_build_memory_jobs_shares_digest_instance_with_caller() -> None:
     """El ``digest`` pasado a ``build_memory_jobs`` debe ser el que usa
     ``ConsolidateMemoryUseCase`` internamente — identidad, no una copia — para
     que consolidación y captura en vivo rendericen siempre el mismo archivo."""
@@ -447,30 +445,30 @@ def test_build_memory_jobs_comparte_la_instancia_de_digest_con_el_caller() -> No
     assert jobs.consolidate._digest is digest
 
 
-def _cfg_con_digest(plantilla: str) -> AgentConfig:
-    mem = MemoriesConfig(db_filename=":memory:", digest_filename=plantilla)
+def _cfg_with_digest(template: str) -> AgentConfig:
+    mem = MemoriesConfig(db_filename=":memory:", digest_filename=template)
     return _make_agent_config(agent_id="agente-x", memory_cfg=mem)
 
 
-def test_build_digest_writer_avisa_si_el_template_no_tiene_agent_id(caplog) -> None:
+def test_build_digest_writer_warns_if_template_lacks_agent_id(caplog) -> None:
     import logging
 
     from inaki.memory.wiring import build_digest_writer
 
-    cfg = _cfg_con_digest("mem/propio_{channel}_{chat_id}.md")
+    cfg = _cfg_with_digest("mem/propio_{channel}_{chat_id}.md")
     with caplog.at_level(logging.WARNING):
         build_digest_writer(cfg, AsyncMock())
 
-    avisos = [r.message for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("agente-x" in m and "propio_{channel}_{chat_id}" in m for m in avisos)
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("agente-x" in m and "propio_{channel}_{chat_id}" in m for m in warnings)
 
 
-def test_build_digest_writer_no_avisa_con_agent_id(caplog) -> None:
+def test_build_digest_writer_does_not_warn_with_agent_id(caplog) -> None:
     import logging
 
     from inaki.memory.wiring import build_digest_writer
 
-    cfg = _cfg_con_digest("mem/d_{agent_id}_{channel}_{chat_id}.md")
+    cfg = _cfg_with_digest("mem/d_{agent_id}_{channel}_{chat_id}.md")
     with caplog.at_level(logging.WARNING):
         build_digest_writer(cfg, AsyncMock())
 

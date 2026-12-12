@@ -79,7 +79,7 @@ class EmbeddingProviderFactory:
         return cls._registry[type_key]
 
     @classmethod
-    def verificar(
+    def verify(
         cls,
         embedding_cfg: EmbeddingConfig,
         providers: dict[str, ProviderConfig],
@@ -116,7 +116,7 @@ class EmbeddingProviderFactory:
         providers: dict[str, ProviderConfig],
     ) -> IEmbeddingProvider:
         """Construye un ``IEmbeddingProvider`` resolviendo creds desde el registry."""
-        adapter_type = cls.verificar(embedding_cfg, providers)
+        adapter_type = cls.verify(embedding_cfg, providers)
         provider_cfg = providers.get(embedding_cfg.provider) or ProviderConfig()
 
         resolved = ResolvedEmbeddingConfig(

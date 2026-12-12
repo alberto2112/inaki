@@ -32,7 +32,7 @@ def _msg(
 # ---------------------------------------------------------------------------
 
 
-def test_ttl_expiry_recent_retorna_vacio():
+def test_ttl_expiry_recent_returns_empty():
     """Mensajes cuyo timestamp supera el TTL no aparecen en recent()."""
     now = 1000.0
     buffer = BroadcastBuffer(ttl=300.0, _now=lambda: now)
@@ -43,18 +43,18 @@ def test_ttl_expiry_recent_retorna_vacio():
 
 def test_ttl_expiry_prune_en_append():
     """El auto-prune ocurre al hacer append: los expirados se eliminan del bucket."""
-    tiempo_actual = 1000.0
+    current_time = 1000.0
 
-    def reloj():
-        return tiempo_actual
+    def clock():
+        return current_time
 
-    buffer = BroadcastBuffer(ttl=300.0, _now=reloj)
+    buffer = BroadcastBuffer(ttl=300.0, _now=clock)
 
     # Agregar mensaje que expira
     buffer.append(_msg(ts=100.0, chat_id="c"))
 
     # Avanzar el tiempo más allá del TTL y agregar uno nuevo
-    tiempo_actual = 1500.0
+    current_time = 1500.0
     buffer.append(_msg(ts=1500.0, chat_id="c"))
 
     # Solo el nuevo mensaje debe estar
@@ -63,7 +63,7 @@ def test_ttl_expiry_prune_en_append():
     assert msgs[0].timestamp == 1500.0
 
 
-def test_ttl_mensaje_fresco_visible():
+def test_ttl_fresh_message_visible():
     """Mensaje dentro del TTL sigue visible en recent()."""
     now = 1000.0
     buffer = BroadcastBuffer(ttl=300.0, _now=lambda: now)
@@ -94,7 +94,7 @@ def test_cap_evicts_oldest():
     assert msgs[0].timestamp == base_ts + 1.0
 
 
-def test_cap_exactamente_50_no_evict():
+def test_cap_exactly_50_no_evict():
     """Exactamente 50 mensajes: no se descarta ninguno."""
     now = 10000.0
     buffer = BroadcastBuffer(max_size=50, ttl=300.0, _now=lambda: now)
@@ -132,7 +132,7 @@ def test_isolation_chat_ids():
         assert m.chat_id == "chat_b"
 
 
-def test_recent_chat_inexistente_retorna_lista_vacia():
+def test_recent_nonexistent_chat_returns_empty_list():
     """recent() de un chat_id sin mensajes retorna lista vacía (no KeyError)."""
     buffer = BroadcastBuffer(_now=lambda: 9999.0)
     assert buffer.recent("chat_fantasma") == []
@@ -143,13 +143,13 @@ def test_recent_chat_inexistente_retorna_lista_vacia():
 # ---------------------------------------------------------------------------
 
 
-def test_render_vacio_retorna_none():
+def test_render_empty_returns_none():
     """render() retorna None cuando el buffer está vacío."""
     buffer = BroadcastBuffer(_now=lambda: 9999.0)
     assert buffer.render("chat_1") is None
 
 
-def test_render_expirados_retorna_none():
+def test_render_expired_returns_none():
     """render() retorna None cuando todos los mensajes expiraron."""
     now = 1000.0
     buffer = BroadcastBuffer(ttl=300.0, _now=lambda: now)
@@ -157,7 +157,7 @@ def test_render_expirados_retorna_none():
     assert buffer.render("chat_1") is None
 
 
-def test_render_formato_seccion_markdown():
+def test_render_markdown_section_format():
     """render() produce encabezado y líneas con formato [HH:MM:SS] agent_id: message."""
     # Usamos un timestamp UTC conocido: 2024-01-01 00:00:00 UTC = 1704067200.0
     ts = 1704067200.0
@@ -182,7 +182,7 @@ def test_render_formato_seccion_markdown():
     assert "00:00:00" in result
 
 
-def test_render_multiple_mensajes_orden_cronologico():
+def test_render_multiple_messages_chronological_order():
     """render() lista mensajes en orden de antiguo a reciente."""
     ts_base = 1704067200.0
     buffer = BroadcastBuffer(ttl=3600.0, _now=lambda: ts_base + 100.0)
@@ -208,12 +208,12 @@ def test_render_multiple_mensajes_orden_cronologico():
 
     result = buffer.render("c")
     assert result is not None
-    idx_primero = result.index("primero")
-    idx_segundo = result.index("segundo")
-    assert idx_primero < idx_segundo
+    idx_first = result.index("primero")
+    idx_second = result.index("segundo")
+    assert idx_first < idx_second
 
 
-def test_render_formato_linea_completa():
+def test_render_full_line_format():
     """Cada línea sigue el patrón '- [HH:MM:SS] agent_id: message'."""
     # 1704067260.0 = 2024-01-01 00:01:00 UTC
     ts = 1704067260.0
@@ -239,7 +239,7 @@ def test_render_formato_linea_completa():
 # ---------------------------------------------------------------------------
 
 
-def test_render_user_input_voice_formato():
+def test_render_user_input_voice_format():
     """user_input_voice se renderiza con prefijo '{sender} (audio):'."""
     ts = 1704067260.0  # 2024-01-01 00:01:00 UTC
     buffer = BroadcastBuffer(ttl=3600.0, _now=lambda: ts + 1.0)
@@ -262,7 +262,7 @@ def test_render_user_input_voice_formato():
     assert "bot_a" not in result
 
 
-def test_render_user_input_photo_formato():
+def test_render_user_input_photo_format():
     """user_input_photo se renderiza con prefijo '{sender} (foto):'."""
     ts = 1704067320.0  # 2024-01-01 00:02:00 UTC
     buffer = BroadcastBuffer(ttl=3600.0, _now=lambda: ts + 1.0)
@@ -283,7 +283,7 @@ def test_render_user_input_photo_formato():
     assert "- [00:02:00] alberto (foto): persona caminando hacia la cámara" in result
 
 
-def test_render_mixto_cronologico_3_event_types():
+def test_render_mixed_chronological_3_event_types():
     """Mensajes de los 3 event_types aparecen en orden cronológico, cada uno con su formato."""
     ts_base = 1704067200.0  # 2024-01-01 00:00:00 UTC
     buffer = BroadcastBuffer(ttl=3600.0, _now=lambda: ts_base + 100.0)

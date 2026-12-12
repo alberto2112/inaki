@@ -79,7 +79,7 @@ def _names(schemas: list[dict]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_union_agrega_pinned_faltante_preservando_orden():
+def test_union_adds_missing_pinned_preserving_order():
     selected = [_schema("tool_a"), _schema("tool_b")]
     catalog = [_schema("tool_a"), _schema("tool_b"), _schema("delegate")]
 
@@ -88,7 +88,7 @@ def test_union_agrega_pinned_faltante_preservando_orden():
     assert _names(result) == ["tool_a", "tool_b", "delegate"]
 
 
-def test_union_no_duplica_pinned_ya_seleccionada():
+def test_union_does_not_duplicate_already_selected_pinned():
     selected = [_schema("delegate"), _schema("tool_a")]
     catalog = [_schema("delegate"), _schema("tool_a")]
 
@@ -97,7 +97,7 @@ def test_union_no_duplica_pinned_ya_seleccionada():
     assert _names(result) == ["delegate", "tool_a"]
 
 
-def test_union_ignora_pinned_inexistente_en_registry():
+def test_union_ignores_pinned_missing_in_registry():
     """Típico: un agente sin `delegate` registrada (o typo en config)."""
     selected = [_schema("tool_a")]
     catalog = [_schema("tool_a")]
@@ -112,7 +112,7 @@ def test_union_ignora_pinned_inexistente_en_registry():
 # ---------------------------------------------------------------------------
 
 
-async def test_routing_activo_suma_delegate_al_top_k():
+async def test_active_routing_adds_delegate_to_top_k():
     """El routing eligió otras tools por embedding; delegate entra igual."""
     settings = _make_settings()
     embedder, skills, tools = _make_ports(
@@ -125,7 +125,7 @@ async def test_routing_activo_suma_delegate_al_top_k():
     assert set(_names(outcome.tool_schemas)) == {"tool_a", "tool_b", "delegate"}
 
 
-async def test_pinned_no_entra_al_sticky_state():
+async def test_pinned_does_not_enter_sticky_state():
     """La visibilidad pinneada es per-turno, no consume TTL ni persiste estado."""
     settings = _make_settings()
     embedder, skills, tools = _make_ports(
@@ -139,7 +139,7 @@ async def test_pinned_no_entra_al_sticky_state():
     assert set(outcome.new_sticky_tools) == {"tool_a", "tool_b"}
 
 
-async def test_bypass_por_input_corto_tambien_suma_pinned():
+async def test_bypass_by_short_input_also_adds_pinned():
     """El camino de short-input hereda sticky Y uniona las pinneadas."""
     settings = _make_settings(min_words_threshold=5)
     embedder, skills, tools = _make_ports(
@@ -155,7 +155,7 @@ async def test_bypass_por_input_corto_tambien_suma_pinned():
     embedder.embed_query.assert_not_called()
 
 
-async def test_routing_inactivo_no_duplica_pinned():
+async def test_inactive_routing_does_not_duplicate_pinned():
     """Con pocas tools el routing pasa todo — la unión debe ser no-op."""
     settings = _make_settings(tools_min_tools=10)
     embedder, skills, tools = _make_ports(
@@ -168,7 +168,7 @@ async def test_routing_inactivo_no_duplica_pinned():
     assert _names(outcome.tool_schemas) == ["tool_a", "delegate"]
 
 
-async def test_tools_override_es_autoridad_del_caller():
+async def test_tools_override_is_caller_authority():
     """Un override explícito (scheduler) NO se toca: sin unión de pinned."""
     settings = _make_settings()
     embedder, skills, tools = _make_ports(
@@ -182,7 +182,7 @@ async def test_tools_override_es_autoridad_del_caller():
     assert _names(outcome.tool_schemas) == ["tool_b"]
 
 
-async def test_sin_pinned_comportamiento_legacy():
+async def test_without_pinned_legacy_behavior():
     settings = _make_settings(tools_pinned=frozenset())
     embedder, skills, tools = _make_ports(
         all_tools=["tool_a", "tool_b", "tool_c", "delegate"],

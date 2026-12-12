@@ -76,12 +76,12 @@ def mock_tools_registry() -> MagicMock:
         _make_tool_schema("shell_exec", "Ejecuta un comando"),
     ]
     # execute devuelve un objeto ToolResult-like por defecto
-    resultado_ok = MagicMock()
-    resultado_ok.tool_name = "web_search"
-    resultado_ok.output = '{"results": []}'
-    resultado_ok.success = True
-    resultado_ok.error = None
-    registry.execute = AsyncMock(return_value=resultado_ok)
+    ok_result = MagicMock()
+    ok_result.tool_name = "web_search"
+    ok_result.output = '{"results": []}'
+    ok_result.success = True
+    ok_result.error = None
+    registry.execute = AsyncMock(return_value=ok_result)
     return registry
 
 
@@ -151,9 +151,9 @@ async def test_list_tools_happy_path(app, mock_tools_registry: MagicMock) -> Non
     data = resp.json()
     assert "tools" in data
     assert len(data["tools"]) == 2
-    nombres = [t["name"] for t in data["tools"]]
-    assert "web_search" in nombres
-    assert "shell_exec" in nombres
+    names = [t["name"] for t in data["tools"]]
+    assert "web_search" in names
+    assert "shell_exec" in names
     assert data["tools"][0]["description"] == "Busca en la web"
     assert "parameters_schema" in data["tools"][0]
 
@@ -163,7 +163,7 @@ async def test_list_tools_happy_path(app, mock_tools_registry: MagicMock) -> Non
 # ---------------------------------------------------------------------------
 
 
-async def test_list_tools_agente_desconocido_404(app) -> None:
+async def test_list_tools_unknown_agent_404(app) -> None:
     """GET /admin/tool/list con agent_id inexistente → 404 agent_not_found."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         resp = await ac.get("/admin/tool/list", params={"agent_id": "ghost"}, headers=VALID_KEY)
@@ -171,7 +171,7 @@ async def test_list_tools_agente_desconocido_404(app) -> None:
     assert resp.json()["detail"]["error_code"] == "agent_not_found"
 
 
-async def test_list_tools_sin_auth_401(app) -> None:
+async def test_list_tools_without_auth_401(app) -> None:
     """GET /admin/tool/list sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         resp = await ac.get("/admin/tool/list", params={"agent_id": "foo"})
@@ -201,16 +201,16 @@ async def test_invoke_tool_happy_path(app, mock_tools_registry: MagicMock) -> No
 # ---------------------------------------------------------------------------
 
 
-async def test_invoke_tool_no_registrada_200_success_false(
+async def test_invoke_tool_unregistered_200_success_false(
     app, mock_tools_registry: MagicMock
 ) -> None:
     """Tool no registrada → el registry devuelve ToolResult(success=False), el endpoint 200."""
-    resultado_fallo = MagicMock()
-    resultado_fallo.tool_name = "no_existe"
-    resultado_fallo.output = "Tool 'no_existe' no encontrada."
-    resultado_fallo.success = False
-    resultado_fallo.error = "Tool no registrada: no_existe"
-    mock_tools_registry.execute.return_value = resultado_fallo
+    failure_result = MagicMock()
+    failure_result.tool_name = "no_existe"
+    failure_result.output = "Tool 'no_existe' no encontrada."
+    failure_result.success = False
+    failure_result.error = "Tool no registrada: no_existe"
+    mock_tools_registry.execute.return_value = failure_result
 
     body = {"agent_id": "foo", "tool_name": "no_existe", "args": {}}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
@@ -226,7 +226,7 @@ async def test_invoke_tool_no_registrada_200_success_false(
 # ---------------------------------------------------------------------------
 
 
-async def test_invoke_tool_agente_desconocido_404(app) -> None:
+async def test_invoke_tool_unknown_agent_404(app) -> None:
     """POST /admin/tool/invoke con agent_id inexistente → 404."""
     body = {"agent_id": "ghost", "tool_name": "web_search", "args": {}}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
@@ -235,7 +235,7 @@ async def test_invoke_tool_agente_desconocido_404(app) -> None:
     assert resp.json()["detail"]["error_code"] == "agent_not_found"
 
 
-async def test_invoke_tool_exception_inesperada_500(app, mock_tools_registry: MagicMock) -> None:
+async def test_invoke_tool_unexpected_exception_500(app, mock_tools_registry: MagicMock) -> None:
     """Si execute() levanta una excepción inesperada → 500 internal_error."""
     mock_tools_registry.execute.side_effect = RuntimeError("error interno inesperado")
     body = {"agent_id": "foo", "tool_name": "web_search", "args": {}}
@@ -245,7 +245,7 @@ async def test_invoke_tool_exception_inesperada_500(app, mock_tools_registry: Ma
     assert resp.json()["detail"]["error_code"] == "internal_error"
 
 
-async def test_invoke_tool_sin_auth_401(app) -> None:
+async def test_invoke_tool_without_auth_401(app) -> None:
     """POST /admin/tool/invoke sin X-Admin-Key → 401."""
     body = {"agent_id": "foo", "tool_name": "web_search", "args": {}}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
@@ -321,7 +321,7 @@ async def test_send_album_happy(app, mock_channel_adapter: MagicMock) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_send_canal_no_registrado_404(app, mock_outbound_registry: MagicMock) -> None:
+async def test_send_unregistered_channel_404(app, mock_outbound_registry: MagicMock) -> None:
     """Canal no registrado en el registry → 404 channel_not_registered."""
     mock_outbound_registry.get.side_effect = KeyError("no hay adapter para 'slack'")
     mock_outbound_registry.list_channels.return_value = ["telegram"]
@@ -338,7 +338,7 @@ async def test_send_canal_no_registrado_404(app, mock_outbound_registry: MagicMo
     assert resp.json()["detail"]["error_code"] == "channel_not_registered"
 
 
-async def test_send_kind_no_soportado_422(app, mock_channel_adapter: MagicMock) -> None:
+async def test_send_unsupported_kind_422(app, mock_channel_adapter: MagicMock) -> None:
     """Kind válido pero no soportado por el adapter → 422 unsupported_kind."""
     # El adapter solo soporta TEXT, PHOTO, ALBUM — VIDEO no está
     mock_channel_adapter.capabilities.return_value = {OutboundKind.TEXT}
@@ -371,7 +371,7 @@ async def test_send_file_not_found_404(app, mock_channel_adapter: MagicMock) -> 
     assert resp.json()["detail"]["error_code"] == "source_not_found"
 
 
-async def test_send_canal_unavailable_503(app, mock_channel_adapter: MagicMock) -> None:
+async def test_send_channel_unavailable_503(app, mock_channel_adapter: MagicMock) -> None:
     """RuntimeError en adapter.send() → 503 channel_unavailable."""
     mock_channel_adapter.send.side_effect = RuntimeError("Telegram no está disponible")
     body = {
@@ -392,7 +392,7 @@ async def test_send_canal_unavailable_503(app, mock_channel_adapter: MagicMock) 
 # ---------------------------------------------------------------------------
 
 
-async def test_send_text_sin_text_422(app) -> None:
+async def test_send_text_without_text_422(app) -> None:
     """kind=text sin campo 'text' → 422 (validación pydantic)."""
     body = {
         "agent_id": "foo",
@@ -405,7 +405,7 @@ async def test_send_text_sin_text_422(app) -> None:
     assert resp.status_code == 422
 
 
-async def test_send_photo_con_dos_sources_422(app) -> None:
+async def test_send_photo_with_two_sources_422(app) -> None:
     """kind=photo con 2 sources → 422 (requiere exactamente 1)."""
     body = {
         "agent_id": "foo",
@@ -419,7 +419,7 @@ async def test_send_photo_con_dos_sources_422(app) -> None:
     assert resp.status_code == 422
 
 
-async def test_send_kind_invalido_422(app) -> None:
+async def test_send_invalid_kind_422(app) -> None:
     """kind desconocido (ej. 'gif') → 422 (validación pydantic)."""
     body = {
         "agent_id": "foo",
@@ -433,7 +433,7 @@ async def test_send_kind_invalido_422(app) -> None:
     assert resp.status_code == 422
 
 
-async def test_send_sin_auth_401(app) -> None:
+async def test_send_without_auth_401(app) -> None:
     """POST /admin/send sin X-Admin-Key → 401."""
     body = {
         "agent_id": "foo",
@@ -452,7 +452,7 @@ async def test_send_sin_auth_401(app) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _telegram_cfg_con_emit(emit_flag: bool) -> TelegramChannelConfig:
+def _telegram_cfg_with_emit(emit_flag: bool) -> TelegramChannelConfig:
     """``channels.telegram`` validado con ``broadcast.emit.assistant_response``.
 
     El bloque llega al router como el modelo ya validado por ``AgentConfig``,

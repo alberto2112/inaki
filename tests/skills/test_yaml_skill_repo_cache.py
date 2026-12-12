@@ -46,7 +46,7 @@ async def test_cache_hit_no_llama_embed(tmp_path: Path):
     assert repo._embeddings[0] == cached_embedding
 
 
-async def test_archivo_modificado_genera_miss(tmp_path: Path):
+async def test_file_modified_generates_miss(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
     cache = AsyncMock()
@@ -71,7 +71,7 @@ async def test_archivo_modificado_genera_miss(tmp_path: Path):
     assert hashes[0] != hashes[1]
 
 
-async def test_sin_cache_comportamiento_original(tmp_path: Path):
+async def test_without_cache_behavior_original(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [0.1] * 384
 

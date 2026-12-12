@@ -63,7 +63,7 @@ def _entry(
 # ---------------------------------------------------------------------------
 
 
-async def test_load_unreconciled_devuelve_solo_no_reconciliados(repo):
+async def test_load_unreconciled_returns_only_unreconciled(repo):
     e1 = _entry("recuerdo pendiente")
     e2 = _entry("ya reconciliado")
     await repo.store(e1)
@@ -72,40 +72,40 @@ async def test_load_unreconciled_devuelve_solo_no_reconciliados(repo):
     count = await repo.mark_reconciled([e2.id])
     assert count == 1
 
-    resultado = await repo.load_unreconciled("agente")
+    result = await repo.load_unreconciled("agente")
 
-    ids = {e.id for e in resultado}
+    ids = {e.id for e in result}
     assert e1.id in ids
     assert e2.id not in ids
 
 
-async def test_load_unreconciled_excluye_soft_deleted(repo):
-    e_activo = _entry("activo pendiente")
-    e_borrado = _entry("borrado pendiente")
-    await repo.store(e_activo)
-    await repo.store(e_borrado)
-    await repo.delete(e_borrado.id)
+async def test_load_unreconciled_excludes_soft_deleted(repo):
+    e_active = _entry("activo pendiente")
+    e_deleted = _entry("borrado pendiente")
+    await repo.store(e_active)
+    await repo.store(e_deleted)
+    await repo.delete(e_deleted.id)
 
-    resultado = await repo.load_unreconciled("agente")
+    result = await repo.load_unreconciled("agente")
 
-    ids = {e.id for e in resultado}
-    assert e_activo.id in ids
-    assert e_borrado.id not in ids
+    ids = {e.id for e in result}
+    assert e_active.id in ids
+    assert e_deleted.id not in ids
 
 
-async def test_load_unreconciled_devuelve_vacio_si_todos_reconciliados(repo):
+async def test_load_unreconciled_returns_empty_if_all_reconciled(repo):
     e = _entry("ya procesado")
     await repo.store(e)
     await repo.mark_reconciled([e.id])
 
-    resultado = await repo.load_unreconciled("agente")
+    result = await repo.load_unreconciled("agente")
 
-    assert resultado == []
+    assert result == []
 
 
 async def test_load_unreconciled_order_created_at_asc(repo):
     """Los recuerdos se devuelven de más viejo a más nuevo."""
-    viejo = MemoryEntry(
+    old = MemoryEntry(
         content="primero",
         embedding=[0.1] * 384,
         relevance=0.5,
@@ -115,7 +115,7 @@ async def test_load_unreconciled_order_created_at_asc(repo):
         channel="telegram",
         chat_id="123",
     )
-    nuevo = MemoryEntry(
+    new_value = MemoryEntry(
         content="segundo",
         embedding=[0.1] * 384,
         relevance=0.5,
@@ -125,14 +125,14 @@ async def test_load_unreconciled_order_created_at_asc(repo):
         channel="telegram",
         chat_id="123",
     )
-    await repo.store(nuevo)
-    await repo.store(viejo)
+    await repo.store(new_value)
+    await repo.store(old)
 
-    resultado = await repo.load_unreconciled("agente")
+    result = await repo.load_unreconciled("agente")
 
-    assert len(resultado) == 2
-    assert resultado[0].id == viejo.id
-    assert resultado[1].id == nuevo.id
+    assert len(result) == 2
+    assert result[0].id == old.id
+    assert result[1].id == new_value.id
 
 
 # ---------------------------------------------------------------------------
@@ -140,46 +140,46 @@ async def test_load_unreconciled_order_created_at_asc(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_load_unreconciled_filtra_por_channel(repo):
+async def test_load_unreconciled_filters_by_channel(repo):
     e_tg = _entry("telegram", channel="telegram", chat_id="1")
     e_cli = _entry("cli", channel="cli", chat_id="1")
     await repo.store(e_tg)
     await repo.store(e_cli)
 
-    resultado = await repo.load_unreconciled("agente", channel="telegram")
+    result = await repo.load_unreconciled("agente", channel="telegram")
 
-    ids = {e.id for e in resultado}
+    ids = {e.id for e in result}
     assert e_tg.id in ids
     assert e_cli.id not in ids
 
 
-async def test_load_unreconciled_filtra_por_chat_id(repo):
+async def test_load_unreconciled_filters_by_chat_id(repo):
     e1 = _entry("chat 1", channel="telegram", chat_id="chat1")
     e2 = _entry("chat 2", channel="telegram", chat_id="chat2")
     await repo.store(e1)
     await repo.store(e2)
 
-    resultado = await repo.load_unreconciled("agente", channel="telegram", chat_id="chat1")
+    result = await repo.load_unreconciled("agente", channel="telegram", chat_id="chat1")
 
-    ids = {e.id for e in resultado}
+    ids = {e.id for e in result}
     assert e1.id in ids
     assert e2.id not in ids
 
 
-async def test_load_unreconciled_sin_filtro_scope_devuelve_todos_del_agente(repo):
+async def test_load_unreconciled_without_scope_filter_returns_all_of_agent(repo):
     e1 = _entry("c1", channel="telegram", chat_id="1")
     e2 = _entry("c2", channel="cli", chat_id="user")
-    otro = _entry("otro agente", agent_id="otro")
+    other = _entry("otro agente", agent_id="otro")
     await repo.store(e1)
     await repo.store(e2)
-    await repo.store(otro)
+    await repo.store(other)
 
-    resultado = await repo.load_unreconciled("agente")
+    result = await repo.load_unreconciled("agente")
 
-    ids = {e.id for e in resultado}
+    ids = {e.id for e in result}
     assert e1.id in ids
     assert e2.id in ids
-    assert otro.id not in ids  # pertenece a otro agente
+    assert other.id not in ids  # pertenece a otro agente
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +187,7 @@ async def test_load_unreconciled_sin_filtro_scope_devuelve_todos_del_agente(repo
 # ---------------------------------------------------------------------------
 
 
-async def test_mark_reconciled_solo_marca_los_ids_dados(repo):
+async def test_mark_reconciled_only_marks_given_ids(repo):
     e1 = _entry("marca este")
     e2 = _entry("no toques este")
     await repo.store(e1)
@@ -197,38 +197,38 @@ async def test_mark_reconciled_solo_marca_los_ids_dados(repo):
 
     assert count == 1
     # e2 sigue sin marcar
-    pendientes = await repo.load_unreconciled("agente")
-    ids_pendientes = {e.id for e in pendientes}
-    assert e1.id not in ids_pendientes
-    assert e2.id in ids_pendientes
+    pending = await repo.load_unreconciled("agente")
+    pending_ids = {e.id for e in pending}
+    assert e1.id not in pending_ids
+    assert e2.id in pending_ids
 
 
-async def test_mark_reconciled_no_toca_otros_agentes(repo):
+async def test_mark_reconciled_does_not_touch_other_agents(repo):
     """Garantía explícita de granularidad: mark_reconciled no afecta otros agentes."""
-    mio = _entry("mio", agent_id="agente_a")
-    ajeno = _entry("ajeno", agent_id="agente_b")
-    await repo.store(mio)
-    await repo.store(ajeno)
+    mine = _entry("mio", agent_id="agente_a")
+    foreign = _entry("ajeno", agent_id="agente_b")
+    await repo.store(mine)
+    await repo.store(foreign)
 
     # Aunque pasamos el id de 'mio', el otro agente no debe verse afectado.
-    await repo.mark_reconciled([mio.id])
+    await repo.mark_reconciled([mine.id])
 
-    pendientes_b = await repo.load_unreconciled("agente_b")
-    assert any(e.id == ajeno.id for e in pendientes_b)
+    pending_b = await repo.load_unreconciled("agente_b")
+    assert any(e.id == foreign.id for e in pending_b)
 
 
-async def test_mark_reconciled_lista_vacia_es_no_op(repo):
+async def test_mark_reconciled_empty_list_is_noop(repo):
     e = _entry("sin marcar")
     await repo.store(e)
 
     count = await repo.mark_reconciled([])
 
     assert count == 0
-    pendientes = await repo.load_unreconciled("agente")
-    assert any(entry.id == e.id for entry in pendientes)
+    pending = await repo.load_unreconciled("agente")
+    assert any(entry.id == e.id for entry in pending)
 
 
-async def test_mark_reconciled_devuelve_rowcount_correcto(repo):
+async def test_mark_reconciled_returns_correct_rowcount(repo):
     e1 = _entry("uno")
     e2 = _entry("dos")
     e3 = _entry("tres")
@@ -241,7 +241,7 @@ async def test_mark_reconciled_devuelve_rowcount_correcto(repo):
     assert count == 2
 
 
-async def test_mark_reconciled_id_inexistente_no_cuenta(repo):
+async def test_mark_reconciled_nonexistent_id_not_counted(repo):
     e = _entry("real")
     await repo.store(e)
 
@@ -255,25 +255,25 @@ async def test_mark_reconciled_id_inexistente_no_cuenta(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_entry_reconciled_false_por_defecto(repo):
+async def test_entry_reconciled_false_by_default(repo):
     e = _entry("nuevo recuerdo")
     await repo.store(e)
 
-    recuperado = await repo.get_by_id(e.id)
+    recovered = await repo.get_by_id(e.id)
 
-    assert recuperado is not None
-    assert recuperado.reconciled is False
+    assert recovered is not None
+    assert recovered.reconciled is False
 
 
-async def test_entry_reconciled_true_tras_mark(repo):
+async def test_entry_reconciled_true_after_mark(repo):
     e = _entry("reconciliar")
     await repo.store(e)
     await repo.mark_reconciled([e.id])
 
-    recuperado = await repo.get_by_id(e.id)
+    recovered = await repo.get_by_id(e.id)
 
-    assert recuperado is not None
-    assert recuperado.reconciled is True
+    assert recovered is not None
+    assert recovered.reconciled is True
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +281,7 @@ async def test_entry_reconciled_true_tras_mark(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_migracion_caliente_agrega_columna_reconciled(tmp_path):
+async def test_hot_migration_adds_reconciled_column(tmp_path):
     """Una DB creada sin la columna ``reconciled`` se migra automáticamente al primer uso."""
     db_path = str(tmp_path / "legacy.db")
 
@@ -323,17 +323,17 @@ async def test_migracion_caliente_agrega_columna_reconciled(tmp_path):
         await conn.commit()
 
     # Ahora instanciamos el repo apuntando a la DB legacy
-    repo_nuevo = SQLiteMemoryRepository(db_path=db_path, embedder=_FakeEmbedder())
+    new_repo = SQLiteMemoryRepository(db_path=db_path, embedder=_FakeEmbedder())
 
     # La primera operación debe disparar la migración sin errores
-    pendientes = await repo_nuevo.load_unreconciled("agente")
+    pending = await new_repo.load_unreconciled("agente")
 
     # La fila legacy aparece como no reconciliada (DEFAULT 0 aplicado por ALTER TABLE)
-    assert any(e.id == "legacy-id" for e in pendientes)
-    assert all(e.reconciled is False for e in pendientes)
+    assert any(e.id == "legacy-id" for e in pending)
+    assert all(e.reconciled is False for e in pending)
 
 
-async def test_migracion_caliente_es_idempotente(tmp_path):
+async def test_hot_migration_is_idempotent(tmp_path):
     """Llamar _ensure_schema dos veces no falla aunque la columna ya exista."""
     db_path = str(tmp_path / "idem.db")
     repo = SQLiteMemoryRepository(db_path=db_path, embedder=_FakeEmbedder())

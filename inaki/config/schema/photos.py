@@ -50,7 +50,7 @@ class FacesConfig(_ConfigBaseModel):
     """Score entre ambiguous_threshold y match_threshold → cara AMBIGUOUS."""
 
     @model_validator(mode="after")
-    def _validar_umbrales(self) -> "FacesConfig":
+    def _validate_thresholds(self) -> "FacesConfig":
         if self.ambiguous_threshold >= self.match_threshold:
             raise ValueError(
                 f"FacesConfig: ambiguous_threshold ({self.ambiguous_threshold}) "

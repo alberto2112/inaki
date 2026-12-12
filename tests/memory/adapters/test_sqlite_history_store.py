@@ -132,7 +132,7 @@ async def test_trim_zero_is_noop(history_store):
     assert len(messages) == 3
 
 
-async def test_trim_no_cuenta_el_rastro_de_tools_en_el_presupuesto(history_store):
+async def test_trim_does_not_count_tool_trail_in_budget(history_store):
     """`keep_last` cuenta CONVERSACIÓN, no filas.
 
     Regresión de `trim-cuenta-conversacion`: contando filas crudas, un turno con
@@ -156,12 +156,12 @@ async def test_trim_no_cuenta_el_rastro_de_tools_en_el_presupuesto(history_store
     # grupo protocolar viaja gratis con el corte.
     await history_store.trim("agent1", keep_last=3)
 
-    contenidos = [m.content for m in await history_store.load("agent1")]
-    assert contenidos == ["a1", "u2", "", "resultado", "a2"]
+    contents = [m.content for m in await history_store.load("agent1")]
+    assert contents == ["a1", "u2", "", "resultado", "a2"]
     # Contando FILAS crudas, keep_last=3 habría preservado solo las 3 últimas
     # (assistant+tool_calls, tool result, a2): se perdían DOS turnos de
     # conversación reales por culpa del rastro de UNA sola tool.
-    assert "u2" in contenidos and "a1" in contenidos
+    assert "u2" in contents and "a1" in contents
 
 
 async def test_trim_isolated_per_agent(history_store):
@@ -217,19 +217,19 @@ async def test_trim_isolated_per_scope(history_store):
 # ---------------------------------------------------------------------------
 
 
-async def _pendientes(store, agent_id: str) -> list[Message]:
-    return [m for lote in await store.load_uninfused_por_identidad(agent_id) for m in lote.mensajes]
+async def _pending(store, agent_id: str) -> list[Message]:
+    return [m for batch in await store.load_uninfused_by_identity(agent_id) for m in batch.messages]
 
 
 async def _ids(store, agent_id: str) -> list[int]:
-    return [i for lote in await store.load_uninfused_por_identidad(agent_id) for i in lote.ids]
+    return [i for batch in await store.load_uninfused_by_identity(agent_id) for i in batch.ids]
 
 
 async def test_new_messages_are_uninfused_by_default(history_store):
     for i in range(3):
         await history_store.append("agent1", Message(role=Role.USER, content=f"msg {i}"))
 
-    assert len(await _pendientes(history_store, "agent1")) == 3
+    assert len(await _pending(history_store, "agent1")) == 3
 
 
 async def test_mark_infused_ids_moves_messages_out_of_uninfused(history_store):
@@ -239,7 +239,7 @@ async def test_mark_infused_ids_moves_messages_out_of_uninfused(history_store):
     affected = await history_store.mark_infused_ids("agent1", await _ids(history_store, "agent1"))
     assert affected == 3
 
-    assert await _pendientes(history_store, "agent1") == []
+    assert await _pending(history_store, "agent1") == []
 
     # load() sigue devolviendo todo — el prompt builder necesita el contexto
     all_msgs = await history_store.load("agent1")
@@ -268,7 +268,7 @@ async def test_mark_infused_ids_only_touches_current_uninfused(history_store):
     await history_store.append("agent1", Message(role=Role.USER, content="new 1"))
     await history_store.append("agent1", Message(role=Role.USER, content="new 2"))
 
-    uninfused = await _pendientes(history_store, "agent1")
+    uninfused = await _pending(history_store, "agent1")
     assert [m.content for m in uninfused] == ["new 1", "new 2"]
 
 
@@ -278,8 +278,8 @@ async def test_mark_infused_ids_isolated_per_agent(history_store):
 
     await history_store.mark_infused_ids("agent_a", await _ids(history_store, "agent_a"))
 
-    assert await _pendientes(history_store, "agent_a") == []
-    assert len(await _pendientes(history_store, "agent_b")) == 1  # agent_b intacto
+    assert await _pending(history_store, "agent_a") == []
+    assert len(await _pending(history_store, "agent_b")) == 1  # agent_b intacto
 
 
 async def test_mark_infused_ids_only_marks_given_ids_across_scopes(history_store):
@@ -293,7 +293,7 @@ async def test_mark_infused_ids_only_marks_given_ids_across_scopes(history_store
 
     assert await history_store.mark_infused_ids("agent1", [id_a]) == 1
 
-    uninfused = await _pendientes(history_store, "agent1")
+    uninfused = await _pending(history_store, "agent1")
     assert [m.content for m in uninfused] == ["scope B"]
 
 
@@ -577,16 +577,16 @@ async def _seed_search_corpus(store: SQLiteHistoryStore) -> None:
     )
 
 
-async def test_search_filtra_por_texto(history_store):
+async def test_search_filters_by_text(history_store):
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", query="dólar")
-    contenidos = [m.content for m in res]
-    assert "Cuánto cuesta el dólar hoy" in contenidos
-    assert "El dólar está a 1000 pesos" in contenidos
-    assert "Y el euro a cuánto está" not in contenidos
+    contents = [m.content for m in res]
+    assert "Cuánto cuesta el dólar hoy" in contents
+    assert "El dólar está a 1000 pesos" in contents
+    assert "Y el euro a cuánto está" not in contents
 
 
-async def test_search_nunca_cruza_agentes(history_store):
+async def test_search_never_crosses_agents(history_store):
     """Defensa de aislamiento: buscar en agent1 jamás devuelve filas de agent2."""
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", query="dólar")
@@ -596,20 +596,20 @@ async def test_search_nunca_cruza_agentes(history_store):
     assert [m.content for m in res2] == ["dólar secreto de otro agente"]
 
 
-async def test_search_filtra_por_chat_id(history_store):
+async def test_search_filters_by_chat_id(history_store):
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", chat_id="200")
     assert [m.content for m in res] == ["Y el euro a cuánto está"]
 
 
-async def test_search_filtra_por_rol(history_store):
+async def test_search_filters_by_role(history_store):
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", role="assistant")
     assert all(m.role == Role.ASSISTANT for m in res)
     assert [m.content for m in res] == ["El dólar está a 1000 pesos"]
 
 
-async def test_search_sin_query_devuelve_recientes_primero(history_store):
+async def test_search_without_query_returns_recent_first(history_store):
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", chat_id="100")
     # DESC: el último insertado del chat 100 va primero.
@@ -617,13 +617,13 @@ async def test_search_sin_query_devuelve_recientes_primero(history_store):
     assert res[-1].content == "Cuánto cuesta el dólar hoy"
 
 
-async def test_search_respeta_limit(history_store):
+async def test_search_respects_limit(history_store):
     await _seed_search_corpus(history_store)
     res = await history_store.search("agent1", limit=1)
     assert len(res) == 1
 
 
-async def test_search_escapa_comodines_like(history_store):
+async def test_search_escapes_wildcards_like(history_store):
     """Un '%' en la query es literal, no un comodín que matchea todo."""
     await history_store.append("agent1", Message(role=Role.USER, content="subió 50% ayer"))
     await history_store.append("agent1", Message(role=Role.USER, content="texto sin signos"))
@@ -651,7 +651,7 @@ async def _seed_tool_group(store, agent="agent1", **scope):
     )
 
 
-async def test_tool_group_persiste_y_reconstruye(history_store):
+async def test_tool_group_persists_and_rebuilds(history_store):
     """El par assistant+tool_calls ↔ tool result se persiste y se reconstruye igual."""
     await _seed_tool_group(history_store)
     await history_store.append("agent1", Message(role=Role.ASSISTANT, content="listo, quedó en /x"))
@@ -666,7 +666,7 @@ async def test_tool_group_persiste_y_reconstruye(history_store):
     assert "/x/research.md" in tool_msg.content
 
 
-async def test_load_descarta_tool_huerfano_al_recortar_ventana(tmp_path):
+async def test_load_discards_orphan_tool_when_trimming_window(tmp_path):
     """Si el corte de la ventana cae DENTRO de un grupo protocolar (sobre un
     mensaje intercalado), el tool result cuyo assistant quedó fuera se descarta
     (previene el 400 por pairing roto)."""
@@ -689,7 +689,7 @@ async def test_load_descarta_tool_huerfano_al_recortar_ventana(tmp_path):
     assert [m.content for m in msgs] == ["y avisame", "final"]
 
 
-async def test_load_ventana_no_cuenta_el_rastro_de_tools(tmp_path):
+async def test_load_window_does_not_count_tool_trail(tmp_path):
     """`max_messages` cuenta CONVERSACIÓN, no filas.
 
     Regresión de `ventana-cuenta-conversacion`: contando filas crudas, el rastro
@@ -704,13 +704,13 @@ async def test_load_ventana_no_cuenta_el_rastro_de_tools(tmp_path):
     await store.append("agent1", Message(role=Role.ASSISTANT, content="a2"))
 
     # Conversacionales: u1, a1, u2, a2 → con 3 cae solo u1; el grupo viaja gratis.
-    contenidos = [m.content for m in await store.load("agent1")]
-    assert contenidos == ["a1", "guardá esto", "ok, escribo", '{"path": "/x/research.md"}', "a2"]
+    contents = [m.content for m in await store.load("agent1")]
+    assert contents == ["a1", "guardá esto", "ok, escribo", '{"path": "/x/research.md"}', "a2"]
     # Contando FILAS, la ventana de 3 habría sido [assistant+tc, tool, a2]:
     # sin el pedido del usuario que originó la acción.
 
 
-async def test_load_ventana_con_menos_conversacion_que_el_limite_trae_todo(tmp_path):
+async def test_load_window_with_less_conversation_than_limit_returns_all(tmp_path):
     cfg = HistoryStoreSettings(db_filename=str(tmp_path / "h.db"), max_messages=10)
     store = SQLiteHistoryStore(cfg)
     await _seed_tool_group(store)
@@ -720,7 +720,7 @@ async def test_load_ventana_con_menos_conversacion_que_el_limite_trae_todo(tmp_p
     assert [m.role for m in msgs] == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT]
 
 
-async def test_load_ventana_cuenta_por_scope(tmp_path):
+async def test_load_window_counts_per_scope(tmp_path):
     """La ventana se calcula sobre el scope pedido: la conversación de otro chat
     no corre el corte."""
     cfg = HistoryStoreSettings(db_filename=str(tmp_path / "h.db"), max_messages=2)
@@ -736,17 +736,17 @@ async def test_load_ventana_cuenta_por_scope(tmp_path):
     assert [m.content for m in msgs] == ["a1", "a2"]
 
 
-async def test_search_oculta_tool_por_default_pero_lo_incluye_con_rol(history_store):
+async def test_search_hides_tool_by_default_but_includes_it_with_role(history_store):
     await _seed_tool_group(history_store)
     # Sin rol explícito: el plumbing de tools no aparece.
     default = await history_store.search("agent1")
     assert all(m.role != Role.TOOL for m in default)
     # Pidiendo role='tool' explícito: sí aparece.
-    solo_tools = await history_store.search("agent1", role="tool")
-    assert solo_tools and all(m.role == Role.TOOL for m in solo_tools)
+    only_tools = await history_store.search("agent1", role="tool")
+    assert only_tools and all(m.role == Role.TOOL for m in only_tools)
 
 
-async def test_migracion_agrega_columnas_a_db_legacy(tmp_path):
+async def test_migration_adds_columns_to_legacy_db(tmp_path):
     """Una DB con el schema viejo (sin tool_calls/tool_call_id) se migra en caliente
     al abrirla, sin perder las filas existentes."""
     import aiosqlite
@@ -781,7 +781,7 @@ async def test_migracion_agrega_columnas_a_db_legacy(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-async def test_last_row_id_vacio_es_cero(history_store):
+async def test_last_row_id_empty_is_zero(history_store):
     assert await history_store.last_row_id("agent1") == 0
 
 
@@ -799,38 +799,38 @@ async def test_last_row_id_scoped(history_store):
     assert 0 < id_scope_1 < id_scope_2
 
 
-async def test_load_user_messages_since_devuelve_solo_users_posteriores(history_store):
+async def test_load_user_messages_since_returns_only_later_users(history_store):
     await history_store.append("agent1", Message(role=Role.USER, content="viejo"))
     cursor = await history_store.last_row_id("agent1")
     await history_store.append("agent1", Message(role=Role.ASSISTANT, content="resp"))
     await history_store.append("agent1", Message(role=Role.USER, content="para"))
 
-    nuevo_cursor, msgs = await history_store.load_user_messages_since("agent1", cursor)
+    new_cursor, msgs = await history_store.load_user_messages_since("agent1", cursor)
 
     assert [m.content for m in msgs] == ["para"]  # el assistant NO se drena
-    assert nuevo_cursor > cursor
+    assert new_cursor > cursor
     # Idempotencia: con el cursor avanzado, no hay nada nuevo.
-    cursor_2, msgs_2 = await history_store.load_user_messages_since("agent1", nuevo_cursor)
-    assert msgs_2 == [] and cursor_2 == nuevo_cursor
+    cursor_2, msgs_2 = await history_store.load_user_messages_since("agent1", new_cursor)
+    assert msgs_2 == [] and cursor_2 == new_cursor
 
 
-async def test_load_user_messages_since_inmune_a_ventana_llena(history_store_limited):
+async def test_load_user_messages_since_immune_to_full_window(history_store_limited):
     """Regresión del bug "para" (2026-07-12): con max_messages=3 y la ventana
     LLENA de mensajes user, un user nuevo expulsa otro user del borde y el
     conteo de users sobre load() NO crece — el drain por conteo quedaba ciego.
     El cursor por rowid ve el mensaje nuevo siempre."""
-    for texto in ["u1", "u2", "u3"]:
-        await history_store_limited.append("agent1", Message(role=Role.USER, content=texto))
+    for text in ["u1", "u2", "u3"]:
+        await history_store_limited.append("agent1", Message(role=Role.USER, content=text))
 
-    ventana_antes = await history_store_limited.load("agent1")
-    users_antes = sum(1 for m in ventana_antes if m.role == Role.USER)
+    window_before = await history_store_limited.load("agent1")
+    users_before = sum(1 for m in window_before if m.role == Role.USER)
     cursor = await history_store_limited.last_row_id("agent1")
 
     # Llega "para": la ventana expulsa u1 → el conteo de users NO cambia.
     await history_store_limited.append("agent1", Message(role=Role.USER, content="para"))
-    ventana_despues = await history_store_limited.load("agent1")
-    users_despues = sum(1 for m in ventana_despues if m.role == Role.USER)
-    assert users_despues == users_antes  # ← la ceguera del diseño por conteo
+    window_after = await history_store_limited.load("agent1")
+    users_after = sum(1 for m in window_after if m.role == Role.USER)
+    assert users_after == users_before  # ← la ceguera del diseño por conteo
 
     # El cursor lo ve igual.
     _, msgs = await history_store_limited.load_user_messages_since("agent1", cursor)
@@ -842,7 +842,7 @@ async def test_load_user_messages_since_inmune_a_ventana_llena(history_store_lim
 # ---------------------------------------------------------------------------
 
 
-async def _sembrar_dos_conversaciones(store) -> None:
+async def _seed_two_conversations(store) -> None:
     from inaki.shared.identity import IdentityScope
 
     tc = [{"id": "call_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]
@@ -873,39 +873,39 @@ async def _sembrar_dos_conversaciones(store) -> None:
         )
 
 
-async def test_uninfused_de_una_sola_conversacion(history_store):
+async def test_uninfused_of_single_conversation(history_store):
     """Las dos sesiones son de la misma persona (un lote sin filtro), pero con
     ``conversacion`` sale solo la pedida, con la identidad de la persona."""
     from inaki.shared.identity import IdentityScope
 
-    await _sembrar_dos_conversaciones(history_store)
+    await _seed_two_conversations(history_store)
 
-    todos = await history_store.load_uninfused_por_identidad("agent1")
-    assert len(todos) == 1 and len(todos[0].ids) == 8
+    all_items = await history_store.load_uninfused_by_identity("agent1")
+    assert len(all_items) == 1 and len(all_items[0].ids) == 8
 
-    lotes = await history_store.load_uninfused_por_identidad(
-        "agent1", conversacion=IdentityScope("gateway", "s1")
+    batches = await history_store.load_uninfused_by_identity(
+        "agent1", conversation=IdentityScope("gateway", "s1")
     )
-    assert len(lotes) == 1
-    assert lotes[0].identidad == IdentityScope("user", "alberto")
-    assert [m.content for m in lotes[0].mensajes if m.role != Role.TOOL and m.content] == [
+    assert len(batches) == 1
+    assert batches[0].identity == IdentityScope("user", "alberto")
+    assert [m.content for m in batches[0].messages if m.role != Role.TOOL and m.content] == [
         "u-s1",
         "a-s1",
     ]
-    assert len(lotes[0].ids) == 4
+    assert len(batches[0].ids) == 4
 
 
-async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store):
+async def test_count_uninfused_counts_only_pending_conversation(history_store):
     from inaki.shared.identity import IdentityScope
 
-    await _sembrar_dos_conversaciones(history_store)
+    await _seed_two_conversations(history_store)
     s1 = IdentityScope("gateway", "s1")
 
     # user + assistant final; el rastro (assistant con tool_calls y tool) no cuenta.
     assert await history_store.count_uninfused("agent1", s1) == 2
 
-    lotes = await history_store.load_uninfused_por_identidad("agent1", conversacion=s1)
-    await history_store.mark_infused_ids("agent1", lotes[0].ids)
+    batches = await history_store.load_uninfused_by_identity("agent1", conversation=s1)
+    await history_store.mark_infused_ids("agent1", batches[0].ids)
     assert await history_store.count_uninfused("agent1", s1) == 0
     assert await history_store.count_uninfused("agent1", IdentityScope("gateway", "s2")) == 2
     assert await history_store.count_uninfused("otro", s1) == 0
@@ -914,45 +914,45 @@ async def test_count_uninfused_cuenta_solo_conversacion_pendiente(history_store)
 # --- load_page: historial paginado por rowid (canal gateway) -----------------------
 
 
-async def _poblar(store, agent_id: str, chat_id: str, n: int, canal: str = "gateway") -> None:
+async def _populate(store, agent_id: str, chat_id: str, n: int, channel: str = "gateway") -> None:
     for i in range(n):
-        await store.append(agent_id, Message(role=Role.USER, content=f"m{i}"), canal, chat_id)
+        await store.append(agent_id, Message(role=Role.USER, content=f"m{i}"), channel, chat_id)
 
 
-async def test_load_page_devuelve_ids_y_mensajes_mas_nuevos_primero(history_store):
-    await _poblar(history_store, "a", "s1", 5)
+async def test_load_page_returns_ids_and_messages_newest_first(history_store):
+    await _populate(history_store, "a", "s1", 5)
 
-    pagina = await history_store.load_page("a", "gateway", "s1", None, 3)
+    page = await history_store.load_page("a", "gateway", "s1", None, 3)
 
-    assert [m.content for _, m in pagina] == ["m4", "m3", "m2"]
-    ids = [i for i, _ in pagina]
+    assert [m.content for _, m in page] == ["m4", "m3", "m2"]
+    ids = [i for i, _ in page]
     assert ids == sorted(ids, reverse=True)
     assert all(isinstance(i, int) for i in ids)
 
 
-async def test_load_page_before_es_exclusivo_y_encadena_paginas(history_store):
-    await _poblar(history_store, "a", "s1", 5)
-    primera = await history_store.load_page("a", "gateway", "s1", None, 2)
+async def test_load_page_before_is_exclusive_and_chains_pages(history_store):
+    await _populate(history_store, "a", "s1", 5)
+    first = await history_store.load_page("a", "gateway", "s1", None, 2)
 
-    segunda = await history_store.load_page("a", "gateway", "s1", primera[-1][0], 2)
-    tercera = await history_store.load_page("a", "gateway", "s1", segunda[-1][0], 2)
+    second = await history_store.load_page("a", "gateway", "s1", first[-1][0], 2)
+    third = await history_store.load_page("a", "gateway", "s1", second[-1][0], 2)
 
-    assert [m.content for _, m in segunda] == ["m2", "m1"]
-    assert [m.content for _, m in tercera] == ["m0"]
-
-
-async def test_load_page_aisla_por_agente_canal_y_chat(history_store):
-    await _poblar(history_store, "a", "s1", 2)
-    await _poblar(history_store, "a", "s2", 2)
-    await _poblar(history_store, "b", "s1", 2)
-    await _poblar(history_store, "a", "s1", 2, canal="telegram")
-
-    pagina = await history_store.load_page("a", "gateway", "s1", None, 50)
-
-    assert len(pagina) == 2
+    assert [m.content for _, m in second] == ["m2", "m1"]
+    assert [m.content for _, m in third] == ["m0"]
 
 
-async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_store):
+async def test_load_page_isolates_per_agent_channel_and_chat(history_store):
+    await _populate(history_store, "a", "s1", 2)
+    await _populate(history_store, "a", "s2", 2)
+    await _populate(history_store, "b", "s1", 2)
+    await _populate(history_store, "a", "s1", 2, channel="telegram")
+
+    page = await history_store.load_page("a", "gateway", "s1", None, 50)
+
+    assert len(page) == 2
+
+
+async def test_load_page_includes_protocol_trail_and_timestamp(history_store):
     ts = datetime(2026, 4, 9, 15, 30, 0, tzinfo=timezone.utc)
     await history_store.append(
         "a",
@@ -971,17 +971,17 @@ async def test_load_page_incluye_el_rastro_protocolar_y_el_timestamp(history_sto
         "s1",
     )
 
-    pagina = await history_store.load_page("a", "gateway", "s1", None, 10)
+    page = await history_store.load_page("a", "gateway", "s1", None, 10)
 
-    tool, asistente = pagina[0][1], pagina[1][1]
+    tool, assistant = page[0][1], page[1][1]
     assert tool.role == Role.TOOL and tool.tool_call_id == "c1"
-    assert asistente.tool_calls and asistente.tool_calls[0]["id"] == "c1"
+    assert assistant.tool_calls and assistant.tool_calls[0]["id"] == "c1"
     assert tool.timestamp is not None
 
 
-async def test_load_page_ignora_la_ventana_max_messages(history_store_limited):
-    await _poblar(history_store_limited, "a", "s1", 8)
+async def test_load_page_ignores_max_messages_window(history_store_limited):
+    await _populate(history_store_limited, "a", "s1", 8)
 
-    pagina = await history_store_limited.load_page("a", "gateway", "s1", None, 50)
+    page = await history_store_limited.load_page("a", "gateway", "s1", None, 50)
 
-    assert len(pagina) == 8
+    assert len(page) == 8

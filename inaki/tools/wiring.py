@@ -31,7 +31,7 @@ def build_tool_config_store(config_dir: Path) -> YamlToolConfigStore:
     )
 
 
-def resolver_workspace(cfg: AgentConfig) -> Path:
+def resolve_workspace(cfg: AgentConfig) -> Path:
     """Resuelve y crea el workspace del agente. Un workspace que no se puede crear
     aborta la construcción del agente: sin él no hay file tools que valgan."""
     workspace = Path(cfg.workspace.path).expanduser().resolve()

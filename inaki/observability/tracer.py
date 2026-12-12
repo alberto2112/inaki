@@ -20,56 +20,56 @@ from inaki.kernel.ports.turn_tracer_port import ITurnTracer
 
 logger = logging.getLogger(__name__)
 
-_SIN_AGENTE = "sin-agente"
+_NO_AGENT = "sin-agente"
 
 
 class JsonlTurnTracer(ITurnTracer):
     def __init__(
         self,
-        directorio: Path,
+        directory: Path,
         *,
         max_field_chars: int = 4000,
         context: dict[str, object] | None = None,
     ) -> None:
-        self._dir = Path(directorio)
+        self._dir = Path(directory)
         self._max = max_field_chars
         self._context: dict[str, object] = dict(context or {})
-        self._fallo_reportado = False
+        self._failure_reported = False
 
     def bind(self, **context: object) -> JsonlTurnTracer:
-        hijo = JsonlTurnTracer(
+        child = JsonlTurnTracer(
             self._dir, max_field_chars=self._max, context={**self._context, **context}
         )
-        hijo._fallo_reportado = self._fallo_reportado
-        return hijo
+        child._failure_reported = self._failure_reported
+        return child
 
     def trace(self, event: str, **fields: object) -> None:
         try:
-            linea = {
+            line = {
                 "ts": datetime.now(tz=timezone.utc).isoformat(timespec="milliseconds"),
                 "event": event,
                 **self._context,
-                **{k: self._recortar(v) for k, v in fields.items()},
+                **{k: self._trim(v) for k, v in fields.items()},
             }
-            agent_id = str(self._context.get("agent_id") or _SIN_AGENTE)
+            agent_id = str(self._context.get("agent_id") or _NO_AGENT)
             self._dir.mkdir(parents=True, exist_ok=True)
             with (self._dir / f"{agent_id}.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps(linea, ensure_ascii=False, default=str) + "\n")
+                f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
         except Exception as exc:  # noqa: BLE001 — el tracer jamás rompe el turno
-            if not self._fallo_reportado:
-                self._fallo_reportado = True
+            if not self._failure_reported:
+                self._failure_reported = True
                 logger.warning(
                     "Traza de turno deshabilitada: no se pudo escribir en %s: %s", self._dir, exc
                 )
 
-    def _recortar(self, valor: object) -> object:
+    def _trim(self, value: object) -> object:
         """Recorta strings largos, recursivo sobre listas y dicts."""
-        if isinstance(valor, str):
-            if len(valor) <= self._max:
-                return valor
-            return valor[: self._max] + f"… [recortado, {len(valor)} chars]"
-        if isinstance(valor, dict):
-            return {k: self._recortar(v) for k, v in valor.items()}
-        if isinstance(valor, (list, tuple)):
-            return [self._recortar(v) for v in valor]
-        return valor
+        if isinstance(value, str):
+            if len(value) <= self._max:
+                return value
+            return value[: self._max] + f"… [recortado, {len(value)} chars]"
+        if isinstance(value, dict):
+            return {k: self._trim(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._trim(v) for v in value]
+        return value

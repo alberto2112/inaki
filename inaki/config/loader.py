@@ -19,7 +19,7 @@ from typing import Any, Iterable, Mapping, Protocol, get_args
 import yaml
 from pydantic import BaseModel
 
-from inaki.config.channels import canales_registrados
+from inaki.config.channels import registered_channels
 from inaki.config.merge import deep_merge, resolver_inherit
 from inaki.config.schema import (
     AdminConfig,
@@ -113,20 +113,20 @@ CONFIG_FILENAME = "config.yaml"
 EXT_DIRNAME = "ext"
 """Opcional, solo en ``main/``: extensiones privadas del agente."""
 
-CAMPOS_DEL_FRONTMATTER = ("name", "description")
+FRONTMATTER_FIELDS = ("name", "description")
 """Lo único que admite el frontmatter de ``SOUL.md``."""
-_CAMPOS_FUERA_DE_CONFIG = ("id", "name", "description", "system_prompt")
+_FIELDS_OUTSIDE_CONFIG = ("id", "name", "description", "system_prompt")
 """Lo que NO va en ``config.yaml``: identidad y prompt tienen UNA sola fuente."""
 
 
-def listar_carpetas_de_agente(directorio: Path) -> list[Path]:
+def list_agent_dirs(directory: Path) -> list[Path]:
     """Carpetas de agente bajo ``main/`` o ``sub/``, ordenadas; ignora las ocultas."""
-    if not directorio.is_dir():
+    if not directory.is_dir():
         return []
-    return sorted(p for p in directorio.iterdir() if p.is_dir() and not p.name.startswith("."))
+    return sorted(p for p in directory.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
-def leer_soul(path: Path) -> tuple[dict, str]:
+def read_soul(path: Path) -> tuple[dict, str]:
     """Separa el frontmatter YAML (entre ``---``) del cuerpo de un ``SOUL.md``.
 
     Sin frontmatter, todo el texto es el cuerpo. El cuerpo se devuelve sin
@@ -136,14 +136,14 @@ def leer_soul(path: Path) -> tuple[dict, str]:
     from inaki.shared.errors import ConfigError
 
     # utf-8-sig: un BOM al principio (editores de Windows) escondería el `---`.
-    texto = path.read_text(encoding="utf-8-sig")
-    lineas = texto.splitlines(keepends=True)
-    if not lineas or lineas[0].strip() != "---":
-        return {}, texto.strip()
-    for i in range(1, len(lineas)):
-        if lineas[i].strip() == "---":
+    text = path.read_text(encoding="utf-8-sig")
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
             try:
-                meta = yaml.safe_load("".join(lineas[1:i])) or {}
+                meta = yaml.safe_load("".join(lines[1:i])) or {}
             except yaml.YAMLError as exc:
                 raise ConfigError(f"Frontmatter inválido en {path}: {exc}") from exc
             if not isinstance(meta, dict):
@@ -151,14 +151,14 @@ def leer_soul(path: Path) -> tuple[dict, str]:
                     f"Frontmatter inválido en {path}: tiene que ser un mapa "
                     f"(`name: ...`, `description: ...`)."
                 )
-            return meta, "".join(lineas[i + 1 :]).strip()
+            return meta, "".join(lines[i + 1 :]).strip()
     raise ConfigError(
         f"Frontmatter sin cierre en {path}: abre con `---` en la primera línea y "
         f"falta el `---` que lo cierra."
     )
 
 
-def leer_delta_de_agente(carpeta: Path, *, es_sub: bool) -> dict:
+def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
     """Arma el delta crudo de un agente desde su carpeta (antes, su ``{id}.yaml``).
 
     ``id`` es el nombre de la carpeta; ``name`` (por defecto, el ``id``) y
@@ -173,47 +173,47 @@ def leer_delta_de_agente(carpeta: Path, *, es_sub: bool) -> dict:
     """
     from inaki.shared.errors import ConfigError
 
-    agent_id = carpeta.name
-    soul = carpeta / SOUL_FILENAME
+    agent_id = directory.name
+    soul = directory / SOUL_FILENAME
     if not soul.is_file():
         raise ConfigError(
             f"Falta {soul}: es obligatorio en la carpeta de un agente (lleva el prompt de "
             f"sistema y, en el frontmatter, `name` y `description`)."
         )
-    meta, cuerpo = leer_soul(soul)
-    sobrantes = sorted(str(k) for k in meta if k not in CAMPOS_DEL_FRONTMATTER)
-    if sobrantes:
+    meta, body = read_soul(soul)
+    extras = sorted(str(k) for k in meta if k not in FRONTMATTER_FIELDS)
+    if extras:
         raise ConfigError(
-            f"Claves no admitidas en el frontmatter de {soul}: {', '.join(sobrantes)}. "
+            f"Claves no admitidas en el frontmatter de {soul}: {', '.join(extras)}. "
             f"El frontmatter solo lleva `name` y `description`; "
-            f"el resto de la config va en {carpeta / CONFIG_FILENAME}."
+            f"el resto de la config va en {directory / CONFIG_FILENAME}."
         )
 
-    config_yaml = carpeta / CONFIG_FILENAME
+    config_yaml = directory / CONFIG_FILENAME
     try:
         config_raw = _load_yaml_safe(config_yaml)
     except yaml.YAMLError as exc:
         raise ConfigError(f"YAML inválido en {config_yaml}: {exc}") from exc
     if not isinstance(config_raw, dict):
         raise ConfigError(f"{config_yaml} tiene que ser un mapa de claves.")
-    fuera_de_lugar = [k for k in _CAMPOS_FUERA_DE_CONFIG if k in config_raw]
-    if fuera_de_lugar:
+    misplaced = [k for k in _FIELDS_OUTSIDE_CONFIG if k in config_raw]
+    if misplaced:
         raise ConfigError(
-            f"{config_yaml} declara {', '.join(fuera_de_lugar)}: el id es el nombre de la "
+            f"{config_yaml} declara {', '.join(misplaced)}: el id es el nombre de la "
             f"carpeta, `name` y `description` van en el frontmatter de {soul} y el prompt "
             f"es su cuerpo."
         )
 
-    descripcion = meta.get("description")
-    if es_sub and not str(descripcion or "").strip():
+    description = meta.get("description")
+    if is_sub and not str(description or "").strip():
         raise ConfigError(
             f"Al sub-agente '{agent_id}' le falta `description` en el frontmatter de {soul}: "
             f"es obligatoria en un sub-agente (es lo que lee el modelo para decidir a quién "
             f"delegar)."
         )
-    if es_sub and (carpeta / EXT_DIRNAME).exists():
+    if is_sub and (directory / EXT_DIRNAME).exists():
         raise ConfigError(
-            f"{carpeta / EXT_DIRNAME}: un sub-agente no tiene extensiones propias (corre con "
+            f"{directory / EXT_DIRNAME}: un sub-agente no tiene extensiones propias (corre con "
             f"las tools del agente que delega). Movelas a la carpeta ext/ de ese agente o a "
             f"las compartidas (`app.ext_dirs`)."
         )
@@ -221,14 +221,14 @@ def leer_delta_de_agente(carpeta: Path, *, es_sub: bool) -> dict:
     delta: dict = {
         "id": agent_id,
         "name": meta.get("name") or agent_id,
-        "description": "" if descripcion is None else descripcion,
-        "system_prompt": cuerpo,
+        "description": "" if description is None else description,
+        "system_prompt": body,
     }
     delta.update(config_raw)
     return delta
 
 
-def _check_ids_unicos(principales: list[Path], subs: list[Path]) -> None:
+def _check_unique_ids(main_agents: list[Path], subs: list[Path]) -> None:
     """Aborta si un id existe a la vez en ``main/`` y en ``sub/``.
 
     El registry y la delegación resuelven agentes por id: con dos carpetas del
@@ -236,34 +236,34 @@ def _check_ids_unicos(principales: list[Path], subs: list[Path]) -> None:
     """
     from inaki.shared.errors import ConfigError
 
-    por_id = {p.name: p for p in principales}
-    repetidos = [(por_id[s.name], s) for s in subs if s.name in por_id]
-    if not repetidos:
+    by_id = {p.name: p for p in main_agents}
+    duplicates = [(by_id[s.name], s) for s in subs if s.name in by_id]
+    if not duplicates:
         return
-    lineas = "\n".join(f"  {a}\n  {b}" for a, b in repetidos)
+    lines = "\n".join(f"  {a}\n  {b}" for a, b in duplicates)
     raise ConfigError(
         "Hay agentes y sub-agentes con el mismo id (el id tiene que ser único):\n"
-        f"{lineas}\nRenombrá una de las dos carpetas."
+        f"{lines}\nRenombrá una de las dos carpetas."
     )
 
 
-def _check_layout_viejo(agents_dir: Path) -> None:
+def _check_old_layout(agents_dir: Path) -> None:
     """Aborta si quedan agentes con el layout de un YAML por agente.
 
     Sin esto, una instalación sin migrar arrancaría sin agentes y sin pista.
     """
     from inaki.shared.errors import ConfigError
 
-    viejos = sorted(agents_dir.glob("*.yaml"))
-    sub_viejo = agents_dir / "sub-agents"
-    if not viejos and not sub_viejo.exists():
+    old = sorted(agents_dir.glob("*.yaml"))
+    old_sub = agents_dir / "sub-agents"
+    if not old and not old_sub.exists():
         return
-    lineas = [f"  {p} → {agents_dir / MAIN_DIRNAME / p.name.split('.')[0]}/" for p in viejos]
-    if sub_viejo.exists():
-        lineas.append(f"  {sub_viejo}/<id>.yaml → {agents_dir / SUB_DIRNAME}/<id>/")
+    lines = [f"  {p} → {agents_dir / MAIN_DIRNAME / p.name.split('.')[0]}/" for p in old]
+    if old_sub.exists():
+        lines.append(f"  {old_sub}/<id>.yaml → {agents_dir / SUB_DIRNAME}/<id>/")
     raise ConfigError(
         "Config de agentes con el layout viejo (un YAML por agente):\n"
-        + "\n".join(lineas)
+        + "\n".join(lines)
         + f"\nCada agente es ahora una carpeta con {SOUL_FILENAME} (prompt de sistema; "
         f"`name` y `description` en el frontmatter) y un {CONFIG_FILENAME} opcional con "
         f"el resto. Migrá esos ficheros a la estructura nueva."
@@ -385,9 +385,9 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     migrate_tool_config_to_own_file(config_dir)
     # Migraciones que cada canal registrado declara sobre SU bloque (p. ej. Telegram
     # movió los campos de grupo de broadcast→groups). El loader no sabe cuáles son.
-    for canal in canales_registrados().values():
-        for migracion in canal.migraciones:
-            migracion(config_dir, agents_dir)
+    for channel in registered_channels().values():
+        for migration in channel.migrations:
+            migration(config_dir, agents_dir)
     migrate_secrets_into_main_layers(config_dir, agents_dir)
     migrate_photos_debug(config_dir)
     migrate_photos_enrollment_chats(config_dir)
@@ -421,14 +421,14 @@ def migrate_voice_enabled_to_transcription(config_dir: Path, agents_dir: Path) -
     yaml_rt.preserve_quotes = True
     yaml_rt.width = 4096
 
-    capas = [config_dir / "global.yaml"]
-    for directorio in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
-        capas.extend(c / CONFIG_FILENAME for c in listar_carpetas_de_agente(directorio))
-    for capa in capas:
-        _migrar_voice_enabled(yaml_rt, capa)
+    layers = [config_dir / "global.yaml"]
+    for directory in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
+        layers.extend(c / CONFIG_FILENAME for c in list_agent_dirs(directory))
+    for layer in layers:
+        _migrate_voice_enabled(yaml_rt, layer)
 
 
-def _migrar_voice_enabled(yaml_rt: Any, path: Path) -> None:
+def _migrate_voice_enabled(yaml_rt: Any, path: Path) -> None:
     if not path.exists():
         return
     try:
@@ -439,30 +439,30 @@ def _migrar_voice_enabled(yaml_rt: Any, path: Path) -> None:
     channels = data.get("channels") if isinstance(data, dict) else None
     if not isinstance(channels, dict):
         return
-    valores = {
-        nombre: bloque["voice_enabled"]
-        for nombre, bloque in channels.items()
-        if isinstance(bloque, dict) and "voice_enabled" in bloque
+    values = {
+        name: block["voice_enabled"]
+        for name, block in channels.items()
+        if isinstance(block, dict) and "voice_enabled" in block
     }
-    if not valores:
+    if not values:
         return
-    if len({bool(v) for v in valores.values()}) > 1:
+    if len({bool(v) for v in values.values()}) > 1:
         logger.error(
             "Migración voice_enabled: %s tiene %s. La transcripción ya no se decide por "
             "canal sino por agente: borrá 'voice_enabled' de los canales y poné "
             "'transcription.enabled' con el valor que corresponda.",
             path,
-            ", ".join(f"channels.{n}.voice_enabled={v}" for n, v in valores.items()),
+            ", ".join(f"channels.{n}.voice_enabled={v}" for n, v in values.items()),
         )
         return
-    valor = bool(next(iter(valores.values())))
-    for nombre in valores:
-        del channels[nombre]["voice_enabled"]
+    value = bool(next(iter(values.values())))
+    for name in values:
+        del channels[name]["voice_enabled"]
     transcription = data.get("transcription")
     if isinstance(transcription, dict):
-        transcription["enabled"] = valor
+        transcription["enabled"] = value
     else:
-        data["transcription"] = {"enabled": valor}
+        data["transcription"] = {"enabled": value}
     try:
         with path.open("w", encoding="utf-8") as fh:
             yaml_rt.dump(data, fh)
@@ -471,9 +471,9 @@ def _migrar_voice_enabled(yaml_rt: Any, path: Path) -> None:
         return
     logger.info(
         "Migración voice_enabled: quitado de %s en %s; escrito transcription.enabled: %s.",
-        ", ".join(f"channels.{n}" for n in valores),
+        ", ".join(f"channels.{n}" for n in values),
         path,
-        str(valor).lower(),
+        str(value).lower(),
     )
 
 
@@ -534,7 +534,7 @@ def migrate_photos_enrollment_chats(config_dir: Path) -> None:
     photos = data.get("photos")
     if not isinstance(photos, dict) or "enrollment_chats" not in photos:
         return
-    valor = photos["enrollment_chats"]
+    value = photos["enrollment_chats"]
     faces = photos.get("faces")
     if faces is None:
         photos["faces"] = faces = {}
@@ -543,14 +543,14 @@ def migrate_photos_enrollment_chats(config_dir: Path) -> None:
             f"{global_yaml}: no se puede migrar photos.enrollment_chats a "
             f"photos.faces.enrollment_chats porque photos.faces no es un bloque."
         )
-    if "enrollment_chats" in faces and faces["enrollment_chats"] != valor:
+    if "enrollment_chats" in faces and faces["enrollment_chats"] != value:
         raise ConfigError(
-            f"{global_yaml}: photos.enrollment_chats ({valor}) y "
+            f"{global_yaml}: photos.enrollment_chats ({value}) y "
             f"photos.faces.enrollment_chats ({faces['enrollment_chats']}) dicen cosas "
             f"distintas. El campo se movió a photos.faces: borrá photos.enrollment_chats "
             f"y dejá en photos.faces.enrollment_chats el valor que querés."
         )
-    faces["enrollment_chats"] = valor
+    faces["enrollment_chats"] = value
     del photos["enrollment_chats"]
     with global_yaml.open("w", encoding="utf-8") as fh:
         yaml_rt.dump(data, fh)
@@ -558,7 +558,7 @@ def migrate_photos_enrollment_chats(config_dir: Path) -> None:
         "Migración photos.enrollment_chats: se movió a photos.faces.enrollment_chats "
         "en %s (valor conservado: %s).",
         global_yaml,
-        valor,
+        value,
     )
 
 
@@ -594,8 +594,8 @@ def migrate_knowledge_token_budget(config_dir: Path) -> None:
     )
 
 
-_DIGEST_FILENAME_VIEJO = "mem/digest_{channel}_{chat_id}.md"
-_DIGEST_FILENAME_NUEVO = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
+_DIGEST_FILENAME_OLD = "mem/digest_{channel}_{chat_id}.md"
+_DIGEST_FILENAME_NEW = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
 
 
 def migrate_digest_filename_agent_id(config_dir: Path, agents_dir: Path) -> None:
@@ -615,30 +615,30 @@ def migrate_digest_filename_agent_id(config_dir: Path, agents_dir: Path) -> None
     yaml_rt.preserve_quotes = True
     yaml_rt.width = 4096
 
-    capas: list[Path] = [config_dir / "global.yaml"]
-    for directorio in (agents_dir, agents_dir / "sub-agents"):
-        if directorio.is_dir():
-            capas.extend(
-                p for p in sorted(directorio.glob("*.yaml")) if not p.name.endswith(".secrets.yaml")
+    layers: list[Path] = [config_dir / "global.yaml"]
+    for directory in (agents_dir, agents_dir / "sub-agents"):
+        if directory.is_dir():
+            layers.extend(
+                p for p in sorted(directory.glob("*.yaml")) if not p.name.endswith(".secrets.yaml")
             )
-    for capa in capas:
-        if not capa.is_file():
+    for layer in layers:
+        if not layer.is_file():
             continue
-        data = yaml_rt.load(capa.read_text(encoding="utf-8")) or {}
+        data = yaml_rt.load(layer.read_text(encoding="utf-8")) or {}
         memories = data.get("memories") if isinstance(data, dict) else None
         if (
             not isinstance(memories, dict)
-            or memories.get("digest_filename") != _DIGEST_FILENAME_VIEJO
+            or memories.get("digest_filename") != _DIGEST_FILENAME_OLD
         ):
             continue
-        memories["digest_filename"] = _DIGEST_FILENAME_NUEVO
-        with capa.open("w", encoding="utf-8") as fh:
+        memories["digest_filename"] = _DIGEST_FILENAME_NEW
+        with layer.open("w", encoding="utf-8") as fh:
             yaml_rt.dump(data, fh)
         logger.info(
             "Migración memories.digest_filename: %s → %s en %s (el digest ahora es por agente).",
-            _DIGEST_FILENAME_VIEJO,
-            _DIGEST_FILENAME_NUEVO,
-            capa,
+            _DIGEST_FILENAME_OLD,
+            _DIGEST_FILENAME_NEW,
+            layer,
         )
 
 
@@ -673,14 +673,14 @@ def migrate_tool_config_to_own_file(config_dir: Path) -> None:
         logger.error("Migración tool_config: no se pudo leer %s (%s)", secrets_path, exc)
         return
 
-    bloque = secrets_doc.get("tool_config")
-    if not bloque:
+    block = secrets_doc.get("tool_config")
+    if not block:
         return  # nada que migrar
 
     # 1) Escribir el archivo nuevo PRIMERO (datos a salvo antes de limpiar).
     try:
         with store_path.open("w", encoding="utf-8") as f:
-            yaml_rt.dump({"tool_config": bloque}, f)
+            yaml_rt.dump({"tool_config": block}, f)
         store_path.chmod(0o600)
     except OSError as exc:
         logger.error(
@@ -738,13 +738,13 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
     yaml_rt.preserve_quotes = True
     yaml_rt.width = 4096
 
-    pares: list[tuple[Path, Path]] = [
+    pairs: list[tuple[Path, Path]] = [
         (config_dir / "global.secrets.yaml", config_dir / "global.yaml")
     ]
-    for directorio in (agents_dir, agents_dir / "sub-agents"):
-        if not directorio.is_dir():
+    for directory in (agents_dir, agents_dir / "sub-agents"):
+        if not directory.is_dir():
             continue
-        for secrets_path in sorted(directorio.glob("*.secrets.yaml")):
+        for secrets_path in sorted(directory.glob("*.secrets.yaml")):
             principal = secrets_path.with_name(secrets_path.name.replace(".secrets.yaml", ".yaml"))
             if not principal.exists():
                 # Secrets HUÉRFANO: su agente fue borrado (la TUI vieja eliminaba
@@ -760,11 +760,11 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
                     principal.name,
                 )
                 continue
-            pares.append((secrets_path, principal))
+            pairs.append((secrets_path, principal))
 
-    tool_config_ya_migrado = (config_dir / "tool_config.yaml").exists()
+    tool_config_already_migrated = (config_dir / "tool_config.yaml").exists()
 
-    for secrets_path, principal_path in pares:
+    for secrets_path, principal_path in pairs:
         if not secrets_path.exists():
             continue
         try:
@@ -784,12 +784,12 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
         # NO existe, esa migración falló al escribir y los datos se quedan en
         # el secrets (reescrito solo con este bloque) hasta que el operador
         # resuelva — perder credenciales de tools por un OSError no es opción.
-        bloque_varado = None
+        stranded_block = None
         if "tool_config" in secrets_doc:
-            bloque = secrets_doc["tool_config"]
+            block = secrets_doc["tool_config"]
             del secrets_doc["tool_config"]
-            if not tool_config_ya_migrado:
-                bloque_varado = bloque
+            if not tool_config_already_migrated:
+                stranded_block = block
 
         if secrets_doc:
             try:
@@ -808,7 +808,7 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
             if not isinstance(principal_doc, dict):
                 principal_doc = {}
 
-            _plegar_en(principal_doc, secrets_doc)
+            _fold_into(principal_doc, secrets_doc)
 
             try:
                 with principal_path.open("w", encoding="utf-8") as f:
@@ -824,10 +824,10 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
                 )
                 continue
 
-        if bloque_varado is not None:
+        if stranded_block is not None:
             try:
                 with secrets_path.open("w", encoding="utf-8") as f:
-                    yaml_rt.dump({"tool_config": bloque_varado}, f)
+                    yaml_rt.dump({"tool_config": stranded_block}, f)
                 logger.warning(
                     "Migración secrets: la migración de tool_config no pudo escribir su "
                     "archivo propio, así que %s se conserva SOLO con ese bloque. Revisá "
@@ -861,18 +861,18 @@ def migrate_secrets_into_main_layers(config_dir: Path, agents_dir: Path) -> None
         )
 
 
-def _plegar_en(destino: dict, origen: dict) -> None:
+def _fold_into(target: dict, source: dict) -> None:
     """Deep merge in-place de ``origen`` sobre ``destino`` (``origen`` pisa).
 
     Muta ``destino`` en vez de construir un dict nuevo para no perder los
     comentarios que ruamel tiene colgados de la estructura original.
     """
-    for key, value in origen.items():
-        actual = destino.get(key)
+    for key, value in source.items():
+        actual = target.get(key)
         if isinstance(actual, dict) and isinstance(value, dict):
-            _plegar_en(actual, value)
+            _fold_into(actual, value)
         else:
-            destino[key] = value
+            target[key] = value
 
 
 class _HasChannels(Protocol):
@@ -898,12 +898,12 @@ def ensure_user_channel_dirs(inaki_home: Path, agent_configs: Iterable[_HasChann
     porque el costo es nulo y evita lógica de "qué canal merece subdir".
     """
     base = inaki_home / "users"
-    canales: set[str] = set()
+    channels: set[str] = set()
     for cfg in agent_configs:
-        canales.update(cfg.channels.keys())
+        channels.update(cfg.channels.keys())
 
-    for canal in sorted(canales):
-        path = base / canal
+    for channel in sorted(channels):
+        path = base / channel
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -967,19 +967,19 @@ def _check_legacy_shape(merged: dict) -> None:
                     raise ConfigError(_LEGACY_ERROR_TEMPLATE.format(field=f"memories.llm.{key}"))
 
 
-def _modelo_del_bloque(modelo: type[BaseModel], raiz: str) -> type[BaseModel] | None:
+def _block_model(model: type[BaseModel], root: str) -> type[BaseModel] | None:
     """El modelo Pydantic del bloque ``raiz`` (desenvolviendo ``X | None``), o ``None``."""
-    campo = modelo.model_fields.get(raiz)
-    if campo is None:
+    field = model.model_fields.get(root)
+    if field is None:
         return None
-    candidatos = get_args(campo.annotation) or (campo.annotation,)
-    for tipo in candidatos:
-        if isinstance(tipo, type) and issubclass(tipo, BaseModel):
-            return tipo
+    candidates = get_args(field.annotation) or (field.annotation,)
+    for kind in candidates:
+        if isinstance(kind, type) and issubclass(kind, BaseModel):
+            return kind
     return None
 
 
-def campos_solo_globales(raiz: str) -> frozenset[str]:
+def global_only_fields(root: str) -> frozenset[str]:
     """Campos del bloque ``raiz`` que existen en ``GlobalConfig`` y NO en su vista del agente.
 
     Un bloque que el agente declara con un modelo propio más chico que el global
@@ -988,14 +988,14 @@ def campos_solo_globales(raiz: str) -> frozenset[str]:
     lista, así que un campo nuevo queda clasificado solo. Vacío para los bloques en
     que el agente cubre todo el global (``llm``, ``delegation``) o que no son modelos.
     """
-    del_agente = _modelo_del_bloque(AgentConfig, raiz)
-    del_global = _modelo_del_bloque(GlobalConfig, raiz)
-    if del_agente is None or del_global is None:
+    from_agent = _block_model(AgentConfig, root)
+    from_global = _block_model(GlobalConfig, root)
+    if from_agent is None or from_global is None:
         return frozenset()
-    return frozenset(del_global.model_fields) - frozenset(del_agente.model_fields)
+    return frozenset(from_global.model_fields) - frozenset(from_agent.model_fields)
 
 
-def _check_campos_solo_globales(raw: dict, contexto: str) -> None:
+def _check_global_only_fields(raw: dict, context: str) -> None:
     """Rechaza, en una capa de agente, los campos del arnés de un bloque mixto.
 
     Va sobre la capa CRUDA (el fichero del agente o su override de runtime): tras el
@@ -1005,28 +1005,28 @@ def _check_campos_solo_globales(raw: dict, contexto: str) -> None:
     """
     from inaki.shared.errors import ConfigError
 
-    detalles = []
-    for raiz in sorted(k for k in raw if isinstance(k, str)):
-        bloque = raw[raiz]
-        solo_globales = campos_solo_globales(raiz)
-        if not solo_globales or not isinstance(bloque, dict):
+    details = []
+    for root in sorted(k for k in raw if isinstance(k, str)):
+        block = raw[root]
+        global_only = global_only_fields(root)
+        if not global_only or not isinstance(block, dict):
             continue
-        declarados = sorted(k for k in bloque if k in solo_globales)
-        if not declarados:
+        declared = sorted(k for k in block if k in global_only)
+        if not declared:
             continue
-        vista = _modelo_del_bloque(AgentConfig, raiz)
-        pisables = sorted(vista.model_fields) if vista else []
-        detalles.append(
-            f"{', '.join(f'{raiz}.{k}' for k in declarados)} es config de nivel GLOBAL "
+        view = _block_model(AgentConfig, root)
+        overridable = sorted(view.model_fields) if view else []
+        details.append(
+            f"{', '.join(f'{root}.{k}' for k in declared)} es config de nivel GLOBAL "
             f"(harness): va en config/global.yaml, acá no tiene efecto. Por agente solo "
-            f"se pisa {', '.join(f'{raiz}.{k}' for k in pisables)}"
+            f"se pisa {', '.join(f'{root}.{k}' for k in overridable)}"
         )
-    if detalles:
-        raise ConfigError(f"{contexto}: {'; '.join(detalles)}.")
+    if details:
+        raise ConfigError(f"{context}: {'; '.join(details)}.")
 
 
 def _check_top_level(
-    raw: dict, modelo: type[AgentConfig] | type[GlobalConfig], contexto: str
+    raw: dict, model: type[AgentConfig] | type[GlobalConfig], context: str
 ) -> None:
     """Rechaza claves top-level que el schema no declara.
 
@@ -1045,39 +1045,39 @@ def _check_top_level(
 
     from inaki.shared.errors import ConfigError
 
-    conocidas = set(modelo.model_fields)
-    desconocidas = [k for k in raw if isinstance(k, str) and k not in conocidas]
-    if not desconocidas:
+    known = set(model.model_fields)
+    unknown = [k for k in raw if isinstance(k, str) and k not in known]
+    if not unknown:
         return
 
-    globales = set(GlobalConfig.model_fields) - conocidas
-    detalles = []
-    for clave in sorted(desconocidas):
-        if clave in globales:
-            detalles.append(
-                f"'{clave}' es config de nivel GLOBAL (harness): va en config/global.yaml, "
+    global_items = set(GlobalConfig.model_fields) - known
+    details = []
+    for key in sorted(unknown):
+        if key in global_items:
+            details.append(
+                f"'{key}' es config de nivel GLOBAL (harness): va en config/global.yaml, "
                 f"acá no tiene efecto"
             )
             continue
-        parecidas = get_close_matches(clave, conocidas, n=1, cutoff=0.6)
-        if parecidas:
-            detalles.append(f"'{clave}' no existe ¿Quisiste decir '{parecidas[0]}'?")
+        similar = get_close_matches(key, known, n=1, cutoff=0.6)
+        if similar:
+            details.append(f"'{key}' no existe ¿Quisiste decir '{similar[0]}'?")
             continue
         # Segunda pasada contra los campos del tier GLOBAL. La rama de arriba
         # exige match EXACTO, y `conocidas` son los campos del agente: un typo
         # sobre un bloque global (`schedulr:` en el config.yaml de un agente) no matcheaba
         # en ninguna de las dos y salía como "no existe" a secas — sin la
         # corrección Y sin el aviso de que, bien escrito, tampoco iría acá.
-        parecidas_globales = get_close_matches(clave, sorted(globales), n=1, cutoff=0.6)
-        if parecidas_globales:
-            detalles.append(
-                f"'{clave}' no existe ¿Quisiste decir '{parecidas_globales[0]}'? "
+        similar_global = get_close_matches(key, sorted(global_items), n=1, cutoff=0.6)
+        if similar_global:
+            details.append(
+                f"'{key}' no existe ¿Quisiste decir '{similar_global[0]}'? "
                 f"— que además es config de nivel GLOBAL (harness): va en "
                 f"config/global.yaml, acá no tiene efecto"
             )
             continue
-        detalles.append(f"'{clave}' no existe")
-    raise ConfigError(f"{contexto}: {'; '.join(detalles)}.")
+        details.append(f"'{key}' no existe")
+    raise ConfigError(f"{context}: {'; '.join(details)}.")
 
 
 def _parse_providers(merged: dict) -> dict[str, ProviderConfig]:
@@ -1090,8 +1090,8 @@ def _parse_providers(merged: dict) -> dict[str, ProviderConfig]:
     return {key: ProviderConfig(**(entry or {})) for key, entry in providers_raw.items()}
 
 
-def _aplicar_runtime(
-    base: dict, runtime: dict | None, modelo: type[AgentConfig] | type[GlobalConfig]
+def _apply_runtime(
+    base: dict, runtime: dict | None, model: type[AgentConfig] | type[GlobalConfig]
 ) -> dict:
     """Apila la capa de overrides de runtime sobre ``base`` (la última, la que gana).
 
@@ -1104,9 +1104,9 @@ def _aplicar_runtime(
         return base
     from inaki.shared.errors import ConfigError
 
-    _check_top_level(runtime, modelo, "override de runtime")
-    if modelo is AgentConfig:
-        _check_campos_solo_globales(runtime, "override de runtime")
+    _check_top_level(runtime, model, "override de runtime")
+    if model is AgentConfig:
+        _check_global_only_fields(runtime, "override de runtime")
     try:
         return _deep_merge(base, runtime)
     except ConfigError as exc:
@@ -1127,7 +1127,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     del YAML y antes de validar, así que el ``raw_dict`` devuelto —la base de los
     agentes— ya la incluye. Ver ``inaki/config/runtime_overrides.py``.
     """
-    merged = _aplicar_runtime(_load_yaml_safe(config_dir / "global.yaml"), runtime, GlobalConfig)
+    merged = _apply_runtime(_load_yaml_safe(config_dir / "global.yaml"), runtime, GlobalConfig)
 
     _check_legacy_shape(merged)
     _check_top_level(merged, GlobalConfig, "config/global.yaml")
@@ -1193,7 +1193,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
         photos = None
 
     # `listeners` va entero al validador del schema (valida cada bloque contra el
-    # `modelo_global` que registró su canal). No pasa por `_filter_channel_adapters`
+    # `global_model` que registró su canal). No pasa por `_filter_channel_adapters`
     # ni llega a los agentes: `assemble_agent_config` no lo lee.
     try:
         global_cfg = GlobalConfig(
@@ -1225,7 +1225,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     return global_cfg, merged
 
 
-def _check_presupuestos_de_delegacion_en_sub(raw: dict, agent_id: str, path: Path) -> None:
+def _check_delegation_budgets_in_sub(raw: dict, agent_id: str, path: Path) -> None:
     """Rechaza campos de ``delegation`` declarados en el YAML CRUDO de un sub-agente.
 
     Los presupuestos (``max_iterations_per_sub``, ``timeout_seconds``) y
@@ -1238,15 +1238,15 @@ def _check_presupuestos_de_delegacion_en_sub(raw: dict, agent_id: str, path: Pat
     """
     from inaki.shared.errors import ConfigError
 
-    bloque = raw.get("delegation")
-    if not isinstance(bloque, dict):
+    block = raw.get("delegation")
+    if not isinstance(block, dict):
         return
-    declarados = sorted(k for k in DelegationConfig.model_fields if k in bloque)
-    if not declarados:
+    declared = sorted(k for k in DelegationConfig.model_fields if k in block)
+    if not declared:
         return
     raise ConfigError(
         f"Config inválida para el sub-agente '{agent_id}' ({path}): "
-        f"{', '.join(f'delegation.{k}' for k in declarados)} no tiene efecto en un "
+        f"{', '.join(f'delegation.{k}' for k in declared)} no tiene efecto en un "
         f"sub-agente — lo que lleva una delegación (presupuestos, directorio de trabajo) "
         f"lo fija el agente que delega. "
         f"Va en agents/main/{{caller}}/config.yaml (o como default en config/global.yaml)."
@@ -1271,17 +1271,17 @@ def _filter_channel_adapters(raw: dict) -> dict:
     return {k: v for k, v in raw.items() if isinstance(v, dict)}
 
 
-def _vista_del_agente(merged: dict, raiz: str) -> dict:
+def _agent_view(merged: dict, root: str) -> dict:
     """El bloque ``raiz`` mergeado, sin los campos del arnés que el agente heredó del global.
 
     Quita SOLO ``campos_solo_globales(raiz)``: un typo sigue llegando al modelo, que
     tiene ``extra="forbid"`` y lo rechaza. Filtrar por "lo que el modelo conoce"
     tragaría el typo en silencio. Que el agente no los DECLARE lo garantiza
-    ``_check_campos_solo_globales`` antes del merge.
+    ``_check_global_only_fields`` antes del merge.
     """
-    bloque = merged.get(raiz) or {}
-    solo_globales = campos_solo_globales(raiz)
-    return {k: v for k, v in bloque.items() if k not in solo_globales}
+    block = merged.get(root) or {}
+    global_only = global_only_fields(root)
+    return {k: v for k, v in block.items() if k not in global_only}
 
 
 def assemble_agent_config(merged: dict) -> AgentConfig:
@@ -1318,7 +1318,7 @@ def assemble_agent_config(merged: dict) -> AgentConfig:
         delegation=AgentDelegationConfig(**merged.get("delegation", {})),
         transcription=transcription,
         photos=(
-            AgentPhotosConfig(**_vista_del_agente(merged, "photos"))
+            AgentPhotosConfig(**_agent_view(merged, "photos"))
             if merged.get("photos") is not None
             else None
         ),
@@ -1334,14 +1334,14 @@ def load_agent_config(
     extra_base: dict | None = None,
     runtime: dict | None = None,
     *,
-    es_sub: bool = False,
+    is_sub: bool = False,
 ) -> AgentConfig | None:
     """
     Carga y mergea la config de un agente:
       global_raw → extra_base → agents/{main,sub}/{id}/ → runtime
 
-    ``agents_dir`` es la raíz de agentes; ``es_sub`` elige entre ``main/`` y
-    ``sub/``. El delta del agente lo arma ``leer_delta_de_agente`` desde su
+    ``agents_dir`` es la raíz de agentes; ``is_sub`` elige entre ``main/`` y
+    ``sub/``. El delta del agente lo arma ``read_agent_delta`` desde su
     carpeta (``SOUL.md`` + ``config.yaml``).
 
     ``extra_base`` son los defaults de rol (ej. sub-agentes, ver ``SUBAGENT_DEFAULTS``):
@@ -1354,28 +1354,28 @@ def load_agent_config(
     pregunta por un agente que no está). Una config presente pero inválida
     levanta ``ConfigError`` y aborta el arranque: ver el comentario en el except.
     """
-    carpeta = agents_dir / (SUB_DIRNAME if es_sub else MAIN_DIRNAME) / agent_id
+    directory = agents_dir / (SUB_DIRNAME if is_sub else MAIN_DIRNAME) / agent_id
 
-    if not carpeta.is_dir():
-        logger.warning("Config del agente '%s' no encontrada: %s", agent_id, carpeta)
+    if not directory.is_dir():
+        logger.warning("Config del agente '%s' no encontrada: %s", agent_id, directory)
         return None
 
-    agent_raw = leer_delta_de_agente(carpeta, es_sub=es_sub)
+    agent_raw = read_agent_delta(directory, is_sub=is_sub)
     # Avisos de cada canal sobre el YAML CRUDO, ANTES del chequeo de top-level: si
     # este aborta, el operador necesita leer también cuál es el path válido.
-    for canal in canales_registrados().values():
-        if canal.validar_raw is not None:
-            canal.validar_raw(agent_id, agent_raw)
+    for channel in registered_channels().values():
+        if channel.validate_raw is not None:
+            channel.validate_raw(agent_id, agent_raw)
     # Sobre el fichero CRUDO del agente, antes del merge: tras mergear ya no se
     # puede distinguir lo que el agente declaró de lo que heredó del global.
-    _check_top_level(agent_raw, AgentConfig, str(carpeta))
-    _check_campos_solo_globales(agent_raw, str(carpeta))
+    _check_top_level(agent_raw, AgentConfig, str(directory))
+    _check_global_only_fields(agent_raw, str(directory))
 
     if extra_base is not None:
         global_raw = _deep_merge(global_raw, extra_base)
 
     # Merge: global como base, agente como override
-    merged = _aplicar_runtime(_deep_merge(global_raw, agent_raw), runtime, AgentConfig)
+    merged = _apply_runtime(_deep_merge(global_raw, agent_raw), runtime, AgentConfig)
 
     _check_legacy_shape(merged)
 
@@ -1392,14 +1392,14 @@ def load_agent_config(
         from inaki.shared.errors import ConfigError
 
         raise ConfigError(
-            f"Config inválida para el agente '{agent_id}' ({carpeta}): "
+            f"Config inválida para el agente '{agent_id}' ({directory}): "
             f"falta la clave obligatoria {exc}"
         ) from exc
     except ValueError as exc:
         from inaki.shared.errors import ConfigError
 
         raise ConfigError(
-            f"Config inválida para el agente '{agent_id}' ({carpeta}): {exc}"
+            f"Config inválida para el agente '{agent_id}' ({directory}): {exc}"
         ) from exc
 
     return cfg
@@ -1418,7 +1418,7 @@ class AgentRegistry:
     - ``agents_dir/sub/<id>/``   → sub-agentes (solo para delegación, sin canales)
 
     Cada carpeta lleva ``SOUL.md`` (obligatorio) y ``config.yaml`` (opcional): ver
-    ``leer_delta_de_agente``. Un mismo id en ``main/`` y ``sub/`` aborta: el registry
+    ``read_agent_delta``. Un mismo id en ``main/`` y ``sub/`` aborta: el registry
     y la delegación resuelven por id, y uno pisaría al otro en silencio.
 
     Un agente con config inválida **aborta el arranque** con ``ConfigError``
@@ -1431,47 +1431,47 @@ class AgentRegistry:
         self,
         agents_dir: Path,
         global_raw: dict,
-        runtime_por_agente: Mapping[str, dict] | None = None,
+        runtime_per_agent: Mapping[str, dict] | None = None,
     ) -> None:
-        # `runtime_por_agente`: capa de overrides en memoria por id, SOLO para los agentes
+        # `runtime_per_agent`: capa de overrides en memoria por id, SOLO para los agentes
         # regulares. Los sub-agentes no la reciben: heredan el LLM ya pisado del caller en
         # la delegación (`build_ephemeral_child`).
-        runtime_por_agente = runtime_por_agente or {}
+        runtime_per_agent = runtime_per_agent or {}
         self._agents: dict[str, AgentConfig] = {}
         self._sub_agent_ids: set[str] = set()
         self._sub_agent_raw: dict[str, dict] = {}
-        self._ext_privados: dict[str, Path] = {}
+        self._private_ext: dict[str, Path] = {}
 
         if not agents_dir.exists():
             logger.warning("Directorio de agentes no encontrado: %s", agents_dir)
             return
 
-        _check_layout_viejo(agents_dir)
-        principales = listar_carpetas_de_agente(agents_dir / MAIN_DIRNAME)
-        subs = listar_carpetas_de_agente(agents_dir / SUB_DIRNAME)
-        _check_ids_unicos(principales, subs)
+        _check_old_layout(agents_dir)
+        main_agents = list_agent_dirs(agents_dir / MAIN_DIRNAME)
+        subs = list_agent_dirs(agents_dir / SUB_DIRNAME)
+        _check_unique_ids(main_agents, subs)
 
-        for carpeta in principales:
-            agent_id = carpeta.name
+        for directory in main_agents:
+            agent_id = directory.name
             cfg = load_agent_config(
-                agent_id, agents_dir, global_raw, runtime=runtime_por_agente.get(agent_id)
+                agent_id, agents_dir, global_raw, runtime=runtime_per_agent.get(agent_id)
             )
             if cfg is not None:
                 self._agents[agent_id] = cfg
-                if (carpeta / EXT_DIRNAME).is_dir():
-                    self._ext_privados[agent_id] = carpeta / EXT_DIRNAME
+                if (directory / EXT_DIRNAME).is_dir():
+                    self._private_ext[agent_id] = directory / EXT_DIRNAME
                 logger.debug("Agente '%s' cargado: %s", agent_id, cfg.name)
 
         # Defaults de rol (SUBAGENT_DEFAULTS) inyectados como capa de prioridad
         # más baja: la carpeta del sub-agente (explícita) y global_raw siguen
         # pisando por encima — ver `load_agent_config(extra_base=...)`.
         extra_base = resolve_inherit(SUBAGENT_DEFAULTS, global_raw)
-        for carpeta in subs:
-            agent_id = carpeta.name
-            raw_delta = leer_delta_de_agente(carpeta, es_sub=True)
-            _check_presupuestos_de_delegacion_en_sub(raw_delta, agent_id, carpeta)
+        for directory in subs:
+            agent_id = directory.name
+            raw_delta = read_agent_delta(directory, is_sub=True)
+            _check_delegation_budgets_in_sub(raw_delta, agent_id, directory)
             cfg = load_agent_config(
-                agent_id, agents_dir, global_raw, extra_base=extra_base, es_sub=True
+                agent_id, agents_dir, global_raw, extra_base=extra_base, is_sub=True
             )
             if cfg is not None:
                 self._agents[agent_id] = cfg
@@ -1490,9 +1490,9 @@ class AgentRegistry:
         regular_agents = {k: v for k, v in self._agents.items() if k not in self._sub_agent_ids}
         # Validaciones cruzadas entre agentes que cada canal registra (p. ej. dos
         # agentes con el mismo token de Telegram).
-        for canal in canales_registrados().values():
-            if canal.validar_agentes is not None:
-                canal.validar_agentes(regular_agents)
+        for channel in registered_channels().values():
+            if channel.validate_agents is not None:
+                channel.validate_agents(regular_agents)
 
     def get(self, agent_id: str) -> AgentConfig:
         if agent_id not in self._agents:
@@ -1523,9 +1523,9 @@ class AgentRegistry:
         """
         return self._sub_agent_raw.get(agent_id)
 
-    def ext_privado(self, agent_id: str) -> Path | None:
+    def private_ext(self, agent_id: str) -> Path | None:
         """El ``ext/`` privado de un agente principal, o ``None`` si no tiene."""
-        return self._ext_privados.get(agent_id)
+        return self._private_ext.get(agent_id)
 
     def agents_with_channel(self, channel_type: str) -> list[AgentConfig]:
         return [

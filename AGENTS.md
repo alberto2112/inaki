@@ -63,7 +63,7 @@ The law between packages is `[tool.importlinter]` in `pyproject.toml`, verified 
 `lint-imports` (15 contracts). In words:
 
 - `kernel` knows only `shared` (plus the third-party allowlist `pydantic`, `croniter`, `numpy`,
-  guarded as a ratchet by `tests/kernel/test_terceros_del_kernel.py` — `DEUDA_*` lists stay empty).
+  guarded as a ratchet by `tests/kernel/test_kernel_third_parties.py` — `DEUDA_*` lists stay empty).
 - `shared` and `extensions` know nobody in the project.
 - Every feature module knows the kernel and `shared`; `memory`, `knowledge`, `skills` and `tools`
   may also know `embedding`. `memory`/`knowledge`/`skills` are independent of each other.
@@ -170,7 +170,10 @@ exposing `TOOLS` (list of classes) and `SKILLS` (list of relative file paths); t
 
 ## Code Conventions
 
-Variables, docstrings, comments and error messages are **in Spanish**. Tool `description`
+Identifiers (variables, functions, methods, classes, parameters, attributes, constants and
+modules) are **in English**. Comments and docstrings may be in Spanish; user-facing and error
+messages stay in Spanish. Persisted or exposed names (DB columns, stored enum values, config
+keys, API JSON fields, CLI flags, tool parameters) are not renamed without a migration. Tool `description`
 fields are in English (LLM comprehension); `routing_keywords` are multilingual es/en/fr.
 Tool results are always `ToolResult` objects. Message roles use the `Role` enum.
 Config parameters are documented ONLY in their schema docstring (the docs are generated from it).

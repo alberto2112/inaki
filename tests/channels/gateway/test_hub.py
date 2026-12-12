@@ -11,317 +11,313 @@ from pathlib import Path
 
 import pytest
 
-from inaki.channels.gateway.hub import HubEventos
-from inaki.channels.gateway.sesiones import SqliteSesiones
+from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.sessions import SqliteSessions
 
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
-class Reloj:
+class Clock:
     def __init__(self) -> None:
-        self.ahora = T0
+        self.now_ts = T0
 
     def __call__(self) -> datetime:
-        return self.ahora
+        return self.now_ts
 
 
 @pytest.fixture
-def reloj() -> Reloj:
-    return Reloj()
+def clock() -> Clock:
+    return Clock()
 
 
 @pytest.fixture
-def sesiones(tmp_path: Path) -> SqliteSesiones:
-    return SqliteSesiones(tmp_path / "gateway.db")
+def sessions(tmp_path: Path) -> SqliteSessions:
+    return SqliteSessions(tmp_path / "gateway.db")
 
 
 @pytest.fixture
-def hub(sesiones: SqliteSesiones, reloj: Reloj) -> HubEventos:
-    return HubEventos(sesiones, retencion_horas=72, reloj=reloj)
+def hub(sessions: SqliteSessions, clock: Clock) -> EventHub:
+    return EventHub(sessions, retention_hours=72, clock=clock)
 
 
-async def _vigente() -> bool:
+async def _current() -> bool:
     return True
 
 
-def _parsear(chunk: str) -> dict[str, str]:
-    campos: dict[str, str] = {}
-    for linea in chunk.strip("\n").split("\n"):
-        clave, _, valor = linea.partition(": ")
-        campos[clave] = valor
-    return campos
+def _parse(chunk: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in chunk.strip("\n").split("\n"):
+        key, _, value = line.partition(": ")
+        fields[key] = value
+    return fields
 
 
-async def _tomar(flujo: AsyncIterator[str], n: int) -> list[str]:
-    return [await asyncio.wait_for(anext(flujo), timeout=2) for _ in range(n)]
+async def _take(stream: AsyncIterator[str], n: int) -> list[str]:
+    return [await asyncio.wait_for(anext(stream), timeout=2) for _ in range(n)]
 
 
-async def test_un_durable_lleva_id_y_uno_transitorio_no(hub: HubEventos) -> None:
-    flujo = hub.abrir_flujo("marta", None, _vigente, 5)
+async def test_durable_has_id_and_transient_does_not(hub: EventHub) -> None:
+    stream = hub.open_stream("marta", None, _current, 5)
 
-    seq = await hub.publicar("marta", "session.created", {"session": {"session_id": "s1"}}, True)
-    await hub.publicar("marta", "turn.started", {"session_id": "s1"}, False)
+    seq = await hub.publish("marta", "session.created", {"session": {"session_id": "s1"}}, True)
+    await hub.publish("marta", "turn.started", {"session_id": "s1"}, False)
 
-    durable, transitorio = (_parsear(c) for c in await _tomar(flujo, 2))
+    durable, transient = (_parse(c) for c in await _take(stream, 2))
     assert durable["event"] == "session.created"
     assert durable["id"] == str(seq)
     assert json.loads(durable["data"]) == {"session": {"session_id": "s1"}}
-    assert transitorio["event"] == "turn.started"
-    assert "id" not in transitorio
-    await flujo.aclose()
+    assert transient["event"] == "turn.started"
+    assert "id" not in transient
+    await stream.aclose()
 
 
-async def test_el_fan_out_llega_a_todos_los_dispositivos_del_usuario_y_a_nadie_mas(
-    hub: HubEventos,
+async def test_fan_out_reaches_all_user_devices_and_nobody_else(
+    hub: EventHub,
 ) -> None:
-    movil = hub.abrir_flujo("marta", None, _vigente, 5)
-    tablet = hub.abrir_flujo("marta", None, _vigente, 5)
-    ajeno = hub.abrir_flujo("luis", None, _vigente, 0.05)
+    mobile = hub.open_stream("marta", None, _current, 5)
+    tablet = hub.open_stream("marta", None, _current, 5)
+    foreign = hub.open_stream("luis", None, _current, 0.05)
 
-    await hub.publicar("marta", "unread.changed", {"session_id": "s1", "no_leidos": 2}, True)
+    await hub.publish("marta", "unread.changed", {"session_id": "s1", "no_leidos": 2}, True)
 
-    assert _parsear((await _tomar(movil, 1))[0])["event"] == "unread.changed"
-    assert _parsear((await _tomar(tablet, 1))[0])["event"] == "unread.changed"
-    assert (await _tomar(ajeno, 1))[0].startswith(": ping")  # lo de Marta no es suyo
-    for f in (movil, tablet, ajeno):
+    assert _parse((await _take(mobile, 1))[0])["event"] == "unread.changed"
+    assert _parse((await _take(tablet, 1))[0])["event"] == "unread.changed"
+    assert (await _take(foreign, 1))[0].startswith(": ping")  # lo de Marta no es suyo
+    for f in (mobile, tablet, foreign):
         await f.aclose()
 
 
-async def test_un_transitorio_no_se_guarda_ni_se_reproduce(
-    hub: HubEventos, sesiones: SqliteSesiones
+async def test_transient_is_neither_saved_nor_replayed(
+    hub: EventHub, sessions: SqliteSessions
 ) -> None:
-    await hub.publicar("marta", "turn.thinking", {"session_id": "s1"}, False)
+    await hub.publish("marta", "turn.thinking", {"session_id": "s1"}, False)
 
-    assert await sesiones.eventos_desde("marta", 0) == []
-    flujo = hub.abrir_flujo("marta", 0, _vigente, 0.05)
-    assert (await _tomar(flujo, 1))[0].startswith(": ping")
-    await flujo.aclose()
+    assert await sessions.events_since("marta", 0) == []
+    stream = hub.open_stream("marta", 0, _current, 0.05)
+    assert (await _take(stream, 1))[0].startswith(": ping")
+    await stream.aclose()
 
 
-async def test_last_event_id_reproduce_los_durables_posteriores_y_sigue_en_vivo(
-    hub: HubEventos,
+async def test_last_event_id_replays_later_durables_and_stays_live(
+    hub: EventHub,
 ) -> None:
-    s1 = await hub.publicar("marta", "session.created", {"n": 1}, True)
-    await hub.publicar("marta", "session.updated", {"n": 2}, True)
-    await hub.publicar("luis", "session.updated", {"n": 99}, True)  # de otro usuario
-    await hub.publicar("marta", "message.created", {"n": 3}, True)
+    s1 = await hub.publish("marta", "session.created", {"n": 1}, True)
+    await hub.publish("marta", "session.updated", {"n": 2}, True)
+    await hub.publish("luis", "session.updated", {"n": 99}, True)  # de otro usuario
+    await hub.publish("marta", "message.created", {"n": 3}, True)
 
-    flujo = hub.abrir_flujo("marta", s1, _vigente, 5)
-    repetidos = [_parsear(c) for c in await _tomar(flujo, 2)]
-    assert [json.loads(r["data"])["n"] for r in repetidos] == [2, 3]
+    stream = hub.open_stream("marta", s1, _current, 5)
+    duplicates = [_parse(c) for c in await _take(stream, 2)]
+    assert [json.loads(r["data"])["n"] for r in duplicates] == [2, 3]
 
-    await hub.publicar("marta", "unread.changed", {"n": 4}, True)
-    vivo = _parsear((await _tomar(flujo, 1))[0])
-    assert json.loads(vivo["data"])["n"] == 4
-    assert int(vivo["id"]) > int(repetidos[-1]["id"])
-    await flujo.aclose()
+    await hub.publish("marta", "unread.changed", {"n": 4}, True)
+    alive = _parse((await _take(stream, 1))[0])
+    assert json.loads(alive["data"])["n"] == 4
+    assert int(alive["id"]) > int(duplicates[-1]["id"])
+    await stream.aclose()
 
 
-async def test_resync_si_el_id_es_anterior_a_lo_que_la_retencion_conserva(
-    hub: HubEventos, reloj: Reloj
-) -> None:
-    viejo = await hub.publicar("marta", "session.created", {"n": 1}, True)
-    reloj.ahora = T0 + timedelta(hours=73)
-    reciente = await hub.publicar("marta", "session.updated", {"n": 2}, True)
-    assert await hub.purgar() == 1
+async def test_resync_if_id_is_older_than_retention_keeps(hub: EventHub, clock: Clock) -> None:
+    old = await hub.publish("marta", "session.created", {"n": 1}, True)
+    clock.now_ts = T0 + timedelta(hours=73)
+    recent = await hub.publish("marta", "session.updated", {"n": 2}, True)
+    assert await hub.purge() == 1
 
-    flujo = hub.abrir_flujo("marta", viejo, _vigente, 5)
-    primero = _parsear((await _tomar(flujo, 1))[0])
-    assert primero["event"] == "resync"
-    assert primero["data"] == "{}"
-    assert "id" not in primero
+    stream = hub.open_stream("marta", old, _current, 5)
+    first = _parse((await _take(stream, 1))[0])
+    assert first["event"] == "resync"
+    assert first["data"] == "{}"
+    assert "id" not in first
     # Y sigue en vivo; lo conservado NO se reproduce (la app recarga todo).
-    await hub.publicar("marta", "session.updated", {"n": 3}, True)
-    assert json.loads(_parsear((await _tomar(flujo, 1))[0])["data"])["n"] == 3
-    assert reciente > viejo
-    await flujo.aclose()
+    await hub.publish("marta", "session.updated", {"n": 3}, True)
+    assert json.loads(_parse((await _take(stream, 1))[0])["data"])["n"] == 3
+    assert recent > old
+    await stream.aclose()
 
 
-async def test_un_id_dentro_de_la_retencion_no_dispara_resync(
-    hub: HubEventos, reloj: Reloj
+async def test_id_within_retention_does_not_fire_resync(hub: EventHub, clock: Clock) -> None:
+    first = await hub.publish("marta", "session.created", {"n": 1}, True)
+    clock.now_ts = T0 + timedelta(hours=73)
+    await hub.publish("marta", "session.updated", {"n": 2}, True)
+    await hub.purge()  # se va el primero; el cliente ya había visto hasta el segundo
+    stream = hub.open_stream("marta", first + 1, _current, 0.05)
+
+    assert (await _take(stream, 1))[0].startswith(": ping")
+    await stream.aclose()
+
+
+async def test_purge_deletes_only_expired(
+    hub: EventHub, sessions: SqliteSessions, clock: Clock
 ) -> None:
-    primero = await hub.publicar("marta", "session.created", {"n": 1}, True)
-    reloj.ahora = T0 + timedelta(hours=73)
-    await hub.publicar("marta", "session.updated", {"n": 2}, True)
-    await hub.purgar()  # se va el primero; el cliente ya había visto hasta el segundo
-    flujo = hub.abrir_flujo("marta", primero + 1, _vigente, 0.05)
+    await hub.publish("marta", "session.created", {}, True)
+    clock.now_ts = T0 + timedelta(hours=71)
+    await hub.publish("marta", "session.updated", {}, True)
+    clock.now_ts = T0 + timedelta(hours=73)
 
-    assert (await _tomar(flujo, 1))[0].startswith(": ping")
-    await flujo.aclose()
-
-
-async def test_la_purga_borra_solo_lo_vencido(
-    hub: HubEventos, sesiones: SqliteSesiones, reloj: Reloj
-) -> None:
-    await hub.publicar("marta", "session.created", {}, True)
-    reloj.ahora = T0 + timedelta(hours=71)
-    await hub.publicar("marta", "session.updated", {}, True)
-    reloj.ahora = T0 + timedelta(hours=73)
-
-    assert await hub.purgar() == 1
-    assert [e.tipo for e in await sesiones.eventos_desde("marta", 0)] == ["session.updated"]
+    assert await hub.purge() == 1
+    assert [e.kind for e in await sessions.events_since("marta", 0)] == ["session.updated"]
 
 
-async def test_el_heartbeat_cierra_el_flujo_si_el_vinculo_desaparecio(hub: HubEventos) -> None:
-    vinculado = True
+async def test_heartbeat_closes_stream_if_link_disappeared(hub: EventHub) -> None:
+    linked = True
 
-    async def vigente() -> bool:
-        return vinculado
+    async def current() -> bool:
+        return linked
 
-    flujo = hub.abrir_flujo("marta", None, vigente, 0.02)
-    assert (await _tomar(flujo, 1))[0] == ": ping\n\n"
+    stream = hub.open_stream("marta", None, current, 0.02)
+    assert (await _take(stream, 1))[0] == ": ping\n\n"
 
-    vinculado = False  # ``unlink`` / ``revoke`` desde el CLI
+    linked = False  # ``unlink`` / ``revoke`` desde el CLI
     with pytest.raises(StopAsyncIteration):
-        await _tomar(flujo, 5)
-    assert hub.suscriptores("marta") == 0
+        await _take(stream, 5)
+    assert hub.subscribers("marta") == 0
 
 
-async def test_cerrar_emite_server_restarting_y_termina_los_flujos(hub: HubEventos) -> None:
-    uno = hub.abrir_flujo("marta", None, _vigente, 5)
-    dos = hub.abrir_flujo("luis", None, _vigente, 5)
+async def test_close_emits_server_restarting_and_ends_streams(hub: EventHub) -> None:
+    one = hub.open_stream("marta", None, _current, 5)
+    dos = hub.open_stream("luis", None, _current, 5)
 
-    await hub.cerrar()
+    await hub.close()
 
-    for flujo in (uno, dos):
-        evento = _parsear((await _tomar(flujo, 1))[0])
-        assert evento["event"] == "server.restarting"
-        assert "id" not in evento
+    for stream in (one, dos):
+        event = _parse((await _take(stream, 1))[0])
+        assert event["event"] == "server.restarting"
+        assert "id" not in event
         with pytest.raises(StopAsyncIteration):
-            await _tomar(flujo, 1)
-    assert hub.suscriptores("marta") == 0
-    await hub.cerrar()  # idempotente
+            await _take(stream, 1)
+    assert hub.subscribers("marta") == 0
+    await hub.close()  # idempotente
 
 
-async def test_un_flujo_nuevo_tras_cerrar_termina_enseguida(hub: HubEventos) -> None:
-    await hub.cerrar()
+async def test_new_stream_after_close_ends_immediately(hub: EventHub) -> None:
+    await hub.close()
 
-    flujo = hub.abrir_flujo("marta", None, _vigente, 5)
+    stream = hub.open_stream("marta", None, _current, 5)
 
     with pytest.raises(StopAsyncIteration):
-        await _tomar(flujo, 1)
+        await _take(stream, 1)
 
 
-async def test_tipos_desconocidos_o_con_durabilidad_cruzada_se_rechazan(hub: HubEventos) -> None:
+async def test_unknown_or_cross_durability_types_are_rejected(hub: EventHub) -> None:
     with pytest.raises(ValueError):
-        await hub.publicar("marta", "inventado", {}, False)
+        await hub.publish("marta", "inventado", {}, False)
     with pytest.raises(ValueError):
-        await hub.publicar("marta", "turn.started", {}, True)
+        await hub.publish("marta", "turn.started", {}, True)
     with pytest.raises(ValueError):
-        await hub.publicar("marta", "session.created", {}, False)
+        await hub.publish("marta", "session.created", {}, False)
 
 
 # --- correcciones del verificador independiente ------------------------------------------
 
 
-async def test_revocado_con_trafico_continuo_el_flujo_se_corta_en_un_intervalo(
-    hub: HubEventos,
+async def test_revoked_with_continuous_traffic_stream_cuts_within_one_interval(
+    hub: EventHub,
 ) -> None:
-    vinculado = True
+    linked = True
 
-    async def vigente() -> bool:
-        return vinculado
+    async def current() -> bool:
+        return linked
 
-    flujo = hub.abrir_flujo("marta", None, vigente, 0.1)
+    stream = hub.open_stream("marta", None, current, 0.1)
 
-    async def trafico() -> None:
+    async def traffic() -> None:
         while True:
-            await hub.publicar("marta", "turn.thinking", {"session_id": "s1"}, False)
+            await hub.publish("marta", "turn.thinking", {"session_id": "s1"}, False)
             await asyncio.sleep(0.01)
 
-    emisor = asyncio.create_task(trafico())
+    sender = asyncio.create_task(traffic())
     try:
-        await _tomar(flujo, 3)  # el tráfico fluye con el vínculo vivo
-        vinculado = False
-        recibidos = 0
-        cortado = False
+        await _take(stream, 3)  # el tráfico fluye con el vínculo vivo
+        linked = False
+        received = 0
+        cut_off = False
         for _ in range(200):
             try:
-                await _tomar(flujo, 1)
+                await _take(stream, 1)
             except StopAsyncIteration:
-                cortado = True
+                cut_off = True
                 break
-            recibidos += 1
+            received += 1
         # Un intervalo (0.1 s) a ~100 eventos/s ⇒ ~10 chunks de margen; antes seguía sin fin.
-        assert cortado and recibidos <= 20
+        assert cut_off and received <= 20
     finally:
-        emisor.cancel()
-    assert hub.suscriptores("marta") == 0
+        sender.cancel()
+    assert hub.subscribers("marta") == 0
 
 
-async def test_una_purga_entre_leer_la_retencion_y_reproducir_dispara_resync(
-    hub: HubEventos, sesiones: SqliteSesiones, reloj: Reloj
+async def test_purge_between_reading_retention_and_replay_fires_resync(
+    hub: EventHub, sessions: SqliteSessions, clock: Clock
 ) -> None:
-    primero = await hub.publicar("marta", "session.created", {"n": 1}, True)
-    reloj.ahora = T0 + timedelta(hours=73)
-    await hub.publicar("marta", "session.updated", {"n": 2}, True)
+    first = await hub.publish("marta", "session.created", {"n": 1}, True)
+    clock.now_ts = T0 + timedelta(hours=73)
+    await hub.publish("marta", "session.updated", {"n": 2}, True)
 
-    original = sesiones.eventos_desde
+    original = sessions.events_since
 
-    async def con_purga_en_medio(usuario_id: str, seq: int):  # type: ignore[no-untyped-def]
-        eventos = await original(usuario_id, seq)
-        await hub.purgar()  # la purga corre entre las dos lecturas
-        return eventos
+    async def with_purge_in_between(user_id: str, seq: int):  # type: ignore[no-untyped-def]
+        events = await original(user_id, seq)
+        await hub.purge()  # la purga corre entre las dos lecturas
+        return events
 
-    sesiones.eventos_desde = con_purga_en_medio  # type: ignore[method-assign]
-    flujo = hub.abrir_flujo("marta", primero - 1, _vigente, 5)
+    sessions.events_since = with_purge_in_between  # type: ignore[method-assign]
+    stream = hub.open_stream("marta", first - 1, _current, 5)
 
-    assert _parsear((await _tomar(flujo, 1))[0])["event"] == "resync"
-    await flujo.aclose()
-
-
-async def test_last_event_id_invalido_emite_resync_y_sigue_en_vivo(hub: HubEventos) -> None:
-    flujo = hub.abrir_flujo("marta", None, _vigente, 5, resync=True)
-
-    assert _parsear((await _tomar(flujo, 1))[0])["event"] == "resync"
-    await hub.publicar("marta", "unread.changed", {"n": 1}, True)
-    assert _parsear((await _tomar(flujo, 1))[0])["event"] == "unread.changed"
-    await flujo.aclose()
+    assert _parse((await _take(stream, 1))[0])["event"] == "resync"
+    await stream.aclose()
 
 
-async def test_aclose_de_un_flujo_que_nunca_arranco_libera_al_suscriptor(
-    hub: HubEventos,
+async def test_invalid_last_event_id_emits_resync_and_stays_live(hub: EventHub) -> None:
+    stream = hub.open_stream("marta", None, _current, 5, resync=True)
+
+    assert _parse((await _take(stream, 1))[0])["event"] == "resync"
+    await hub.publish("marta", "unread.changed", {"n": 1}, True)
+    assert _parse((await _take(stream, 1))[0])["event"] == "unread.changed"
+    await stream.aclose()
+
+
+async def test_aclose_of_never_started_stream_releases_subscriber(
+    hub: EventHub,
 ) -> None:
-    flujo = hub.abrir_flujo("marta", None, _vigente, 5)
-    assert hub.suscriptores("marta") == 1
+    stream = hub.open_stream("marta", None, _current, 5)
+    assert hub.subscribers("marta") == 1
 
-    await flujo.aclose()
+    await stream.aclose()
 
-    assert hub.suscriptores("marta") == 0
+    assert hub.subscribers("marta") == 0
 
 
-async def test_replay_con_publicaciones_concurrentes_da_ids_exactos_sin_duplicados(
-    hub: HubEventos,
+async def test_replay_with_concurrent_publishes_gives_exact_ids_without_duplicates(
+    hub: EventHub,
 ) -> None:
-    base = await hub.publicar("marta", "session.created", {"n": 0}, True)
+    base = await hub.publish("marta", "session.created", {"n": 0}, True)
     for n in range(1, 4):
-        await hub.publicar("marta", "session.updated", {"n": n}, True)
-    flujo = hub.abrir_flujo("marta", base, _vigente, 5)
+        await hub.publish("marta", "session.updated", {"n": n}, True)
+    stream = hub.open_stream("marta", base, _current, 5)
 
-    async def publicar_mas() -> None:
+    async def publish_more() -> None:
         for n in range(4, 10):
-            await hub.publicar("marta", "session.updated", {"n": n}, True)
+            await hub.publish("marta", "session.updated", {"n": n}, True)
             await asyncio.sleep(0)
 
-    emisor = asyncio.create_task(publicar_mas())
-    recibidos = [_parsear(c) for c in await _tomar(flujo, 9)]
-    await emisor
+    sender = asyncio.create_task(publish_more())
+    received = [_parse(c) for c in await _take(stream, 9)]
+    await sender
 
-    ids = [int(r["id"]) for r in recibidos]
+    ids = [int(r["id"]) for r in received]
     assert ids == list(range(base + 1, base + 10))
-    assert [json.loads(r["data"])["n"] for r in recibidos] == list(range(1, 10))
-    await flujo.aclose()
+    assert [json.loads(r["data"])["n"] for r in received] == list(range(1, 10))
+    await stream.aclose()
 
 
-async def test_cola_llena_cierra_el_flujo_y_libera_al_suscriptor(
-    hub: HubEventos, monkeypatch: pytest.MonkeyPatch
+async def test_full_queue_closes_stream_and_releases_subscriber(
+    hub: EventHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("inaki.channels.gateway.hub._MAX_PENDIENTES", 2)
-    flujo = hub.abrir_flujo("marta", None, _vigente, 5)
+    monkeypatch.setattr("inaki.channels.gateway.hub._MAX_PENDING", 2)
+    stream = hub.open_stream("marta", None, _current, 5)
 
     for _ in range(3):  # nadie consume: la tercera desborda
-        await hub.publicar("marta", "turn.thinking", {"session_id": "s1"}, False)
+        await hub.publish("marta", "turn.thinking", {"session_id": "s1"}, False)
 
-    assert hub.suscriptores("marta") == 0
+    assert hub.subscribers("marta") == 0
     with pytest.raises(StopAsyncIteration):
-        await _tomar(flujo, 1)
+        await _take(stream, 1)

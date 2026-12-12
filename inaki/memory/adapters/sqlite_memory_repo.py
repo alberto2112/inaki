@@ -98,8 +98,8 @@ class SQLiteMemoryRepository(IMemoryRepository):
         correr en cada arranque.
         """
         rows = await conn.execute_fetchall("PRAGMA table_info(memories)")
-        columnas = {row["name"] for row in rows}
-        if "reconciled" not in columnas:
+        columns = {row["name"] for row in rows}
+        if "reconciled" not in columns:
             await conn.execute(
                 "ALTER TABLE memories ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0"
             )
@@ -209,24 +209,24 @@ class SQLiteMemoryRepository(IMemoryRepository):
                 (vec_bytes, top_k),
             )
 
-        resultado: list[tuple[MemoryEntry, float]] = []
+        result: list[tuple[MemoryEntry, float]] = []
         for row in rows:
-            distancia = row["distance"]
+            distance = row["distance"]
             # score coseno a partir de distancia L2 (vectores unitarios: ‖a-b‖²=2(1-cosθ))
-            score = 1.0 - (distancia**2) / 2.0
-            if resultado:
+            score = 1.0 - (distance**2) / 2.0
+            if result:
                 # assert de runtime: el primer resultado (mayor similitud) debe estar en rango
                 pass
-            entrada = self._row_to_entry(row)
-            resultado.append((entrada, score))
+            entry = self._row_to_entry(row)
+            result.append((entry, score))
 
-        if resultado:
-            primer_score = resultado[0][1]
+        if result:
+            primer_score = result[0][1]
             assert -1.0 <= primer_score <= 1.0, (
                 f"search_with_scores: score del primer resultado fuera de rango [-1, 1]: {primer_score}"
             )
 
-        return resultado
+        return result
 
     async def get_recent(
         self,
@@ -416,14 +416,14 @@ class SQLiteMemoryRepository(IMemoryRepository):
                 "ORDER BY channel, chat_id",
                 (agent_id,),
             )
-            filas = await cursor.fetchall()
-        return [(fila[0], fila[1]) for fila in filas]
+            rows = await cursor.fetchall()
+        return [(row[0], row[1]) for row in rows]
 
     async def relabel_scope(
         self,
         agent_id: str,
-        origen: IdentityScope,
-        destino: IdentityScope,
+        source: IdentityScope,
+        target: IdentityScope,
     ) -> int:
         """Mueve los recuerdos de ``origen`` a ``destino``, solo del agente ``agent_id``.
 
@@ -435,18 +435,18 @@ class SQLiteMemoryRepository(IMemoryRepository):
             cursor = await conn.execute(
                 "UPDATE memories SET channel = ?, chat_id = ? "
                 "WHERE agent_id = ? AND channel = ? AND chat_id = ?",
-                (destino.channel, destino.chat_id, agent_id, origen.channel, origen.chat_id),
+                (target.channel, target.chat_id, agent_id, source.channel, source.chat_id),
             )
             await conn.commit()
-            movidos = cursor.rowcount
+            moved = cursor.rowcount
         logger.info(
             "Memoria reetiquetada agente=%s %s → %s (%d recuerdos)",
             agent_id,
-            tuple(origen),
-            tuple(destino),
-            movidos,
+            tuple(source),
+            tuple(target),
+            moved,
         )
-        return movidos
+        return moved
 
     def _row_to_entry(self, row) -> MemoryEntry:
         # `channel`, `chat_id`, `deleted`, `reconciled` pueden no existir en
@@ -530,6 +530,6 @@ class SQLiteMemoryRepository(IMemoryRepository):
             await self._ensure_schema(conn)
             cursor = await conn.execute(sql, tuple(ids))
             await conn.commit()
-        afectadas = cursor.rowcount
-        logger.debug("mark_reconciled: %d memorias marcadas como reconciliadas", afectadas)
-        return afectadas
+        affected = cursor.rowcount
+        logger.debug("mark_reconciled: %d memorias marcadas como reconciliadas", affected)
+        return affected

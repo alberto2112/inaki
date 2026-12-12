@@ -34,16 +34,16 @@ class ChannelOutboundRegistry:
 
         Si ya existía un adapter para ese canal, lo sobreescribe con warning.
         """
-        nombre = adapter.channel_name
-        if nombre in self._adapters:
+        name = adapter.channel_name
+        if name in self._adapters:
             logger.warning(
                 "ChannelOutboundRegistry: sobreescribiendo adapter existente para canal '%s'",
-                nombre,
+                name,
             )
-        self._adapters[nombre] = adapter
+        self._adapters[name] = adapter
         logger.debug(
             "ChannelOutboundRegistry: adapter '%s' registrado (capabilities=%s)",
-            nombre,
+            name,
             {k.value for k in adapter.capabilities()},
         )
 
@@ -54,10 +54,10 @@ class ChannelOutboundRegistry:
             KeyError: Si el canal no tiene adapter registrado.
         """
         if channel not in self._adapters:
-            canales_disponibles = ", ".join(sorted(self._adapters.keys())) or "(ninguno)"
+            available_channels = ", ".join(sorted(self._adapters.keys())) or "(ninguno)"
             raise KeyError(
                 f"No hay adapter registrado para el canal '{channel}'. "
-                f"Canales disponibles: {canales_disponibles}"
+                f"Canales disponibles: {available_channels}"
             )
         return self._adapters[channel]
 

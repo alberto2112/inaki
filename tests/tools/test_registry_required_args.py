@@ -35,7 +35,7 @@ def _registry_with(tool: MagicMock) -> ToolRegistry:
     return registry
 
 
-async def test_falta_arg_obligatorio_devuelve_error_claro_sin_invocar():
+async def test_missing_arg_required_returns_error_clear_without_invoke():
     tool = _make_tool(
         "delegate",
         required=["agent_id", "task"],
@@ -54,7 +54,7 @@ async def test_falta_arg_obligatorio_devuelve_error_claro_sin_invocar():
     tool.execute.assert_not_called()
 
 
-async def test_mensaje_lista_args_esperados_con_marca():
+async def test_message_list_args_expected_with_marker():
     tool = _make_tool(
         "delegate",
         required=["agent_id", "task"],
@@ -72,7 +72,7 @@ async def test_mensaje_lista_args_esperados_con_marca():
     assert "wait (opcional)" in result.output
 
 
-async def test_todos_los_obligatorios_presentes_invoca_la_tool():
+async def test_all_required_present_invokes_tool():
     tool = _make_tool(
         "delegate",
         required=["agent_id", "task"],
@@ -86,7 +86,7 @@ async def test_todos_los_obligatorios_presentes_invoca_la_tool():
     tool.execute.assert_awaited_once_with(agent_id="worker", task="hacelo")
 
 
-async def test_schema_sin_required_no_valida():
+async def test_schema_without_required_no_valid():
     # Tool sin clave `required` → no se valida nada, se invoca normal.
     tool = _make_tool("noop", properties={"x": {}})
     registry = _registry_with(tool)
@@ -97,7 +97,7 @@ async def test_schema_sin_required_no_valida():
     tool.execute.assert_awaited_once_with()
 
 
-async def test_required_malformado_no_rompe():
+async def test_required_malformed_no_breaks():
     # Schema con `required` no-lista (defensivo) → no valida, invoca normal.
     tool = _make_tool("raro", properties={"x": {}})
     tool.parameters_schema["required"] = "agent_id"  # str, no lista
@@ -108,7 +108,7 @@ async def test_required_malformado_no_rompe():
     assert result.success is True
 
 
-async def test_tool_inexistente_sigue_devolviendo_no_registrada():
+async def test_tool_nonexistent_still_returning_no_registered():
     registry = _registry_with(_make_tool("real"))
 
     result = await registry.execute("fantasma", x=1)

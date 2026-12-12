@@ -19,12 +19,12 @@ from inaki.shared.attachment import (
 # ---------------------------------------------------------------------------
 
 
-def test_photo_solo_path():
+def test_photo_only_path():
     att = IncomingAttachment(type="photo", path="/ws/telegram/abc.jpg")
     assert att.header_line() == "@photo at /ws/telegram/abc.jpg"
 
 
-def test_file_con_nombre_y_mime():
+def test_file_with_name_and_mime():
     att = IncomingAttachment(
         type="file",
         name="informe.pdf",
@@ -34,14 +34,14 @@ def test_file_con_nombre_y_mime():
     assert att.header_line() == "@file informe.pdf (application/pdf) at /ws/telegram/xyz.pdf"
 
 
-def test_audio_degradado_sin_path_usa_pending_con_id():
+def test_audio_degraded_without_path_uses_pending_with_id():
     att = IncomingAttachment(type="audio", mime="audio/ogg", file_ref="AUD-uniq")
     line = att.header_line()
     assert line.startswith("@audio (audio/ogg) pending (id: AUD-uniq)")
     assert "download_from_telegram" in line
 
 
-def test_degradado_sin_file_ref_omite_el_id():
+def test_degraded_without_file_ref_omits_id():
     att = IncomingAttachment(type="video")
     line = att.header_line()
     assert "pending — retrieve with download_from_telegram" in line
@@ -53,7 +53,7 @@ def test_degradado_sin_file_ref_omite_el_id():
 # ---------------------------------------------------------------------------
 
 
-def test_orden_fijo_de_auxiliares_transcription_analysis_caption():
+def test_order_fixed_auxiliaries_transcription_analysis_caption():
     att = IncomingAttachment(type="audio", path="/a.ogg")
     block = format_attachment(
         att, transcription="hola", analysis="una escena", caption="procesá esto"
@@ -65,13 +65,13 @@ def test_orden_fijo_de_auxiliares_transcription_analysis_caption():
     assert lines[3] == "@caption: procesá esto"
 
 
-def test_auxiliares_vacios_o_blancos_se_omiten():
+def test_auxiliaries_empty_blank_are_omitted():
     att = IncomingAttachment(type="photo", path="/p.jpg")
     block = format_attachment(att, transcription="", analysis="   ", caption=None)
     assert block == "@photo at /p.jpg"
 
 
-def test_caption_se_strippea():
+def test_caption_strips():
     att = IncomingAttachment(type="photo", path="/p.jpg")
     block = format_attachment(att, caption="  mirá esto  ")
     assert block.endswith("@caption: mirá esto")
@@ -82,7 +82,7 @@ def test_caption_se_strippea():
 # ---------------------------------------------------------------------------
 
 
-def test_album_con_miembros_y_caption():
+def test_album_with_members_and_caption():
     members = [
         IncomingAttachment(type="photo", path="/1.jpg"),
         IncomingAttachment(type="photo", path="/2.jpg"),
@@ -97,14 +97,14 @@ def test_album_con_miembros_y_caption():
     assert lines[4] == "@caption: guardalas en /fotos"
 
 
-def test_album_vacio_degrada_a_pending():
+def test_album_empty_degrades_pending():
     block = format_album([], caption="mandalas por mail")
     lines = block.split("\n")
     assert lines[0] == "@album pending — retrieve with download_from_telegram"
     assert lines[1] == "@caption: mandalas por mail"
 
 
-def test_album_miembro_degradado_conserva_pending():
+def test_album_member_degraded_keeps_pending():
     members = [
         IncomingAttachment(type="photo", path="/1.jpg"),
         IncomingAttachment(type="photo", file_ref="ph-2"),
@@ -119,7 +119,7 @@ def test_album_miembro_degradado_conserva_pending():
 # ---------------------------------------------------------------------------
 
 
-def test_analysis_delta_referencia_por_path_y_no_repite_el_header():
+def test_analysis_delta_reference_path_and_no_repeat_header():
     """La razón de existir de esta forma: NO repetir la línea @photo.
 
     Si el delta trajera el header, el LLM vería la misma foto dos veces (una
@@ -133,7 +133,7 @@ def test_analysis_delta_referencia_por_path_y_no_repite_el_header():
     assert "@photo" not in block
 
 
-def test_analysis_delta_degrada_a_file_ref_sin_path():
+def test_analysis_delta_degrades_file_ref_without_path():
     """Sin path (pre-descarga fallida) referencia por id, igual que header_line."""
     att = IncomingAttachment(type="photo", file_ref="ph-9")
     block = format_analysis_delta(att, "dos personas")
@@ -141,7 +141,7 @@ def test_analysis_delta_degrada_a_file_ref_sin_path():
     assert block == "@analysis (for id: ph-9): dos personas"
 
 
-def test_analysis_delta_no_lleva_caption():
+def test_analysis_delta_no_carries_caption():
     """El caption ya viaja en el bloque original — duplicarlo reintroduce el bug."""
     att = IncomingAttachment(type="photo", path="/cache/foto.jpg")
     block = format_analysis_delta(att, "  una terraza  ")

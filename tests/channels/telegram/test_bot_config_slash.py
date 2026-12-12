@@ -17,10 +17,10 @@ from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.shared.channel_context import current_channel_context
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
-def _bot(tools, *, operadores: tuple[str, ...] = ("12345",)) -> TelegramBot:
+def _bot(tools, *, operators: tuple[str, ...] = ("12345",)) -> TelegramBot:
     cfg = MagicMock()
     cfg.id = "dev"
     cfg.telegram = TelegramChannelSettings(
@@ -30,7 +30,7 @@ def _bot(tools, *, operadores: tuple[str, ...] = ("12345",)) -> TelegramBot:
     )
     ports = MagicMock()
     ports.tools = tools
-    ports.identity_gate = GateAbierto(operadores=operadores, desvinculados=("999",))
+    ports.identity_gate = OpenGate(operators=operators, unlinked=("999",))
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app
@@ -62,24 +62,24 @@ def tools() -> MagicMock:
 
 
 @pytest.mark.parametrize(
-    ("comando", "path"),
+    ("command", "path"),
     [
         ("cmd_effort", "llm.reasoning_effort"),
         ("cmd_temperature", "llm.temperature"),
     ],
 )
-async def test_sin_argumento_lee_el_valor_con_get(tools, comando, path):
+async def test_without_argument_reads_value_with_get(tools, command, path):
     update = _update()
 
-    await getattr(_bot(tools)._commands, comando)(update, _context())
+    await getattr(_bot(tools)._commands, command)(update, _context())
 
     tools.execute.assert_awaited_once_with("config", operation="get", path=path)
     update.message.reply_text.assert_awaited_once_with("salida de la tool")
 
 
-async def test_model_sin_argumento_muestra_provider_y_modelo_en_un_mensaje(tools):
-    async def _execute(nombre, **kwargs):
-        return ToolResult(tool_name=nombre, output=f"{kwargs['path']} = x", success=True)
+async def test_model_without_argument_shows_provider_and_model_in_one_message(tools):
+    async def _execute(name, **kwargs):
+        return ToolResult(tool_name=name, output=f"{kwargs['path']} = x", success=True)
 
     tools.execute = AsyncMock(side_effect=_execute)
     update = _update()
@@ -93,7 +93,7 @@ async def test_model_sin_argumento_muestra_provider_y_modelo_en_un_mensaje(tools
     update.message.reply_text.assert_awaited_once_with("llm.provider = x\nllm.model = x")
 
 
-async def test_leer_en_grupo_lo_hace_el_operador(tools):
+async def test_read_in_group_is_done_by_operator(tools):
     """Leer es del operador, también en un grupo (no cambia nada)."""
     update = _update(chat_type="group", chat_id=-100)
 
@@ -102,12 +102,12 @@ async def test_leer_en_grupo_lo_hace_el_operador(tools):
     tools.execute.assert_awaited_once_with("config", operation="get", path="llm.temperature")
 
 
-async def test_model_con_argumento_hace_set_con_el_contexto_del_chat(tools):
-    vistos = []
+async def test_model_with_argument_does_set_with_chat_context(tools):
+    seen = []
 
-    async def _execute(nombre, **kwargs):
-        vistos.append(current_channel_context())
-        return ToolResult(tool_name=nombre, output="Accepted: ...", success=True)
+    async def _execute(name, **kwargs):
+        seen.append(current_channel_context())
+        return ToolResult(tool_name=name, output="Accepted: ...", success=True)
 
     tools.execute = AsyncMock(side_effect=_execute)
     update = _update()
@@ -117,14 +117,14 @@ async def test_model_con_argumento_hace_set_con_el_contexto_del_chat(tools):
     tools.execute.assert_awaited_once_with(
         "config", operation="set", path="llm.model", value="claude-opus-5-5"
     )
-    (contexto,) = vistos
-    assert contexto is not None
-    assert (contexto.channel_type, contexto.context_id) == ("telegram", "12345")
+    (context,) = seen
+    assert context is not None
+    assert (context.channel_type, context.context_id) == ("telegram", "12345")
     assert current_channel_context() is None  # se restaura al salir
     update.message.reply_text.assert_awaited_once_with("Accepted: ...")
 
 
-async def test_model_con_provider_cambia_los_dos_en_un_solo_set(tools):
+async def test_model_with_provider_changes_both_in_single_set(tools):
     """Dos ``set`` seguidos validarían (y reiniciarían con) un par provider/modelo
     intermedio que nadie pidió: va un solo ``set`` sobre el bloque ``llm``."""
     update = _update()
@@ -141,27 +141,27 @@ async def test_model_con_provider_cambia_los_dos_en_un_solo_set(tools):
 
 
 @pytest.mark.parametrize(
-    ("arg", "valor"),
+    ("arg", "value"),
     [("medium", "medium"), ("HIGH", "high"), ("off", None), ("none", None), ("null", None)],
 )
-async def test_effort_normaliza_y_off_desactiva(tools, arg, valor):
+async def test_effort_normalizes_and_off_disables(tools, arg, value):
     await _bot(tools)._commands.cmd_effort(_update(), _context(arg))
 
     tools.execute.assert_awaited_once_with(
-        "config", operation="set", path="llm.reasoning_effort", value=valor
+        "config", operation="set", path="llm.reasoning_effort", value=value
     )
 
 
-@pytest.mark.parametrize(("arg", "valor"), [("0.3", 0.3), ("0,5", 0.5), ("1", 1.0)])
-async def test_temperature_parsea_float(tools, arg, valor):
+@pytest.mark.parametrize(("arg", "value"), [("0.3", 0.3), ("0,5", 0.5), ("1", 1.0)])
+async def test_temperature_parses_float(tools, arg, value):
     await _bot(tools)._commands.cmd_temperature(_update(), _context(arg))
 
     tools.execute.assert_awaited_once_with(
-        "config", operation="set", path="llm.temperature", value=valor
+        "config", operation="set", path="llm.temperature", value=value
     )
 
 
-async def test_temperature_invalida_no_toca_la_config(tools):
+async def test_invalid_temperature_does_not_touch_config(tools):
     update = _update()
 
     await _bot(tools)._commands.cmd_temperature(update, _context("tibia"))
@@ -171,23 +171,23 @@ async def test_temperature_invalida_no_toca_la_config(tools):
 
 
 @pytest.mark.parametrize(
-    ("comando", "args", "uso"),
+    ("command", "args", "usage"),
     [
         ("cmd_model", ("anthropic", "claude", "opus"), "Uso: /model [provider] <modelo>"),
         ("cmd_effort", ("high", "medium"), "Uso: /effort <nivel|off>"),
         ("cmd_temperature", ("0.3", "0.5"), "Uso: /temperature <valor>"),
     ],
 )
-async def test_demasiados_argumentos_es_error_de_uso(tools, comando, args, uso):
+async def test_too_many_arguments_is_usage_error(tools, command, args, usage):
     update = _update()
 
-    await getattr(_bot(tools)._commands, comando)(update, _context(*args))
+    await getattr(_bot(tools)._commands, command)(update, _context(*args))
 
     tools.execute.assert_not_awaited()
-    update.message.reply_text.assert_awaited_once_with(uso)
+    update.message.reply_text.assert_awaited_once_with(usage)
 
 
-async def test_set_en_grupo_se_rechaza(tools):
+async def test_set_in_group_is_rejected(tools):
     update = _update(chat_type="supergroup", chat_id=-100)
 
     await _bot(tools)._commands.cmd_model(update, _context("otro-modelo"))
@@ -196,17 +196,17 @@ async def test_set_en_grupo_se_rechaza(tools):
     assert "solo por privado" in update.message.reply_text.await_args.args[0]
 
 
-async def test_set_de_un_invitado_vinculado_es_silencio(tools):
+async def test_set_from_linked_guest_is_silence(tools):
     """777 está vinculado (invitado) pero no es operador: silencio, sin tocar la tool."""
     update = _update(user_id=777, chat_id=777)
 
-    await _bot(tools, operadores=("12345",))._commands.cmd_model(update, _context("otro"))
+    await _bot(tools, operators=("12345",))._commands.cmd_model(update, _context("otro"))
 
     tools.execute.assert_not_awaited()
     update.message.reply_text.assert_not_awaited()
 
 
-async def test_usuario_no_listado_no_hace_nada(tools):
+async def test_unlisted_user_does_nothing(tools):
     update = _update(user_id=999, chat_id=999)
 
     await _bot(tools)._commands.cmd_model(update, _context())
@@ -215,7 +215,7 @@ async def test_usuario_no_listado_no_hace_nada(tools):
     update.message.reply_text.assert_not_awaited()
 
 
-async def test_sin_tools_avisa_que_no_esta_disponible():
+async def test_without_tools_warns_unavailable():
     update = _update()
 
     await _bot(None)._commands.cmd_model(update, _context())
@@ -223,26 +223,26 @@ async def test_sin_tools_avisa_que_no_esta_disponible():
     assert "no está disponible" in update.message.reply_text.await_args.args[0]
 
 
-async def test_menu_y_help_sin_clear_all_y_con_los_nuevos(tools):
+async def test_menu_and_help_without_clear_all_and_with_new_ones(tools):
     bot = _bot(tools)
     bot._app.bot.set_my_commands = AsyncMock()
     await bot._commands.setup_commands()
-    nombres = {c.command for c in bot._app.bot.set_my_commands.await_args.args[0]}
-    assert "clear_all" not in nombres
-    assert {"model", "effort", "temperature"} <= nombres
+    names = {c.command for c in bot._app.bot.set_my_commands.await_args.args[0]}
+    assert "clear_all" not in names
+    assert {"model", "effort", "temperature"} <= names
 
     update = _update()
     await bot._commands.cmd_help(update, _context())
-    texto = update.message.reply_text.await_args.args[0]
-    assert "/clear_all" not in texto
-    for comando in ("/model", "/effort", "/temperature"):
-        assert comando in texto
+    text = update.message.reply_text.await_args.args[0]
+    assert "/clear_all" not in text
+    for command in ("/model", "/effort", "/temperature"):
+        assert command in text
 
     handlers = {
         c.args[0].commands
         for c in bot._app.add_handler.call_args_list
         if hasattr(c.args[0], "commands")
     }
-    registrados = set().union(*handlers)
-    assert "clear_all" not in registrados
-    assert {"model", "effort", "temperature"} <= registrados
+    registered = set().union(*handlers)
+    assert "clear_all" not in registered
+    assert {"model", "effort", "temperature"} <= registered

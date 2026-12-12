@@ -25,17 +25,17 @@ def _make_chunk(
 class TestKnowledgeSectionAbsent:
     """La sección no aparece cuando no hay chunks."""
 
-    def test_sin_chunks_no_aparece_seccion(self) -> None:
+    def test_without_chunks_no_section_appears(self) -> None:
         ctx = AgentContext(agent_id="agente-1")
         prompt = ctx.build_system_prompt(base_prompt="Sistema base")
 
         assert "## Relevant Knowledge" not in prompt
 
-    def test_knowledge_chunks_vacio_por_defecto(self) -> None:
+    def test_knowledge_chunks_empty_by_default(self) -> None:
         ctx = AgentContext(agent_id="agente-1")
         assert ctx.knowledge_chunks == []
 
-    def test_lista_vacia_explicita_no_renderiza(self) -> None:
+    def test_explicit_empty_list_does_not_render(self) -> None:
         ctx = AgentContext(agent_id="agente-1", knowledge_chunks=[])
         prompt = ctx.build_system_prompt(base_prompt="Sistema")
 
@@ -45,7 +45,7 @@ class TestKnowledgeSectionAbsent:
 class TestKnowledgeSectionPresent:
     """La sección se renderiza con el formato correcto cuando hay chunks."""
 
-    def test_un_chunk_renderiza_seccion(self) -> None:
+    def test_one_chunk_renders_section(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[_make_chunk(content="Inaki es un asistente")],
@@ -55,7 +55,7 @@ class TestKnowledgeSectionPresent:
         assert "## Relevant Knowledge" in prompt
         assert "Inaki es un asistente" in prompt
 
-    def test_header_en_ingles(self) -> None:
+    def test_header_in_english(self) -> None:
         """El header debe ser exactamente '## Relevant Knowledge' (inglés)."""
         ctx = AgentContext(
             agent_id="agente-1",
@@ -67,7 +67,7 @@ class TestKnowledgeSectionPresent:
         # No debe aparecer versión en español
         assert "## Conocimiento Relevante" not in prompt
 
-    def test_score_formateado_en_seccion(self) -> None:
+    def test_score_formatted_in_section(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[_make_chunk(score=0.75)],
@@ -77,7 +77,7 @@ class TestKnowledgeSectionPresent:
         # Score debe aparecer con 2 decimales según formato [score]
         assert "[0.75]" in prompt
 
-    def test_contenido_del_chunk_aparece(self) -> None:
+    def test_chunk_content_appears(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[_make_chunk(content="Mi contenido especial")],
@@ -90,7 +90,7 @@ class TestKnowledgeSectionPresent:
 class TestKnowledgeSectionGroupedBySourceId:
     """Los fragmentos se agrupan por source_id con sub-headers."""
 
-    def test_un_source_id_genera_sub_header(self) -> None:
+    def test_one_source_id_generates_sub_header(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[
@@ -104,7 +104,7 @@ class TestKnowledgeSectionGroupedBySourceId:
         assert "mem 1" in prompt
         assert "mem 2" in prompt
 
-    def test_multiples_sources_generan_sub_headers_separados(self) -> None:
+    def test_multiple_sources_generate_separate_sub_headers(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[
@@ -119,7 +119,7 @@ class TestKnowledgeSectionGroupedBySourceId:
         assert "recuerdo" in prompt
         assert "documentación" in prompt
 
-    def test_orden_de_grupos_sigue_orden_de_aparicion(self) -> None:
+    def test_group_order_follows_order_of_appearance(self) -> None:
         """El grupo que aparece primero en knowledge_chunks sale primero."""
         ctx = AgentContext(
             agent_id="agente-1",
@@ -134,7 +134,7 @@ class TestKnowledgeSectionGroupedBySourceId:
         pos_memory = prompt.index("### memory")
         assert pos_docs < pos_memory
 
-    def test_chunks_del_mismo_source_agrupados_juntos(self) -> None:
+    def test_chunks_of_same_source_grouped_together(self) -> None:
         """Tres chunks de 'memory' deben quedar bajo el mismo ### memory."""
         ctx = AgentContext(
             agent_id="agente-1",
@@ -157,7 +157,7 @@ class TestKnowledgeSectionGroupedBySourceId:
 class TestKnowledgeSectionPosition:
     """La sección aparece en el lugar correcto del prompt (antes de extra_sections)."""
 
-    def test_seccion_knowledge_aparece_antes_de_extra_sections(self) -> None:
+    def test_knowledge_section_appears_before_extra_sections(self) -> None:
         ctx = AgentContext(
             agent_id="agente-1",
             knowledge_chunks=[_make_chunk(content="knowledge content")],
@@ -171,7 +171,7 @@ class TestKnowledgeSectionPosition:
         pos_extra = prompt.index("Extra sección final")
         assert pos_knowledge < pos_extra
 
-    def test_seccion_knowledge_aparece_despues_de_skills(self) -> None:
+    def test_knowledge_section_appears_after_skills(self) -> None:
         from inaki.kernel.domain.skill import Skill
 
         ctx = AgentContext(

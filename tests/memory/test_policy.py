@@ -4,7 +4,7 @@ Fase 2 verificó que extraer la política SAVE/NEVER a ``inaki/memory/policy.py`
 no cambió ni un byte del prompt del extractor. Fase 5 le agregó a
 ``_EXTRACTOR_INSTRUCTIONS`` (fuera de ``MEMORY_POLICY``, que sigue siendo la
 misma) el párrafo que evita re-extraer hechos ya guardados en vivo por la tool
-``memory``. ``_ESPERADO`` es el literal EXACTO resultante después de fase 5 —
+``memory``. ``_EXPECTED`` es el literal EXACTO resultante después de fase 5 —
 se actualiza cada vez que el prompt del extractor cambia.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.use_cases.consolidate_memory import _EXTRACTOR_INSTRUCTIONS
 
-_ESPERADO = """\
+_EXPECTED = """\
 ## Instructions
 
 You are a long-term memory extractor for a personal AI assistant.
@@ -59,15 +59,15 @@ If there is NOTHING worth remembering long-term, return an empty array: []
 """
 
 
-def test_extractor_instructions_texto_resultante_identico_al_original():
-    assert _EXTRACTOR_INSTRUCTIONS == _ESPERADO
+def test_extractor_instructions_resulting_text_identical_to_original():
+    assert _EXTRACTOR_INSTRUCTIONS == _EXPECTED
 
 
-def test_memory_policy_incluida_en_extractor_instructions():
+def test_memory_policy_included_in_extractor_instructions():
     assert MEMORY_POLICY in _EXTRACTOR_INSTRUCTIONS
 
 
-def test_memory_policy_contiene_save_never_y_formato_de_contenido():
+def test_memory_policy_contains_save_never_and_content_format():
     assert "**SAVE** only when" in MEMORY_POLICY
     assert "**NEVER save**:" in MEMORY_POLICY
     assert "**Memory content format**:" in MEMORY_POLICY

@@ -10,10 +10,10 @@ from __future__ import annotations
 import pytest
 
 from inaki.config.merge import (
-    SENTINEL_ELIMINAR,
-    Capa,
+    SENTINEL_DELETE,
+    Layer,
     deep_merge,
-    merge_capas,
+    merge_layers,
     resolver_inherit,
 )
 from inaki.shared.errors import ConfigError
@@ -23,7 +23,7 @@ from inaki.shared.errors import ConfigError
 # ---------------------------------------------------------------------------
 
 
-def test_dict_con_dict_se_funden_recursivamente() -> None:
+def test_dict_with_dict_merge_recursively() -> None:
     base = {"llm": {"provider": "groq", "model": "viejo", "temperature": 0.7}}
     override = {"llm": {"model": "nuevo"}}
 
@@ -32,11 +32,11 @@ def test_dict_con_dict_se_funden_recursivamente() -> None:
     }
 
 
-def test_clave_ausente_en_override_se_hereda() -> None:
+def test_key_missing_in_override_is_inherited() -> None:
     assert deep_merge({"a": 1, "b": 2}, {"b": 3}) == {"a": 1, "b": 3}
 
 
-def test_listas_se_reemplazan_enteras_nunca_se_concatenan() -> None:
+def test_lists_replaced_whole_never_concatenated() -> None:
     """Footgun documentado: una capa que redefine la lista pierde la anterior."""
     base = {"knowledge": {"sources": [{"id": "a"}, {"id": "b"}]}}
     override = {"knowledge": {"sources": [{"id": "c"}]}}
@@ -44,27 +44,27 @@ def test_listas_se_reemplazan_enteras_nunca_se_concatenan() -> None:
     assert deep_merge(base, override)["knowledge"]["sources"] == [{"id": "c"}]
 
 
-def test_none_explicito_pisa_porque_es_desactivar() -> None:
+def test_explicit_none_overrides_because_it_disables() -> None:
     assert deep_merge({"transcription": {"provider": "groq"}}, {"transcription": None}) == {
         "transcription": None
     }
 
 
-def test_none_en_base_no_impide_encender_el_bloque() -> None:
+def test_none_in_base_does_not_prevent_enabling_block() -> None:
     assert deep_merge({"transcription": None}, {"transcription": {"provider": "groq"}}) == {
         "transcription": {"provider": "groq"}
     }
 
 
-def test_el_sentinel_borra_la_clave() -> None:
-    assert deep_merge({"a": 1, "b": 2}, {"b": SENTINEL_ELIMINAR}) == {"a": 1}
+def test_sentinel_deletes_key() -> None:
+    assert deep_merge({"a": 1, "b": 2}, {"b": SENTINEL_DELETE}) == {"a": 1}
 
 
-def test_el_sentinel_sobre_una_clave_inexistente_es_no_op() -> None:
-    assert deep_merge({"a": 1}, {"z": SENTINEL_ELIMINAR}) == {"a": 1}
+def test_sentinel_on_missing_key_is_noop() -> None:
+    assert deep_merge({"a": 1}, {"z": SENTINEL_DELETE}) == {"a": 1}
 
 
-def test_no_muta_los_argumentos() -> None:
+def test_does_not_mutate_arguments() -> None:
     base = {"llm": {"model": "viejo"}}
     override = {"llm": {"model": "nuevo"}}
 
@@ -79,22 +79,22 @@ def test_no_muta_los_argumentos() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_escalar_pisando_un_bloque_es_error_con_su_path() -> None:
+def test_scalar_overriding_block_is_error_with_path() -> None:
     with pytest.raises(ConfigError, match="llm.model"):
         deep_merge({"llm": {"model": {"nombre": "x"}}}, {"llm": {"model": "gpt"}})
 
 
-def test_bloque_pisando_un_escalar_es_error_con_su_path() -> None:
+def test_block_overriding_scalar_is_error_with_path() -> None:
     with pytest.raises(ConfigError, match="llm.model"):
         deep_merge({"llm": {"model": "gpt"}}, {"llm": {"model": {"nombre": "x"}}})
 
 
-def test_una_clave_nueva_nunca_es_conflicto() -> None:
+def test_new_key_is_never_conflict() -> None:
     """Solo hay conflicto si la clave YA existía con otra forma."""
     assert deep_merge({"a": 1}, {"b": {"c": 2}}) == {"a": 1, "b": {"c": 2}}
 
 
-def test_lista_pisando_lista_no_es_conflicto() -> None:
+def test_list_overriding_list_is_not_conflict() -> None:
     assert deep_merge({"a": [1, 2]}, {"a": [3]}) == {"a": [3]}
 
 
@@ -103,75 +103,75 @@ def test_lista_pisando_lista_no_es_conflicto() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_global_es_la_base_y_el_resto_completa_o_pisa() -> None:
+def test_global_is_base_and_rest_completes_or_overrides() -> None:
     """La invariante del sistema: global.yaml arranca, las siguientes completan."""
-    resultado = merge_capas(
+    result = merge_layers(
         [
-            Capa("global", {"llm": {"provider": "groq", "model": "base"}, "app": {"name": "I"}}),
-            Capa("agent", {"llm": {"model": "override"}}),
+            Layer("global", {"llm": {"provider": "groq", "model": "base"}, "app": {"name": "I"}}),
+            Layer("agent", {"llm": {"model": "override"}}),
         ]
     )
 
-    assert resultado.datos == {
+    assert result.data == {
         "llm": {"provider": "groq", "model": "override"},
         "app": {"name": "I"},
     }
 
 
-def test_la_procedencia_dice_de_que_capa_salio_cada_hoja() -> None:
-    resultado = merge_capas(
+def test_provenance_says_which_layer_each_leaf_came_from() -> None:
+    result = merge_layers(
         [
-            Capa("global", {"llm": {"provider": "groq", "model": "base"}}),
-            Capa("agent", {"llm": {"model": "override"}}),
+            Layer("global", {"llm": {"provider": "groq", "model": "base"}}),
+            Layer("agent", {"llm": {"model": "override"}}),
         ]
     )
 
-    assert resultado.procedencia["llm.provider"] == "global"
-    assert resultado.procedencia["llm.model"] == "agent"
+    assert result.provenance["llm.provider"] == "global"
+    assert result.provenance["llm.model"] == "agent"
 
 
-def test_la_procedencia_registra_la_ultima_capa_que_escribio() -> None:
-    resultado = merge_capas(
+def test_provenance_records_last_layer_that_wrote() -> None:
+    result = merge_layers(
         [
-            Capa("a", {"x": 1}),
-            Capa("b", {"x": 2}),
-            Capa("c", {"y": 3}),
+            Layer("a", {"x": 1}),
+            Layer("b", {"x": 2}),
+            Layer("c", {"y": 3}),
         ]
     )
 
-    assert resultado.procedencia == {"x": "b", "y": "c"}
+    assert result.provenance == {"x": "b", "y": "c"}
 
 
-def test_una_capa_vacia_no_aporta_procedencia() -> None:
-    resultado = merge_capas([Capa("global", {"a": 1}), Capa("agent", {})])
+def test_empty_layer_contributes_no_provenance() -> None:
+    result = merge_layers([Layer("global", {"a": 1}), Layer("agent", {})])
 
-    assert resultado.datos == {"a": 1}
-    assert resultado.procedencia == {"a": "global"}
+    assert result.data == {"a": 1}
+    assert result.provenance == {"a": "global"}
 
 
-def test_un_bloque_declarado_vacio_tiene_procedencia() -> None:
+def test_declared_empty_block_has_provenance() -> None:
     """Declarar `groups: {}` es una decisión del operador, no una ausencia."""
-    resultado = merge_capas([Capa("agent", {"groups": {}})])
+    result = merge_layers([Layer("agent", {"groups": {}})])
 
-    assert resultado.procedencia["groups"] == "agent"
+    assert result.provenance["groups"] == "agent"
 
 
-def test_la_procedencia_se_poda_cuando_el_sentinel_borra() -> None:
-    resultado = merge_capas(
+def test_provenance_pruned_when_sentinel_deletes() -> None:
+    result = merge_layers(
         [
-            Capa("global", {"llm": {"model": "m", "temperature": 0.7}}),
-            Capa("agent", {"llm": {"model": SENTINEL_ELIMINAR}}),
+            Layer("global", {"llm": {"model": "m", "temperature": 0.7}}),
+            Layer("agent", {"llm": {"model": SENTINEL_DELETE}}),
         ]
     )
 
-    assert resultado.datos == {"llm": {"temperature": 0.7}}
-    assert "llm.model" not in resultado.procedencia
-    assert resultado.procedencia["llm.temperature"] == "global"
+    assert result.data == {"llm": {"temperature": 0.7}}
+    assert "llm.model" not in result.provenance
+    assert result.provenance["llm.temperature"] == "global"
 
 
-def test_el_conflicto_nombra_la_capa_culpable() -> None:
+def test_conflict_names_offending_layer() -> None:
     with pytest.raises(ConfigError, match="agent"):
-        merge_capas([Capa("global", {"llm": {"model": "m"}}), Capa("agent", {"llm": "gpt"})])
+        merge_layers([Layer("global", {"llm": {"model": "m"}}), Layer("agent", {"llm": "gpt"})])
 
 
 # ---------------------------------------------------------------------------
@@ -179,37 +179,37 @@ def test_el_conflicto_nombra_la_capa_culpable() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_inherit_true_mergea_el_bloque_del_padre_bajo_el_del_hijo() -> None:
-    hijo = resolver_inherit(
+def test_inherit_true_merges_parent_block_under_child_block() -> None:
+    child = resolver_inherit(
         {"llm": {"inherit": True, "model": "propio"}},
         {"llm": {"provider": "groq", "model": "del-padre", "temperature": 0.5}},
     )
 
-    assert hijo == {"llm": {"provider": "groq", "model": "propio", "temperature": 0.5}}
+    assert child == {"llm": {"provider": "groq", "model": "propio", "temperature": 0.5}}
 
 
-def test_sin_inherit_el_bloque_queda_tal_cual() -> None:
-    hijo = resolver_inherit({"llm": {"model": "propio"}}, {"llm": {"provider": "groq"}})
+def test_without_inherit_block_stays_as_is() -> None:
+    child = resolver_inherit({"llm": {"model": "propio"}}, {"llm": {"provider": "groq"}})
 
-    assert hijo == {"llm": {"model": "propio"}}
+    assert child == {"llm": {"model": "propio"}}
 
 
-def test_inherit_false_tambien_strippea_la_clave() -> None:
+def test_inherit_false_also_strips_key() -> None:
     """``inherit`` es instrucción de merge: nunca debe llegar a un modelo."""
-    hijo = resolver_inherit({"llm": {"inherit": False, "model": "x"}}, {"llm": {"model": "y"}})
+    child = resolver_inherit({"llm": {"inherit": False, "model": "x"}}, {"llm": {"model": "y"}})
 
-    assert hijo == {"llm": {"model": "x"}}
+    assert child == {"llm": {"model": "x"}}
 
 
-def test_inherit_contra_un_padre_sin_ese_bloque() -> None:
+def test_inherit_against_parent_without_that_block() -> None:
     assert resolver_inherit({"llm": {"inherit": True, "model": "x"}}, {}) == {"llm": {"model": "x"}}
 
 
-def test_inherit_contra_un_bloque_del_padre_que_no_es_dict() -> None:
+def test_inherit_against_non_dict_parent_block() -> None:
     assert resolver_inherit({"llm": {"inherit": True}}, {"llm": "roto"}) == {"llm": {}}
 
 
-def test_los_valores_no_dict_del_hijo_pasan_intactos() -> None:
+def test_non_dict_child_values_pass_intact() -> None:
     assert resolver_inherit({"id": "sub", "tools": ["a"]}, {"id": "padre"}) == {
         "id": "sub",
         "tools": ["a"],

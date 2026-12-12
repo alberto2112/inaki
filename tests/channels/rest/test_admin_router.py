@@ -204,7 +204,9 @@ async def test_consolidate_401_without_key(admin_app) -> None:
     assert resp.status_code == 401
 
 
-async def test_consolidate_body_sin_agent_id_consolida_todos(admin_app, mock_app_container) -> None:
+async def test_consolidate_body_without_agent_id_consolidates_all(
+    admin_app, mock_app_container
+) -> None:
     """POST /consolidate con body vacío (agent_id ausente) → consolida todos."""
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
         resp = await ac.post("/consolidate", json={}, headers={"X-Admin-Key": "test-secret"})
@@ -212,7 +214,9 @@ async def test_consolidate_body_sin_agent_id_consolida_todos(admin_app, mock_app
     mock_app_container.consolidate_all.execute.assert_awaited_once()
 
 
-async def test_consolidate_con_agent_id_consolida_solo_ese(admin_app, mock_app_container) -> None:
+async def test_consolidate_with_agent_id_consolidates_only_that_one(
+    admin_app, mock_app_container
+) -> None:
     """POST /consolidate con agent_id → consolida SOLO ese agente, no todos.
 
     Porteado del POST /consolidate de la superficie per-agente eliminada.
@@ -228,7 +232,7 @@ async def test_consolidate_con_agent_id_consolida_solo_ese(admin_app, mock_app_c
     mock_app_container.consolidate_all.execute.assert_not_called()
 
 
-async def test_consolidate_agent_id_desconocido_404(admin_app) -> None:
+async def test_consolidate_unknown_agent_id_404(admin_app) -> None:
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
         resp = await ac.post(
             "/consolidate", json={"agent_id": "ghost"}, headers={"X-Admin-Key": "test-secret"}
@@ -236,7 +240,7 @@ async def test_consolidate_agent_id_desconocido_404(admin_app) -> None:
     assert resp.status_code == 404
 
 
-async def test_consolidate_memoria_desactivada_503(admin_app, mock_app_container) -> None:
+async def test_consolidate_memory_disabled_503(admin_app, mock_app_container) -> None:
     """agent_id con memory.enabled=false (consolidate_memory=None) → 503."""
     mock_app_container.agents["general"].consolidate_memory = None
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
@@ -251,7 +255,7 @@ async def test_consolidate_memoria_desactivada_503(admin_app, mock_app_container
 # ---------------------------------------------------------------------------
 
 
-async def test_agent_info_200_con_metadata(admin_app) -> None:
+async def test_agent_info_200_with_metadata(admin_app) -> None:
     """GET /admin/agent/info → id, name y description del agente.
 
     Porteado del GET /info de la superficie per-agente eliminada.
@@ -267,7 +271,7 @@ async def test_agent_info_200_con_metadata(admin_app) -> None:
     assert data == {"id": "general", "name": "Inaki", "description": "Asistente general"}
 
 
-async def test_agent_info_404_agente_desconocido(admin_app) -> None:
+async def test_agent_info_404_unknown_agent(admin_app) -> None:
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
         resp = await ac.get(
             "/admin/agent/info",
@@ -277,7 +281,7 @@ async def test_agent_info_404_agente_desconocido(admin_app) -> None:
     assert resp.status_code == 404
 
 
-async def test_agent_info_401_sin_auth(admin_app) -> None:
+async def test_agent_info_401_without_auth(admin_app) -> None:
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
         resp = await ac.get("/admin/agent/info", params={"agent_id": "general"})
     assert resp.status_code == 401

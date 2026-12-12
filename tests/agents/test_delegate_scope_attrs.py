@@ -9,7 +9,7 @@ from inaki.shared.identity import IdentityScope
 from tests.agents.test_delegate_tool import _make_async_tool
 
 
-async def test_no_desempaqueta_tupla() -> None:
+async def test_does_not_unpack_tuple() -> None:
     caller_container = MagicMock()
     caller_container.get_turn_scope = MagicMock(
         return_value=TurnScope("telegram", "42", IdentityScope("user", "ana"))

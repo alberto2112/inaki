@@ -21,11 +21,11 @@ from inaki.perception.ports.transcription import ITranscriptionProvider
 from inaki.shared.errors import TranscriptionError
 
 
-def test_base_hereda_de_port() -> None:
+def test_base_inherits_from_port() -> None:
     assert issubclass(BaseTranscriptionProvider, ITranscriptionProvider)
 
 
-def test_valida_api_key_cuando_requiere_credenciales() -> None:
+def test_validates_api_key_when_requiring_credentials() -> None:
     # La base es concreta (OpenAI-compatible): instanciable, pero exige creds.
     cfg = ResolvedTranscriptionConfig(provider="openai", model="whisper-1", api_key=None)
     with pytest.raises(TranscriptionError) as exc_info:
@@ -33,23 +33,23 @@ def test_valida_api_key_cuando_requiere_credenciales() -> None:
     assert "api_key" in str(exc_info.value).lower()
 
 
-def test_format_response_log_incluye_provider_y_length() -> None:
+def test_format_response_log_includes_provider_and_length() -> None:
     log = BaseTranscriptionProvider._format_response_log("Groq", "hola mundo")
     assert "Groq" in log
     assert "len=10" in log
     assert "hola mundo" in log
 
 
-def test_format_response_log_trunca_preview_a_200_chars() -> None:
-    texto = "a" * 500
-    log = BaseTranscriptionProvider._format_response_log("Groq", texto)
+def test_format_response_log_truncates_preview_to_200_chars() -> None:
+    text = "a" * 500
+    log = BaseTranscriptionProvider._format_response_log("Groq", text)
     # El preview no debe contener los 500 chars.
     assert "len=500" in log
     # Sólo 200 chars del contenido deben aparecer.
     assert log.count("a") <= 220  # margen por texto del log mismo
 
 
-def test_build_multipart_sin_language() -> None:
+def test_build_multipart_without_language() -> None:
     files, data = BaseTranscriptionProvider._build_multipart(
         audio=b"\x00\x01",
         mime="audio/ogg",
@@ -61,24 +61,24 @@ def test_build_multipart_sin_language() -> None:
     assert "language" not in data
 
 
-def test_build_multipart_extension_derivada_del_mime() -> None:
+def test_build_multipart_extension_derived_from_mime() -> None:
     """El filename incluye la extensión correcta para cada MIME conocido."""
-    casos = [
+    cases = [
         ("audio/ogg", ".ogg"),
         ("audio/mpeg", ".mp3"),
         ("audio/wav", ".wav"),
         ("video/mp4", ".mp4"),
         ("audio/x-desconocido", ""),  # mime desconocido → sin extensión
     ]
-    for mime, ext_esperada in casos:
+    for mime, expected_ext in cases:
         files, _ = BaseTranscriptionProvider._build_multipart(audio=b"x", mime=mime, model="m")
         filename = files["file"][0]
-        assert filename == f"audio{ext_esperada}", (
-            f"mime={mime!r}: esperaba 'audio{ext_esperada}', got {filename!r}"
+        assert filename == f"audio{expected_ext}", (
+            f"mime={mime!r}: esperaba 'audio{expected_ext}', got {filename!r}"
         )
 
 
-def test_build_multipart_con_language() -> None:
+def test_build_multipart_with_language() -> None:
     files, data = BaseTranscriptionProvider._build_multipart(
         audio=b"xx",
         mime="audio/mpeg",
@@ -89,7 +89,7 @@ def test_build_multipart_con_language() -> None:
     assert data["language"] == "es"
 
 
-def test_build_multipart_language_vacio_no_se_incluye() -> None:
+def test_build_multipart_empty_language_not_included() -> None:
     """Language = '' o None no deben colarse al payload."""
     _, data = BaseTranscriptionProvider._build_multipart(
         audio=b"x",

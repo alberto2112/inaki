@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from inaki.app.assembly import contexto_del_turno
+from inaki.app.assembly import turn_context
 from inaki.kernel.domain.agent_settings import CaptureSettings, MemorySettings
 from inaki.kernel.domain.memory import MemoryEntry
 from inaki.memory.policy import MEMORY_POLICY
@@ -56,7 +56,7 @@ def _make_tool(
     memory=None,
     embedder=None,
     agent_id: str = "test",
-    get_identidad=None,
+    get_identity=None,
     digest=None,
     capture: CaptureSettings | None = None,
 ) -> MemoryTool:
@@ -64,7 +64,7 @@ def _make_tool(
         memory=memory,
         embedder=embedder,
         agent_id=agent_id,
-        get_identidad=get_identidad or (lambda: None),
+        get_identity=get_identity or (lambda: None),
         digest=digest if digest is not None else AsyncMock(),
         capture=capture if capture is not None else CaptureSettings(),
     )
@@ -127,7 +127,7 @@ async def test_list_uses_turn_scope(mock_memory, mock_embedder):
     tool = _make_tool(
         memory=mock_memory,
         embedder=mock_embedder,
-        get_identidad=lambda: IdentityScope("telegram", "-500"),
+        get_identity=lambda: IdentityScope("telegram", "-500"),
     )
 
     result = await tool.execute(operation="list")
@@ -141,7 +141,7 @@ async def test_list_uses_turn_scope(mock_memory, mock_embedder):
 
 async def test_list_without_context_uses_none_none_scope(mock_memory, mock_embedder):
     mock_memory.get_recent.return_value = []
-    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identidad=lambda: None)
+    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identity=lambda: None)
 
     result = await tool.execute(operation="list")
 
@@ -332,7 +332,7 @@ async def test_create_with_turn_scope(mock_memory, mock_embedder):
     tool = _make_tool(
         memory=mock_memory,
         embedder=mock_embedder,
-        get_identidad=lambda: IdentityScope("telegram", "-500"),
+        get_identity=lambda: IdentityScope("telegram", "-500"),
         digest=digest,
     )
 
@@ -351,7 +351,7 @@ async def test_create_with_turn_scope(mock_memory, mock_embedder):
 
 async def test_create_without_context_creates_global_scope(mock_memory, mock_embedder):
     mock_memory.search_with_scores.return_value = []
-    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identidad=lambda: None)
+    tool = _make_tool(memory=mock_memory, embedder=mock_embedder, get_identity=lambda: None)
 
     result = await tool.execute(operation="create", content="dato global")
 
@@ -589,13 +589,13 @@ def test_tool_has_no_history_reference():
 # ---------------------------------------------------------------------------
 
 
-async def test_create_usa_identidad_del_turno(mock_memory, mock_embedder):
+async def test_create_uses_turn_identity(mock_memory, mock_embedder):
     mock_memory.search_with_scores.return_value = []
     digest = AsyncMock()
     tool = _make_tool(
         memory=mock_memory,
         embedder=mock_embedder,
-        get_identidad=lambda: IdentityScope("user", "alberto"),
+        get_identity=lambda: IdentityScope("user", "alberto"),
         digest=digest,
     )
 
@@ -607,12 +607,12 @@ async def test_create_usa_identidad_del_turno(mock_memory, mock_embedder):
     digest.write.assert_awaited_once_with("user", "alberto")
 
 
-async def test_list_usa_identidad_del_turno(mock_memory, mock_embedder):
+async def test_list_uses_turn_identity(mock_memory, mock_embedder):
     mock_memory.get_recent.return_value = []
     tool = _make_tool(
         memory=mock_memory,
         embedder=mock_embedder,
-        get_identidad=lambda: IdentityScope("user", "alberto"),
+        get_identity=lambda: IdentityScope("user", "alberto"),
     )
 
     await tool.execute(operation="list")
@@ -622,7 +622,7 @@ async def test_list_usa_identidad_del_turno(mock_memory, mock_embedder):
     )
 
 
-async def test_tool_y_turno_leen_mismo_digest(mock_memory, mock_embedder, tmp_path):
+async def test_tool_and_turn_read_same_digest(mock_memory, mock_embedder, tmp_path):
     """CI-10: el digest que escribe la tool es el que lee el turno con la identidad."""
     settings = MemorySettings(digest_template=str(tmp_path / "d_{agent_id}_{channel}_{chat_id}.md"))
     mock_memory.search_with_scores.return_value = []
@@ -634,14 +634,14 @@ async def test_tool_y_turno_leen_mismo_digest(mock_memory, mock_embedder, tmp_pa
         tool = _make_tool(
             memory=mock_memory,
             embedder=mock_embedder,
-            get_identidad=contexto_del_turno.get_identidad,
+            get_identity=turn_context.get_identity,
             digest=digest,
         )
         await tool.execute(operation="create", content="dato")
     finally:
         reset_current_turn_scope(token)
 
-    clave = scope.clave_de_identidad
+    key = scope.identity_key
     # Misma ruta que resuelve el turno (`run_agent._read_digest`) con la identidad.
-    assert settings.resolved_digest_path("test", clave.channel, clave.chat_id).exists()
+    assert settings.resolved_digest_path("test", key.channel, key.chat_id).exists()
     assert not settings.resolved_digest_path("test", "telegram", "-500").exists()

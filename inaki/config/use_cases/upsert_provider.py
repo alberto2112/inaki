@@ -45,17 +45,17 @@ class UpsertProviderUseCase:
 
         Nota: pasar ``api_key=""`` vacío equivale a no pasarla (se ignora).
         """
-        datos_globales = self._repo.read_layer(LayerName.GLOBAL)
-        providers_globales: dict = datos_globales.get("providers") or {}
-        entrada_global: dict = dict(providers_globales.get(key) or {})
+        global_data = self._repo.read_layer(LayerName.GLOBAL)
+        global_providers: dict = global_data.get("providers") or {}
+        global_entry: dict = dict(global_providers.get(key) or {})
 
         if type is not None:
-            entrada_global["type"] = type
+            global_entry["type"] = type
         if base_url is not None:
-            entrada_global["base_url"] = base_url
+            global_entry["base_url"] = base_url
         if api_key:
-            entrada_global["api_key"] = api_key
+            global_entry["api_key"] = api_key
 
-        providers_globales[key] = entrada_global
-        datos_globales["providers"] = providers_globales
-        self._repo.write_layer(LayerName.GLOBAL, datos_globales)
+        global_providers[key] = global_entry
+        global_data["providers"] = global_providers
+        self._repo.write_layer(LayerName.GLOBAL, global_data)

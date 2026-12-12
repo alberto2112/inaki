@@ -20,30 +20,30 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-MODELO_E5_REPO = "intfloat/multilingual-e5-small"
-_BASE = f"https://huggingface.co/{MODELO_E5_REPO}/resolve/main"
+E5_MODEL_REPO = "intfloat/multilingual-e5-small"
+_BASE = f"https://huggingface.co/{E5_MODEL_REPO}/resolve/main"
 
 # (nombre local, path en el repo de HuggingFace)
-FICHEROS_MODELO_E5: tuple[tuple[str, str], ...] = (
+E5_MODEL_FILES: tuple[tuple[str, str], ...] = (
     ("model.onnx", "onnx/model.onnx"),
     ("tokenizer.json", "tokenizer.json"),
 )
 
 # Lo que informa HuggingFace hoy (fp32). Solo para mostrar antes de confirmar.
-TAMANIO_APROX_MB = 470
+APPROX_SIZE_MB = 470
 
-Progreso = Callable[[str, int, int | None], None]
+Progress = Callable[[str, int, int | None], None]
 """``(fichero, bytes_recibidos, bytes_totales_o_None)`` — lo llama la descarga por chunk."""
 
 
-def modelo_e5_completo(dest: Path) -> bool:
-    return all((dest / nombre).exists() for nombre, _ in FICHEROS_MODELO_E5)
+def e5_model_complete(dest: Path) -> bool:
+    return all((dest / name).exists() for name, _ in E5_MODEL_FILES)
 
 
-def descargar_modelo_e5(
+def download_e5_model(
     dest: Path,
     *,
-    progreso: Progreso | None = None,
+    progress: Progress | None = None,
     client: httpx.Client | None = None,
 ) -> list[Path]:
     """Baja a ``dest`` los ficheros que falten. Devuelve los que descargó.
@@ -52,37 +52,37 @@ def descargar_modelo_e5(
     al operador. ``client`` es inyectable para tests.
     """
     dest.mkdir(parents=True, exist_ok=True)
-    propio = client is None
+    own = client is None
     cli = client or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, read=300.0))
-    descargados: list[Path] = []
+    downloaded: list[Path] = []
     try:
-        for nombre, remoto in FICHEROS_MODELO_E5:
-            destino = dest / nombre
-            if destino.exists():
-                logger.info("Modelo e5: %s ya existe, se omite", destino)
+        for name, remote in E5_MODEL_FILES:
+            target = dest / name
+            if target.exists():
+                logger.info("Modelo e5: %s ya existe, se omite", target)
                 continue
-            _descargar_uno(cli, f"{_BASE}/{remoto}", destino, nombre, progreso)
-            descargados.append(destino)
+            _download_one(cli, f"{_BASE}/{remote}", target, name, progress)
+            downloaded.append(target)
     finally:
-        if propio:
+        if own:
             cli.close()
-    return descargados
+    return downloaded
 
 
-def _descargar_uno(
-    cli: httpx.Client, url: str, destino: Path, nombre: str, progreso: Progreso | None
+def _download_one(
+    cli: httpx.Client, url: str, target: Path, name: str, progress: Progress | None
 ) -> None:
-    parcial = destino.with_suffix(destino.suffix + ".part")
+    partial = target.with_suffix(target.suffix + ".part")
     with cli.stream("GET", url) as resp:
         resp.raise_for_status()
         total_hdr = resp.headers.get("content-length")
         total = int(total_hdr) if total_hdr else None
-        recibidos = 0
-        with parcial.open("wb") as fh:
+        received = 0
+        with partial.open("wb") as fh:
             for chunk in resp.iter_bytes(chunk_size=1 << 20):
                 fh.write(chunk)
-                recibidos += len(chunk)
-                if progreso is not None:
-                    progreso(nombre, recibidos, total)
-    parcial.replace(destino)
-    logger.info("Modelo e5: descargado %s (%d bytes)", destino, recibidos)
+                received += len(chunk)
+                if progress is not None:
+                    progress(name, received, total)
+    partial.replace(target)
+    logger.info("Modelo e5: descargado %s (%d bytes)", target, received)

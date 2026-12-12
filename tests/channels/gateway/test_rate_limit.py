@@ -6,33 +6,33 @@ from collections.abc import Callable
 
 from fastapi.testclient import TestClient
 
-from inaki.channels.gateway.ratelimit import LimitadorPorIp
+from inaki.channels.gateway.rate_limit import IpLimiter
 
 
-def test_limita_por_ip_y_expira_la_ventana() -> None:
-    ahora = [0.0]
-    lim = LimitadorPorIp(2, ventana=60.0, reloj=lambda: ahora[0])
+def test_limits_by_ip_and_window_expires() -> None:
+    now_ts = [0.0]
+    lim = IpLimiter(2, window=60.0, clock=lambda: now_ts[0])
 
-    assert lim.permitir("1.1.1.1") and lim.permitir("1.1.1.1")
-    assert not lim.permitir("1.1.1.1")
-    assert lim.permitir("2.2.2.2")  # otra IP, otro cupo
-    ahora[0] = 61.0
-    assert lim.permitir("1.1.1.1")
+    assert lim.allow("1.1.1.1") and lim.allow("1.1.1.1")
+    assert not lim.allow("1.1.1.1")
+    assert lim.allow("2.2.2.2")  # otra IP, otro cupo
+    now_ts[0] = 61.0
+    assert lim.allow("1.1.1.1")
 
 
-def test_limite_global_429_con_error_estable(hacer_cliente: Callable[..., TestClient]) -> None:
-    c = hacer_cliente(rate_limit_per_minute=3)
+def test_global_limit_429_with_stable_error(make_client: Callable[..., TestClient]) -> None:
+    c = make_client(rate_limit_per_minute=3)
 
-    codigos = [c.get("/v1/me").status_code for _ in range(5)]
+    codes = [c.get("/v1/me").status_code for _ in range(5)]
 
-    assert codigos == [401, 401, 401, 429, 429]
+    assert codes == [401, 401, 401, 429, 429]
     r = c.get("/v1/me")
     assert r.json()["error"] == "limite_excedido"
     assert "Retry-After" in r.headers
 
 
-def test_la_ip_sale_de_cf_connecting_ip(hacer_cliente: Callable[..., TestClient]) -> None:
-    c = hacer_cliente(rate_limit_per_minute=1)
+def test_ip_comes_from_cf_connecting_ip(make_client: Callable[..., TestClient]) -> None:
+    c = make_client(rate_limit_per_minute=1)
 
     assert c.get("/v1/me", headers={"CF-Connecting-IP": "9.9.9.9"}).status_code == 401
     assert c.get("/v1/me", headers={"CF-Connecting-IP": "9.9.9.9"}).status_code == 429
@@ -40,43 +40,43 @@ def test_la_ip_sale_de_cf_connecting_ip(hacer_cliente: Callable[..., TestClient]
     assert c.get("/v1/me", headers={"CF-Connecting-IP": "8.8.8.8"}).status_code == 401
 
 
-def test_pair_tiene_un_limite_mas_estricto(hacer_cliente: Callable[..., TestClient]) -> None:
-    c = hacer_cliente(rate_limit_per_minute=1000, pair_limit_per_minute=2)
-    cuerpo = {"token_registro": "x", "nombre_dispositivo": "P"}
+def test_pair_has_stricter_limit(make_client: Callable[..., TestClient]) -> None:
+    c = make_client(rate_limit_per_minute=1000, pair_limit_per_minute=2)
+    body = {"token_registro": "x", "nombre_dispositivo": "P"}
 
-    codigos = [c.post("/v1/pair", json=cuerpo).status_code for _ in range(3)]
+    codes = [c.post("/v1/pair", json=body).status_code for _ in range(3)]
 
-    assert codigos == [401, 401, 429]
+    assert codes == [401, 401, 429]
     assert c.get("/v1/me").status_code == 401  # el resto de rutas no se ve afectado
 
 
-def test_las_claves_tienen_tope_y_sale_la_menos_usada() -> None:
-    ahora = [0.0]
-    lim = LimitadorPorIp(1, ventana=3600.0, reloj=lambda: ahora[0], max_claves=2)
+def test_keys_have_cap_and_least_used_is_evicted() -> None:
+    now_ts = [0.0]
+    lim = IpLimiter(1, window=3600.0, clock=lambda: now_ts[0], max_keys=2)
 
-    assert lim.permitir("a")
-    assert lim.permitir("b")
-    assert not lim.permitir("a")  # "a" se usó recién: "b" pasa a ser la menos usada
-    assert lim.permitir("c")  # tercera clave dentro de la ventana: sale "b", no "a"
+    assert lim.allow("a")
+    assert lim.allow("b")
+    assert not lim.allow("a")  # "a" se usó recién: "b" pasa a ser la menos usada
+    assert lim.allow("c")  # tercera clave dentro de la ventana: sale "b", no "a"
 
-    assert len(lim._eventos) == 2  # noqa: SLF001
-    assert not lim.permitir("a")  # "a" conserva su cuenta
-    assert lim.permitir("b")  # "b" se descartó: vuelve con cupo nuevo
+    assert len(lim._events) == 2  # noqa: SLF001
+    assert not lim.allow("a")  # "a" conserva su cuenta
+    assert lim.allow("b")  # "b" se descartó: vuelve con cupo nuevo
 
 
-def test_reservar_tambien_respeta_el_tope_de_claves() -> None:
-    lim = LimitadorPorIp(5, ventana=3600.0, reloj=lambda: 0.0, max_claves=3)
+def test_reserve_also_respects_key_cap() -> None:
+    lim = IpLimiter(5, window=3600.0, clock=lambda: 0.0, max_keys=3)
 
     for i in range(100):
-        assert lim.reservar(f"ip{i}") is not None
+        assert lim.reserve(f"ip{i}") is not None
 
-    assert len(lim._eventos) == 3  # noqa: SLF001
+    assert len(lim._events) == 3  # noqa: SLF001
 
 
-def test_ip_del_cliente_ignora_cf_si_no_se_confia() -> None:
+def test_client_ip_ignores_cf_if_not_trusted() -> None:
     from starlette.requests import Request
 
-    from inaki.channels.gateway.app import ip_del_cliente
+    from inaki.channels.gateway.app import client_ip
 
     scope = {
         "type": "http",
@@ -84,5 +84,5 @@ def test_ip_del_cliente_ignora_cf_si_no_se_confia() -> None:
         "client": ("198.51.100.4", 5555),
     }
     request = Request(scope)
-    assert ip_del_cliente(request) == "203.0.113.9"
-    assert ip_del_cliente(request, confiar_cf=False) == "198.51.100.4"
+    assert client_ip(request) == "203.0.113.9"
+    assert client_ip(request, trust_cf=False) == "198.51.100.4"

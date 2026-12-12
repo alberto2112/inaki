@@ -56,7 +56,7 @@ async def repo(tmp_path: Path) -> SqliteTelegramFileRepo:
 # ---------------------------------------------------------------------------
 
 
-async def test_save_y_query_recent_devuelve_records(repo: SqliteTelegramFileRepo):
+async def test_save_and_query_recent_returns_records(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc)
     await repo.save(_record(file_id="A", received_at=base))
     await repo.save(_record(file_id="B", received_at=base + timedelta(minutes=1)))
@@ -72,7 +72,7 @@ async def test_save_y_query_recent_devuelve_records(repo: SqliteTelegramFileRepo
     assert [r.file_id for r in out] == ["B", "A"]
 
 
-async def test_query_respeta_count(repo: SqliteTelegramFileRepo):
+async def test_query_respects_count(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, tzinfo=timezone.utc)
     for i in range(5):
         await repo.save(_record(file_id=f"f{i}", received_at=base + timedelta(minutes=i)))
@@ -89,7 +89,7 @@ async def test_query_respeta_count(repo: SqliteTelegramFileRepo):
     assert [r.file_id for r in out] == ["f4", "f3"]
 
 
-async def test_query_aisla_por_agent_id(repo: SqliteTelegramFileRepo):
+async def test_query_isolates_by_agent_id(repo: SqliteTelegramFileRepo):
     await repo.save(_record(file_id="A"))
     other = TelegramFileRecord(
         agent_id="other",
@@ -112,7 +112,7 @@ async def test_query_aisla_por_agent_id(repo: SqliteTelegramFileRepo):
     assert [r.file_id for r in out] == ["A"]
 
 
-async def test_query_aisla_por_chat(repo: SqliteTelegramFileRepo):
+async def test_query_isolates_by_chat(repo: SqliteTelegramFileRepo):
     await repo.save(_record(file_id="A", chat_id="-100"))
     await repo.save(_record(file_id="B", chat_id="-200"))
 
@@ -131,7 +131,7 @@ async def test_query_aisla_por_chat(repo: SqliteTelegramFileRepo):
 # ---------------------------------------------------------------------------
 
 
-async def test_query_filtra_por_since(repo: SqliteTelegramFileRepo):
+async def test_query_filters_by_since(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc)
     await repo.save(_record(file_id="early", received_at=base))
     await repo.save(_record(file_id="late", received_at=base + timedelta(hours=2)))
@@ -147,7 +147,7 @@ async def test_query_filtra_por_since(repo: SqliteTelegramFileRepo):
     assert [r.file_id for r in out] == ["late"]
 
 
-async def test_query_filtra_por_rango(repo: SqliteTelegramFileRepo):
+async def test_query_filters_by_range(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc)
     await repo.save(_record(file_id="A", received_at=base))
     await repo.save(_record(file_id="B", received_at=base + timedelta(hours=1)))
@@ -165,7 +165,7 @@ async def test_query_filtra_por_rango(repo: SqliteTelegramFileRepo):
     assert [r.file_id for r in out] == ["B"]
 
 
-async def test_query_rechaza_naive_datetime(repo: SqliteTelegramFileRepo):
+async def test_query_rejects_naive_datetime(repo: SqliteTelegramFileRepo):
     with pytest.raises(ValueError, match="timezone-aware"):
         await repo.query_recent(
             agent_id="test",
@@ -182,7 +182,7 @@ async def test_query_rechaza_naive_datetime(repo: SqliteTelegramFileRepo):
 # ---------------------------------------------------------------------------
 
 
-async def test_query_photo_excluye_miembros_de_album(repo: SqliteTelegramFileRepo):
+async def test_query_photo_excludes_album_members(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, tzinfo=timezone.utc)
     await repo.save(_record(file_id="solo", received_at=base))
     await repo.save(
@@ -208,7 +208,7 @@ async def test_query_photo_excluye_miembros_de_album(repo: SqliteTelegramFileRep
 # ---------------------------------------------------------------------------
 
 
-async def test_query_album_devuelve_grupo_completo(repo: SqliteTelegramFileRepo):
+async def test_query_album_returns_full_group(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, tzinfo=timezone.utc)
     for i in range(3):
         await repo.save(
@@ -230,7 +230,7 @@ async def test_query_album_devuelve_grupo_completo(repo: SqliteTelegramFileRepo)
     assert all(r.media_group_id == "grupo-1" for r in out)
 
 
-async def test_query_album_respeta_count_partial(repo: SqliteTelegramFileRepo):
+async def test_query_album_respects_count_partial(repo: SqliteTelegramFileRepo):
     base = datetime(2026, 5, 1, tzinfo=timezone.utc)
     for i in range(4):
         await repo.save(
@@ -251,7 +251,7 @@ async def test_query_album_respeta_count_partial(repo: SqliteTelegramFileRepo):
     assert len(out) == 2
 
 
-async def test_query_album_recorre_albums_por_recencia(
+async def test_query_album_walks_albums_by_recency(
     repo: SqliteTelegramFileRepo,
 ):
     base = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -305,7 +305,7 @@ async def test_query_audio(repo: SqliteTelegramFileRepo):
     assert [r.file_id for r in out] == ["aud"]
 
 
-async def test_query_count_cero_devuelve_lista_vacia(repo: SqliteTelegramFileRepo):
+async def test_query_count_zero_returns_empty_list(repo: SqliteTelegramFileRepo):
     await repo.save(_record(file_id="A"))
     out = await repo.query_recent(
         agent_id="test",
@@ -322,7 +322,7 @@ async def test_query_count_cero_devuelve_lista_vacia(repo: SqliteTelegramFileRep
 # ---------------------------------------------------------------------------
 
 
-async def test_query_by_media_group_devuelve_todos_los_tipos_en_orden(
+async def test_query_by_media_group_returns_all_types_in_order(
     repo: SqliteTelegramFileRepo,
 ):
     """A diferencia de query_recent('album'), no filtra por tipo: documentos y
@@ -357,7 +357,7 @@ async def test_query_by_media_group_devuelve_todos_los_tipos_en_orden(
     assert [r.content_type for r in out] == ["photo", "file", "photo"]
 
 
-async def test_query_by_media_group_aisla_por_agente_y_chat(repo: SqliteTelegramFileRepo):
+async def test_query_by_media_group_isolates_by_agent_and_chat(repo: SqliteTelegramFileRepo):
     await repo.save(_record(file_id="A", media_group_id="mg-1"))
     await repo.save(_record(file_id="B", media_group_id="mg-1", chat_id="-999"))
 
@@ -369,10 +369,10 @@ async def test_query_by_media_group_aisla_por_agente_y_chat(repo: SqliteTelegram
     )
     assert [r.file_id for r in out] == ["A"]
 
-    out_vacio = await repo.query_by_media_group(
+    empty_out = await repo.query_by_media_group(
         agent_id="otro-agente",
         channel="telegram",
         chat_id="-100",
         media_group_id="mg-1",
     )
-    assert out_vacio == []
+    assert empty_out == []

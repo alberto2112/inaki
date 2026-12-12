@@ -15,7 +15,7 @@ import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.files.model import FileContentType, TelegramFileRecord
 from inaki.channels.telegram.ports import TelegramChannelSettings
@@ -26,7 +26,7 @@ def _make_bot(
     has_repo: bool = True,
     transcribe: bool = True,
     tmp_path=None,
-    desvinculados: tuple[str, ...] = (),
+    unlinked: tuple[str, ...] = (),
 ):
     agent_cfg = MagicMock()
     agent_cfg.id = "test-agent"
@@ -39,7 +39,7 @@ def _make_bot(
 
     container = MagicMock()
 
-    container.identity_gate = GateAbierto(desvinculados=desvinculados)
+    container.identity_gate = OpenGate(unlinked=unlinked)
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="ok")
     container.run_agent.set_extra_system_sections = MagicMock()
@@ -169,7 +169,7 @@ def _flushed_album_block(container) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def test_album_persiste_file_id_sin_procesar_como_foto(monkeypatch):
+async def test_album_persists_file_id_without_processing_as_photo(monkeypatch):
     import inaki.channels.telegram.media as media_mod
 
     monkeypatch.setattr(media_mod, "ALBUM_DEBOUNCE_SEC", 0.0)
@@ -199,7 +199,7 @@ async def test_album_persiste_file_id_sin_procesar_como_foto(monkeypatch):
     assert bot._turns.run.call_args.args[1] is None
 
 
-async def test_album_con_caption_dispara_pipeline_en_privado(monkeypatch):
+async def test_album_with_caption_fires_pipeline_in_private(monkeypatch):
     import inaki.channels.telegram.media as media_mod
 
     monkeypatch.setattr(media_mod, "ALBUM_DEBOUNCE_SEC", 0.0)
@@ -222,7 +222,7 @@ async def test_album_con_caption_dispara_pipeline_en_privado(monkeypatch):
     assert "@caption: mandá esto a juan" in block
 
 
-async def test_album_sin_caption_igual_dispara_pipeline(monkeypatch):
+async def test_album_without_caption_still_fires_pipeline(monkeypatch):
     """Un álbum sin caption NO queda mudo — dispara el turno coalescido con
     @album para que el bot 'se entere' de las fotos."""
     import inaki.channels.telegram.media as media_mod
@@ -244,7 +244,7 @@ async def test_album_sin_caption_igual_dispara_pipeline(monkeypatch):
     assert _flushed_album_block(container).startswith("@album")
 
 
-async def test_album_debounce_un_solo_flush_para_n_miembros(monkeypatch):
+async def test_album_debounce_single_flush_for_n_members(monkeypatch):
     """Las N fotos de un álbum comparten media_group_id; cada miembro resetea
     el timer y el flush corre UNA sola vez cuando el debounce vence."""
     import inaki.channels.telegram.media as media_mod
@@ -271,7 +271,7 @@ async def test_album_debounce_un_solo_flush_para_n_miembros(monkeypatch):
     container.scope_registry.mark_idle.assert_awaited_once()
 
 
-async def test_album_miembro_tardio_post_flush_persiste_rastro_sin_returno(monkeypatch):
+async def test_album_late_member_post_flush_persists_trace_without_new_turn(monkeypatch):
     """Un miembro que llega DESPUÉS del cierre del álbum (bug 7-de-8) deja su
     bloque @photo en el historial sin re-disparar el turno."""
     import inaki.channels.telegram.media as media_mod
@@ -292,8 +292,8 @@ async def test_album_miembro_tardio_post_flush_persiste_rastro_sin_returno(monke
     assert container.history.record_user_message.await_args.args[0].startswith("@album")
 
     # Miembro tardío del MISMO álbum, llega tras el flush.
-    tardio = _photo_update(media_group_id="grupo-tardio")
-    await bot._media.handle_photo(tardio, MagicMock())
+    late = _photo_update(media_group_id="grupo-tardio")
+    await bot._media.handle_photo(late, MagicMock())
 
     # Se persiste el file_id (2 saves) y el rastro @photo, sin segundo turno.
     assert repo.save.await_count == 2
@@ -303,7 +303,7 @@ async def test_album_miembro_tardio_post_flush_persiste_rastro_sin_returno(monke
     assert marker.startswith("@photo")
 
 
-async def test_album_recopila_todos_los_miembros_del_repo(monkeypatch, tmp_path):
+async def test_album_collects_all_members_of_repo(monkeypatch, tmp_path):
     """El flush lee TODOS los miembros del media_group_id (query dedicada del
     repo) y los pre-descarga: el bloque @album lista un path por miembro."""
     import inaki.channels.telegram.media as media_mod
@@ -348,7 +348,7 @@ async def test_album_recopila_todos_los_miembros_del_repo(monkeypatch, tmp_path)
     assert "@caption: mandá el álbum" in block
 
 
-async def test_album_de_documentos_coalesce_como_fotos(monkeypatch, tmp_path):
+async def test_document_album_coalesces_like_photos(monkeypatch, tmp_path):
     """Documentos enviados juntos comparten media_group_id — mismo debounce y
     bloque @album, con líneas @file por miembro."""
     import inaki.channels.telegram.media as media_mod
@@ -409,7 +409,7 @@ class _YieldingScopeRegistry:
         self.busy.discard(scope)
 
 
-async def test_album_concurrente_no_filtra_el_slot(monkeypatch):
+async def test_concurrent_album_does_not_leak_the_slot(monkeypatch):
     """Dos miembros del MISMO álbum entrando concurrentemente (concurrent_updates)
     NO deben crear dos buffers ni filtrar el slot: se adquiere UNA vez y el flush
     lo libera. Con el bug (await entre get y set) el perdedor sobrescribía al
@@ -446,7 +446,7 @@ async def test_album_concurrente_no_filtra_el_slot(monkeypatch):
     assert scope not in registry.busy
 
 
-async def test_texto_durante_album_no_arranca_turno_ciego(monkeypatch):
+async def test_text_during_album_does_not_start_blind_turn(monkeypatch):
     """Bug reportado: el usuario manda un álbum y enseguida 'ahí están'. Con el
     álbum sosteniendo el slot del scope, ese texto cae al camino in-flight
     (record_user_message + ACK) en vez de arrancar un turno CIEGO que responde
@@ -503,7 +503,7 @@ async def test_texto_durante_album_no_arranca_turno_ciego(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-async def test_handle_silent_media_con_caption_dispara_pipeline_en_privado():
+async def test_handle_silent_media_with_caption_fires_pipeline_in_private():
     bot, container, repo = _make_bot()
     update = _document_update()
     update.message.chat = MagicMock(type="private")
@@ -524,7 +524,7 @@ async def test_handle_silent_media_con_caption_dispara_pipeline_en_privado():
     assert "@caption: manda este fichero por email" in user_input
 
 
-async def test_handle_silent_media_video_con_caption_usa_bloque_video():
+async def test_handle_silent_media_video_with_caption_uses_video_block():
     bot, container, repo = _make_bot()
     update = _document_update()
     update.message.document = None
@@ -547,7 +547,7 @@ async def test_handle_silent_media_video_con_caption_usa_bloque_video():
     assert user_input.startswith("@video clip.mp4")
 
 
-async def test_handle_silent_media_sin_caption_persiste_rastro_sin_turno():
+async def test_handle_silent_media_without_caption_persists_trace_without_turn():
     """El depósito sin caption ya NO es invisible: deja el bloque @file en el
     historial (role=user) sin disparar turno — fix del bug del 'audio viejo'."""
     bot, container, repo = _make_bot()
@@ -568,7 +568,7 @@ async def test_handle_silent_media_sin_caption_persiste_rastro_sin_turno():
     assert "pending (id: DOC-uniq)" in marker
 
 
-async def test_handle_silent_media_persiste_metadata_correcta():
+async def test_handle_silent_media_persists_correct_metadata():
     bot, container, repo = _make_bot()
     update = _document_update()
     update.message.chat = MagicMock(type="private")
@@ -582,8 +582,8 @@ async def test_handle_silent_media_persiste_metadata_correcta():
     assert record.mime_type == "application/pdf"
 
 
-async def test_silent_media_user_no_autorizado_no_persiste():
-    bot, container, repo = _make_bot(desvinculados=("42",))  # 42 no está vinculado
+async def test_silent_media_unauthorized_user_does_not_persist():
+    bot, container, repo = _make_bot(unlinked=("42",))  # 42 no está vinculado
     update = _document_update()
     update.effective_chat.send_message = AsyncMock()
     ctx = MagicMock()
@@ -599,7 +599,7 @@ async def test_silent_media_user_no_autorizado_no_persiste():
 # ---------------------------------------------------------------------------
 
 
-async def test_album_sin_repo_no_rompe(monkeypatch):
+async def test_album_without_repo_does_not_break(monkeypatch):
     import inaki.channels.telegram.media as media_mod
 
     monkeypatch.setattr(media_mod, "ALBUM_DEBOUNCE_SEC", 0.0)
@@ -615,7 +615,7 @@ async def test_album_sin_repo_no_rompe(monkeypatch):
     bot._turns.run.assert_awaited_once()
 
 
-async def test_silent_media_sin_repo_no_rompe():
+async def test_silent_media_without_repo_does_not_break():
     bot, container, repo = _make_bot(has_repo=False)
     update = _document_update()
     update.message.chat = MagicMock(type="private")
@@ -631,7 +631,7 @@ async def test_silent_media_sin_repo_no_rompe():
 # ---------------------------------------------------------------------------
 
 
-async def test_pre_descarga_inyecta_path_real_en_user_input(tmp_path):
+async def test_pre_download_injects_real_path_in_user_input(tmp_path):
     """Cuando hay downloader y caption, el user_input lleva el path absoluto de la descarga."""
     bot, container, repo = _make_bot(tmp_path=tmp_path)
     update = _document_update()
@@ -662,7 +662,7 @@ async def test_pre_descarga_inyecta_path_real_en_user_input(tmp_path):
     assert expected_path.exists()
 
 
-async def test_pre_descarga_cache_hit_no_re_descarga(tmp_path):
+async def test_pre_download_cache_hit_does_not_redownload(tmp_path):
     """Si el archivo ya existe (file_unique_id estable), no re-descarga."""
     bot, container, repo = _make_bot(tmp_path=tmp_path)
     update = _document_update()
@@ -685,7 +685,7 @@ async def test_pre_descarga_cache_hit_no_re_descarga(tmp_path):
     fake_dl.download.assert_not_awaited()
 
 
-async def test_pre_descarga_falla_no_rompe_pipeline(tmp_path):
+async def test_pre_download_failure_does_not_break_pipeline(tmp_path):
     """Si la descarga falla, igual triggea el pipeline con bloque pending."""
     bot, container, repo = _make_bot(tmp_path=tmp_path)
     update = _document_update()
@@ -712,7 +712,7 @@ async def test_pre_descarga_falla_no_rompe_pipeline(tmp_path):
     assert "/telegram/" not in user_input
 
 
-async def test_voice_disabled_persiste_pero_no_transcribe():
+async def test_voice_disabled_persists_but_does_not_transcribe():
     """Un agente sin transcripción NO debe bloquear la persistencia del file_id ni el
     rastro @audio en el historial."""
     bot, container, repo = _make_bot(transcribe=False)
@@ -756,7 +756,7 @@ async def test_voice_disabled_persiste_pero_no_transcribe():
     assert marker.startswith("@audio")
 
 
-async def test_persist_falla_y_no_propaga():
+async def test_persist_fails_and_does_not_propagate():
     bot, container, repo = _make_bot()
     repo.save.side_effect = RuntimeError("DB caída")
     update = _document_update()
@@ -792,7 +792,7 @@ def test_extract_metadata_document():
     assert out[2] == "application/pdf"
 
 
-def test_extract_metadata_document_con_mime_audio_es_audio():
+def test_extract_metadata_document_with_audio_mime_is_audio():
     """Un mp3 adjuntado 'como archivo' se clasifica como audio, no como file —
     Telegram clasifica según cómo lo mandó el cliente, no por el contenido."""
     bot, _, _ = _make_bot()
@@ -833,7 +833,7 @@ def test_extract_metadata_voice():
     assert out[2] == "audio/ogg"
 
 
-def test_extract_metadata_devuelve_none_sin_media():
+def test_extract_metadata_returns_none_without_media():
     bot, _, _ = _make_bot()
     msg = MagicMock()
     msg.photo = []

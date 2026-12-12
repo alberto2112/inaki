@@ -37,74 +37,74 @@ if TYPE_CHECKING:
     from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 
 # Pasos del transcript que devuelve ``inspect`` por defecto y como máximo.
-_LAST_N_DEFECTO = 10
-_LAST_N_MAXIMO = 50
+_LAST_N_DEFAULT = 10
+_LAST_N_MAXIMUM = 50
 # Topes de lo que viaja al contexto del LLM. El store ya acota cada mensaje a 12450; acá se
 # acota más porque un ``inspect`` puede traer 50 pasos y eso va entero al prompt del padre.
-_CONTENIDO_MAX_CHARS = 1500
+_CONTENT_MAX_CHARS = 1500
 _PROMPT_MAX_CHARS = 500
 
 
-def _acotar(texto: str, tope: int = _CONTENIDO_MAX_CHARS) -> str:
+def _bound(text: str, limit: int = _CONTENT_MAX_CHARS) -> str:
     """Cabeza 40 % + marcador + cola 60 % si ``texto`` excede ``tope`` (la cola es donde
     viven los tracebacks y el final de un output); si no, íntegro."""
-    if len(texto) <= tope:
-        return texto
-    cabeza = tope * 40 // 100
-    cola = tope - cabeza
-    omitidos = len(texto) - cabeza - cola
-    return f"{texto[:cabeza]}\n[… {omitidos} characters omitted …]\n{texto[-cola:]}"
+    if len(text) <= limit:
+        return text
+    head = limit * 40 // 100
+    tail = limit - head
+    omitted = len(text) - head - tail
+    return f"{text[:head]}\n[… {omitted} characters omitted …]\n{text[-tail:]}"
 
 
-def _prompt_acotado(prompt: str) -> str:
+def _bounded_prompt(prompt: str) -> str:
     """El prompt original, cortado en ``_PROMPT_MAX_CHARS`` con elipsis (la cabeza dice qué se pidió)."""
     if len(prompt) <= _PROMPT_MAX_CHARS:
         return prompt
     return prompt[: _PROMPT_MAX_CHARS - 1] + "…"
 
 
-def _paso_a_dict(paso: "TranscriptEntry") -> dict:
-    llamadas = None
-    if paso.tool_calls:
-        llamadas = []
-        for tc in paso.tool_calls:
-            funcion = tc.get("function") or {}
-            argumentos = funcion.get("arguments", "")
-            if not isinstance(argumentos, str):
-                argumentos = json.dumps(argumentos, ensure_ascii=False)
-            llamadas.append(
+def _step_to_dict(step: "TranscriptEntry") -> dict:
+    calls = None
+    if step.tool_calls:
+        calls = []
+        for tc in step.tool_calls:
+            function_name = tc.get("function") or {}
+            arguments = function_name.get("arguments", "")
+            if not isinstance(arguments, str):
+                arguments = json.dumps(arguments, ensure_ascii=False)
+            calls.append(
                 {
                     "id": tc.get("id"),
-                    "name": funcion.get("name"),
-                    "arguments": _acotar(argumentos),
+                    "name": function_name.get("name"),
+                    "arguments": _bound(arguments),
                 }
             )
     return {
-        "seq": paso.seq,
-        "role": paso.role.value,
-        "content": _acotar(paso.content),
-        "tool_calls": llamadas,
-        "tool_call_id": paso.tool_call_id,
-        "truncated_from": paso.original_chars,
+        "seq": step.seq,
+        "role": step.role.value,
+        "content": _bound(step.content),
+        "tool_calls": calls,
+        "tool_call_id": step.tool_call_id,
+        "truncated_from": step.original_chars,
     }
 
 
-def _fallo_a_dict(falla: "DelegationFailure") -> dict:
-    en_vuelo = falla.in_flight_tool
+def _failure_to_dict(failure: "DelegationFailure") -> dict:
+    in_flight = failure.in_flight_tool
     return {
-        "kind": falla.kind,
-        "detail": falla.detail,
-        "last_step": falla.last_step,
+        "kind": failure.kind,
+        "detail": failure.detail,
+        "last_step": failure.last_step,
         "in_flight_tool": (
             {
-                "name": en_vuelo.name,
-                "tool_call_id": en_vuelo.tool_call_id,
-                "arguments_preview": en_vuelo.arguments_preview,
+                "name": in_flight.name,
+                "tool_call_id": in_flight.tool_call_id,
+                "arguments_preview": in_flight.arguments_preview,
             }
-            if en_vuelo is not None
+            if in_flight is not None
             else None
         ),
-        "not_started_tools": falla.not_started_tools,
+        "not_started_tools": failure.not_started_tools,
     }
 
 
@@ -124,38 +124,38 @@ def _workdir_a_dict(w: "WorkdirState") -> dict:
     return payload
 
 
-def _pausa_a_dict(insp: "TaskInspection") -> dict:
+def _pause_to_dict(insp: "TaskInspection") -> dict:
     """Campos de una task en ``awaiting_input``: la pregunta completa y cómo continuar.
 
     ``pending_question`` es ``None`` si el proceso no la tiene en memoria (la rehidratación
     no pudo recuperarla): se dice, no se inventa.
     """
     t = insp.task
-    reanudable = not (t.transcript_incomplete or insp.transcript_incomplete)
-    plantilla = _COMO_REANUDAR if reanudable else _NO_REANUDABLE
+    resumable = not (t.transcript_incomplete or insp.transcript_incomplete)
+    template = _HOW_TO_RESUME if resumable else _NOT_RESUMABLE
     return {
         "pending_question": t.question,
-        "resumable": reanudable,
-        "how_to_resume": plantilla.format(id=t.id),
+        "resumable": resumable,
+        "how_to_resume": template.format(id=t.id),
     }
 
 
-def _iso(valor: datetime | None) -> str | None:
-    return valor.isoformat() if valor is not None else None
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
 
 
-_COMO_REANUDAR = (
+_HOW_TO_RESUME = (
     'Resume it with delegate(resume="{id}", task=<your answer>) — do NOT start a new '
     'delegation — or abandon it with background_tasks(action=cancel, task_id="{id}").'
 )
-_NO_REANUDABLE = (
+_NOT_RESUMABLE = (
     "It cannot be resumed (its saved transcript is incomplete). If the answer is still "
     "needed, ask the user and delegate again including the answer; dismiss this one with "
     'background_tasks(action=cancel, task_id="{id}").'
 )
 
 
-def _hay_desenlace(task: "BackgroundTask") -> bool:
+def _has_outcome(task: "BackgroundTask") -> bool:
     return task.result_status is not None or task.result_parse_error
 
 
@@ -203,7 +203,7 @@ class BackgroundTasksTool(ITool):
                 "type": "integer",
                 "description": (
                     "For action=inspect: how many of the most recent transcript steps to "
-                    f"return (default {_LAST_N_DEFECTO}, max {_LAST_N_MAXIMO})."
+                    f"return (default {_LAST_N_DEFAULT}, max {_LAST_N_MAXIMUM})."
                 ),
             },
         },
@@ -326,10 +326,10 @@ class BackgroundTasksTool(ITool):
 
     async def _inspect(self, task_id: str, last_n: int | str | None) -> ToolResult:
         try:
-            n = _LAST_N_DEFECTO if last_n is None else int(last_n)
+            n = _LAST_N_DEFAULT if last_n is None else int(last_n)
         except (TypeError, ValueError):
-            return self._error(f"last_n must be an integer between 1 and {_LAST_N_MAXIMO}.")
-        n = max(1, min(n, _LAST_N_MAXIMO))
+            return self._error(f"last_n must be an integer between 1 and {_LAST_N_MAXIMUM}.")
+        n = max(1, min(n, _LAST_N_MAXIMUM))
         insp = await self._queue.inspect(task_id, self._caller_agent_id, last_n=n)
         if insp is None:
             # "No la tengo" no es "no existe": la retención poda lo viejo, y una task ajena
@@ -338,16 +338,16 @@ class BackgroundTasksTool(ITool):
                 f"I no longer have {task_id}. Finished tasks are kept 14 days (last 20 per "
                 "agent), so it may have been pruned — or it is not one of your tasks."
             )
-        return self._ok(self._inspeccion_a_dict(insp))
+        return self._ok(self._inspection_to_dict(insp))
 
     @staticmethod
-    def _inspeccion_a_dict(insp: "TaskInspection") -> dict:
+    def _inspection_to_dict(insp: "TaskInspection") -> dict:
         t = insp.task
         payload: dict = {
             "task_id": t.id,
             "status": t.status,
             "target_agent_id": t.target_agent_id,
-            "prompt": _prompt_acotado(t.prompt),
+            "prompt": _bounded_prompt(t.prompt),
             "created_at": _iso(t.started_at),
             "run_started_at": _iso(t.run_started_at),
             "finished_at": _iso(t.finished_at),
@@ -355,33 +355,33 @@ class BackgroundTasksTool(ITool):
             "iterations_used": t.iterations_used,
             "outcome": (
                 {"result_status": t.result_status, "result_parse_error": t.result_parse_error}
-                if _hay_desenlace(t)
+                if _has_outcome(t)
                 else None
             ),
-            "failure": _fallo_a_dict(t.failure) if t.failure is not None else None,
+            "failure": _failure_to_dict(t.failure) if t.failure is not None else None,
             "delivery_error": t.error,
             "workdir": _workdir_a_dict(insp.workdir) if insp.workdir is not None else None,
             "input_files": t.input_files,
             "persisted": insp.persisted,
             "messages_total": insp.messages_total,
             "messages_omitted": max(0, insp.messages_total - len(insp.messages)),
-            "messages": [_paso_a_dict(m) for m in insp.messages],
+            "messages": [_step_to_dict(m) for m in insp.messages],
         }
         if t.status == "awaiting_input":
-            payload.update(_pausa_a_dict(insp))
-        notas = []
+            payload.update(_pause_to_dict(insp))
+        notes = []
         if not insp.persisted:
-            notas.append(
+            notes.append(
                 "This task has no durable transcript (background task transcript/durable "
                 "state unavailable): only its current state is shown, without steps."
             )
         elif insp.transcript_incomplete:
-            notas.append(
+            notes.append(
                 "The durable transcript is incomplete: some writes failed, so steps after "
                 "the last one shown may be missing."
             )
-        if notas:
-            payload["note"] = " ".join(notas)
+        if notes:
+            payload["note"] = " ".join(notes)
         return payload
 
     def _ok(self, payload: dict) -> ToolResult:

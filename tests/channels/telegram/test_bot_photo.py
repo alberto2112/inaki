@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 from inaki.channels.telegram.ports import (
     TelegramChannelSettings,
     TelegramEmitFlags,
@@ -70,7 +70,7 @@ def mock_process_photo() -> AsyncMock:
 @pytest.fixture
 def mock_container(mock_process_photo) -> MagicMock:
     container = MagicMock()
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="Respuesta del agente")
     container.history.record_photo_message = AsyncMock(return_value=42)
@@ -150,8 +150,8 @@ def _mk_update(
 # ---------------------------------------------------------------------------
 
 
-async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> None:
-    mock_container.identity_gate = GateAbierto(desvinculados=("999",))
+async def test_unauthorized_user_silent_drop(agent_cfg, mock_container) -> None:
+    mock_container.identity_gate = OpenGate(unlinked=("999",))
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(user_id=999)
     update.effective_chat.send_message = AsyncMock()
@@ -164,7 +164,7 @@ async def test_user_no_autorizado_drop_silencioso(agent_cfg, mock_container) -> 
     update.message.reply_photo.assert_not_called()
 
 
-async def test_album_dispara_pipeline_sin_procesar_como_foto(
+async def test_album_fires_pipeline_without_processing_as_photo(
     agent_cfg, mock_container, monkeypatch
 ) -> None:
     """Un álbum (media_group_id) NO se procesa como foto individual (sin
@@ -203,7 +203,7 @@ async def test_album_dispara_pipeline_sin_procesar_como_foto(
 
 async def test_feature_disabled_process_photo_none(agent_cfg) -> None:
     container = MagicMock()
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="")
     container.history.record_photo_message = AsyncMock(return_value=0)
@@ -222,14 +222,14 @@ async def test_feature_disabled_process_photo_none(agent_cfg) -> None:
     assert "no está habilitad" in reply_text.lower()
 
 
-async def test_feature_disabled_en_grupo_silencio_total(agent_cfg) -> None:
+async def test_feature_disabled_in_group_total_silence(agent_cfg) -> None:
     """En grupos sin process_photo wired: no responder, return silencioso.
 
     Evita que cada bot del grupo sin la feature inunde el chat con el aviso
     cada vez que llega una foto.
     """
     container = MagicMock()
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.run_agent = MagicMock()
     container.history.record_photo_message = AsyncMock(return_value=0)
     container.process_photo = None
@@ -244,7 +244,7 @@ async def test_feature_disabled_en_grupo_silencio_total(agent_cfg) -> None:
     update.message.reply_text.assert_not_called()
 
 
-async def test_should_skip_run_agent_en_grupo_silencio_total(agent_cfg, mock_container) -> None:
+async def test_should_skip_run_agent_in_group_total_silence(agent_cfg, mock_container) -> None:
     """En grupos con photos.enabled=False en runtime: return silencioso, sin aviso al chat."""
     mock_container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="",
@@ -261,7 +261,7 @@ async def test_should_skip_run_agent_en_grupo_silencio_total(agent_cfg, mock_con
     update.message.reply_text.assert_not_called()
 
 
-async def test_happy_path_private_chat_pipeline_corrido(agent_cfg, mock_container) -> None:
+async def test_happy_path_private_chat_pipeline_ran(agent_cfg, mock_container) -> None:
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(chat_type="private")
     context = MagicMock()
@@ -296,7 +296,7 @@ async def test_happy_path_private_chat_pipeline_corrido(agent_cfg, mock_containe
     mock_container.scope_registry.mark_idle.assert_awaited_once_with(scope)
 
 
-async def test_privado_slot_ocupado_record_user_message_y_ack(agent_cfg, mock_container) -> None:
+async def test_private_busy_slot_record_user_message_and_ack(agent_cfg, mock_container) -> None:
     """En privado con un turno en curso en este scope: la foto se procesa al
     margen, el análisis se persiste como user-msg NUEVO (no update_message_content,
     para que el drain del turno en curso lo capte vía `_drain_new_user_messages`),
@@ -343,7 +343,7 @@ async def test_privado_slot_ocupado_record_user_message_y_ack(agent_cfg, mock_co
     assert "incorporo" in ack.lower() or "moment" in ack.lower()
 
 
-async def test_privado_slot_ocupado_sin_analisis_no_persiste_segunda_fila(
+async def test_private_busy_slot_without_analysis_does_not_persist_second_row(
     agent_cfg, mock_container
 ) -> None:
     """Sin análisis no hay delta que emitir: el placeholder ya lleva path y caption."""
@@ -370,7 +370,7 @@ async def test_privado_slot_ocupado_sin_analisis_no_persiste_segunda_fila(
     mock_container.scope_registry.mark_idle.assert_not_called()
 
 
-async def test_grupo_no_consulta_scope_registry(agent_cfg, mock_container) -> None:
+async def test_group_does_not_query_scope_registry(agent_cfg, mock_container) -> None:
     """En grupos NO usamos try_mark_busy — el buffer-flush idempotente cubre
     la coalescencia. Verificamos que el handler no toca el scope_registry.
     """
@@ -385,7 +385,7 @@ async def test_grupo_no_consulta_scope_registry(agent_cfg, mock_container) -> No
     mock_container.scope_registry.mark_idle.assert_not_called()
 
 
-async def test_grupo_delega_al_buffer_flush_idempotente(agent_cfg, mock_container) -> None:
+async def test_group_delegates_to_buffer_idempotent_flush(agent_cfg, mock_container) -> None:
     """En grupos la foto delega al `_schedule_group_flush` (idempotente) en lugar
     de disparar `_run_pipeline` directo.
 
@@ -396,7 +396,7 @@ async def test_grupo_delega_al_buffer_flush_idempotente(agent_cfg, mock_containe
     """
     bot = _build_bot(agent_cfg, mock_container)
     bot._groups.schedule_flush = MagicMock()
-    bot._groups.dispara_turno = MagicMock(return_value=True)
+    bot._groups.triggers_turn = MagicMock(return_value=True)
     update = _mk_update(chat_type="group")
     context = MagicMock()
 
@@ -410,7 +410,7 @@ async def test_grupo_delega_al_buffer_flush_idempotente(agent_cfg, mock_containe
     mock_container.run_agent.execute.assert_not_called()
 
 
-async def test_annotated_image_reply_photo_llamado(agent_cfg, mock_container) -> None:
+async def test_annotated_image_reply_photo_called(agent_cfg, mock_container) -> None:
     mock_container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="📷 Foto con caras.",
         annotated_image=b"\xff\xd8\xff",  # JPEG fake
@@ -425,7 +425,7 @@ async def test_annotated_image_reply_photo_llamado(agent_cfg, mock_container) ->
     update.message.reply_photo.assert_awaited_once_with(b"\xff\xd8\xff")
 
 
-async def test_sin_imagen_anotada_no_llama_reply_photo(agent_cfg, mock_container) -> None:
+async def test_without_annotated_image_does_not_call_reply_photo(agent_cfg, mock_container) -> None:
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update()
     context = MagicMock()
@@ -435,7 +435,7 @@ async def test_sin_imagen_anotada_no_llama_reply_photo(agent_cfg, mock_container
     update.message.reply_photo.assert_not_called()
 
 
-async def test_should_skip_run_agent_no_corre_pipeline(agent_cfg, mock_container) -> None:
+async def test_should_skip_run_agent_does_not_run_pipeline(agent_cfg, mock_container) -> None:
     mock_container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="",
         annotated_image=None,
@@ -451,7 +451,7 @@ async def test_should_skip_run_agent_no_corre_pipeline(agent_cfg, mock_container
     update.message.reply_text.assert_awaited()
 
 
-async def test_error_en_use_case_reply_error_y_reaccion_x(agent_cfg, mock_container) -> None:
+async def test_error_in_use_case_reply_error_and_x_reaction(agent_cfg, mock_container) -> None:
     mock_container.process_photo.execute.side_effect = RuntimeError("vision crash")
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update()
@@ -467,7 +467,7 @@ async def test_error_en_use_case_reply_error_y_reaccion_x(agent_cfg, mock_contai
     assert "👎" in reactions_sent
 
 
-async def test_sin_vision_local_avisa_por_el_canal_y_no_tumba_el_bot(
+async def test_without_local_vision_warns_via_channel_and_does_not_crash_bot(
     agent_cfg, mock_container
 ) -> None:
     """Escenario: inferencia remota, sin ONNX/InsightFace en el host.
@@ -493,14 +493,14 @@ async def test_sin_vision_local_avisa_por_el_canal_y_no_tumba_el_bot(
     await bot._media.handle_photo(update, MagicMock())
 
     update.message.reply_text.assert_awaited()
-    aviso = update.message.reply_text.await_args.args[0]
-    assert "foto" in aviso.lower(), f"el aviso debe hablar de la foto; dijo: {aviso!r}"
-    assert "insightface" in aviso.lower(), (
-        f"el aviso debe arrastrar la causa para que el operador sepa qué falta; dijo: {aviso!r}"
+    warning = update.message.reply_text.await_args.args[0]
+    assert "foto" in warning.lower(), f"el aviso debe hablar de la foto; dijo: {warning!r}"
+    assert "insightface" in warning.lower(), (
+        f"el aviso debe arrastrar la causa para que el operador sepa qué falta; dijo: {warning!r}"
     )
 
 
-def test_bot_registra_handler_photo(agent_cfg, mock_container) -> None:
+def test_bot_registers_photo_handler(agent_cfg, mock_container) -> None:
     """El __init__ del bot debe registrar un MessageHandler para filters.PHOTO."""
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
@@ -520,7 +520,7 @@ def test_bot_registra_handler_photo(agent_cfg, mock_container) -> None:
     )
 
 
-async def test_caption_se_adjunta_al_contexto_del_llm(agent_cfg, mock_container) -> None:
+async def test_caption_is_attached_to_llm_context(agent_cfg, mock_container) -> None:
     """Si la foto viene con caption, éste debe aparecer en el contenido enriquecido del placeholder."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(caption="ese es mi gato durmiendo")
@@ -534,7 +534,7 @@ async def test_caption_se_adjunta_al_contexto_del_llm(agent_cfg, mock_container)
     assert "@caption: ese es mi gato durmiendo" in enriched_content
 
 
-async def test_sin_caption_no_agrega_linea_caption(agent_cfg, mock_container) -> None:
+async def test_without_caption_does_not_add_caption_line(agent_cfg, mock_container) -> None:
     """Sin caption el bloque enriquecido no lleva línea @caption."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(caption=None)
@@ -548,7 +548,7 @@ async def test_sin_caption_no_agrega_linea_caption(agent_cfg, mock_container) ->
     assert "@analysis:" in enriched_content
 
 
-async def test_privado_no_antepone_prefijo_sender(agent_cfg, mock_container) -> None:
+async def test_private_does_not_prepend_sender_prefix(agent_cfg, mock_container) -> None:
     """En chat privado el contenido enriquecido NO lleva prefijo `{sender} (foto): `."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(chat_type="private")
@@ -562,7 +562,7 @@ async def test_privado_no_antepone_prefijo_sender(agent_cfg, mock_container) -> 
     assert not enriched_content.startswith("@alberto")
 
 
-async def test_grupo_antepone_prefijo_sender_foto(agent_cfg, mock_container) -> None:
+async def test_group_prepends_sender_prefix_photo(agent_cfg, mock_container) -> None:
     """En grupo el contenido enriquecido arranca con `{sender} (foto):` (mismo patrón que audio)."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(chat_type="group")
@@ -577,7 +577,7 @@ async def test_grupo_antepone_prefijo_sender_foto(agent_cfg, mock_container) -> 
     assert "una foto de prueba" in enriched_content
 
 
-async def test_grupo_con_caption_prefijo_envuelve_caption(agent_cfg, mock_container) -> None:
+async def test_group_with_caption_prefix_wraps_caption(agent_cfg, mock_container) -> None:
     """En grupo con caption, el prefijo `{sender} (foto):` encabeza el bloque completo."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(chat_type="group", caption="ese es mi gato")
@@ -591,7 +591,7 @@ async def test_grupo_con_caption_prefijo_envuelve_caption(agent_cfg, mock_contai
     assert "@caption: ese es mi gato" in enriched_content
 
 
-async def test_caption_incluido_en_historial(agent_cfg, mock_container) -> None:
+async def test_caption_included_in_history(agent_cfg, mock_container) -> None:
     """El caption debe quedar registrado en el historial junto con '[foto recibida]'."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(caption="paisaje montañoso")
@@ -604,7 +604,7 @@ async def test_caption_incluido_en_historial(agent_cfg, mock_container) -> None:
     assert "paisaje montañoso" in call_args[0]
 
 
-async def test_bang_envia_directo_al_chat_sin_pipeline(agent_cfg, mock_container) -> None:
+async def test_bang_sends_directly_to_chat_without_pipeline(agent_cfg, mock_container) -> None:
     """Caption con '!' → resultado del descriptor directo al chat vía
     send_html_or_plain (parte + fallback HTML: una descripción larga superaría
     los 4096 chars y reply_text crudo reventaba), pipeline NO invocado."""
@@ -626,12 +626,12 @@ async def test_bang_envia_directo_al_chat_sin_pipeline(agent_cfg, mock_container
     assert "Texto extraído de la imagen." in call.args[0]
 
 
-async def test_bang_texto_largo_se_parte_en_fragmentos(agent_cfg, mock_container) -> None:
+async def test_bang_long_text_is_split_into_fragments(agent_cfg, mock_container) -> None:
     """Una descripción '! como fotógrafo profesional' > 4096 chars debe partirse
     en varios reply_text en vez de reventar con BadRequest (bug real reportado)."""
-    descripcion_larga = "Una foto espectacular. " * 300  # ~6900 chars
+    long_description = "Una foto espectacular. " * 300  # ~6900 chars
     mock_container.process_photo.execute.return_value = ProcessPhotoResult(
-        text_context=descripcion_larga,
+        text_context=long_description,
         annotated_image=None,
         should_skip_run_agent=False,
     )
@@ -647,7 +647,7 @@ async def test_bang_texto_largo_se_parte_en_fragmentos(agent_cfg, mock_container
         assert len(call.args[0]) <= 4096
 
 
-async def test_bang_guarda_respuesta_en_historial(agent_cfg, mock_container) -> None:
+async def test_bang_saves_reply_in_history(agent_cfg, mock_container) -> None:
     """Con '!', el texto se persiste con prefijo 'photo_transcription:' y el user con el bloque @photo."""
     mock_container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="Transcripción: hola mundo.",
@@ -672,7 +672,7 @@ async def test_bang_guarda_respuesta_en_historial(agent_cfg, mock_container) -> 
     assert "Transcripción: hola mundo." in assistant_content
 
 
-async def test_bang_pasa_scene_prompt_al_use_case(agent_cfg, mock_container) -> None:
+async def test_bang_passes_scene_prompt_to_use_case(agent_cfg, mock_container) -> None:
     """Con '!texto', 'texto' llega como scene_prompt al use case."""
     bot = _build_bot(agent_cfg, mock_container)
     update = _mk_update(caption="!transcribí este recibo")
@@ -685,7 +685,7 @@ async def test_bang_pasa_scene_prompt_al_use_case(agent_cfg, mock_container) -> 
     assert call_kwargs.get("analysis_only") is False
 
 
-def test_photo_handler_registrado_antes_que_texto(agent_cfg, mock_container) -> None:
+def test_photo_handler_registered_before_text(agent_cfg, mock_container) -> None:
     """El handler de fotos debe registrarse antes que el de texto."""
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
@@ -717,7 +717,7 @@ def test_photo_handler_registrado_antes_que_texto(agent_cfg, mock_container) -> 
 # ---------------------------------------------------------------------------
 
 
-def _mk_agent_cfg_con_emit_photo() -> MagicMock:
+def _mk_agent_cfg_with_emit_photo() -> MagicMock:
     """AgentConfig con telegram.broadcast.emit.user_input_photo=true."""
     cfg = MagicMock()
     cfg.id = "agente_a"
@@ -744,9 +744,9 @@ def _mk_agent_cfg_con_emit_photo() -> MagicMock:
     return cfg
 
 
-async def test_handle_photo_grupo_dispara_emit_event_user_input_photo(mock_container):
+async def test_handle_photo_group_fires_emit_event_user_input_photo(mock_container):
     """En chat grupal con flag user_input_photo=true, el handler dispara _emit_event."""
-    cfg = _mk_agent_cfg_con_emit_photo()
+    cfg = _mk_agent_cfg_with_emit_photo()
 
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
@@ -787,13 +787,13 @@ async def test_handle_photo_grupo_dispara_emit_event_user_input_photo(mock_conta
     assert not photo_call.kwargs["content"].startswith("@alberto (Alberto) (foto):")
 
 
-async def test_handle_photo_modo_bang_emite_user_input_photo_sin_assistant_response():
+async def test_handle_photo_bang_mode_emits_user_input_photo_without_assistant_response():
     """Modo `!`: emite user_input_photo y NO dispara pipeline (sin assistant_response)."""
-    cfg = _mk_agent_cfg_con_emit_photo()
+    cfg = _mk_agent_cfg_with_emit_photo()
 
     container = MagicMock()
 
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.process_photo = AsyncMock()
     container.process_photo.execute.return_value = ProcessPhotoResult(
         text_context="texto extraído de la foto",
@@ -818,7 +818,7 @@ async def test_handle_photo_modo_bang_emite_user_input_photo_sin_assistant_respo
 
     bot._egress.emit = AsyncMock()
     # El modo `!` es una orden al bot: en grupo solo aplica si el mensaje dispara turno.
-    bot._groups.dispara_turno = MagicMock(return_value=True)
+    bot._groups.triggers_turn = MagicMock(return_value=True)
 
     update = _mk_update(chat_type="group", caption="!transcribí esto")
     update.message.from_user = MagicMock(username="alberto", first_name="Alberto")
@@ -851,12 +851,12 @@ async def test_handle_photo_modo_bang_emite_user_input_photo_sin_assistant_respo
     assert photo_calls[0].kwargs["sender"] == "@alberto (Alberto)"
 
 
-async def test_grupo_sin_mencion_persiste_la_foto_sin_turno(agent_cfg, mock_container) -> None:
+async def test_group_without_mention_persists_photo_without_turn(agent_cfg, mock_container) -> None:
     """Modo ``mention`` sin mención: la foto se analiza y su bloque enriquecido
     queda en el historial como contexto, pero no hay flush ni reacción."""
     bot = _build_bot(agent_cfg, mock_container)
     bot._groups.schedule_flush = MagicMock()
-    bot._groups.dispara_turno = MagicMock(return_value=False)
+    bot._groups.triggers_turn = MagicMock(return_value=False)
     update = _mk_update(chat_type="group")
 
     await bot._media.handle_photo(update, MagicMock())

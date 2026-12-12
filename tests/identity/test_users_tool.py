@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from inaki.identity.adapters.sqlite_identity_store import SqliteIdentityStore
-from inaki.identity.domain.token import hashear_token
+from inaki.identity.domain.token import hash_token
 from inaki.identity.settings import IdentitySettings
 from inaki.identity.tools.users_tool import UsersTool
-from inaki.kernel.domain.identity import Rol
+from inaki.kernel.domain.identity import UserRole
 from inaki.identity.use_cases.manage_users import ManageUsersUseCase
 from inaki.kernel.domain.dispatch_result import DispatchResult
 from inaki.shared.channel_context import (
@@ -23,33 +23,33 @@ from inaki.shared.channel_context import (
     reset_current_turn_scope,
     set_current_turn_scope,
 )
-from inaki.shared.errors import TokenInvalidoError
-from inaki.shared.identity import IdentityScope, parece_token
+from inaki.shared.errors import InvalidTokenError
+from inaki.shared.identity import IdentityScope, looks_like_token
 from inaki.tools.registry import ToolRegistry
 
-AHORA = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
-PRIVADO = TurnScope("telegram", "42", IdentityScope("user", "alberto"))
-GRUPO = TurnScope("telegram", "-100", None)
+NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+PRIVATE = TurnScope("telegram", "42", IdentityScope("user", "alberto"))
+GROUP = TurnScope("telegram", "-100", None)
 
 
 class FakeSender:
     """``IChannelSender`` mínimo: registra los envíos y simula el destino resuelto."""
 
-    def __init__(self, *, conversacional: bool = True, resuelve_a: str | None = None) -> None:
-        self.conversacional = conversacional
-        self.resuelve_a = resuelve_a
-        self.enviados: list[dict] = []
+    def __init__(self, *, conversational: bool = True, resolves_to: str | None = None) -> None:
+        self.conversational = conversational
+        self.resolves_to = resolves_to
+        self.sent: list[dict] = []
 
     def is_conversational(self, channel: str, agent_id: str | None) -> bool:
-        return self.conversacional
+        return self.conversational
 
     async def send_message(
         self, target: str, text: str, *, agent_id: str | None = None, record_history: bool = True
     ) -> DispatchResult:
-        self.enviados.append(
+        self.sent.append(
             {"target": target, "text": text, "agent_id": agent_id, "record_history": record_history}
         )
-        return DispatchResult(original_target=target, resolved_target=self.resuelve_a or target)
+        return DispatchResult(original_target=target, resolved_target=self.resolves_to or target)
 
     def build_intermediate_sink(self, target: str, *, agent_id: str | None = None):
         raise NotImplementedError
@@ -63,7 +63,7 @@ def store(tmp_path: Path) -> SqliteIdentityStore:
 @pytest.fixture
 def manage(store: SqliteIdentityStore) -> ManageUsersUseCase:
     return ManageUsersUseCase(
-        store=store, settings=IdentitySettings(db_filename="x"), reloj=lambda: AHORA
+        store=store, settings=IdentitySettings(db_filename="x"), clock=lambda: NOW
     )
 
 
@@ -78,137 +78,139 @@ def tool(manage: ManageUsersUseCase, sender: FakeSender) -> UsersTool:
 
 
 @pytest.fixture
-def privado() -> Iterator[None]:
-    token = set_current_turn_scope(PRIVADO)
+def private() -> Iterator[None]:
+    token = set_current_turn_scope(PRIVATE)
     yield
     reset_current_turn_scope(token)
 
 
 @pytest.fixture
-def grupo() -> Iterator[None]:
-    token = set_current_turn_scope(GRUPO)
+def group() -> Iterator[None]:
+    token = set_current_turn_scope(GROUP)
     yield
     reset_current_turn_scope(token)
 
 
-def _token_entregado(sender: FakeSender) -> str:
-    assert len(sender.enviados) == 1
-    for palabra in sender.enviados[0]["text"].replace("\n", " ").split():
-        limpio = palabra.strip(".,:;")
-        if parece_token(limpio) and "-" in limpio:
-            return limpio
+def _delivered_token(sender: FakeSender) -> str:
+    assert len(sender.sent) == 1
+    for word in sender.sent[0]["text"].replace("\n", " ").split():
+        clean = word.strip(".,:;")
+        if looks_like_token(clean) and "-" in clean:
+            return clean
     raise AssertionError("el mensaje entregado no trae un token")
 
 
-async def _canjea(store: SqliteIdentityStore, token: str) -> None:
-    await store.canjear_atomico(hashear_token(token), "telegram", "999", "x", AHORA)
+async def _redeems(store: SqliteIdentityStore, token: str) -> None:
+    await store.redeem_atomic(hash_token(token), "telegram", "999", "x", NOW)
 
 
-async def test_token_no_esta_en_toolresult(tool, manage, sender, privado) -> None:
-    await manage.add("alberto", operador=True)
+async def test_token_not_in_toolresult(tool, manage, sender, private) -> None:
+    await manage.add("alberto", operator=True)
 
-    resultado = await tool.execute(operation="token_propio")
+    result = await tool.execute(operation="token_propio")
 
-    assert resultado.success
-    token = _token_entregado(sender)
-    assert token not in resultado.output
-    assert token not in (resultado.error or "")
-    assert token.replace("-", "") not in resultado.output
-    assert sender.enviados[0]["target"] == "telegram:42"
-
-
-async def test_token_propio_en_grupo_rechazado(tool, manage, sender, grupo) -> None:
-    resultado = await tool.execute(operation="token_propio")
-
-    assert not resultado.success
-    assert sender.enviados == []
+    assert result.success
+    token = _delivered_token(sender)
+    assert token not in result.output
+    assert token not in (result.error or "")
+    assert token.replace("-", "") not in result.output
+    assert sender.sent[0]["target"] == "telegram:42"
 
 
-async def test_token_propio_sin_param_usuario(tool, manage, sender, privado, store) -> None:
+async def test_own_token_in_group_rejected(tool, manage, sender, group) -> None:
+    result = await tool.execute(operation="token_propio")
+
+    assert not result.success
+    assert sender.sent == []
+
+
+async def test_own_token_without_user_param(tool, manage, sender, private, store) -> None:
     await manage.add("alberto")
     await manage.add("otro")
     assert "usuario_id" not in json.dumps(tool.parameters_schema["properties"].get("operation"))
 
-    resultado = await tool.execute(operation="token_propio", usuario_id="otro")
+    result = await tool.execute(operation="token_propio", usuario_id="otro")
 
-    assert resultado.success
+    assert result.success
     # El token es de quien habla (identidad del turno), no del usuario que pidió el parámetro.
-    with pytest.raises(TokenInvalidoError):
-        await _canjea(store, "AAAA-AAAA")
-    await _canjea(store, _token_entregado(sender))
-    vinculos = await manage.links("alberto")
-    assert [v.id_externo for v in vinculos] == ["999"]
+    with pytest.raises(InvalidTokenError):
+        await _redeems(store, "AAAA-AAAA")
+    await _redeems(store, _delivered_token(sender))
+    links = await manage.links("alberto")
+    assert [v.external_id for v in links] == ["999"]
     assert await manage.links("otro") == []
 
 
-async def test_sin_outbound_rechaza(tool, manage, sender) -> None:
+async def test_without_outbound_rejects(tool, manage, sender) -> None:
     await manage.add("alberto")
 
-    sin_turno = await tool.execute(operation="token", usuario_id="alberto")
-    assert not sin_turno.success
-    assert "inaki users token" in (sin_turno.error or "")
+    without_turn = await tool.execute(operation="token", usuario_id="alberto")
+    assert not without_turn.success
+    assert "inaki users token" in (without_turn.error or "")
 
-    token = set_current_turn_scope(PRIVADO)
+    token = set_current_turn_scope(PRIVATE)
     try:
-        sender.conversacional = False
-        sin_canal = await tool.execute(operation="token_propio")
+        sender.conversational = False
+        no_channel = await tool.execute(operation="token_propio")
     finally:
         reset_current_turn_scope(token)
-    assert not sin_canal.success
-    assert "inaki users token" in (sin_canal.error or "")
-    assert sender.enviados == []
+    assert not no_channel.success
+    assert "inaki users token" in (no_channel.error or "")
+    assert sender.sent == []
 
 
-async def test_fallback_file_invalida_y_error(tool, manage, sender, privado, store, caplog) -> None:
+async def test_file_fallback_invalidates_and_errors(
+    tool, manage, sender, private, store, caplog
+) -> None:
     await manage.add("alberto")
-    sender.resuelve_a = "file:///tmp/x.log"
+    sender.resolves_to = "file:///tmp/x.log"
 
     with caplog.at_level(logging.ERROR):
-        resultado = await tool.execute(operation="token_propio")
+        result = await tool.execute(operation="token_propio")
 
-    assert not resultado.success
-    token = _token_entregado(sender)
-    assert token not in resultado.output and token not in (resultado.error or "")
-    with pytest.raises(TokenInvalidoError):
-        await _canjea(store, token)
-    errores = [r for r in caplog.records if r.levelno >= logging.ERROR]
-    assert errores
+    assert not result.success
+    token = _delivered_token(sender)
+    assert token not in result.output and token not in (result.error or "")
+    with pytest.raises(InvalidTokenError):
+        await _redeems(store, token)
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert errors
     assert all(token not in r.getMessage() for r in caplog.records)
 
 
-async def test_fallo_de_entrega_invalida_y_no_filtra(tool, manage, sender, privado, store) -> None:
+async def test_delivery_failure_invalidates_and_does_not_leak(
+    tool, manage, sender, private, store
+) -> None:
     await manage.add("alberto")
     original = sender.send_message
 
-    async def falla(*args, **kwargs):
+    async def failure(*args, **kwargs):
         await original(*args, **kwargs)
         raise RuntimeError("boom")
 
-    sender.send_message = falla  # type: ignore[method-assign]
+    sender.send_message = failure  # type: ignore[method-assign]
 
-    resultado = await tool.execute(operation="token_propio")
+    result = await tool.execute(operation="token_propio")
 
-    assert not resultado.success
-    with pytest.raises(TokenInvalidoError):
-        await _canjea(store, _token_entregado(sender))
-
-
-async def test_add_y_token_de_otro_entregan_por_la_conversacion(
-    tool, manage, sender, privado
-) -> None:
-    alta = await tool.execute(operation="add", usuario_id="nuevo", nombre="Nuevo")
-    assert alta.success
-    token_add = _token_entregado(sender)
-    assert token_add not in alta.output
-
-    sender.enviados.clear()
-    otro = await tool.execute(operation="token", usuario_id="nuevo")
-    assert otro.success
-    assert _token_entregado(sender) not in otro.output
-    assert all(e["record_history"] is False for e in sender.enviados)
+    assert not result.success
+    with pytest.raises(InvalidTokenError):
+        await _redeems(store, _delivered_token(sender))
 
 
-async def test_invitado_token_otro_rechazado_por_kernel(tool) -> None:
+async def test_add_and_other_token_deliver_via_conversation(tool, manage, sender, private) -> None:
+    created = await tool.execute(operation="add", usuario_id="nuevo", nombre="Nuevo")
+    assert created.success
+    token_add = _delivered_token(sender)
+    assert token_add not in created.output
+
+    sender.sent.clear()
+    other = await tool.execute(operation="token", usuario_id="nuevo")
+    assert other.success
+    assert _delivered_token(sender) not in other.output
+    assert all(e["record_history"] is False for e in sender.sent)
+
+
+async def test_guest_token_other_rejected_by_kernel(tool) -> None:
     registry = ToolRegistry(AsyncMock())
     registry.register(tool)
 
@@ -217,7 +219,7 @@ async def test_invitado_token_otro_rechazado_por_kernel(tool) -> None:
     assert not registry.requires_operator("users", {"operation": "token_propio"})
 
 
-async def test_invitado_list_rechazado(tool) -> None:
+async def test_guest_list_rejected(tool) -> None:
     registry = ToolRegistry(AsyncMock())
     registry.register(tool)
 
@@ -225,26 +227,26 @@ async def test_invitado_list_rechazado(tool) -> None:
     assert registry.requires_operator("users", {"operation": "show", "usuario_id": "x"})
 
 
-async def test_operacion_desconocida_falla_cerrado(tool) -> None:
+async def test_unknown_operation_fails_closed(tool) -> None:
     registry = ToolRegistry(AsyncMock())
     registry.register(tool)
 
     assert registry.requires_operator("users", {})
     assert registry.requires_operator("users", {"operation": "borrar_todo"})
-    resultado = await tool.execute(operation="borrar_todo")
-    assert not resultado.success
+    result = await tool.execute(operation="borrar_todo")
+    assert not result.success
 
 
-async def test_record_history_false(tool, manage, sender, privado) -> None:
+async def test_record_history_false(tool, manage, sender, private) -> None:
     await manage.add("alberto")
 
     await tool.execute(operation="token_propio")
 
-    assert sender.enviados[0]["record_history"] is False
-    assert sender.enviados[0]["agent_id"] == "dev"
+    assert sender.sent[0]["record_history"] is False
+    assert sender.sent[0]["agent_id"] == "dev"
 
 
-async def test_registro_valida_declaracion(tool) -> None:
+async def test_registration_validates_declaration(tool) -> None:
     assert tool.requires_operator is True
     assert tool.operation_param == "operation"
     assert tool.unlocked_operations == frozenset({"token_propio"})
@@ -254,29 +256,51 @@ async def test_registro_valida_declaracion(tool) -> None:
     assert tool.operation_of({"operation": " Token_Propio "}) == "token_propio"
 
 
-async def test_operaciones_de_gestion(tool, manage) -> None:
+async def test_management_operations(tool, manage) -> None:
     await manage.add("ana")
 
-    listado = await tool.execute(operation="list")
-    assert listado.success and "ana" in listado.output
+    listing = await tool.execute(operation="list")
+    assert listing.success and "ana" in listing.output
     assert (await tool.execute(operation="show", usuario_id="ana")).success
     assert (await tool.execute(operation="rename", usuario_id="ana", nombre="Ana P")).success
     assert (await tool.execute(operation="role", usuario_id="ana", rol="operator")).success
     assert (await tool.execute(operation="agents", usuario_id="ana", agentes=["dev"])).success
     assert (await tool.execute(operation="links", usuario_id="ana")).success
     assert (await tool.execute(operation="revoke", usuario_id="ana")).success
-    faltante = await tool.execute(operation="show", usuario_id="nadie")
-    assert not faltante.success
+    missing = await tool.execute(operation="show", usuario_id="nadie")
+    assert not missing.success
 
 
-async def test_operador_como_string_false_no_da_operador(tool, manage, privado) -> None:
+async def test_operator_as_string_false_gives_no_operator(tool, manage, private) -> None:
     """El LLM puede mandar ``"false"``: no es un operador."""
-    await tool.execute(operation="add", usuario_id="ana", operador="false")
+    await tool.execute(operation="add", usuario_id="ana", operator="false")
 
-    assert (await manage.show("ana")).rol == Rol.GUEST
+    assert (await manage.show("ana")).role == UserRole.GUEST
 
 
-async def test_agentes_como_string_en_la_tool(tool, manage, privado) -> None:
+async def test_agents_as_string_in_tool(tool, manage, private) -> None:
     await tool.execute(operation="add", usuario_id="ana", agentes="dev,ops")
 
-    assert (await manage.show("ana")).agentes == frozenset({"dev", "ops"})
+    assert (await manage.show("ana")).agents == frozenset({"dev", "ops"})
+
+
+async def test_output_keys_are_a_stable_contract(tool, manage, store, private) -> None:
+    """La salida de la tool la lee el LLM: sus claves no siguen los campos del dominio."""
+    import json
+
+    _, generated = await manage.add("ana", agents=["ops", "dev"])
+    await _redeems(store, generated.display())
+
+    (user,) = json.loads((await tool.execute(operation="list")).output)
+    assert set(user) == {"id", "nombre", "rol", "agentes", "creado_en", "revocado_en"}
+    assert user["agentes"] == ["dev", "ops"]
+
+    (link,) = json.loads((await tool.execute(operation="links", usuario_id="ana")).output)
+    assert set(link) == {
+        "canal",
+        "id_externo",
+        "usuario_id",
+        "etiqueta",
+        "creado_en",
+        "reetiquetado_en",
+    }

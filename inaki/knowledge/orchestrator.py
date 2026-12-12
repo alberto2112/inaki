@@ -30,7 +30,7 @@ class KnowledgeOrchestrator:
         default_top_k_per_source: int = 3,
         default_min_score: float = 0.5,
     ) -> None:
-        self._fuentes = sources
+        self._sources = sources
         self._cap = max_total_chunks
         # Parámetros almacenados aquí para que RunAgentUseCase los lea sin necesitar
         # GlobalConfig (mantiene el kernel desacoplado de la config).
@@ -41,7 +41,7 @@ class KnowledgeOrchestrator:
     @property
     def source_ids(self) -> list[str]:
         """IDs de las fuentes registradas, en orden de registro."""
-        return [fuente.source_id for fuente in self._fuentes]
+        return [source.source_id for source in self._sources]
 
     @property
     def pre_fetch_enabled(self) -> bool:
@@ -82,20 +82,20 @@ class KnowledgeOrchestrator:
             Lista de KnowledgeChunk ordenada por score desc, con cap aplicado.
         """
 
-        async def _consultar_fuente(fuente: IKnowledgeSource) -> list[KnowledgeChunk]:
+        async def _query_source(source: IKnowledgeSource) -> list[KnowledgeChunk]:
             try:
-                return await fuente.search(query_vec, top_k, min_score)
+                return await source.search(query_vec, top_k, min_score)
             except Exception as exc:
                 logger.warning(
                     "KnowledgeSource '%s' falló durante la consulta: %s",
-                    fuente.source_id,
+                    source.source_id,
                     exc,
                 )
                 return []
 
-        resultados = await asyncio.gather(*(_consultar_fuente(fuente) for fuente in self._fuentes))
+        results = await asyncio.gather(*(_query_source(source) for source in self._sources))
 
         # Aplanar, ordenar por score desc, aplicar cap
-        fragmentos: list[KnowledgeChunk] = [chunk for grupo in resultados for chunk in grupo]
-        fragmentos.sort(key=lambda c: c.score, reverse=True)
-        return fragmentos[: self._cap]
+        fragments: list[KnowledgeChunk] = [chunk for group in results for chunk in group]
+        fragments.sort(key=lambda c: c.score, reverse=True)
+        return fragments[: self._cap]

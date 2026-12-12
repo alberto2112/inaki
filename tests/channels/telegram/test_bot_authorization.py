@@ -5,7 +5,7 @@ Cubre la regla de auth granular:
 - Grupo: SOLO ``allowed_chat_ids`` filtra por chat (``TelegramAuth.is_allowed_chat``).
 - ``allowed_chat_ids`` vacío = el bot NO responde en grupos (solo privados).
 
-Quién habla en privado lo decide la compuerta de identidad (``test_compuerta.py``).
+Quién habla en privado lo decide la compuerta de identidad (``test_gate.py``).
 """
 
 from __future__ import annotations
@@ -59,13 +59,13 @@ def _group_update(*, chat_id: int, user_id: int) -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
-def test_is_allowed_chat_vacio_rechaza():
+def test_is_allowed_chat_empty_rejects():
     """SCN-2.1: lista vacía => ningún grupo autorizado (cambio de comportamiento)."""
     bot = _build_bot(allowed_chat_ids=[])
     assert bot._auth.is_allowed_chat(-100123) is False
 
 
-def test_is_allowed_chat_en_lista_acepta():
+def test_is_allowed_chat_in_list_accepts():
     bot = _build_bot(allowed_chat_ids=[-100123])
     assert bot._auth.is_allowed_chat(-100123) is True
     assert bot._auth.is_allowed_chat(-100999) is False

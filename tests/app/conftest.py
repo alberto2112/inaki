@@ -86,27 +86,27 @@ def global_cfg(*, max_iterations_per_sub: int = 10, timeout_seconds: int = 60) -
     )
 
 
-class RegistryFalso:
+class FakeRegistry:
     """Lo que el ensamblador lee de un ``AgentRegistry``: regulares, subs y sus deltas."""
 
     def __init__(
         self,
-        regulares: list[AgentConfig],
+        regular: list[AgentConfig],
         subs: list[AgentConfig] | None = None,
         *,
         raw: dict[str, dict] | None = None,
-        ext_privados: dict[str, Path] | None = None,
+        private_exts: dict[str, Path] | None = None,
     ) -> None:
-        self._regulares = regulares
+        self._regular = regular
         self._subs = subs or []
-        self._raw = raw if raw is not None else {s.id: _delta_minimo(s) for s in self._subs}
-        self._ext_privados = ext_privados or {}
+        self._raw = raw if raw is not None else {s.id: _minimal_delta(s) for s in self._subs}
+        self._private_ext = private_exts or {}
 
     def list_all(self) -> list[AgentConfig]:
-        return [*self._regulares, *self._subs]
+        return [*self._regular, *self._subs]
 
     def list_regular(self) -> list[AgentConfig]:
-        return list(self._regulares)
+        return list(self._regular)
 
     def list_sub_agents(self) -> list[AgentConfig]:
         return list(self._subs)
@@ -117,11 +117,11 @@ class RegistryFalso:
     def get_sub_agent_raw(self, agent_id: str) -> dict | None:
         return self._raw.get(agent_id)
 
-    def ext_privado(self, agent_id: str) -> Path | None:
-        return self._ext_privados.get(agent_id)
+    def private_ext(self, agent_id: str) -> Path | None:
+        return self._private_ext.get(agent_id)
 
 
-def _delta_minimo(cfg: AgentConfig) -> dict:
+def _minimal_delta(cfg: AgentConfig) -> dict:
     """Delta crudo de un sub-agente sin bloque ``llm``: el hijo efímero HEREDA el del caller."""
     return {
         "id": cfg.id,
@@ -144,7 +144,7 @@ def home(tmp_path: Path) -> Iterator[Path]:
 
 
 @pytest.fixture
-def bordes_falsos(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+def fake_edges(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """LLM y embedding falsos, parcheados donde se crean: el ``wiring.py`` de su módulo."""
     from inaki.embedding.wiring import EmbeddingProviderFactory
     from inaki.llm.wiring import LLMProviderFactory

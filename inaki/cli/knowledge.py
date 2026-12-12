@@ -45,33 +45,33 @@ def _load_global_config():
 
 def _get_source_config(global_cfg, source_id: str):
     """Busca una fuente de conocimiento por ID. Sale con código 1 si no existe."""
-    fuentes = global_cfg.knowledge.sources
-    for fuente in fuentes:
-        if fuente.id == source_id:
-            return fuente
+    sources = global_cfg.knowledge.sources
+    for source in sources:
+        if source.id == source_id:
+            return source
     typer.echo(
         f"Error: unknown source '{source_id}'. "
-        f"Configured sources: {[s.id for s in fuentes] or '(none)'}",
+        f"Configured sources: {[s.id for s in sources] or '(none)'}",
         err=True,
     )
     raise typer.Exit(code=1)
 
 
-def _build_document_source(fuente_cfg, global_cfg):
+def _build_document_source(source_cfg, global_cfg):
     """Instancia un DocumentKnowledgeSource a partir de la config de fuente."""
     from inaki.embedding.wiring import EmbeddingProviderFactory
 
-    if fuente_cfg.type != "document":
+    if source_cfg.type != "document":
         typer.echo(
-            f"Error: source '{fuente_cfg.id}' has type '{fuente_cfg.type}', "
+            f"Error: source '{source_cfg.id}' has type '{source_cfg.type}', "
             "only 'document' sources can be indexed via CLI.",
             err=True,
         )
         raise typer.Exit(code=1)
 
-    if fuente_cfg.path is None:
+    if source_cfg.path is None:
         typer.echo(
-            f"Error: source '{fuente_cfg.id}' has no 'path' configured.",
+            f"Error: source '{source_cfg.id}' has no 'path' configured.",
             err=True,
         )
         raise typer.Exit(code=1)
@@ -85,14 +85,14 @@ def _build_document_source(fuente_cfg, global_cfg):
         raise typer.Exit(code=1)
 
     return DocumentKnowledgeSource(
-        source_id=fuente_cfg.id,
-        description=fuente_cfg.description,
-        path=fuente_cfg.path,
+        source_id=source_cfg.id,
+        description=source_cfg.description,
+        path=source_cfg.path,
         embedder=embedder,
         db_dir=global_cfg.knowledge.db_dirname,
-        glob=fuente_cfg.glob,
-        chunk_size=fuente_cfg.chunk_size,
-        chunk_overlap=fuente_cfg.chunk_overlap,
+        glob=source_cfg.glob,
+        chunk_size=source_cfg.chunk_size,
+        chunk_overlap=source_cfg.chunk_overlap,
         dimension=global_cfg.embedding.dimension,
     )
 
@@ -105,10 +105,10 @@ def knowledge_index(
     """Index (or re-index) a document knowledge source."""
 
     global_cfg = _load_global_config()
-    fuente_cfg = _get_source_config(global_cfg, source_id)
-    source = _build_document_source(fuente_cfg, global_cfg)
+    source_cfg = _get_source_config(global_cfg, source_id)
+    source = _build_document_source(source_cfg, global_cfg)
 
-    typer.echo(f"Indexing source '{source_id}' from {fuente_cfg.path} ...")
+    typer.echo(f"Indexing source '{source_id}' from {source_cfg.path} ...")
 
     async def _run():
         return await source.index()
@@ -137,8 +137,8 @@ def knowledge_ingest(
     """Ingest a single file into a document source and index it (inbox model)."""
 
     global_cfg = _load_global_config()
-    fuente_cfg = _get_source_config(global_cfg, source_id)
-    source = _build_document_source(fuente_cfg, global_cfg)
+    source_cfg = _get_source_config(global_cfg, source_id)
+    source = _build_document_source(source_cfg, global_cfg)
 
     typer.echo(f"Ingesting '{path}' into source '{source_id}' ...")
 
@@ -161,18 +161,18 @@ def knowledge_list(
     """List all configured knowledge sources."""
 
     global_cfg = _load_global_config()
-    fuentes = global_cfg.knowledge.sources
+    sources = global_cfg.knowledge.sources
 
-    if not fuentes:
+    if not sources:
         typer.echo("No knowledge sources configured.")
         return
 
     typer.echo(f"{'ID':<20} {'TYPE':<12} {'ENABLED':<8} {'PATH / DESCRIPTION'}")
     typer.echo("-" * 70)
-    for f in fuentes:
-        ubicacion = f.path or f.description or "-"
-        estado = "yes" if f.enabled else "no"
-        typer.echo(f"{f.id:<20} {f.type:<12} {estado:<8} {ubicacion}")
+    for f in sources:
+        location = f.path or f.description or "-"
+        status = "yes" if f.enabled else "no"
+        typer.echo(f"{f.id:<20} {f.type:<12} {status:<8} {location}")
 
 
 @knowledge_app.command("stats")
@@ -183,8 +183,8 @@ def knowledge_stats(
     """Show index statistics for a knowledge source."""
 
     global_cfg = _load_global_config()
-    fuente_cfg = _get_source_config(global_cfg, source_id)
-    source = _build_document_source(fuente_cfg, global_cfg)
+    source_cfg = _get_source_config(global_cfg, source_id)
+    source = _build_document_source(source_cfg, global_cfg)
 
     async def _run():
         return await source.get_stats()
@@ -217,8 +217,8 @@ def knowledge_docs(
     """List the files indexed in a knowledge source."""
 
     global_cfg = _load_global_config()
-    fuente_cfg = _get_source_config(global_cfg, source_id)
-    source = _build_document_source(fuente_cfg, global_cfg)
+    source_cfg = _get_source_config(global_cfg, source_id)
+    source = _build_document_source(source_cfg, global_cfg)
 
     async def _run():
         return await source.list_files()
@@ -250,16 +250,16 @@ def knowledge_delete(
     """Delete a file's chunks from a knowledge source index."""
 
     global_cfg = _load_global_config()
-    fuente_cfg = _get_source_config(global_cfg, source_id)
-    source = _build_document_source(fuente_cfg, global_cfg)
+    source_cfg = _get_source_config(global_cfg, source_id)
+    source = _build_document_source(source_cfg, global_cfg)
 
     async def _run():
         return await source.delete_file(file_path, remove_physical=remove_file)
 
-    borrados = asyncio.run(_run())
+    deleted_items = asyncio.run(_run())
 
-    if borrados == 0:
+    if deleted_items == 0:
         typer.echo(f"Error: '{file_path}' not found in the index of '{source_id}'.", err=True)
         raise typer.Exit(code=1)
 
-    typer.echo(f"Done. Deleted {borrados} chunk(s) of '{file_path}' from '{source_id}'.")
+    typer.echo(f"Done. Deleted {deleted_items} chunk(s) of '{file_path}' from '{source_id}'.")

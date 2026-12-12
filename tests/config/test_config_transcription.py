@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from tests.agentes_en_disco import escribir_agente
+from tests.agents_on_disk import write_agent
 
 from inaki.config import (
     EmbeddingConfig,
@@ -32,7 +32,7 @@ from inaki.config import (
 from inaki.config.loader import _render_default_global_yaml
 
 
-def test_defaults_de_transcription_config() -> None:
+def test_transcription_config_defaults() -> None:
     cfg = TranscriptionConfig()
     assert cfg.provider == "groq"
     assert cfg.model == "whisper-large-v3-turbo"
@@ -41,7 +41,7 @@ def test_defaults_de_transcription_config() -> None:
     assert cfg.max_audio_mb == 25
 
 
-def test_transcription_config_acepta_override_de_parametros_de_feature() -> None:
+def test_transcription_config_accepts_feature_parameter_override() -> None:
     """Los params de feature (timeout, max_audio, language, model) se overridean.
     Las creds NO viven acá — están en `providers:` top-level.
     """
@@ -58,7 +58,7 @@ def test_transcription_config_acepta_override_de_parametros_de_feature() -> None
     assert cfg.max_audio_mb == 10
 
 
-def test_global_config_transcription_es_opcional_y_default_none() -> None:
+def test_global_config_transcription_is_optional_and_default_none() -> None:
     gc = GlobalConfig(
         app=__import__("inaki.config", fromlist=["AppConfig"]).AppConfig(),
         llm=LLMConfig(),
@@ -69,7 +69,7 @@ def test_global_config_transcription_es_opcional_y_default_none() -> None:
     assert gc.transcription is None
 
 
-def test_render_default_global_yaml_incluye_bloque_transcription() -> None:
+def test_render_default_global_yaml_includes_transcription_block() -> None:
     yaml_text = _render_default_global_yaml()
     data = yaml.safe_load(
         "\n".join(line for line in yaml_text.splitlines() if not line.startswith("#"))
@@ -82,7 +82,7 @@ def test_render_default_global_yaml_incluye_bloque_transcription() -> None:
     assert "base_url" not in data["transcription"]
 
 
-def test_load_global_config_parsea_bloque_transcription(tmp_path: Path) -> None:
+def test_load_global_config_parses_transcription_block(tmp_path: Path) -> None:
     """Global define ``transcription`` (feature-only) y ``providers`` aporta creds."""
     cfg_dir = tmp_path / "config"
     cfg_dir.mkdir()
@@ -107,7 +107,7 @@ def test_load_global_config_parsea_bloque_transcription(tmp_path: Path) -> None:
     assert raw["providers"]["groq"]["api_key"] == "sk-g"
 
 
-def test_load_agent_config_mergea_transcription_y_providers(tmp_path: Path) -> None:
+def test_load_agent_config_merges_transcription_and_providers(tmp_path: Path) -> None:
     """Global define provider+model; el agente overridea model y aporta api_key al registry."""
     cfg_dir = tmp_path / "config"
     cfg_dir.mkdir()
@@ -125,7 +125,7 @@ def test_load_agent_config_mergea_transcription_y_providers(tmp_path: Path) -> N
     )
     _, global_raw = load_global_config(cfg_dir)
 
-    escribir_agente(
+    write_agent(
         agents_dir,
         "dev",
         "name: Dev\n"
@@ -146,7 +146,7 @@ def test_load_agent_config_mergea_transcription_y_providers(tmp_path: Path) -> N
     assert agent.providers["groq"].api_key == "sk-agent"
 
 
-def test_agent_config_sin_transcription_queda_en_none(tmp_path: Path) -> None:
+def test_agent_config_without_transcription_stays_none(tmp_path: Path) -> None:
     cfg_dir = tmp_path / "config"
     cfg_dir.mkdir()
     agents_dir = tmp_path / "agents"
@@ -162,7 +162,7 @@ def test_agent_config_sin_transcription_queda_en_none(tmp_path: Path) -> None:
     )
     _, global_raw = load_global_config(cfg_dir)
 
-    escribir_agente(agents_dir, "dev", "name: Dev\ndescription: d\nsystem_prompt: p\n")
+    write_agent(agents_dir, "dev", "name: Dev\ndescription: d\nsystem_prompt: p\n")
 
     agent = load_agent_config("dev", agents_dir, global_raw)
     assert agent is not None

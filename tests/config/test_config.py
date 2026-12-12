@@ -27,7 +27,7 @@ INAKI_HOME = f"{HOME}/.inaki"
 
 
 @pytest.fixture(autouse=True)
-def _home_por_defecto(monkeypatch: pytest.MonkeyPatch) -> None:
+def _default_home(monkeypatch: pytest.MonkeyPatch) -> None:
     """Estos tests prueban el anclaje al home POR DEFECTO (solo validan, no escriben)."""
     monkeypatch.delenv("INAKI_HOME", raising=False)
 
@@ -53,22 +53,22 @@ def test_capture_config_defaults() -> None:
     assert cfg.dedup_similarity == 0.80
 
 
-def test_memories_config_capture_default_es_capture_config() -> None:
+def test_memories_config_capture_default_is_capture_config() -> None:
     cfg = MemoriesConfig()
     assert isinstance(cfg.capture, CaptureConfig)
     assert cfg.capture.enabled is True
     assert cfg.capture.dedup_similarity == 0.80
 
 
-def test_capture_config_dedup_similarity_acepta_los_extremos_del_rango() -> None:
+def test_capture_config_dedup_similarity_accepts_range_extremes() -> None:
     assert CaptureConfig(dedup_similarity=0.0).dedup_similarity == 0.0
     assert CaptureConfig(dedup_similarity=1.0).dedup_similarity == 1.0
 
 
-@pytest.mark.parametrize("valor", [1.5, -0.1])
-def test_capture_config_dedup_similarity_rechaza_fuera_de_rango(valor: float) -> None:
+@pytest.mark.parametrize("value", [1.5, -0.1])
+def test_capture_config_dedup_similarity_rejects_out_of_range(value: float) -> None:
     with pytest.raises(ValidationError, match="dedup_similarity"):
-        CaptureConfig(dedup_similarity=valor)
+        CaptureConfig(dedup_similarity=value)
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ def test_sqlite_memory_special_in_scheduler() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_app_ext_dirs_se_anclan_al_home_de_instancia(tmp_path: Path) -> None:
+def test_app_ext_dirs_are_anchored_to_instance_home(tmp_path: Path) -> None:
     """``ext`` relativo deja de significar "cwd del proceso": es ``<home>/ext``.
 
     Un path absoluto se usa tal cual y ``~`` se expande, como el resto de los
@@ -194,7 +194,7 @@ def test_app_ext_dirs_se_anclan_al_home_de_instancia(tmp_path: Path) -> None:
     assert cfg.ext_dirs == [str(tmp_path / "ext"), f"{HOME}/.inaki/ext", "/abs/path"]
 
 
-def test_app_ext_dirs_default_es_ext_bajo_el_home(tmp_path: Path) -> None:
+def test_app_ext_dirs_default_is_ext_under_home(tmp_path: Path) -> None:
     set_inaki_home(tmp_path)
     try:
         assert AppConfig().ext_dirs == [str(tmp_path / "ext")]
@@ -231,22 +231,22 @@ def _providers_with_groq() -> dict[str, ProviderConfig]:
     return {"groq": ProviderConfig(api_key="KEY_BASE")}
 
 
-def test_resolved_llm_config_sin_override_devuelve_base() -> None:
+def test_resolved_llm_config_without_override_returns_base() -> None:
     base = _base_llm()
     cfg = MemoriesConfig()
 
-    resultado = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
+    result = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
 
     # Sin override el merged == base; la resolved trae además las creds del registry.
-    assert resultado.provider == base.provider
-    assert resultado.model == base.model
-    assert resultado.temperature == base.temperature
-    assert resultado.max_tokens == base.max_tokens
-    assert resultado.reasoning_effort == base.reasoning_effort
-    assert resultado.api_key == "KEY_BASE"
+    assert result.provider == base.provider
+    assert result.model == base.model
+    assert result.temperature == base.temperature
+    assert result.max_tokens == base.max_tokens
+    assert result.reasoning_effort == base.reasoning_effort
+    assert result.api_key == "KEY_BASE"
 
 
-def test_merged_llm_config_sin_override_devuelve_base() -> None:
+def test_merged_llm_config_without_override_returns_base() -> None:
     """El merge puro (sin creds) devuelve el base intacto cuando no hay override."""
     base = _base_llm()
     cfg = MemoriesConfig()
@@ -254,7 +254,7 @@ def test_merged_llm_config_sin_override_devuelve_base() -> None:
     assert cfg.merged_llm_config(base) == base
 
 
-def test_resolved_llm_config_merge_parcial_resuelve_caso_del_bug() -> None:
+def test_resolved_llm_config_partial_merge_resolves_bug_case() -> None:
     """
     Caso del bug original: base con reasoning_effort='high' y max_tokens=2048
     consumía todo el presupuesto en reasoning. Con el override a un modelo
@@ -268,17 +268,17 @@ def test_resolved_llm_config_merge_parcial_resuelve_caso_del_bug() -> None:
     )
     cfg = MemoriesConfig(llm=override)
 
-    resultado = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
+    result = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
 
-    assert resultado.provider == "groq"  # heredado
-    assert resultado.model == "llama-3.3-70b-versatile"  # override
-    assert resultado.reasoning_effort is None  # override explícito a None
-    assert resultado.max_tokens == 8192  # override
-    assert resultado.temperature == 0.7  # heredado
-    assert resultado.api_key == "KEY_BASE"  # del registry (provider no cambió)
+    assert result.provider == "groq"  # heredado
+    assert result.model == "llama-3.3-70b-versatile"  # override
+    assert result.reasoning_effort is None  # override explícito a None
+    assert result.max_tokens == 8192  # override
+    assert result.temperature == 0.7  # heredado
+    assert result.api_key == "KEY_BASE"  # del registry (provider no cambió)
 
 
-def test_resolved_llm_config_distingue_null_explicito_vs_clave_ausente() -> None:
+def test_resolved_llm_config_distinguishes_explicit_null_vs_missing_key() -> None:
     """
     null explícito en YAML → pisa el base con None.
     clave ausente en YAML → hereda el valor del base.
@@ -289,21 +289,21 @@ def test_resolved_llm_config_distingue_null_explicito_vs_clave_ausente() -> None
     # Caso 1: null explícito → model_fields_set contiene 'reasoning_effort'.
     override_null = MemoryLLMConfig.model_validate({"reasoning_effort": None})
     assert "reasoning_effort" in override_null.model_fields_set
-    resultado_null = LLMProviderFactory.resolve(
+    null_result = LLMProviderFactory.resolve(
         MemoriesConfig(llm=override_null).merged_llm_config(base), providers
     )
-    assert resultado_null.reasoning_effort is None
+    assert null_result.reasoning_effort is None
 
     # Caso 2: clave ausente → model_fields_set NO contiene 'reasoning_effort'.
-    override_ausente = MemoryLLMConfig.model_validate({"model": "X"})
-    assert "reasoning_effort" not in override_ausente.model_fields_set
-    resultado_ausente = LLMProviderFactory.resolve(
-        MemoriesConfig(llm=override_ausente).merged_llm_config(base), providers
+    missing_override = MemoryLLMConfig.model_validate({"model": "X"})
+    assert "reasoning_effort" not in missing_override.model_fields_set
+    missing_result = LLMProviderFactory.resolve(
+        MemoriesConfig(llm=missing_override).merged_llm_config(base), providers
     )
-    assert resultado_ausente.reasoning_effort == "high"  # heredado
+    assert missing_result.reasoning_effort == "high"  # heredado
 
 
-def test_resolved_llm_config_provider_distinto_sin_entry_en_registry_devuelve_api_key_none() -> (
+def test_resolved_llm_config_different_provider_without_registry_entry_returns_api_key_none() -> (
     None
 ):
     """
@@ -316,14 +316,14 @@ def test_resolved_llm_config_provider_distinto_sin_entry_en_registry_devuelve_ap
     override = MemoryLLMConfig(provider="openai", model="gpt-4o-mini")
     cfg = MemoriesConfig(llm=override)
 
-    resultado = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
+    result = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
 
-    assert resultado.provider == "openai"
-    assert resultado.api_key is None
-    assert resultado.base_url is None
+    assert result.provider == "openai"
+    assert result.api_key is None
+    assert result.base_url is None
 
 
-def test_resolved_llm_config_mismo_provider_hereda_creds_del_registry() -> None:
+def test_resolved_llm_config_same_provider_inherits_creds_from_registry() -> None:
     """
     Si el override no cambia el provider, la api_key se toma del registry
     bajo la misma key del base.
@@ -332,13 +332,13 @@ def test_resolved_llm_config_mismo_provider_hereda_creds_del_registry() -> None:
     override = MemoryLLMConfig(model="otro-modelo")
     cfg = MemoriesConfig(llm=override)
 
-    resultado = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
+    result = LLMProviderFactory.resolve(cfg.merged_llm_config(base), _providers_with_groq())
 
-    assert resultado.provider == "groq"
-    assert resultado.api_key == "KEY_BASE"
+    assert result.provider == "groq"
+    assert result.api_key == "KEY_BASE"
 
 
-def test_resolved_llm_config_provider_distinto_con_entry_en_registry_es_ok() -> None:
+def test_resolved_llm_config_different_provider_with_registry_entry_is_ok() -> None:
     """Cuando el override cambia provider y el registry tiene la entry, se resuelve bien."""
     base = _base_llm()
     override = MemoryLLMConfig(provider="openai", model="gpt-4o-mini")
@@ -348,10 +348,10 @@ def test_resolved_llm_config_provider_distinto_con_entry_en_registry_es_ok() -> 
         "openai": ProviderConfig(api_key="KEY_OVERRIDE"),
     }
 
-    resultado = LLMProviderFactory.resolve(cfg.merged_llm_config(base), providers)
+    result = LLMProviderFactory.resolve(cfg.merged_llm_config(base), providers)
 
-    assert resultado.provider == "openai"
-    assert resultado.api_key == "KEY_OVERRIDE"
+    assert result.provider == "openai"
+    assert result.api_key == "KEY_OVERRIDE"
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +386,7 @@ def test_delegation_config_yaml_override_timeout_seconds() -> None:
     assert cfg.timeout_seconds == 120
 
 
-def test_delegation_config_grant_workdir_por_defecto_es_false() -> None:
+def test_delegation_config_grant_workdir_defaults_to_false() -> None:
     """REQ-BGW-1: opt-in. Sin tocar nada, ninguna delegación recibe directorio de trabajo."""
     assert DelegationConfig().grant_workdir is False
     assert AgentDelegationConfig().grant_workdir is False
@@ -397,7 +397,7 @@ def test_delegation_config_yaml_override_grant_workdir() -> None:
     assert AgentDelegationConfig(enabled=True, grant_workdir=True).grant_workdir is True
 
 
-def test_la_unica_doc_de_grant_workdir_es_su_docstring_y_dice_lo_que_hay_que_saber() -> None:
+def test_only_grant_workdir_doc_is_its_docstring_and_says_what_matters() -> None:
     """La doc de un campo de config NO vive en otro lado (``docs-de-config-autogeneradas``):
     el docstring alimenta ``config-reference.md``, ``global.example.yaml`` y la UI web.
     Si se recorta, el operador se entera de la contención "solo por prompt" por las malas."""
@@ -547,7 +547,7 @@ def test_render_default_global_yaml_delegation_values_match_defaults() -> None:
     assert str(cfg.timeout_seconds) in rendered  # "60"
 
 
-def test_render_default_global_yaml_menciona_grant_workdir_sin_prosa() -> None:
+def test_render_default_global_yaml_mentions_grant_workdir_without_prose() -> None:
     """Una línea comentada con el default; la explicación es el docstring del schema."""
     rendered = _render_default_global_yaml()
     assert "#   grant_workdir: false" in rendered

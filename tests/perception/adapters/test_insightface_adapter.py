@@ -78,11 +78,11 @@ def face_analysis_class(mock_insightface_module):
 
 
 @pytest.fixture
-def adaptador(mock_insightface_module):
+def adapter(mock_insightface_module):
     """Instancia el InsightFaceVisionAdapter con el módulo mockeado."""
     from inaki.perception.adapters.vision.insightface_adapter import InsightFaceVisionAdapter
 
-    return InsightFaceVisionAdapter(nombre_modelo="buffalo_sc")
+    return InsightFaceVisionAdapter(model_name="buffalo_sc")
 
 
 # ---------------------------------------------------------------------------
@@ -90,13 +90,13 @@ def adaptador(mock_insightface_module):
 # ---------------------------------------------------------------------------
 
 
-def _make_jpeg_bytes(ancho: int = 100, alto: int = 100) -> bytes:
+def _make_jpeg_bytes(width: int = 100, height: int = 100) -> bytes:
     """Crea un JPEG mínimo usando PIL."""
     import io
 
     from PIL import Image
 
-    img = Image.new("RGB", (ancho, alto), color="gray")
+    img = Image.new("RGB", (width, height), color="gray")
     buf = io.BytesIO()
     img.save(buf, format="JPEG")
     return buf.getvalue()
@@ -114,40 +114,40 @@ def test_if01_lazy_load_no_llama_face_analysis_en_constructor(
     from inaki.perception.adapters.vision.insightface_adapter import InsightFaceVisionAdapter
 
     face_analysis_class.reset_mock()
-    _ = InsightFaceVisionAdapter(nombre_modelo="buffalo_sc")
+    _ = InsightFaceVisionAdapter(model_name="buffalo_sc")
 
     face_analysis_class.assert_not_called()
 
 
-async def test_if01_face_analysis_se_llama_en_detect_and_embed(adaptador, face_analysis_class):
+async def test_if01_face_analysis_se_llama_en_detect_and_embed(adapter, face_analysis_class):
     """IF-01 (parte 2): FaceAnalysis se instancia en la primera llamada a detect_and_embed."""
     # Configurar el mock para que prepare() no falle
-    instancia_app = MagicMock()
-    instancia_app.get.return_value = []
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.return_value = []
+    face_analysis_class.return_value = app_instance
 
-    imagen = _make_jpeg_bytes()
-    await adaptador.detect_and_embed(imagen)
+    image = _make_jpeg_bytes()
+    await adapter.detect_and_embed(image)
 
     # Debe haberse llamado al menos una vez (lazy init)
     assert face_analysis_class.call_count >= 1
 
 
-async def test_if02_detect_and_embed_devuelve_lista_face_detection(adaptador, face_analysis_class):
+async def test_if02_detect_and_embed_returns_face_detection_list(adapter, face_analysis_class):
     """IF-02: detect_and_embed retorna lista de FaceDetection válidos."""
     bbox_np = np.array([10.0, 20.0, 110.0, 170.0], dtype=np.float32)
     embedding_np = np.random.default_rng(42).random(512).astype(np.float32)
-    cara_fake = _fake_face(bbox_np, embedding_np, det_score=0.97)
+    fake_face = _fake_face(bbox_np, embedding_np, det_score=0.97)
 
-    instancia_app = MagicMock()
-    instancia_app.get.return_value = [cara_fake]
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.return_value = [fake_face]
+    face_analysis_class.return_value = app_instance
 
-    imagen = _make_jpeg_bytes()
-    resultado = await adaptador.detect_and_embed(imagen)
+    image = _make_jpeg_bytes()
+    result = await adapter.detect_and_embed(image)
 
-    assert len(resultado) == 1
-    fd = resultado[0]
+    assert len(result) == 1
+    fd = result[0]
     assert isinstance(fd, FaceDetection)
     assert isinstance(fd.bbox, BBox)
     assert fd.bbox.x == 10
@@ -159,46 +159,46 @@ async def test_if02_detect_and_embed_devuelve_lista_face_detection(adaptador, fa
     assert abs(fd.detection_score - 0.97) < 1e-4
 
 
-async def test_if03_resultado_vacio_cuando_no_hay_caras(adaptador, face_analysis_class):
+async def test_if03_empty_result_when_no_faces(adapter, face_analysis_class):
     """IF-03: FaceAnalysis devuelve [] → detect_and_embed retorna []."""
-    instancia_app = MagicMock()
-    instancia_app.get.return_value = []
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.return_value = []
+    face_analysis_class.return_value = app_instance
 
-    imagen = _make_jpeg_bytes()
-    resultado = await adaptador.detect_and_embed(imagen)
+    image = _make_jpeg_bytes()
+    result = await adapter.detect_and_embed(image)
 
-    assert resultado == []
+    assert result == []
 
 
-async def test_if04_error_en_deteccion_lanza_vision_error(adaptador, face_analysis_class):
+async def test_if04_detection_error_raises_vision_error(adapter, face_analysis_class):
     """IF-04: excepción del modelo → se relanza como VisionError."""
-    instancia_app = MagicMock()
-    instancia_app.get.side_effect = RuntimeError("modelo explotó")
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.side_effect = RuntimeError("modelo explotó")
+    face_analysis_class.return_value = app_instance
 
-    imagen = _make_jpeg_bytes()
+    image = _make_jpeg_bytes()
     with pytest.raises(VisionError):
-        await adaptador.detect_and_embed(imagen)
+        await adapter.detect_and_embed(image)
 
 
-async def test_if05_model_name_se_pasa_a_face_analysis(face_analysis_class):
+async def test_if05_model_name_passed_to_face_analysis(face_analysis_class):
     """IF-05: el model_name pasado al constructor llega como name= a FaceAnalysis."""
     from inaki.perception.adapters.vision.insightface_adapter import InsightFaceVisionAdapter
 
-    instancia_app = MagicMock()
-    instancia_app.get.return_value = []
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.return_value = []
+    face_analysis_class.return_value = app_instance
 
-    adaptador = InsightFaceVisionAdapter(nombre_modelo="mi_modelo_custom")
-    imagen = _make_jpeg_bytes()
-    await adaptador.detect_and_embed(imagen)
+    adapter = InsightFaceVisionAdapter(model_name="mi_modelo_custom")
+    image = _make_jpeg_bytes()
+    await adapter.detect_and_embed(image)
 
     # Verificar que FaceAnalysis fue llamado con name="mi_modelo_custom"
-    llamadas = face_analysis_class.call_args_list
-    assert len(llamadas) >= 1
-    _, kwargs = llamadas[0]
-    assert kwargs.get("name") == "mi_modelo_custom" or llamadas[0].args[0] == "mi_modelo_custom"
+    calls = face_analysis_class.call_args_list
+    assert len(calls) >= 1
+    _, kwargs = calls[0]
+    assert kwargs.get("name") == "mi_modelo_custom" or calls[0].args[0] == "mi_modelo_custom"
 
 
 def test_if_provider_name_constant():
@@ -209,22 +209,22 @@ def test_if_provider_name_constant():
     assert insightface_adapter.PROVIDER_NAME == "insightface"
 
 
-async def test_if02_multiples_caras(adaptador, face_analysis_class):
+async def test_if02_multiple_faces(adapter, face_analysis_class):
     """IF-02 (multiples): 3 caras → lista con 3 FaceDetection."""
-    caras_fake = []
+    fake_faces = []
     for i in range(3):
         bbox_np = np.array([i * 50.0, 10.0, i * 50.0 + 40.0, 90.0], dtype=np.float32)
         emb_np = np.random.default_rng(i).random(512).astype(np.float32)
-        caras_fake.append(_fake_face(bbox_np, emb_np, det_score=0.9 - i * 0.1))
+        fake_faces.append(_fake_face(bbox_np, emb_np, det_score=0.9 - i * 0.1))
 
-    instancia_app = MagicMock()
-    instancia_app.get.return_value = caras_fake
-    face_analysis_class.return_value = instancia_app
+    app_instance = MagicMock()
+    app_instance.get.return_value = fake_faces
+    face_analysis_class.return_value = app_instance
 
-    imagen = _make_jpeg_bytes(ancho=200, alto=100)
-    resultado = await adaptador.detect_and_embed(imagen)
+    image = _make_jpeg_bytes(width=200, height=100)
+    result = await adapter.detect_and_embed(image)
 
-    assert len(resultado) == 3
-    for fd in resultado:
+    assert len(result) == 3
+    for fd in result:
         assert isinstance(fd, FaceDetection)
         assert len(fd.embedding) == 512

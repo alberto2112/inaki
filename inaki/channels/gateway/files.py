@@ -1,0 +1,459 @@
+"""Ficheros del canal gateway: la tabla ``ficheros`` de ``gateway.db`` y su almacén en disco.
+
+Cada adjunto (subido por la app o enviado por el agente) vive UNA vez en disco, en
+``<workspace>/gateway/<sha256>.<ext>``, y tiene una fila por (usuario, sesión) con un
+``file_id`` aleatorio: es el único identificador que sale al cliente, y el que autoriza la
+descarga (``GET /v1/files/{file_id}``). El nombre que declara el cliente es solo una
+etiqueta para mostrar: NUNCA decide la ruta en disco.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import mimetypes
+import os
+import re
+import secrets
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+
+logger = logging.getLogger(__name__)
+
+MAX_NAME = 120
+"""Caracteres máximos del nombre que se guarda y se muestra."""
+DEFAULT_NAME = "fichero"
+DEFAULT_MIME = "application/octet-stream"
+_CHUNK = 1024 * 1024
+
+_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS ficheros (
+        file_id    TEXT PRIMARY KEY,
+        usuario_id TEXT NOT NULL,
+        session_id TEXT,
+        agent_id   TEXT NOT NULL,
+        ruta       TEXT NOT NULL,
+        nombre     TEXT NOT NULL,
+        mime       TEXT NOT NULL,
+        sha256     TEXT NOT NULL,
+        tamano     INTEGER NOT NULL,
+        creado     TEXT NOT NULL,
+        mensaje_id INTEGER
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
+)
+
+_VALID_MIME = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$"
+)
+_VALID_EXT = re.compile(r"^[a-z0-9]{1,10}$")
+
+
+def safe_name(name: str | None) -> str:
+    """El nombre de un fichero para mostrar: sin rutas, sin control ni comillas, acotado.
+
+    Quita todo lo que precede a la última barra (``/`` o ``\\``), los caracteres no
+    imprimibles y las comillas (rompen ``Content-Disposition``), y los puntos iniciales
+    (``..`` no es un nombre). Sin nada utilizable devuelve ``fichero``.
+    """
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(c for c in base if c.isprintable() and c != '"').strip().lstrip(".").strip()
+    return base[:MAX_NAME] or DEFAULT_NAME
+
+
+def safe_mime(declared: str | None, name: str) -> str:
+    """El mime declarado si tiene forma de mime; si no, el que sugiere el nombre."""
+    if declared:
+        candidate = declared.split(";", 1)[0].strip().lower()
+        if _VALID_MIME.match(candidate):
+            return candidate
+    return mimetypes.guess_type(name)[0] or DEFAULT_MIME
+
+
+def _extension(name: str, mime: str) -> str:
+    """La extensión del fichero en disco: la del nombre si es alfanumérica, si no la del mime."""
+    suffix = Path(name).suffix.lstrip(".").lower()
+    if _VALID_EXT.match(suffix):
+        return suffix
+    guessed = (mimetypes.guess_extension(mime) or "").lstrip(".").lower()
+    return guessed if _VALID_EXT.match(guessed) else "bin"
+
+
+def attachment_type(mime: str) -> str:
+    """El tipo de la gramática de attachments para un mime: ``photo``/``audio``/``video``/``file``."""
+    principal = mime.split("/", 1)[0]
+    if principal == "image":
+        return "photo"
+    if principal in ("audio", "video"):
+        return principal
+    return "file"
+
+
+@dataclass(frozen=True)
+class File:
+    file_id: str
+    user_id: str
+    session_id: str | None
+    agent_id: str
+    path: str
+    name: str
+    mime: str
+    sha256: str
+    size: int
+    created: datetime
+    message_id: int | None = None
+    """Fila de ``history.db`` del mensaje que lo trae; ``None`` si todavía (o ya) no se sabe."""
+
+    def a_json(self) -> dict[str, object]:
+        """Lo que la app necesita para listar y bajar el adjunto."""
+        return {
+            "file_id": self.file_id,
+            "nombre": self.name,
+            "mime": self.mime,
+            "tamano": self.size,
+        }
+
+
+def _row(f: Any) -> File:
+    return File(
+        file_id=str(f[0]),
+        user_id=str(f[1]),
+        session_id=str(f[2]) if f[2] is not None else None,
+        agent_id=str(f[3]),
+        path=str(f[4]),
+        name=str(f[5]),
+        mime=str(f[6]),
+        sha256=str(f[7]),
+        size=int(f[8]),
+        created=datetime.fromisoformat(str(f[9])),
+        message_id=int(f[10]) if f[10] is not None else None,
+    )
+
+
+_COLUMNS = (
+    "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
+    "mensaje_id"
+)
+
+
+class SqliteFiles:
+    """La tabla ``ficheros`` de ``gateway.db`` (esquema perezoso, una conexión por operación)."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self._db_path = str(Path(db_path).expanduser())
+        self._schema_ready = False
+        self.lock = asyncio.Lock()
+        """Serializa "escribir el fichero + registrar su fila" (guardar) contra "contar
+        referencias + desvincular huérfanos" (borrar): sin él, un borrado que cuenta 0 entre
+        las dos mitades de un guardado deduplicado borra el fichero al que la fila va a apuntar."""
+
+    def _connect(self) -> aiosqlite.Connection:
+        Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+        return aiosqlite.connect(self._db_path)
+
+    async def ensure_schema(self) -> None:
+        if self._schema_ready:
+            return
+        async with self._connect() as db:
+            for statement in _SCHEMA:
+                await db.execute(statement)
+            # Una ``gateway.db`` anterior a la asociación fichero→mensaje no trae la columna.
+            async with db.execute("PRAGMA table_info(ficheros)") as cur:
+                columns = {str(row[1]) for row in await cur.fetchall()}
+            if "mensaje_id" not in columns:
+                await db.execute("ALTER TABLE ficheros ADD COLUMN mensaje_id INTEGER")
+            await db.commit()
+        self._schema_ready = True
+
+    async def register(self, file: File) -> None:
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    file.file_id,
+                    file.user_id,
+                    file.session_id,
+                    file.agent_id,
+                    file.path,
+                    file.name,
+                    file.mime,
+                    file.sha256,
+                    file.size,
+                    file.created.isoformat(),
+                    file.message_id,
+                ),
+            )
+            await db.commit()
+
+    async def get(self, file_id: str) -> File | None:
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT {_COLUMNS} FROM ficheros WHERE file_id = ?", (file_id,)
+            ) as cur:
+                row = await cur.fetchone()
+        return _row(row) if row is not None else None
+
+    async def list_by_session(self, user_id: str, session_id: str) -> list[File]:
+        """Los ficheros de una sesión del usuario, del más viejo al más nuevo."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT {_COLUMNS} FROM ficheros WHERE usuario_id = ? AND session_id = ? "
+                "ORDER BY creado, rowid",
+                (user_id, session_id),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [_row(f) for f in rows]
+
+    async def associate(self, file_ids: Sequence[str], message_id: int) -> None:
+        """Guarda a qué fila de ``history.db`` pertenecen estos ficheros (al escribir el mensaje)."""
+        if not file_ids:
+            return
+        await self.ensure_schema()
+        marks = ", ".join("?" for _ in file_ids)
+        async with self._connect() as db:
+            await db.execute(
+                f"UPDATE ficheros SET mensaje_id = ? WHERE file_id IN ({marks})",
+                (message_id, *file_ids),
+            )
+            await db.commit()
+
+    async def associated_messages(self, user_id: str, session_id: str) -> set[int]:
+        """Las filas de ``history.db`` de la sesión que ya tienen ficheros asociados."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT DISTINCT mensaje_id FROM ficheros "
+                "WHERE usuario_id = ? AND session_id = ? AND mensaje_id IS NOT NULL",
+                (user_id, session_id),
+            ) as cur:
+                return {int(f[0]) for f in await cur.fetchall()}
+
+    async def _delete_rows(self, where: str, params: tuple[object, ...]) -> list[str]:
+        """Borra las filas que cumplen ``donde`` y devuelve las rutas que quedaron HUÉRFANAS.
+
+        El disco es por contenido y se comparte entre filas, sesiones y usuarios: una ruta
+        solo es huérfana si, tras borrar, NINGUNA fila (de nadie) la sigue referenciando.
+        Todo en una transacción, así que el conteo ve el estado ya borrado.
+        """
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT DISTINCT ruta FROM ficheros WHERE {where}", params
+            ) as cur:
+                paths = [str(row[0]) for row in await cur.fetchall()]
+            await db.execute(f"DELETE FROM ficheros WHERE {where}", params)
+            orphans = []
+            for path in paths:
+                async with db.execute(
+                    "SELECT COUNT(*) FROM ficheros WHERE ruta = ?", (path,)
+                ) as cur2:
+                    row = await cur2.fetchone()
+                if row is not None and int(row[0]) == 0:
+                    orphans.append(path)
+            await db.commit()
+        return orphans
+
+    async def delete_by_session(self, user_id: str, session_id: str) -> list[str]:
+        """Borra las filas de ``ficheros`` de la sesión y devuelve las rutas HUÉRFANAS."""
+        return await self._delete_rows("usuario_id = ? AND session_id = ?", (user_id, session_id))
+
+    async def _delete_and_unlink(
+        self, where: str, params: tuple[object, ...], directory: Path
+    ) -> None:
+        async with self.lock:
+            orphans = await self._delete_rows(where, params)
+            for path in orphans:
+                await asyncio.to_thread(unlink, path, directory)
+
+    async def delete_session_with_disk(
+        self, user_id: str, session_id: str, directory: Path
+    ) -> None:
+        """Borra las filas de la sesión y desvincula del disco las rutas que quedaron huérfanas."""
+        await self._delete_and_unlink(
+            "usuario_id = ? AND session_id = ?", (user_id, session_id), directory
+        )
+
+    async def discard(self, file_ids: list[str], directory: Path) -> None:
+        """Descarta ficheros recién guardados que nunca llegaron a un mensaje (misma regla)."""
+        if not file_ids:
+            return
+        marks = ", ".join("?" for _ in file_ids)
+        await self._delete_and_unlink(f"file_id IN ({marks})", tuple(file_ids), directory)
+
+
+def unlink(path: str, directory: Path) -> None:
+    """Borra ``ruta`` del disco SOLO si es un fichero real dentro de ``directorio``.
+
+    La ruta sale de la base de datos: una fila vieja o corrupta no puede apuntar el borrado
+    a otro lado. Sin enlaces simbólicos y con el padre exacto ``<workspace>/gateway``.
+    """
+    candidate = Path(path)
+    try:
+        if candidate.is_symlink() or not candidate.is_file():
+            return
+        if candidate.resolve().parent != directory:
+            logger.warning("Gateway: se omite borrar un fichero fuera de %s", directory)
+            return
+        os.unlink(candidate)
+    except OSError as exc:
+        logger.warning("Gateway: no se pudo borrar un fichero (%s)", type(exc).__name__)
+
+
+def _dump(target: Path, chunks: Iterator[bytes], ext: str) -> tuple[str, int, Path]:
+    """Escribe ``trozos`` en ``destino/<sha256>.<ext>`` (síncrono: corre en un hilo).
+
+    Va a un temporal del mismo directorio mientras calcula el hash y lo renombra al final:
+    un corte a medias nunca deja un fichero con nombre de hash y contenido incompleto. Si
+    ya existe uno con ese hash (mismo contenido) se reutiliza.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    fd, temporal = tempfile.mkstemp(dir=target, prefix=".subida-")
+    try:
+        with os.fdopen(fd, "wb") as output:
+            for chunk in chunks:
+                digest.update(chunk)
+                size += len(chunk)
+                output.write(chunk)
+        sha = digest.hexdigest()
+        final = target / f"{sha}.{ext}"
+        if final.exists():
+            os.unlink(temporal)
+        else:
+            os.replace(temporal, final)
+    except BaseException:
+        if os.path.exists(temporal):
+            os.unlink(temporal)
+        raise
+    return sha, size, final
+
+
+def _read_chunks(source: Path) -> Iterator[bytes]:
+    with source.open("rb") as f:
+        while chunk := f.read(_CHUNK):
+            yield chunk
+
+
+class FileStore:
+    """Guarda adjuntos en el workspace del agente y los registra en ``ficheros``."""
+
+    def __init__(
+        self,
+        files: SqliteFiles,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.files = files
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    async def _register(
+        self,
+        *,
+        sha: str,
+        size: int,
+        path: Path,
+        user_id: str,
+        session_id: str | None,
+        agent_id: str,
+        name: str,
+        mime: str,
+    ) -> File:
+        file = File(
+            file_id=secrets.token_urlsafe(24),
+            user_id=user_id,
+            session_id=session_id,
+            agent_id=agent_id,
+            path=str(path),
+            name=name,
+            mime=mime,
+            sha256=sha,
+            size=size,
+            created=self._clock(),
+        )
+        await self.files.register(file)
+        return file
+
+    @staticmethod
+    def _target(workspace: str) -> Path:
+        return Path(workspace).expanduser().resolve() / "gateway"
+
+    async def discard(self, workspace: str, saved: list[File]) -> None:
+        """Quita filas y huérfanos de ficheros guardados para un mensaje que no se lanzó."""
+        await self.files.discard([f.file_id for f in saved], self._target(workspace))
+
+    async def save(
+        self,
+        *,
+        workspace: str,
+        user_id: str,
+        session_id: str | None,
+        agent_id: str,
+        name: str | None,
+        mime: str | None,
+        data: bytes,
+    ) -> File:
+        """Guarda los bytes de un adjunto subido por la app."""
+        clean = safe_name(name)
+        kind = safe_mime(mime, clean)
+        async with self.files.lock:
+            sha, size, path = await asyncio.to_thread(
+                _dump, self._target(workspace), iter((data,)), _extension(clean, kind)
+            )
+            return await self._register(
+                sha=sha,
+                size=size,
+                path=path,
+                user_id=user_id,
+                session_id=session_id,
+                agent_id=agent_id,
+                name=clean,
+                mime=kind,
+            )
+
+    async def copy(
+        self,
+        *,
+        workspace: str,
+        user_id: str,
+        session_id: str | None,
+        agent_id: str,
+        source: Path,
+    ) -> File:
+        """Copia un fichero que el agente quiere entregar: el original no se toca.
+
+        Raises:
+            FileNotFoundError: ``origen`` no existe o no es un fichero.
+        """
+        if not source.is_file():
+            raise FileNotFoundError(f"El fichero no existe: {source}")
+        clean = safe_name(source.name)
+        kind = safe_mime(None, clean)
+        async with self.files.lock:
+            sha, size, path = await asyncio.to_thread(
+                lambda: _dump(
+                    self._target(workspace), _read_chunks(source), _extension(clean, kind)
+                )
+            )
+            return await self._register(
+                sha=sha,
+                size=size,
+                path=path,
+                user_id=user_id,
+                session_id=session_id,
+                agent_id=agent_id,
+                name=clean,
+                mime=kind,
+            )

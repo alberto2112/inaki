@@ -11,7 +11,7 @@ import typer
 from inaki.cli import _common
 
 
-def parsear_arg(par: str) -> tuple[str, Any]:
+def parse_arg(par: str) -> tuple[str, Any]:
     """Parsea un arg en formato 'k=v' y convierte el valor a tipo Python.
 
     Intentos de conversión (en orden): JSON literal → string crudo.
@@ -24,16 +24,16 @@ def parsear_arg(par: str) -> tuple[str, Any]:
         )
         raise typer.Exit(code=2)
 
-    clave, valor = par.split("=", 1)
+    key, value = par.split("=", 1)
 
-    if not valor:
-        return clave, ""
+    if not value:
+        return key, ""
 
     # Intentar parsear como JSON literal (int, float, bool, null, listas, dicts, strings)
     try:
-        return clave, json.loads(valor)
+        return key, json.loads(value)
     except (json.JSONDecodeError, ValueError):
-        return clave, valor
+        return key, value
 
 
 def tool(
@@ -114,8 +114,8 @@ def tool(
 
     # --- Listar tools -------------------------------------------------------
     if list_:
-        resultado = _common.handle_daemon_errors(lambda: client.list_tools(agent_id))
-        tools: list[dict[str, Any]] = resultado.get("tools", [])
+        result = _common.handle_daemon_errors(lambda: client.list_tools(agent_id))
+        tools: list[dict[str, Any]] = result.get("tools", [])
         if not verbose:
             for t in tools:
                 print(t["name"])
@@ -123,17 +123,17 @@ def tool(
             from rich.console import Console
             from rich.table import Table
 
-            consola = Console()
-            tabla = Table(show_header=True, header_style="bold")
-            tabla.add_column("Nombre", style="cyan")
-            tabla.add_column("Descripción")
-            tabla.add_column("Parámetros (schema)")
+            console = Console()
+            table = Table(show_header=True, header_style="bold")
+            table.add_column("Nombre", style="cyan")
+            table.add_column("Descripción")
+            table.add_column("Parámetros (schema)")
             for t in tools:
                 schema_str = json.dumps(
                     t.get("parameters_schema", {}), indent=2, ensure_ascii=False
                 )
-                tabla.add_row(t["name"], t.get("description", ""), schema_str)
-            consola.print(tabla)
+                table.add_row(t["name"], t.get("description", ""), schema_str)
+            console.print(table)
         return
 
     # --- Invocar tool -------------------------------------------------------
@@ -150,27 +150,27 @@ def tool(
             raise typer.Exit(code=2)
     elif arg:
         for par in arg:
-            clave, valor = parsear_arg(par)
-            args_dict[clave] = valor
+            key, value = parse_arg(par)
+            args_dict[key] = value
 
-    resultado = _common.handle_daemon_errors(
+    result = _common.handle_daemon_errors(
         lambda: client.invoke_tool(agent_id, tool_name, args_dict)  # type: ignore[arg-type]
     )
 
-    if not resultado.get("success", False):
+    if not result.get("success", False):
         print(
-            f"Error en tool '{resultado.get('tool_name', tool_name)}': "
-            f"{resultado.get('error', 'error desconocido')}",
+            f"Error en tool '{result.get('tool_name', tool_name)}': "
+            f"{result.get('error', 'error desconocido')}",
             file=sys.stderr,
         )
         raise typer.Exit(code=1)
 
-    output: str = resultado.get("output", "")
+    output: str = result.get("output", "")
     if raw:
         print(output)
     else:
         try:
-            datos = json.loads(output)
-            print(json.dumps(datos, indent=2, ensure_ascii=False))
+            data = json.loads(output)
+            print(json.dumps(data, indent=2, ensure_ascii=False))
         except (json.JSONDecodeError, TypeError):
             print(output)

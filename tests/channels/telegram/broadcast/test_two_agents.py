@@ -92,7 +92,7 @@ async def par_server_client():
 # ---------------------------------------------------------------------------
 
 
-async def test_client_emit_llega_al_buffer_del_server(par_server_client):
+async def test_client_emit_reaches_server_buffer(par_server_client):
     """Un mensaje emitido por el client debe aparecer en el buffer del server."""
     server, client, buf_server, buf_client = par_server_client
 
@@ -119,7 +119,7 @@ async def test_client_emit_llega_al_buffer_del_server(par_server_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_server_emit_llega_al_buffer_del_client(par_server_client):
+async def test_server_emit_reaches_client_buffer(par_server_client):
     """Un mensaje emitido por el server debe aparecer en el buffer del client."""
     server, client, buf_server, buf_client = par_server_client
 
@@ -149,17 +149,17 @@ async def test_server_emit_llega_al_buffer_del_client(par_server_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_callback_subscribe_invocado(par_server_client):
+async def test_subscribe_callback_invoked(par_server_client):
     """subscribe() registra un callback que es llamado al recibir un mensaje."""
     server, client, buf_server, buf_client = par_server_client
 
-    mensajes_recibidos: list[BroadcastMessage] = []
+    received_messages: list[BroadcastMessage] = []
 
-    async def mi_callback(msg: BroadcastMessage) -> None:
-        mensajes_recibidos.append(msg)
+    async def my_callback(msg: BroadcastMessage) -> None:
+        received_messages.append(msg)
 
     # Registrar callback en el server
-    await server.subscribe(mi_callback)
+    await server.subscribe(my_callback)
 
     msg = BroadcastMessage(
         timestamp=time.time(),
@@ -171,8 +171,8 @@ async def test_callback_subscribe_invocado(par_server_client):
     await client.emit(msg)
     await asyncio.sleep(TICK * 3)  # tiempo extra para que el callback corra
 
-    assert len(mensajes_recibidos) == 1
-    assert mensajes_recibidos[0].content == "mensaje para callback"
+    assert len(received_messages) == 1
+    assert received_messages[0].content == "mensaje para callback"
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ async def test_callback_subscribe_invocado(par_server_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_antiloop_server_no_ve_sus_propios_mensajes(par_server_client):
+async def test_antiloop_server_does_not_see_own_messages(par_server_client):
     """El server emite un mensaje; su propio buffer NO debe recibirlo (anti-loop)."""
     server, client, buf_server, buf_client = par_server_client
 
@@ -206,7 +206,7 @@ async def test_antiloop_server_no_ve_sus_propios_mensajes(par_server_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_antiloop_client_no_ve_sus_propios_mensajes(par_server_client):
+async def test_antiloop_client_does_not_see_own_messages(par_server_client):
     """El client emite; su propio buffer no recibe el mensaje (anti-loop en el client)."""
     server, client, buf_server, buf_client = par_server_client
 
@@ -233,7 +233,7 @@ async def test_antiloop_client_no_ve_sus_propios_mensajes(par_server_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_multiples_mensajes_acumulados_en_orden(par_server_client):
+async def test_multiple_messages_accumulated_in_order(par_server_client):
     """Varios mensajes del client llegan al server en orden cronológico."""
     server, client, buf_server, buf_client = par_server_client
 
@@ -252,5 +252,5 @@ async def test_multiples_mensajes_acumulados_en_orden(par_server_client):
 
     msgs = buf_server.recent(CHAT_ID)
     assert len(msgs) == 3
-    contenidos = [m.content for m in msgs]
-    assert contenidos == ["mensaje 0", "mensaje 1", "mensaje 2"]
+    contents = [m.content for m in msgs]
+    assert contents == ["mensaje 0", "mensaje 1", "mensaje 2"]

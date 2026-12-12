@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from inaki.kernel.domain.outbound_kind import OutboundKind
-from inaki.channels.rest.routers.deps import check_admin_auth, resolver_agente
+from inaki.channels.rest.routers.deps import check_admin_auth, resolve_agent
 from inaki.channels.rest.schemas import (
     SendRequest,
     SendResponse,
@@ -48,8 +48,8 @@ async def list_tools(agent_id: str, request: Request) -> ToolListResponse:
     descartando el wrapper OpenAI (type/function) para exponer solo los
     campos relevantes al operador.
     """
-    agente = resolver_agente(request, agent_id)
-    schemas_openai = agente.tools.get_schemas()
+    agent = resolve_agent(request, agent_id)
+    schemas_openai = agent.tools.get_schemas()
 
     entries: list[ToolListEntry] = []
     for wrapper in schemas_openai:
@@ -86,10 +86,10 @@ async def invoke_tool(body: ToolInvokeRequest, request: Request) -> ToolInvokeRe
     Si execute() lanza excepción inesperada (no debería, el registry tiene catch
     general), devuelve 500.
     """
-    agente = resolver_agente(request, body.agent_id)
+    agent = resolve_agent(request, body.agent_id)
 
     try:
-        resultado = await agente.tools.execute(body.tool_name, **body.args)
+        result = await agent.tools.execute(body.tool_name, **body.args)
     except Exception as exc:
         logger.exception(
             "invoke_tool error inesperado agent=%s tool=%s", body.agent_id, body.tool_name
@@ -100,13 +100,13 @@ async def invoke_tool(body: ToolInvokeRequest, request: Request) -> ToolInvokeRe
         ) from exc
 
     logger.debug(
-        "invoke_tool agent=%s tool=%s success=%s", body.agent_id, body.tool_name, resultado.success
+        "invoke_tool agent=%s tool=%s success=%s", body.agent_id, body.tool_name, result.success
     )
     return ToolInvokeResponse(
-        tool_name=resultado.tool_name,
-        output=resultado.output,
-        success=resultado.success,
-        error=resultado.error,
+        tool_name=result.tool_name,
+        output=result.output,
+        success=result.success,
+        error=result.error,
     )
 
 
@@ -137,8 +137,8 @@ async def send_message(body: SendRequest, request: Request) -> SendResponse:
       RuntimeError con "no está disponible" → 503 channel_unavailable
       Otras → 500 internal_error
     """
-    agente = resolver_agente(request, body.agent_id)
-    registry = agente.channel_outbound_registry
+    agent = resolve_agent(request, body.agent_id)
+    registry = agent.channel_outbound_registry
 
     # Resolver adapter del canal
     try:

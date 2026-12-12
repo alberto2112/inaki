@@ -3,25 +3,25 @@
 Es el cerebro de la tool ``config set``: decide si un cambio se acepta, se compromete
 en el store EN MEMORIA y pide el reload que lo aplica. No toca disco, no muta ningún
 objeto de config (los providers y los Settings VO reciben sus valores al construirse):
-el cambio vive en ``OverridesDeRuntime`` y lo aplica el re-bootstrap del daemon.
+el cambio vive en ``RuntimeOverrides`` y lo aplica el re-bootstrap del daemon.
 
 Las reglas, en el orden en que se evalúan:
 
 1. **Reload manual pendiente** — descarta todo el store; un ``set`` ahora se perdería.
-2. **Denylist** — un path es fijo si el SCHEMA lo dice (``paths_fijos``, inyectado). Se
+2. **Denylist** — un path es fijo si el SCHEMA lo dice (``fixed_paths``, inyectado). Se
    compara por igualdad exacta, por descendencia en cualquiera de los dos sentidos
    (pisar un ancestro que CONTIENE algo fijo es tan grave como pisar el fijo) y con
    ``*`` para las claves que pone el operador. Más la red por nombre de hoja de
-   ``es_path_secreto`` (``token``, ``password``, ``*_key``).
+   ``is_secret_path`` (``token``, ``password``, ``*_key``).
 3. **Path conocido** — contra la config efectiva; si no, sugerencias.
-4. **Validación con el loader del arranque** — ``validar`` (inyectado, lo arma el
+4. **Validación con el loader del arranque** — ``validate`` (inyectado, lo arma el
    wiring) devuelve la config efectiva del agente o levanta. Se corre sobre el store
    ACTUAL (¿carga el disco hoy?) y sobre el candidato (¿carga con el cambio?).
 5. **No-op** — si el valor pedido ya es el EFECTIVO (comparado sobre valores
    validados), no se guarda nada ni se pide reload.
 
-El use case no conoce el loader ni los adapters (regla hexagonal): ``validar`` y
-``paths_fijos`` llegan inyectados. Todo es SÍNCRONO a propósito: sin ``await`` entre
+El use case no conoce el loader ni los adapters (regla hexagonal): ``validate`` y
+``fixed_paths`` llegan inyectados. Todo es SÍNCRONO a propósito: sin ``await`` entre
 leer y comprometer, dos ``set`` concurrentes se serializan solos en el event loop.
 """
 
@@ -32,80 +32,80 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from inaki.config.boundary import errores_del_operador
-from inaki.config.ports import ISolicitanteDeReload
+from inaki.config.boundary import operator_errors
+from inaki.config.ports import IReloadRequester
 from inaki.config.runtime_overrides import (
-    AvisoPendiente,
-    EntradaOverride,
-    OverridesDeRuntime,
-    anidar,
+    PendingWarning,
+    OverrideEntry,
+    RuntimeOverrides,
+    nest,
 )
 from inaki.config.use_cases.runtime_config import RuntimeConfigUseCase
-from inaki.config.use_cases.show_effective import aplanar, es_path_secreto
+from inaki.config.use_cases.show_effective import flatten, is_secret_path
 from inaki.shared.errors import ConfigError
 
 __all__ = [
-    "ConstruccionRechazadaError",
-    "EstadoSet",
-    "GestionarOverridesUseCase",
-    "MotivoRechazo",
-    "ResultadoSet",
+    "ConstructionRejectedError",
+    "SetStatus",
+    "ManageOverridesUseCase",
+    "RejectionReason",
+    "SetResult",
 ]
 
 
-class ConstruccionRechazadaError(ConfigError):
+class ConstructionRejectedError(ConfigError):
     """Los adapters de LLM/embedding no se pueden construir con esta config.
 
-    Lo levanta el ``validar`` del wiring cuando la etapa 2 (``verificar`` de las
+    Lo levanta el ``validate`` del wiring cuando la etapa 2 (``verify`` de las
     factories) rechaza lo que el loader aceptó: un provider inexistente o una
     credencial faltante. Es un ``ConfigError`` (el operador lo corrige), pero con
     tipo propio para que el rechazo diga QUÉ etapa falló.
     """
 
 
-class EstadoSet(str, Enum):
-    ACEPTADO = "aceptado"
-    SIN_CAMBIO = "sin_cambio"
-    RECHAZADO = "rechazado"
+class SetStatus(str, Enum):
+    ACCEPTED = "aceptado"
+    NO_CHANGE = "sin_cambio"
+    REJECTED = "rechazado"
 
 
-class MotivoRechazo(str, Enum):
+class RejectionReason(str, Enum):
     RELOAD_MANUAL = "reload_manual"
-    PATH_FIJO = "path_fijo"
-    PATH_DESCONOCIDO = "path_desconocido"
-    CONFIG_INVALIDA = "config_invalida"
-    CONSTRUCCION_RECHAZADA = "construccion_rechazada"
-    DISCO_ROTO = "disco_roto"
+    FIXED_PATH = "path_fijo"
+    UNKNOWN_PATH = "path_desconocido"
+    INVALID_CONFIG = "config_invalida"
+    CONSTRUCTION_REJECTED = "construccion_rechazada"
+    BROKEN_DISK = "disco_roto"
 
 
 @dataclass(frozen=True)
-class ResultadoSet:
+class SetResult:
     """Veredicto de un ``set``. La tool lo traduce al texto que lee el LLM."""
 
-    estado: EstadoSet
+    status: SetStatus
     path: str
-    valor: Any = None
+    value: Any = None
     """Valor efectivo tras el cambio (ya validado/coercionado). Solo si no fue rechazado."""
-    anterior: Any = None
+    previous: Any = None
     """Valor efectivo antes del cambio."""
-    motivo: MotivoRechazo | None = None
-    detalle: str = ""
+    reason: RejectionReason | None = None
+    detail: str = ""
     """Qué precisa el motivo: el path fijo, o el mensaje del error de config."""
-    sugerencias: tuple[str, ...] = ()
+    suggestions: tuple[str, ...] = ()
 
 
-def _coincide(hoja: str, patron: str) -> bool:
+def _coincide(leaf: str, pattern: str) -> bool:
     """``hoja`` y ``patron`` se solapan: iguales, o uno cuelga del otro. ``*`` comodín por segmento."""
-    a, b = hoja.split("."), patron.split(".")
+    a, b = leaf.split("."), pattern.split(".")
     return all(p == "*" or p == s for s, p in zip(a, b))
 
 
-def _bajo(flat: dict[str, Any], path: str) -> dict[str, Any]:
+def _under(flat: dict[str, Any], path: str) -> dict[str, Any]:
     """Las hojas de ``flat`` que son ``path`` o cuelgan de él."""
     return {k: v for k, v in flat.items() if k == path or k.startswith(f"{path}.")}
 
 
-class GestionarOverridesUseCase:
+class ManageOverridesUseCase:
     """Acepta o rechaza un ``set`` de runtime para UN agente.
 
     Args:
@@ -115,127 +115,127 @@ class GestionarOverridesUseCase:
         validar: ``(candidato) -> config efectiva del agente (dict anidado)``. Corre el
             MISMO loader del arranque y la verificación de adapters; levanta
             ``ConfigError``/``ValidationError`` si algo no carga.
-        paths_fijos: Patrones que ``config set`` no puede tocar (``paths_fijos_en_runtime()``).
+        paths_fijos: Patrones que ``config set`` no puede tocar (``paths_fixed_at_runtime()``).
     """
 
     def __init__(
         self,
         *,
         agent_id: str,
-        overrides: OverridesDeRuntime,
-        reloader: ISolicitanteDeReload,
-        validar: Callable[[OverridesDeRuntime], dict[str, Any]],
-        paths_fijos: frozenset[str],
+        overrides: RuntimeOverrides,
+        reloader: IReloadRequester,
+        validate: Callable[[RuntimeOverrides], dict[str, Any]],
+        fixed_paths: frozenset[str],
     ) -> None:
         self._agent_id = agent_id
         self._overrides = overrides
         self._reloader = reloader
-        self._validar = validar
-        self._paths_fijos = paths_fijos
+        self._validate = validate
+        self._fixed_paths = fixed_paths
 
     def set(
         self,
         path: str,
-        valor: Any,
-        aviso_a: tuple[str, str] | None = None,
-    ) -> ResultadoSet:
+        value: Any,
+        warning_for: tuple[str, str] | None = None,
+    ) -> SetResult:
         """Valida y, si corresponde, compromete ``path = valor`` y pide el reload.
 
         Args:
             aviso_a: ``(canal, chat_id)`` del chat que lo pidió, para avisarle cuando el
                 daemon vuelva. ``None`` si no hay chat al que avisar (invocación admin, REST/CLI).
         """
-        if self._reloader.modo == "descartar":
-            return self._rechazo(path, MotivoRechazo.RELOAD_MANUAL)
+        if self._reloader.mode == "descartar":
+            return self._rejection(path, RejectionReason.RELOAD_MANUAL)
 
-        segmentos = path.split(".")
-        if not path or any(not s for s in segmentos):
-            return self._rechazo(path, MotivoRechazo.PATH_DESCONOCIDO)
+        segments = path.split(".")
+        if not path or any(not s for s in segments):
+            return self._rejection(path, RejectionReason.UNKNOWN_PATH)
 
-        if self._es_fijo(path, valor):
-            return self._rechazo(path, MotivoRechazo.PATH_FIJO, detalle=path)
+        if self._is_fixed(path, value):
+            return self._rejection(path, RejectionReason.FIXED_PATH, detail=path)
 
         try:
-            actual = self._validar(self._overrides)
-        except errores_del_operador() as exc:
-            return self._rechazo(path, MotivoRechazo.DISCO_ROTO, detalle=str(exc))
+            actual = self._validate(self._overrides)
+        except operator_errors() as exc:
+            return self._rejection(path, RejectionReason.BROKEN_DISK, detail=str(exc))
 
-        actual_plano = aplanar(actual)
-        if not _bajo(actual_plano, path):
-            sugerencias = RuntimeConfigUseCase(actual).sugerencias(path)
-            return self._rechazo(path, MotivoRechazo.PATH_DESCONOCIDO, sugerencias=sugerencias)
+        current_flat = flatten(actual)
+        if not _under(current_flat, path):
+            suggestions = RuntimeConfigUseCase(actual).suggestions(path)
+            return self._rejection(path, RejectionReason.UNKNOWN_PATH, suggestions=suggestions)
 
-        entrada = EntradaOverride.para(self._agent_id, path, valor)
+        entry = OverrideEntry.for_target(self._agent_id, path, value)
         try:
-            nuevo = self._validar(self._overrides.con(entrada))
-        except ConstruccionRechazadaError as exc:
-            return self._rechazo(path, MotivoRechazo.CONSTRUCCION_RECHAZADA, detalle=str(exc))
-        except errores_del_operador() as exc:
-            return self._rechazo(path, MotivoRechazo.CONFIG_INVALIDA, detalle=str(exc))
+            new_value = self._validate(self._overrides.with_(entry))
+        except ConstructionRejectedError as exc:
+            return self._rejection(path, RejectionReason.CONSTRUCTION_REJECTED, detail=str(exc))
+        except operator_errors() as exc:
+            return self._rejection(path, RejectionReason.INVALID_CONFIG, detail=str(exc))
 
-        nuevo_plano = aplanar(nuevo)
-        anterior = self._valor_en(actual_plano, path, valor)
-        efectivo = self._valor_en(nuevo_plano, path, valor)
-        if _bajo(actual_plano, path) == _bajo(nuevo_plano, path):
-            return ResultadoSet(EstadoSet.SIN_CAMBIO, path, valor=efectivo, anterior=anterior)
+        new_flat = flatten(new_value)
+        previous = self._value_at(current_flat, path, value)
+        effective = self._value_at(new_flat, path, value)
+        if _under(current_flat, path) == _under(new_flat, path):
+            return SetResult(SetStatus.NO_CHANGE, path, value=effective, previous=previous)
 
-        aviso = None
-        if aviso_a is not None:
-            canal, chat_id = aviso_a
-            aviso = AvisoPendiente(
+        warning = None
+        if warning_for is not None:
+            channel, chat_id = warning_for
+            warning = PendingWarning(
                 agent_id=self._agent_id,
-                canal=canal,
+                channel=channel,
                 chat_id=chat_id,
-                texto=(
-                    f"Volví con el cambio aplicado: {path} = {efectivo!r}. "
+                text=(
+                    f"Volví con el cambio aplicado: {path} = {effective!r}. "
                     "Se pierde con /reload o reinicio."
                 ),
             )
-        # Síncrono hasta acá: nadie se coló entre `con` y `agregar`.
-        self._overrides.agregar(entrada, aviso)
-        self._reloader.request_reload_para_aplicar()
-        return ResultadoSet(EstadoSet.ACEPTADO, path, valor=efectivo, anterior=anterior)
+        # Síncrono hasta acá: nadie se coló entre `con` y `add`.
+        self._overrides.add(entry, warning)
+        self._reloader.request_reload_to_apply()
+        return SetResult(SetStatus.ACCEPTED, path, value=effective, previous=previous)
 
     # -- internos ------------------------------------------------------------
 
-    def _es_fijo(self, path: str, valor: Any) -> bool:
+    def _is_fixed(self, path: str, value: Any) -> bool:
         """Alguna hoja del valor pedido se solapa con un patrón fijo, o huele a credencial."""
-        for hoja in aplanar(anidar(path, valor)):
-            if es_path_secreto(hoja, frozenset()):
+        for leaf in flatten(nest(path, value)):
+            if is_secret_path(leaf, frozenset()):
                 return True
-            if any(_coincide(hoja, patron) for patron in self._paths_fijos):
+            if any(_coincide(leaf, pattern) for pattern in self._fixed_paths):
                 return True
         return False
 
     @staticmethod
-    def _valor_en(plano: dict[str, Any], path: str, pedido: Any) -> Any:
+    def _value_at(flat: dict[str, Any], path: str, requested_item: Any) -> Any:
         """Valor de la hoja ``path``; si nombra un bloque, el dict de las hojas que ``pedido`` toca.
 
         Un mapa cambia solo las claves dadas, así que se reporta solo eso: ``llm =
         {provider, model}`` no arrastra la temperatura ni el timeout que nadie pidió.
         """
-        if path in plano:
-            return plano[path]
-        tocadas = tuple(aplanar(anidar(path, pedido)))
-        prefijo = f"{path}."
+        if path in flat:
+            return flat[path]
+        touched = tuple(flatten(nest(path, requested_item)))
+        prefix = f"{path}."
         return {
-            k[len(prefijo) :]: v
-            for k, v in plano.items()
-            if any(k == t or k.startswith(f"{t}.") for t in tocadas)
+            k[len(prefix) :]: v
+            for k, v in flat.items()
+            if any(k == t or k.startswith(f"{t}.") for t in touched)
         }
 
     @staticmethod
-    def _rechazo(
+    def _rejection(
         path: str,
-        motivo: MotivoRechazo,
+        reason: RejectionReason,
         *,
-        detalle: str = "",
-        sugerencias: list[str] | None = None,
-    ) -> ResultadoSet:
-        return ResultadoSet(
-            EstadoSet.RECHAZADO,
+        detail: str = "",
+        suggestions: list[str] | None = None,
+    ) -> SetResult:
+        return SetResult(
+            SetStatus.REJECTED,
             path,
-            motivo=motivo,
-            detalle=detalle,
-            sugerencias=tuple(sugerencias or ()),
+            reason=reason,
+            detail=detail,
+            suggestions=tuple(suggestions or ()),
         )

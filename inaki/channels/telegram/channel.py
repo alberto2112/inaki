@@ -75,7 +75,7 @@ class TelegramChannel(IChannel):
         await app.start()
         self._bot_started = True
         await self._bot.setup_commands()
-        await self._bot.verificar_bot_username()
+        await self._bot.verify_bot_username()
         await self._bot.subscribe_broadcast_trigger()
         await self._bot.announce_back_online()
         updater = app.updater

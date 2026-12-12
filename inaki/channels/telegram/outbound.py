@@ -18,7 +18,7 @@ from typing import Any
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
-from inaki.channels.telegram.broadcast.egress import BroadcastEgress, es_chat_de_grupo
+from inaki.channels.telegram.broadcast.egress import BroadcastEgress, is_group_chat
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
@@ -100,25 +100,27 @@ class TelegramChannelOutbound(IChannelOutbound):
             )
 
         if kind == OutboundKind.TEXT:
-            await self._enviar_texto(chat_id=chat_id, text=text)
-            contenido_historial = text or ""
-            if self._broadcast is not None and es_chat_de_grupo(chat_id):
+            await self._send_text(chat_id=chat_id, text=text)
+            history_content = text or ""
+            if self._broadcast is not None and is_group_chat(chat_id):
                 await self._broadcast.emit(
-                    event_type="assistant_response", chat_id=chat_id, content=contenido_historial
+                    event_type="assistant_response", chat_id=chat_id, content=history_content
                 )
         elif kind == OutboundKind.ALBUM:
-            await self._enviar_album(chat_id=chat_id, sources=sources or [], caption=caption)
-            contenido_historial = caption or ""
+            await self._send_album(chat_id=chat_id, sources=sources or [], caption=caption)
+            history_content = caption or ""
         else:
             # PHOTO, AUDIO, VIDEO, FILE — media individual
-            fuentes = sources or []
-            if len(fuentes) != 1:
+            source_list = sources or []
+            if len(source_list) != 1:
                 raise ValueError(
                     f"kind={kind.value!r} requiere exactamente 1 source; "
-                    f"se recibieron {len(fuentes)}"
+                    f"se recibieron {len(source_list)}"
                 )
-            await self._enviar_media(chat_id=chat_id, kind=kind, source=fuentes[0], caption=caption)
-            contenido_historial = caption or ""
+            await self._send_media(
+                chat_id=chat_id, kind=kind, source=source_list[0], caption=caption
+            )
+            history_content = caption or ""
 
         if not record_history:
             return
@@ -126,7 +128,7 @@ class TelegramChannelOutbound(IChannelOutbound):
         # Persistir en historial bajo scope (agent_id, "telegram", chat_id)
         await self._history.append(
             self._agent_id,
-            Message(role=Role.ASSISTANT, content=contenido_historial),
+            Message(role=Role.ASSISTANT, content=history_content),
             channel="telegram",
             chat_id=chat_id,
         )
@@ -135,7 +137,7 @@ class TelegramChannelOutbound(IChannelOutbound):
     # Métodos privados de envío
     # ---------------------------------------------------------------------------
 
-    async def _enviar_texto(self, *, chat_id: str, text: str | None) -> None:
+    async def _send_text(self, *, chat_id: str, text: str | None) -> None:
         """Envía un mensaje de texto a Telegram."""
         if not text or not text.strip():
             raise ValueError("el texto del mensaje no puede ser vacío para kind=TEXT")
@@ -143,7 +145,7 @@ class TelegramChannelOutbound(IChannelOutbound):
         chat_id_int = self._parse_chat_id(chat_id)
         await bot.send_message(chat_id=chat_id_int, text=text)  # type: ignore[attr-defined]
 
-    async def _enviar_media(
+    async def _send_media(
         self,
         *,
         chat_id: str,
@@ -181,7 +183,7 @@ class TelegramChannelOutbound(IChannelOutbound):
         finally:
             handle.close()
 
-    async def _enviar_album(
+    async def _send_album(
         self,
         *,
         chat_id: str,
@@ -190,14 +192,14 @@ class TelegramChannelOutbound(IChannelOutbound):
     ) -> None:
         """Envía un álbum de fotos.
 
-        Si ``sources`` tiene una sola foto, delega a ``_enviar_media`` (PHOTO).
+        Si ``sources`` tiene una sola foto, delega a ``_send_media`` (PHOTO).
         Con múltiples fotos, usa ``send_media_group``.
         """
         if not sources:
             raise ValueError("ALBUM requiere al menos 1 source")
 
         if len(sources) == 1:
-            await self._enviar_media(
+            await self._send_media(
                 chat_id=chat_id,
                 kind=OutboundKind.PHOTO,
                 source=sources[0],
@@ -214,12 +216,12 @@ class TelegramChannelOutbound(IChannelOutbound):
 
         handles = [path.open("rb") for path in sources]
         try:
-            await self._enviar_media_group(bot, chat_id_int, handles, caption)
+            await self._send_media_group(bot, chat_id_int, handles, caption)
         finally:
             for h in handles:
                 h.close()
 
-    async def _enviar_media_group(
+    async def _send_media_group(
         self,
         bot: object,
         chat_id_int: int,
@@ -243,23 +245,23 @@ class TelegramChannelOutbound(IChannelOutbound):
         from telegram.error import BadRequest  # noqa: PLC0415
 
         from inaki.channels.telegram.message_mapper import (  # noqa: PLC0415
-            es_error_de_parseo,
+            is_parse_error,
             format_caption,
         )
 
-        def construir(texto: str | None, modo: "ParseMode | None") -> list[Any]:
+        def build(text: str | None, mode: "ParseMode | None") -> list[Any]:
             return [
-                InputMediaPhoto(media=handles[0], caption=texto, parse_mode=modo),
+                InputMediaPhoto(media=handles[0], caption=text, parse_mode=mode),
                 *(InputMediaPhoto(media=h) for h in handles[1:]),
             ]
 
-        texto, modo = format_caption(caption)
+        text, mode = format_caption(caption)
         try:
             await bot.send_media_group(  # type: ignore[attr-defined]
-                chat_id=chat_id_int, media=construir(texto, modo)
+                chat_id=chat_id_int, media=build(text, mode)
             )
         except BadRequest as exc:
-            if modo is None or not es_error_de_parseo(exc):
+            if mode is None or not is_parse_error(exc):
                 raise
             logger.warning(
                 "Telegram rechazó el caption HTML del álbum; reintento en texto plano: %s", exc
@@ -267,7 +269,7 @@ class TelegramChannelOutbound(IChannelOutbound):
             for h in handles:
                 h.seek(0)
             await bot.send_media_group(  # type: ignore[attr-defined]
-                chat_id=chat_id_int, media=construir(caption, None)
+                chat_id=chat_id_int, media=build(caption, None)
             )
 
     # ---------------------------------------------------------------------------

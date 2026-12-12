@@ -28,9 +28,9 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
-from inaki.agents.delegation.result_contract import con_footer
-from inaki.agents.delegation.sqlite_task_store import RETENCION_DIAS, RETENCION_ULTIMAS
-from inaki.agents.delegation.workdirs import ruta_relativa
+from inaki.agents.delegation.result_contract import with_footer
+from inaki.agents.delegation.sqlite_task_store import RETENTION_DAYS, RETENTION_LAST
+from inaki.agents.delegation.workdirs import relative_path
 from inaki.kernel.domain.background_task import (
     EnqueuedTask,
     InputFilesRejected,
@@ -65,20 +65,20 @@ class DelegationCaller(Protocol):
     def get_turn_scope(self) -> TurnScope | None: ...
 
 
-def _normalizar_input_files(valor: list[str] | str | None) -> tuple[str, ...]:
+def _normalize_input_files(value: list[str] | str | None) -> tuple[str, ...]:
     """``input_files`` tal como lo manda el LLM → tupla. ``[]``/``None`` = ausente.
 
     Un string suelto (el modelo olvida la lista) es un solo fichero: ``tuple("a.md")`` lo
     partiría en caracteres.
     """
-    if not valor:
+    if not value:
         return ()
-    if isinstance(valor, str):
-        return (valor,)
-    return tuple(valor)
+    if isinstance(value, str):
+        return (value,)
+    return tuple(value)
 
 
-def _detalle_encolada(enqueued: EnqueuedTask) -> str:
+def _queued_detail(enqueued: EnqueuedTask) -> str:
     """Texto ``details`` del resultado ``queued`` (lo lee el LLM, en inglés).
 
     Sin workdir es solo el id. Con workdir le dice al padre dónde quedó, que el hijo
@@ -93,24 +93,24 @@ def _detalle_encolada(enqueued: EnqueuedTask) -> str:
                 "created); the child will work in your workspace as usual."
             )
         return enqueued.task_id
-    lineas = [
+    lines = [
         enqueued.task_id,
-        f"Working directory: `{ruta_relativa(enqueued.workdir)}` "
+        f"Working directory: `{relative_path(enqueued.workdir)}` "
         f"(absolute: `{enqueued.workdir}`). The child was told to write its outputs there.",
     ]
     if enqueued.input_files:
-        lineas.append(
+        lines.append(
             f"Input files copied there before it started: {', '.join(enqueued.input_files)}."
         )
-    lineas.append(
+    lines.append(
         "The directory is deleted together with the task record (finished tasks are kept "
-        f"{RETENCION_DIAS} days, last {RETENCION_ULTIMAS} per agent) — copy out anything "
+        f"{RETENTION_DAYS} days, last {RETENTION_LAST} per agent) — copy out anything "
         "you want to keep."
     )
-    return "\n".join(lineas)
+    return "\n".join(lines)
 
 
-def _resultado_de_resume(outcome: ResumeOutcome) -> DelegationResult:
+def _resume_result(outcome: ResumeOutcome) -> DelegationResult:
     """``ResumeOutcome`` → ``DelegationResult`` (lo lee el LLM, en inglés).
 
     ``resumed`` es ``success``; cualquier otro outcome es ``failed`` con ``reason`` = su
@@ -119,20 +119,20 @@ def _resultado_de_resume(outcome: ResumeOutcome) -> DelegationResult:
     """
     tid = outcome.task_id
     if outcome.outcome == "resumed":
-        detalle = f"{tid} continues with your answer"
+        detail = f"{tid} continues with your answer"
         if outcome.iterations_left is not None:
-            detalle += f" ({outcome.iterations_left} iterations left)"
+            detail += f" ({outcome.iterations_left} iterations left)"
         return DelegationResult(
             status="success",
             summary="Delegation resumed",
             details=(
-                f"{detalle}. It runs in background: its result will arrive as a [bg-N] message "
+                f"{detail}. It runs in background: its result will arrive as a [bg-N] message "
                 f"(this one is {tid}). Do not start a new delegation for it."
             ),
         )
-    detalle_cola = f" ({outcome.detail})" if outcome.detail else ""
-    objetivo = outcome.target_agent_id or "its agent"
-    textos = {
+    queue_detail = f" ({outcome.detail})" if outcome.detail else ""
+    objective = outcome.target_agent_id or "its agent"
+    texts = {
         "not_found": (
             f"{tid} cannot be resumed: {outcome.detail}."
             if outcome.detail
@@ -147,7 +147,7 @@ def _resultado_de_resume(outcome: ResumeOutcome) -> DelegationResult:
             "result will arrive as a [bg-N] message."
         ),
         "transcript_incomplete": (
-            f"{tid} cannot be resumed; delegate again including the answer{detalle_cola}. "
+            f"{tid} cannot be resumed; delegate again including the answer{queue_detail}. "
             "You can dismiss it with background_tasks(action=cancel)."
         ),
         "no_iterations_left": (
@@ -155,26 +155,24 @@ def _resultado_de_resume(outcome: ResumeOutcome) -> DelegationResult:
             "again including the answer, or dismiss it with background_tasks(action=cancel)."
         ),
         "target_mismatch": (
-            f"{tid} belongs to agent '{objetivo}', not to the agent_id you passed. Omit "
+            f"{tid} belongs to agent '{objective}', not to the agent_id you passed. Omit "
             "agent_id when you resume."
         ),
         "target_not_allowed": (
-            f"{tid} belongs to agent '{objetivo}', which is not among your allowed delegation "
+            f"{tid} belongs to agent '{objective}', which is not among your allowed delegation "
             "targets, so you cannot resume it."
         ),
         "unknown_target": (
-            f"{tid} belongs to agent '{objetivo}', which is no longer available (the "
+            f"{tid} belongs to agent '{objective}', which is no longer available (the "
             "configuration changed). It cannot be resumed; dismiss it with "
             "background_tasks(action=cancel)."
         ),
         "unavailable": (
-            f"{tid} cannot be resumed right now{detalle_cola or ''}. Nothing was changed: "
+            f"{tid} cannot be resumed right now{queue_detail or ''}. Nothing was changed: "
             "you may retry."
         ),
     }
-    return DelegationResult(
-        status="failed", summary=textos[outcome.outcome], reason=outcome.outcome
-    )
+    return DelegationResult(status="failed", summary=texts[outcome.outcome], reason=outcome.outcome)
 
 
 class DelegateTool(ITool):
@@ -367,15 +365,15 @@ class DelegateTool(ITool):
         ``reason="background_delegation_unavailable"`` — fail-fast en lugar de
         crashear.
         """
-        insumos = _normalizar_input_files(input_files)
+        inputs = _normalize_input_files(input_files)
         if resume is not None and resume.strip():
             return await self._execute_resume(
                 task_id=resume.strip(),
-                respuesta=task,
+                response=task,
                 agent_id=agent_id,
                 system_prompt=system_prompt,
                 wait=wait,
-                input_files=insumos,
+                input_files=inputs,
             )
         if agent_id is None or not agent_id.strip():
             return self._build_tool_result(
@@ -389,17 +387,15 @@ class DelegateTool(ITool):
                 )
             )
         if wait:
-            if insumos:
+            if inputs:
                 # El workdir solo existe en background (hay una fila que lo purgue): con
                 # wait=true no hay dónde copiar. Se falla antes de tocar nada.
-                return self._rechazo_de_insumos(
-                    InputFilesRejected("input_files_require_background")
-                )
+                return self._inputs_rejection(InputFilesRejected("input_files_require_background"))
             return await self._execute_sync(
                 agent_id=agent_id, task=task, system_prompt=system_prompt
             )
         return await self._execute_async(
-            agent_id=agent_id, task=task, system_prompt=system_prompt, input_files=insumos
+            agent_id=agent_id, task=task, system_prompt=system_prompt, input_files=inputs
         )
 
     async def _execute_sync(
@@ -493,8 +489,8 @@ class DelegateTool(ITool):
         #      (child_one_shot.system_prompt — el prompt del sub-agente ya resuelto).
         #      Es una property que devuelve str, no puede romper el never-raises.
         # -----------------------------------------------------------------------
-        effective_system_prompt = con_footer(
-            system_prompt, por_defecto=child_one_shot.system_prompt
+        effective_system_prompt = with_footer(
+            system_prompt, default_value=child_one_shot.system_prompt
         )
 
         # -----------------------------------------------------------------------
@@ -636,14 +632,14 @@ class DelegateTool(ITool):
                 timeout_seconds=self._timeout_seconds,
                 input_files=input_files,
             )
-        except InputFilesRejected as rechazo:
+        except InputFilesRejected as rejection:
             logger.warning(
                 "DelegateTool(async): input_files rechazados para '%s' (%s): %s",
                 agent_id,
-                rechazo.reason,
-                rechazo,
+                rejection.reason,
+                rejection,
             )
-            return self._rechazo_de_insumos(rechazo)
+            return self._inputs_rejection(rejection)
         except Exception as exc:  # noqa: BLE001
             logger.exception(
                 "DelegateTool(async): queue.enqueue() falló para target '%s'", agent_id
@@ -660,7 +656,7 @@ class DelegateTool(ITool):
         result = DelegationResult(
             status="success",
             summary="Delegation queued",
-            details=_detalle_encolada(enqueued),
+            details=_queued_detail(enqueued),
         )
         logger.debug(
             "DelegateTool(async): delegación '%s' encolada como '%s' (caller=%s scope=%s:%s)",
@@ -680,7 +676,7 @@ class DelegateTool(ITool):
         self,
         *,
         task_id: str,
-        respuesta: str,
+        response: str,
         agent_id: str | None,
         system_prompt: str | None,
         wait: bool,
@@ -694,24 +690,24 @@ class DelegateTool(ITool):
         con ``reason`` = el nombre del outcome. NUNCA propaga excepciones (REQ-DG-8).
         """
         if wait:
-            return self._rechazo_de_resume(
+            return self._resume_rejection(
                 "resume_requires_background",
                 "resume only works in background mode: do not set wait=true.",
             )
         if input_files:
-            return self._rechazo_de_resume(
+            return self._resume_rejection(
                 "resume_rejects_input_files",
                 "input_files cannot be combined with resume: the child keeps its own "
                 "working directory.",
             )
         if system_prompt is not None:
-            return self._rechazo_de_resume(
+            return self._resume_rejection(
                 "resume_rejects_system_prompt",
                 "system_prompt cannot be combined with resume: the child keeps the prompt "
                 "it started with.",
             )
-        if not respuesta.strip():
-            return self._rechazo_de_resume(
+        if not response.strip():
+            return self._resume_rejection(
                 "resume_answer_empty",
                 "task must contain your answer to the child's question when you use resume.",
             )
@@ -723,13 +719,13 @@ class DelegateTool(ITool):
                     reason="background_delegation_unavailable",
                 )
             )
-        objetivo = agent_id.strip() if agent_id is not None and agent_id.strip() else None
+        objective = agent_id.strip() if agent_id is not None and agent_id.strip() else None
         try:
             outcome = await self._queue.resume(
                 task_id,
                 self._caller_agent_id,
-                respuesta,
-                target_agent_id=objetivo,
+                response,
+                target_agent_id=objective,
                 allowed_targets=self._allowed_targets,
             )
         except Exception as exc:  # noqa: BLE001
@@ -742,9 +738,9 @@ class DelegateTool(ITool):
                     reason="resume_failed",
                 )
             )
-        return self._build_tool_result(_resultado_de_resume(outcome))
+        return self._build_tool_result(_resume_result(outcome))
 
-    def _rechazo_de_resume(self, reason: str, summary: str) -> ToolResult:
+    def _resume_rejection(self, reason: str, summary: str) -> ToolResult:
         return self._build_tool_result(
             DelegationResult(status="failed", summary=summary, reason=reason)
         )
@@ -753,14 +749,14 @@ class DelegateTool(ITool):
     # Private helpers
     # ---------------------------------------------------------------------------
 
-    def _rechazo_de_insumos(self, rechazo: InputFilesRejected) -> ToolResult:
+    def _inputs_rejection(self, rejection: InputFilesRejected) -> ToolResult:
         """``failed`` con el ``reason`` estable del rechazo; la ruta ofensora va en details."""
         return self._build_tool_result(
             DelegationResult(
                 status="failed",
-                summary=str(rechazo),
-                details=rechazo.path,
-                reason=rechazo.reason,
+                summary=str(rejection),
+                details=rejection.path,
+                reason=rejection.reason,
             )
         )
 

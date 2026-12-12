@@ -22,15 +22,15 @@ from pathlib import Path
 import typer
 
 from inaki.config.boundary import EXIT_CONFIG
-from inaki.config.home import get_inaki_home, home_es_el_default
+from inaki.config.home import get_inaki_home, home_is_default
 
 service_app = typer.Typer(help="Instalar o quitar la unidad systemd del daemon.")
 
-NOMBRE_UNIDAD = "inaki.service"
-RUTA_UNIDAD = Path("/etc/systemd/system") / NOMBRE_UNIDAD
-ENLACE_CLI = Path("/usr/local/bin/inaki")
+UNIT_NAME = "inaki.service"
+UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
+CLI_LINK = Path("/usr/local/bin/inaki")
 
-_PLANTILLA = """\
+_TEMPLATE = """\
 [Unit]
 Description=Inaki — asistente personal agentico
 Documentation=https://github.com/alberto2112/inaki
@@ -75,29 +75,29 @@ WantedBy=multi-user.target
 
 def render_unit(*, user: str, group: str, exec_start: Path, home: Path) -> str:
     """La unidad como texto. Función pura: lo único que se testea del render."""
-    return _PLANTILLA.format(
+    return _TEMPLATE.format(
         user=user, group=group, exec_start=exec_start, home=home, exit_config=EXIT_CONFIG
     )
 
 
-def ruta_del_cli() -> Path:
+def cli_path() -> Path:
     """Ruta absoluta del ``inaki`` que está corriendo: el console script del entorno actual.
 
     Bajo ``python -m inaki`` ``argv[0]`` no es el script; ahí se cae a ``which``.
     """
-    candidato = Path(sys.argv[0])
-    if candidato.name == "inaki" and candidato.exists():
-        return candidato.resolve()
-    encontrado = shutil.which("inaki")
-    if encontrado:
-        return Path(encontrado).resolve()
+    candidate = Path(sys.argv[0])
+    if candidate.name == "inaki" and candidate.exists():
+        return candidate.resolve()
+    found = shutil.which("inaki")
+    if found:
+        return Path(found).resolve()
     raise typer.BadParameter(
         "No encuentro el ejecutable `inaki` de este entorno. Corré el comando con el "
         "`inaki` instalado (venv o pipx), no con `python -m`."
     )
 
 
-def _usuario_y_grupo() -> tuple[str, str]:
+def _user_and_group() -> tuple[str, str]:
     """El usuario REAL (el que invocó ``sudo``), nunca root."""
     import grp
     import pwd
@@ -107,25 +107,25 @@ def _usuario_y_grupo() -> tuple[str, str]:
     return user, grp.getgrgid(gid).gr_name
 
 
-def _directorio_del_usuario(user: str) -> Path:
+def _user_directory(user: str) -> Path:
     import pwd
 
     return Path(pwd.getpwnam(user).pw_dir)
 
 
-def _home_de_la_instancia(user: str) -> Path:
+def _instance_home(user: str) -> Path:
     """El home que va a la unidad: el de la instancia del usuario REAL, como el ``User=``.
 
     Bajo ``sudo`` el default ``~/.inaki`` resuelve contra ``/root``: la unidad salía con
     ``User=<operador>`` y ``WorkingDirectory=/root/.inaki``, y systemd fallaba en el chdir
     (``200/CHDIR``). Un home elegido a mano (``--home`` / ``INAKI_HOME``) no se toca.
     """
-    if os.environ.get("SUDO_USER") and home_es_el_default():
-        return _directorio_del_usuario(user) / ".inaki"
+    if os.environ.get("SUDO_USER") and home_is_default():
+        return _user_directory(user) / ".inaki"
     return get_inaki_home()
 
 
-def _es_root() -> bool:
+def _is_root() -> bool:
     return os.geteuid() == 0
 
 
@@ -146,35 +146,35 @@ def install(
     ),
 ) -> None:
     """Genera la unidad systemd y, con sudo, la instala, habilita y arranca."""
-    user, group = _usuario_y_grupo()
-    home = _home_de_la_instancia(user).expanduser().resolve()
-    exec_start = ruta_del_cli()
-    unidad = render_unit(user=user, group=group, exec_start=exec_start, home=home)
+    user, group = _user_and_group()
+    home = _instance_home(user).expanduser().resolve()
+    exec_start = cli_path()
+    unit = render_unit(user=user, group=group, exec_start=exec_start, home=home)
 
     if print_only:
-        typer.echo(unidad, nl=False)
+        typer.echo(unit, nl=False)
         return
 
-    if not _es_root():
-        borrador = home / NOMBRE_UNIDAD
+    if not _is_root():
+        draft = home / UNIT_NAME
         home.mkdir(parents=True, exist_ok=True)
-        borrador.write_text(unidad, encoding="utf-8")
-        typer.echo(f"Unidad generada en {borrador} (usuario {user}, ejecutable {exec_start}).")
+        draft.write_text(unit, encoding="utf-8")
+        typer.echo(f"Unidad generada en {draft} (usuario {user}, ejecutable {exec_start}).")
         typer.echo("Para instalarla hacen falta permisos de root. Corré:\n")
-        typer.echo(f"  sudo cp {borrador} {RUTA_UNIDAD}")
+        typer.echo(f"  sudo cp {draft} {UNIT_PATH}")
         typer.echo("  sudo systemctl daemon-reload")
         typer.echo("  sudo systemctl enable --now inaki")
         if link_cli:
-            typer.echo(f"  sudo ln -sfn {exec_start} {ENLACE_CLI}")
+            typer.echo(f"  sudo ln -sfn {exec_start} {CLI_LINK}")
         typer.echo("\nO repetí este comando con sudo y la ruta completa del ejecutable:")
         typer.echo(f"  sudo {exec_start} service install{' --link-cli' if link_cli else ''}")
         return
 
-    RUTA_UNIDAD.write_text(unidad, encoding="utf-8")
-    RUTA_UNIDAD.chmod(0o644)
-    typer.echo(f"Unidad escrita en {RUTA_UNIDAD} (usuario {user}, ejecutable {exec_start}).")
+    UNIT_PATH.write_text(unit, encoding="utf-8")
+    UNIT_PATH.chmod(0o644)
+    typer.echo(f"Unidad escrita en {UNIT_PATH} (usuario {user}, ejecutable {exec_start}).")
     if link_cli:
-        _enlazar_cli(exec_start)
+        _link_cli(exec_start)
     _systemctl("daemon-reload")
     _systemctl("enable", "inaki")
     _systemctl("restart", "inaki")
@@ -185,35 +185,35 @@ def install(
     )
 
 
-def _enlazar_cli(exec_start: Path) -> None:
-    if ENLACE_CLI.exists() and not ENLACE_CLI.is_symlink():
-        typer.echo(f"  ⚠ {ENLACE_CLI} ya existe y NO es un symlink — se omite para no pisarlo.")
+def _link_cli(exec_start: Path) -> None:
+    if CLI_LINK.exists() and not CLI_LINK.is_symlink():
+        typer.echo(f"  ⚠ {CLI_LINK} ya existe y NO es un symlink — se omite para no pisarlo.")
         return
-    ENLACE_CLI.parent.mkdir(parents=True, exist_ok=True)
-    if ENLACE_CLI.is_symlink():
-        ENLACE_CLI.unlink()
-    ENLACE_CLI.symlink_to(exec_start)
-    typer.echo(f"  ✓ {ENLACE_CLI} → {exec_start}")
+    CLI_LINK.parent.mkdir(parents=True, exist_ok=True)
+    if CLI_LINK.is_symlink():
+        CLI_LINK.unlink()
+    CLI_LINK.symlink_to(exec_start)
+    typer.echo(f"  ✓ {CLI_LINK} → {exec_start}")
 
 
 @service_app.command("uninstall")
 def uninstall() -> None:
     """Para y deshabilita el servicio, y borra la unidad (y el enlace del CLI si es nuestro)."""
-    if not _es_root():
+    if not _is_root():
         typer.echo("Hacen falta permisos de root. Corré:\n")
         typer.echo("  sudo systemctl disable --now inaki")
-        typer.echo(f"  sudo rm -f {RUTA_UNIDAD}")
+        typer.echo(f"  sudo rm -f {UNIT_PATH}")
         typer.echo("  sudo systemctl daemon-reload")
-        if ENLACE_CLI.is_symlink():
-            typer.echo(f"  sudo rm {ENLACE_CLI}")
+        if CLI_LINK.is_symlink():
+            typer.echo(f"  sudo rm {CLI_LINK}")
         return
-    if RUTA_UNIDAD.exists():
+    if UNIT_PATH.exists():
         _systemctl("disable", "--now", "inaki")
-        RUTA_UNIDAD.unlink()
+        UNIT_PATH.unlink()
         _systemctl("daemon-reload")
-        typer.echo(f"Unidad {RUTA_UNIDAD} eliminada.")
+        typer.echo(f"Unidad {UNIT_PATH} eliminada.")
     else:
-        typer.echo(f"No hay unidad en {RUTA_UNIDAD}; nada que quitar.")
-    if ENLACE_CLI.is_symlink():
-        ENLACE_CLI.unlink()
-        typer.echo(f"Enlace {ENLACE_CLI} eliminado.")
+        typer.echo(f"No hay unidad en {UNIT_PATH}; nada que quitar.")
+    if CLI_LINK.is_symlink():
+        CLI_LINK.unlink()
+        typer.echo(f"Enlace {CLI_LINK} eliminado.")

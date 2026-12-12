@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.kernel.domain.identity import ResolvedUser
 from inaki.shared.identity import IdentityScope
 
 
@@ -12,29 +12,27 @@ from inaki.shared.identity import IdentityScope
 class IIdentityGate(Protocol):
     """Resuelve quién es el remitente de un canal y canjea sus tokens de registro.
 
-    Lo consume la compuerta de un canal. ``canjear`` lanza ``TokenInvalidoError`` si el
-    token no sirve y ``CanjesAgotadosError`` si la puerta agotó sus intentos.
+    Lo consume la compuerta de un canal. ``redeem`` lanza ``InvalidTokenError`` si el
+    token no sirve y ``RedemptionsExhaustedError`` si la puerta agotó sus intentos.
     """
 
-    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
+    async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
         """El usuario dueño de la puerta, o ``None`` si no hay vínculo o está revocado."""
         ...
 
-    async def esta_bloqueado(self, canal: str, id_externo: str) -> bool:
+    async def is_blocked(self, channel: str, external_id: str) -> bool:
         """``True`` si la puerta agotó sus canjes fallidos: el canal debe callarse."""
         ...
 
-    async def canjear(
-        self, token: str, canal: str, id_externo: str, etiqueta: str, *, agent_id: str
-    ) -> UsuarioResuelto:
+    async def redeem(
+        self, token: str, channel: str, external_id: str, label: str, *, agent_id: str
+    ) -> ResolvedUser:
         """Vincula la puerta al dueño del token."""
         ...
 
 
 @runtime_checkable
-class IReetiquetadorDeIdentidad(Protocol):
+class IIdentityRelabeler(Protocol):
     """Reetiqueta la memoria de una conversación a la identidad del usuario."""
 
-    async def reetiquetar(
-        self, agent_id: str, origen: IdentityScope, destino: IdentityScope
-    ) -> int: ...
+    async def relabel(self, agent_id: str, source: IdentityScope, target: IdentityScope) -> int: ...

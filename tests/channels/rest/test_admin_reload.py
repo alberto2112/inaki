@@ -17,17 +17,17 @@ from inaki.channels.rest.schemas import DaemonReloadResponse
 HEADERS = {"X-Admin-Key": "clave-test"}
 
 
-def _app(descartados: list[str]):
+def _app(discarded: list[str]):
     container = MagicMock()
-    container.reloader.request_reload.return_value = descartados
+    container.reloader.request_reload.return_value = discarded
     return create_admin_app(container, admin_auth_key="clave-test"), container
 
 
-def test_la_respuesta_trae_lista_vacia_por_defecto():
+def test_response_has_empty_list_by_default():
     assert DaemonReloadResponse().overrides_descartados == []
 
 
-async def test_reload_devuelve_los_overrides_descartados():
+async def test_reload_returns_discarded_overrides():
     app, container = _app(["anacleto: llm.model = 'x'", "global: user.timezone = 'UTC'"])
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
@@ -41,7 +41,7 @@ async def test_reload_devuelve_los_overrides_descartados():
     container.reloader.request_reload.assert_called_once_with()
 
 
-async def test_reload_sin_overrides_devuelve_lista_vacia():
+async def test_reload_without_overrides_returns_empty_list():
     app, _ = _app([])
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
@@ -50,7 +50,7 @@ async def test_reload_sin_overrides_devuelve_lista_vacia():
     assert resp.json() == {"reloading": True, "overrides_descartados": []}
 
 
-async def test_reload_sin_auth_no_pide_el_reload():
+async def test_reload_without_auth_does_not_request_reload():
     app, container = _app(["x"])
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:

@@ -28,8 +28,8 @@ def _repo():
     return YamlRepository(config_dir=_common.get_config_dir(), agents_dir=_common.get_agents_dir())
 
 
-def _paso(numero: int, titulo: str) -> None:
-    typer.secho(f"\n[{numero}] {titulo}", bold=True)
+def _step(numero: int, title: str) -> None:
+    typer.secho(f"\n[{numero}] {title}", bold=True)
 
 
 def init(
@@ -39,7 +39,7 @@ def init(
 ) -> None:
     """Configura una instalación nueva: provider, primer agente, Telegram y modelo de embeddings."""
     from inaki.config import AgentRegistry, load_global_config
-    from inaki.config.boundary import borde_de_config
+    from inaki.config.boundary import config_boundary
     from inaki.config.ports import LayerName
     from inaki.config.schema.llm import LLMConfig
     from inaki.config.use_cases.create_agent import CreateAgentUseCase
@@ -53,20 +53,18 @@ def init(
     typer.echo(f"Inaki — configuración inicial en {home}")
 
     # --- [1] provider LLM --------------------------------------------------
-    _paso(1, "Proveedor de LLM")
-    disponibles = LLMProviderFactory.available()
+    _step(1, "Proveedor de LLM")
+    available = LLMProviderFactory.available()
     llm_default = LLMConfig()
-    typer.echo("Adapters disponibles: " + ", ".join(disponibles))
+    typer.echo("Adapters disponibles: " + ", ".join(available))
     provider = typer.prompt("Provider", default=llm_default.provider)
-    if provider not in disponibles:
+    if provider not in available:
         typer.secho(f"'{provider}' no es un adapter conocido.", fg="red", err=True)
         raise typer.Exit(code=1)
 
-    existentes: dict = (repo.read_layer(LayerName.GLOBAL).get("providers") or {}).get(
-        provider
-    ) or {}
+    existing: dict = (repo.read_layer(LayerName.GLOBAL).get("providers") or {}).get(provider) or {}
     api_key: Optional[str] = None
-    if existentes.get("api_key") and not typer.confirm(
+    if existing.get("api_key") and not typer.confirm(
         f"'{provider}' ya tiene api_key configurada. ¿Reemplazarla?", default=False
     ):
         typer.echo("  se conserva la credencial existente")
@@ -80,7 +78,7 @@ def init(
     base_url = typer.prompt(
         "Base URL (Enter para el default del adapter)", default="", show_default=False
     )
-    modelo = typer.prompt(
+    model = typer.prompt(
         "Modelo", default=llm_default.model if provider == llm_default.provider else None
     )
 
@@ -89,27 +87,27 @@ def init(
     )
 
     # --- [2] primer agente -------------------------------------------------
-    _paso(2, "Primer agente")
-    agentes = repo.list_agents()
-    crear_agente = True
-    if agentes:
-        typer.echo("Agentes existentes: " + ", ".join(agentes))
-        crear_agente = typer.confirm("¿Crear otro agente?", default=False)
-    agent_id = agentes[0] if agentes else "general"
-    if crear_agente:
+    _step(2, "Primer agente")
+    agents = repo.list_agents()
+    create_agent = True
+    if agents:
+        typer.echo("Agentes existentes: " + ", ".join(agents))
+        create_agent = typer.confirm("¿Crear otro agente?", default=False)
+    agent_id = agents[0] if agents else "general"
+    if create_agent:
         agent_id = typer.prompt("Id (slug, sin espacios)", default="general")
-        if agent_id in agentes:
+        if agent_id in agents:
             typer.secho(f"El agente '{agent_id}' ya existe.", fg="red", err=True)
             raise typer.Exit(code=1)
-        nombre = typer.prompt("Nombre", default="Inaki")
-        descripcion = typer.prompt("Descripción", default="Asistente personal")
+        name = typer.prompt("Nombre", default="Inaki")
+        description = typer.prompt("Descripción", default="Asistente personal")
         system_prompt = typer.prompt(
             "System prompt (una línea; después lo editás en el YAML)",
-            default=f"Sos {nombre}, un asistente personal.",
+            default=f"Sos {name}, un asistente personal.",
         )
 
         # --- [3] Telegram (opcional) ----------------------------------------
-        _paso(3, "Telegram (opcional)")
+        _step(3, "Telegram (opcional)")
         extra: dict = {}
         if typer.confirm("¿Conectar este agente a Telegram?", default=False):
             token = typer.prompt("Token del bot (BotFather)", hide_input=True)
@@ -118,94 +116,92 @@ def init(
 
         CreateAgentUseCase(repo).execute(
             agent_id,
-            nombre,
-            descripcion=descripcion,
+            name,
+            description=description,
             system_prompt=system_prompt,
             template_extra=extra or None,
         )
         typer.echo(f"  agente '{agent_id}' creado en {agents_dir / 'main' / agent_id}/")
     else:
-        _paso(3, "Telegram (opcional)")
+        _step(3, "Telegram (opcional)")
         typer.echo("  sin agente nuevo, no hay nada que conectar")
 
     UpdateGlobalLayerUseCase(repo).execute(
-        {"llm": {"provider": provider, "model": modelo}, "app": {"default_agent": agent_id}}
+        {"llm": {"provider": provider, "model": model}, "app": {"default_agent": agent_id}}
     )
 
     # --- validar con el loader del arranque ---------------------------------
-    with borde_de_config(str(home)):
+    with config_boundary(str(home)):
         global_cfg, global_raw = load_global_config(config_dir)
         AgentRegistry(agents_dir, global_raw)
     typer.secho("\n✓ Configuración válida.", fg="green")
 
     # --- [4] usuario operador ------------------------------------------------
-    if crear_agente:
-        _paso(4, "Usuario operador")
-        _ofrecer_operador()
+    if create_agent:
+        _step(4, "Usuario operador")
+        _offer_operator()
 
     # --- [5] modelo de embeddings -------------------------------------------
     if not no_model and global_cfg.embedding.provider == "e5_onnx":
-        _paso(5, "Modelo local de embeddings")
-        _descargar_modelo(Path(global_cfg.embedding.model_dirname))
+        _step(5, "Modelo local de embeddings")
+        _download_model(Path(global_cfg.embedding.model_dirname))
 
     typer.echo(
         "\nListo. Probá con `inaki` (chat) o instalá el servicio con `inaki service install`."
     )
 
 
-def _ofrecer_operador() -> None:
+def _offer_operator() -> None:
     """Ofrece dar de alta al operador por el MISMO camino que ``inaki users add --operator``.
 
     Quién habla con el bot ya no se declara en el YAML: se vincula con un token. El token
     se IMPRIME (es el canal de entrega del CLI) y nunca se loguea."""
-    from inaki.cli.users import _correr, _imprimir_token, _linea, _manage
-    from inaki.identity.domain.usuario import validar_slug
-    from inaki.shared.errors import UsuarioYaExisteError
+    from inaki.cli.users import _run, _print_token, _line, _manage
+    from inaki.identity.domain.user import validate_slug
+    from inaki.shared.errors import UserAlreadyExistsError
 
     if not typer.confirm("¿Crear tu usuario operador?", default=True):
         typer.echo("  sin usuarios, el bot no responde a nadie; creá uno con `inaki users add`")
         return
     while True:
-        usuario_id = typer.prompt("Id de usuario (slug: a-z, 0-9, '-'; 2 a 32)", default="admin")
+        user_id = typer.prompt("Id de usuario (slug: a-z, 0-9, '-'; 2 a 32)", default="admin")
         try:
-            validar_slug(usuario_id)
+            validate_slug(user_id)
             break
         except ValueError as exc:
             typer.secho(str(exc), fg="red", err=True)
 
-    async def _alta():
+    async def _register():
         try:
-            return await _manage().add(usuario_id, operador=True)
-        except UsuarioYaExisteError as exc:
+            return await _manage().add(user_id, operator=True)
+        except UserAlreadyExistsError as exc:
             return exc
 
-    resultado = _correr(_alta())  # otros errores de identidad cortan, como en `inaki users`
-    if isinstance(resultado, UsuarioYaExisteError):
+    result = _run(_register())  # otros errores de identidad cortan, como en `inaki users`
+    if isinstance(result, UserAlreadyExistsError):
         # Un segundo agente (o un alta previa con `inaki users add`) no es un error del
         # asistente: se avisa y se sigue con los pasos que faltan.
-        typer.echo(
-            f"  {resultado} Si es tuyo, pedí un token nuevo con `inaki users token {usuario_id}`."
-        )
+        typer.echo(f"  {result} Si es tuyo, pedí un token nuevo con `inaki users token {user_id}`.")
         return
-    usuario, token = resultado
-    typer.echo(f"  usuario creado: {_linea(usuario)}")
-    _imprimir_token(token)
+    user, token = result
+    typer.echo(f"  usuario creado: {_line(user)}")
+    _print_token(token)
     typer.echo("  Mandá el token al bot por privado, o abrí el bot y escribí `/start <token>`.")
 
 
-def _descargar_modelo(dest: Path) -> None:
+def _download_model(dest: Path) -> None:
     from inaki.embedding.download import (
-        MODELO_E5_REPO,
-        TAMANIO_APROX_MB,
-        descargar_modelo_e5,
-        modelo_e5_completo,
+        E5_MODEL_REPO,
+        APPROX_SIZE_MB,
+        download_e5_model,
+        e5_model_complete,
     )
 
-    if modelo_e5_completo(dest):
+    if e5_model_complete(dest):
         typer.echo(f"  modelo ya presente en {dest}")
         return
     if not typer.confirm(
-        f"¿Descargar {MODELO_E5_REPO} (≈{TAMANIO_APROX_MB} MB) a {dest}?", default=True
+        f"¿Descargar {E5_MODEL_REPO} (≈{APPROX_SIZE_MB} MB) a {dest}?", default=True
     ):
         typer.echo("  sin modelo, la memoria semántica no arranca; volvé a correr `inaki init`")
         return
@@ -222,16 +218,16 @@ def _descargar_modelo(dest: Path) -> None:
 
     with Progress(
         TextColumn("{task.description}"), BarColumn(), DownloadColumn(), TransferSpeedColumn()
-    ) as barra:
-        tareas: dict[str, TaskID] = {}
+    ) as bar:
+        tasks: dict[str, TaskID] = {}
 
-        def progreso(nombre: str, recibidos: int, total: int | None) -> None:
-            if nombre not in tareas:
-                tareas[nombre] = barra.add_task(nombre, total=total)
-            barra.update(tareas[nombre], completed=recibidos, total=total)
+        def progress(name: str, received: int, total: int | None) -> None:
+            if name not in tasks:
+                tasks[name] = bar.add_task(name, total=total)
+            bar.update(tasks[name], completed=received, total=total)
 
         try:
-            descargar_modelo_e5(dest, progreso=progreso)
+            download_e5_model(dest, progress=progress)
         except httpx.HTTPError as exc:
             typer.secho(f"\nNo se pudo descargar el modelo: {exc}", fg="red", err=True)
             typer.echo("Volvé a correr `inaki init` con red; los ficheros ya bajados se conservan.")

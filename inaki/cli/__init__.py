@@ -14,7 +14,7 @@ from typing import Optional
 import typer
 
 from inaki import __version__
-from inaki.channels import registrar_canales_instalados
+from inaki.channels import register_installed_channels
 from inaki.cli import admin, chat, config_web, daemon, init, send, tool
 from inaki.cli.chat import invoke_default_chat, invoke_task
 from inaki.cli.knowledge import knowledge_app
@@ -129,7 +129,7 @@ def _root(
     """Inaki — asistente personal agentico."""
     ctx.ensure_object(dict)
     # Los canales instalados registran su sección de config ANTES de cargar nada.
-    registrar_canales_instalados()
+    register_installed_channels()
     if debug:
         set_debug_override(True)
     if home is not None:

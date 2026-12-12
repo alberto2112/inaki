@@ -38,7 +38,7 @@ class IPhotoAnnotator(Protocol):
     """Protocolo duck-typed para el anotador. Lo implementa PillowPhotoAnnotator."""
 
     def draw_numbered(
-        self, image_bytes: bytes, caras: list[FaceMatch]
+        self, image_bytes: bytes, faces: list[FaceMatch]
     ) -> bytes:  # pragma: no cover
         ...
 
@@ -116,34 +116,34 @@ class ProcessPhotoUseCase:
         detections = await self._vision.detect_and_embed(image_bytes)
 
         # 3. Construir FaceMatch por cara con status según thresholds
-        face_matches = await self._construir_face_matches(detections, history_id)
+        face_matches = await self._build_face_matches(detections, history_id)
 
         # 4. Filtrar y categorizar para output
-        es_privado = chat_type == "private" and self._config.enrollment_chats == "private"
-        desconocidas = [
+        is_private = chat_type == "private" and self._config.enrollment_chats == "private"
+        unknown = [
             fm for fm in face_matches if fm.status in (MatchStatus.UNKNOWN, MatchStatus.AMBIGUOUS)
         ]
 
         # 5. Imagen anotada (solo en chat privado con caras desconocidas/ambiguas,
         #    y solo cuando el usuario NO mandó caption — analysis_only suprime el enrollment).
         annotated_image: bytes | None = None
-        if es_privado and desconocidas and not analysis_only:
-            annotated_image = self._annotator.draw_numbered(image_bytes, desconocidas)
+        if is_private and unknown and not analysis_only:
+            annotated_image = self._annotator.draw_numbered(image_bytes, unknown)
 
         # 6. Descripción de escena (siempre que haya describer; degrade graceful)
-        scene_description = await self._describir_escena(image_bytes, prompt=scene_prompt)
+        scene_description = await self._describe_scene(image_bytes, prompt=scene_prompt)
 
         # 7. Construir contexto textual en español
-        text_context = self._construir_contexto(
+        text_context = self._build_context(
             face_matches=face_matches,
             scene_description=scene_description,
-            es_privado=es_privado,
+            is_private=is_private,
             analysis_only=analysis_only,
         )
 
         # 8. Persistir metadata (incluye ignoradas para auditoría)
         if face_matches:
-            await self._persistir_metadata(
+            await self._persist_metadata(
                 detections=detections,
                 face_matches=face_matches,
                 history_id=history_id,
@@ -160,7 +160,7 @@ class ProcessPhotoUseCase:
             chat_type=chat_type,
             image_bytes=len(image_bytes),
             detections=len(detections),
-            matches=[self._resumen_match(fm) for fm in face_matches],
+            matches=[self._match_summary(fm) for fm in face_matches],
             scene=scene_description,
             text_context=text_context,
         )
@@ -175,20 +175,20 @@ class ProcessPhotoUseCase:
     # Helpers privados
     # ------------------------------------------------------------------
 
-    def _resumen_match(self, fm: FaceMatch) -> dict[str, object]:
+    def _match_summary(self, fm: FaceMatch) -> dict[str, object]:
         """Lo que la traza ``photo.analysis`` dice de cada cara, sin embeddings."""
         top: dict[str, object] | None = None
         if fm.candidates:
             persona, score = fm.candidates[0]
-            top = {"persona": self._formatear_nombre(persona), "score": round(score, 3)}
+            top = {"persona": self._format_name(persona), "score": round(score, 3)}
         return {
             "face_ref": fm.face_ref,
             "status": fm.status.value,
-            "categoria": fm.categoria,
+            "categoria": fm.category,
             "top": top,
         }
 
-    async def _construir_face_matches(
+    async def _build_face_matches(
         self,
         detections: list[FaceDetection],
         history_id: int,
@@ -207,16 +207,16 @@ class ProcessPhotoUseCase:
             face_ref = f"{history_id}#{idx}"
             embedding_np = np.asarray(detection.embedding, dtype=np.float32)
 
-            candidatos_raw = await self._face_registry.find_matches(embedding=embedding_np, k=3)
-            candidatos: list[tuple[Person, float]] = []
-            for fm in candidatos_raw:
+            raw_candidates = await self._face_registry.find_matches(embedding=embedding_np, k=3)
+            candidates: list[tuple[Person, float]] = []
+            for fm in raw_candidates:
                 if fm.candidates:
-                    candidatos.append(fm.candidates[0])
+                    candidates.append(fm.candidates[0])
 
             # Status según top candidato
-            if candidatos:
-                top_persona, top_score = candidatos[0]
-                top_categoria = top_persona.categoria
+            if candidates:
+                top_persona, top_score = candidates[0]
+                top_category = top_persona.category
                 if top_score >= match_threshold:
                     status = MatchStatus.MATCHED
                 elif top_score >= ambiguous_threshold:
@@ -224,21 +224,21 @@ class ProcessPhotoUseCase:
                 else:
                     status = MatchStatus.UNKNOWN
             else:
-                top_categoria = None
+                top_category = None
                 status = MatchStatus.UNKNOWN
 
             face_matches.append(
                 FaceMatch(
                     face_ref=face_ref,
                     bbox=detection.bbox,
-                    candidates=candidatos,
+                    candidates=candidates,
                     status=status,
-                    categoria=top_categoria,
+                    category=top_category,
                 )
             )
         return face_matches
 
-    async def _describir_escena(self, image_bytes: bytes, prompt: str | None = None) -> str | None:
+    async def _describe_scene(self, image_bytes: bytes, prompt: str | None = None) -> str | None:
         """Llama al describer si está configurado. Degrade graceful en error."""
         if self._scene_describer is None:
             return None
@@ -248,12 +248,12 @@ class ProcessPhotoUseCase:
             logger.warning("Falló la descripción de escena: %s", exc)
             return None
 
-    def _construir_contexto(
+    def _build_context(
         self,
         *,
         face_matches: list[FaceMatch],
         scene_description: str | None,
-        es_privado: bool,
+        is_private: bool,
         analysis_only: bool = False,
     ) -> str:
         """Construye el texto contextual en español para el agente.
@@ -263,78 +263,78 @@ class ProcessPhotoUseCase:
         El sender se antepone en el adapter de Telegram con el prefijo
         ``{sender} (foto): ...`` en grupos — acá no se incluye encabezado.
         """
-        secciones: list[str] = []
+        sections: list[str] = []
 
-        visibles = [fm for fm in face_matches if fm.categoria != "ignorada"]
-        visibles.sort(key=lambda fm: self._idx_de_face_ref(fm.face_ref))
+        visible = [fm for fm in face_matches if fm.category != "ignorada"]
+        visible.sort(key=lambda fm: self._idx_from_face_ref(fm.face_ref))
 
-        if visibles:
-            hay_no_identificadas = any(
-                fm.status in (MatchStatus.UNKNOWN, MatchStatus.AMBIGUOUS) for fm in visibles
+        if visible:
+            has_unidentified = any(
+                fm.status in (MatchStatus.UNKNOWN, MatchStatus.AMBIGUOUS) for fm in visible
             )
-            lineas = [f"Caras detectadas ({len(visibles)}):"]
-            for fm in visibles:
+            lines = [f"Caras detectadas ({len(visible)}):"]
+            for fm in visible:
                 idx_str = fm.face_ref.split("#")[-1] if "#" in fm.face_ref else fm.face_ref
                 if fm.status == MatchStatus.MATCHED and fm.candidates:
                     top_persona, top_score = fm.candidates[0]
-                    nombre = self._formatear_nombre(top_persona)
-                    lineas.append(
-                        f"- Cara [{idx_str}]: {nombre} — reconocida (similitud {top_score:.2f})"
+                    name = self._format_name(top_persona)
+                    lines.append(
+                        f"- Cara [{idx_str}]: {name} — reconocida (similitud {top_score:.2f})"
                     )
                 elif fm.status == MatchStatus.AMBIGUOUS and fm.candidates:
                     top_persona, top_score = fm.candidates[0]
-                    nombre = self._formatear_nombre(top_persona)
-                    if es_privado and not analysis_only:
-                        lineas.append(
-                            f"- Cara [{idx_str}]: posible match {nombre} (similitud {top_score:.2f}, no confirmado)"
+                    name = self._format_name(top_persona)
+                    if is_private and not analysis_only:
+                        lines.append(
+                            f"- Cara [{idx_str}]: posible match {name} (similitud {top_score:.2f}, no confirmado)"
                             f" — face_ref: {fm.face_ref}. Podés usar add_photo_to_person para reforzar."
                         )
                     else:
-                        lineas.append(
-                            f"- Cara [{idx_str}]: posible match {nombre} (similitud {top_score:.2f}, no confirmado)"
+                        lines.append(
+                            f"- Cara [{idx_str}]: posible match {name} (similitud {top_score:.2f}, no confirmado)"
                         )
                 else:
-                    if es_privado and not analysis_only:
-                        lineas.append(f"- Cara [{idx_str}]: desconocida — face_ref: {fm.face_ref}")
+                    if is_private and not analysis_only:
+                        lines.append(f"- Cara [{idx_str}]: desconocida — face_ref: {fm.face_ref}")
                     else:
-                        lineas.append(f"- Cara [{idx_str}]: desconocida")
+                        lines.append(f"- Cara [{idx_str}]: desconocida")
 
-            if hay_no_identificadas and not es_privado:
-                lineas.append(
+            if has_unidentified and not is_private:
+                lines.append(
                     "(El registro de nuevas personas solo está disponible en chat privado.)"
                 )
-            elif hay_no_identificadas and es_privado and not analysis_only:
-                lineas.append("Las caras no identificadas están numeradas en la imagen anotada.")
+            elif has_unidentified and is_private and not analysis_only:
+                lines.append("Las caras no identificadas están numeradas en la imagen anotada.")
 
-            secciones.append("\n".join(lineas))
+            sections.append("\n".join(lines))
 
         if scene_description is not None:
-            secciones.append(f"Descripción de la escena:\n{scene_description}")
+            sections.append(f"Descripción de la escena:\n{scene_description}")
         elif self._scene_describer is not None:
-            secciones.append("No se pudo obtener descripción de escena.")
-        elif not visibles:
-            secciones.append("(Sin descripción de escena configurada y sin caras detectadas.)")
+            sections.append("No se pudo obtener descripción de escena.")
+        elif not visible:
+            sections.append("(Sin descripción de escena configurada y sin caras detectadas.)")
 
-        return "\n\n".join(secciones)
+        return "\n\n".join(sections)
 
     @staticmethod
-    def _idx_de_face_ref(face_ref: str) -> int:
+    def _idx_from_face_ref(face_ref: str) -> int:
         try:
             return int(face_ref.split("#")[-1])
         except (ValueError, IndexError):
             return 0
 
     @staticmethod
-    def _formatear_nombre(persona: Person) -> str:
+    def _format_name(persona: Person) -> str:
         """Formatea el nombre completo de una persona para mostrar al usuario."""
-        partes: list[str] = []
-        if persona.nombre:
-            partes.append(persona.nombre)
-        if persona.apellido:
-            partes.append(persona.apellido)
-        return " ".join(partes) if partes else "(sin nombre)"
+        parts: list[str] = []
+        if persona.name:
+            parts.append(persona.name)
+        if persona.last_name:
+            parts.append(persona.last_name)
+        return " ".join(parts) if parts else "(sin nombre)"
 
-    async def _persistir_metadata(
+    async def _persist_metadata(
         self,
         *,
         detections: list[FaceDetection],
@@ -345,7 +345,7 @@ class ProcessPhotoUseCase:
         chat_id: str,
     ) -> None:
         """Serializa embeddings y guarda metadata para resolver face_ref después."""
-        embeddings_blob = self._serializar_embeddings(detections)
+        embeddings_blob = self._serialize_embeddings(detections)
         await self._metadata_repo.save(
             MessageFaceMetadata(
                 history_id=history_id,
@@ -359,7 +359,7 @@ class ProcessPhotoUseCase:
         )
 
     @staticmethod
-    def _serializar_embeddings(detections: list[FaceDetection]) -> bytes:
+    def _serialize_embeddings(detections: list[FaceDetection]) -> bytes:
         """Serializa todos los embeddings como numpy savez_compressed."""
         if not detections:
             return b""

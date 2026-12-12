@@ -44,8 +44,8 @@ dirección de dependencias es `composition root → módulos → kernel`. **Nunc
 de 2026-09, nota `refactor-modular` en [`docs/migraciones.md`](docs/migraciones.md)).
 
 La ley entre paquetes la verifica `lint-imports`. Lo único que import-linter no expresa, el
-allowlist de terceros del kernel, lo verifica `tests/kernel/test_terceros_del_kernel.py`
-(incluye `TYPE_CHECKING` e imports locales) como **ratchet**: `DEUDA_TERCEROS_KERNEL` quedó
+allowlist de terceros del kernel, lo verifica `tests/kernel/test_kernel_third_parties.py`
+(incluye `TYPE_CHECKING` e imports locales) como **ratchet**: `KERNEL_THIRD_PARTY_DEBT` quedó
 vacía el 2026-06-13. **NUNCA agregar entradas a `DEUDA_*`**; resolvé el acoplamiento con
 Settings VOs, Protocols estructurales, o reubicando el wiring al composition root.
 
@@ -127,9 +127,13 @@ Protocol en [`docs/convenciones.md`](docs/convenciones.md)).
 
 ## Convenciones de código
 
-- **Idioma del código**: variables, docstrings, comentarios y mensajes de error **en
-  español**. Las `description` de tools van en inglés (comprensión del LLM); los
-  `routing_keywords`, multilingües es/en/fr (retrieval).
+- **Idioma del código**: los identificadores (variables, funciones, métodos, clases,
+  parámetros, atributos, constantes y módulos) van **en inglés**. Los comentarios y
+  docstrings pueden ir en español; los mensajes de cara al usuario y de error siguen en
+  español. Las `description` de tools van en inglés (comprensión del LLM); los
+  `routing_keywords`, multilingües es/en/fr (retrieval). Los nombres persistidos o
+  expuestos (columnas de DB, valores de enum guardados, claves de config, campos JSON
+  de la API, flags del CLI, parámetros de tools) no se renombran sin migración.
 - **Use cases**: clases con un `execute()` async, construidas en el `wiring.py` de su módulo e inyectadas por constructor desde `inaki/app/assembly.py`.
 - **Tool results**: siempre objetos `ToolResult`, nunca strings crudos.
 - **Message roles**: enum `Role` (`Role.USER`, `Role.ASSISTANT`, …), nunca literales string.
@@ -199,7 +203,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   vivas pasan a `interrupted`, quedan consultables (`background_tasks(action=inspect)`) y el
   arranque avisa UNA vez por conversación. Y si el store no abre o no escribe, el log es
   **ERROR** que nombra la capacidad perdida, no WARNING. → `bg-delegation-transcript`
-- **NUNCA** hacer `rmtree` sobre una ruta leída de la DB sin la compuerta de `GestorDeWorkdirs.borrar`
+- **NUNCA** hacer `rmtree` sobre una ruta leída de la DB sin la compuerta de `WorkdirManager.delete`
   (absoluta, sin `..`, padre `dwss`, nombre `^[a-z0-9]{8}$`, ni la ruta ni su padre symlink):
   una fila corrupta o vieja no puede apuntar el borrado a otro lado. → `bg-delegation-transcript`
 
@@ -216,7 +220,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   es el que exige una señal externa. → `rate-limit-por-intervenciones`
 - **NUNCA** atar la persistencia de un mensaje de grupo a si dispara turno: en `listen` y
   `mention` lo que se dice es contexto y se guarda igual. Texto, audio, foto y álbum pasan
-  por el MISMO gate (`GroupFlow.es_para_otro` / `dispara_turno`); un handler de media que
+  por el MISMO gate (`GroupFlow.is_for_other` / `triggers_turn`); un handler de media que
   decide por su cuenta hace divergir la regla. En `mention`, el routing usa solo lo
   dirigido al bot (`execute(query=...)`). → `grupos-persisten-sin-turno`
 - **NUNCA** cobrarle presupuesto a un silencio: si el modelo eligió `__SKIP__`, gastar cupo
@@ -231,7 +235,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 **Tools**
 
 - **NUNCA** decidir un privilegio dentro de una tool ni por `ContextVar`: la tool declara
-  `requires_operator`, el canal decide `es_operador` y el kernel lo hace cumplir en
+  `requires_operator`, el canal decide `is_operator` y el kernel lo hace cumplir en
   `run_tool_loop`. Una delegación o un one-shot nunca hereda el privilegio. → `config-set-efimero`
 - **NUNCA** volver a decidir quién habla o quién es operador con listas de ids en la config de un
   canal: `allowed_user_ids` y `operator_user_ids` ya no existen. Operador = privado ∧ usuario
@@ -256,7 +260,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   `ITool.operation_of(kwargs)`. Una operación ausente falla cerrado y `ToolRegistry.register`
   valida la declaración. → `privilegio-por-operacion`
 - **NUNCA** aceptar un override de runtime sin validarlo con el loader del arranque y el
-  `verificar()` de las factories, ni persistirlo en disco: vive en el proceso y se pierde
+  `verify()` de las factories, ni persistirlo en disco: vive en el proceso y se pierde
   en `/reload` manual (que avisa cuáles descartó), reinicio o reload fallido. → `config-set-efimero`
 - **NUNCA** expresar qué no se cambia en runtime como lista de strings: es una marca del
   schema (`secret`, tipos de ruta, `fijo_en_runtime`). → `config-set-efimero`
@@ -273,7 +277,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   `agent_id`: el fichero de memoria es compartido entre agentes y el vecino mejor
   rankeado puede ser de otro. → `memory-tool-unificada`
 - **NUNCA** purgar los módulos de las extensiones fuera del ciclo de reload del
-  runner: `descubrir_extensiones` corre por agente, y purgar ahí duplica los
+  runner: `discover_extensions` corre por agente, y purgar ahí duplica los
   singletons de nivel módulo. Pero un reload SIN purga mezcla la skill nueva con
   la clase vieja. → `reload-refresca-extensiones`
 
@@ -304,7 +308,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   `LLMProviderFactory.create`. El camino que no usa el arranque principal es el
   que nadie prueba con la config real, y diverge en silencio (el retirado perdía
   el `type` de `providers:`). Si un consumidor necesita algo distinto, extendé la
-  factory única. La prevalidación de `config` (`set`) usa `verificar()`, la primera mitad de
+  factory única. La prevalidación de `config` (`set`) usa `verify()`, la primera mitad de
   `create`: verificar no es construir. → `llm-un-solo-camino-de-construccion`
 - **NUNCA** borrar ni renombrar un campo del schema sin migración: desde que las
   claves desconocidas abortan el arranque, quitar un campo que el bootstrap escribió
@@ -343,7 +347,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   bien" sobre lo que no arranca — peor que no tenerla. → `borde-de-config`
 - **NUNCA** salir con el mismo código por "config rota" y por "me caí": systemd solo lee
   el exit. Una config que ningún reinicio arregla sale con `EXIT_CONFIG` (78, la unidad
-  no la reinicia); un reload sale con `EXIT_REINICIAR` (1), porque el reinicio desde
+  no la reinicia); un reload sale con `EXIT_RESTART` (1), porque el reinicio desde
   disco puede arreglarlo (overrides en memoria). → `config-rota-no-reinicia`
 - **NUNCA** volver al rol implícito por presencia de campo en la config de broadcast, ni
   duplicar `auth` por rol. → `broadcast-topology-config`

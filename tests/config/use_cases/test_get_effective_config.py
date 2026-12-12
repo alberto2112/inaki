@@ -5,10 +5,10 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from inaki.config.ports import LayerName
-from inaki.config.use_cases.get_effective_config import GetEffectiveConfigUseCase, OrigenCampo
+from inaki.config.use_cases.get_effective_config import GetEffectiveConfigUseCase, FieldOrigin
 
 
-def _repo_con_capas(capas: dict[tuple, dict]) -> MagicMock:
+def _repo_with_layers(layers: dict[tuple, dict]) -> MagicMock:
     """Genera un mock que devuelve datos por (layer, agent_id)."""
     from unittest.mock import MagicMock
 
@@ -17,7 +17,7 @@ def _repo_con_capas(capas: dict[tuple, dict]) -> MagicMock:
     repo = MagicMock(spec=IConfigRepository)
 
     def read_layer(layer: LayerName, agent_id: str | None = None) -> dict:
-        return capas.get((layer, agent_id), {})
+        return layers.get((layer, agent_id), {})
 
     repo.read_layer.side_effect = read_layer
     return repo
@@ -28,50 +28,50 @@ def _repo_con_capas(capas: dict[tuple, dict]) -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
-def test_solo_global_sin_agente() -> None:
+def test_global_only_without_agent() -> None:
     """Un campo definido solo en global → origen 'global'."""
-    repo = _repo_con_capas(
+    repo = _repo_with_layers(
         {
             (LayerName.GLOBAL, None): {"llm": {"model": "claude-3"}},
         }
     )
     uc = GetEffectiveConfigUseCase(repo)
-    resultado = uc.execute(agent_id=None)
+    result = uc.execute(agent_id=None)
 
-    assert resultado.datos["llm"]["model"] == "claude-3"
-    assert resultado.origenes["llm.model"] == OrigenCampo(capa="global")
+    assert result.data["llm"]["model"] == "claude-3"
+    assert result.sources["llm.model"] == FieldOrigin(layer="global")
 
 
-def test_credenciales_globales_tienen_origen_global() -> None:
+def test_global_credentials_have_global_origin() -> None:
     """La api_key de un provider vive en global.yaml → origen 'global'.
 
     Antes había una capa ``global.secrets`` que la pisaba; ahora la credencial
     es un campo más de la capa global.
     """
-    repo = _repo_con_capas(
+    repo = _repo_with_layers(
         {
             (LayerName.GLOBAL, None): {"providers": {"groq": {"api_key": "gsk_secret"}}},
         }
     )
     uc = GetEffectiveConfigUseCase(repo)
-    resultado = uc.execute(agent_id=None)
+    result = uc.execute(agent_id=None)
 
-    assert resultado.datos["providers"]["groq"]["api_key"] == "gsk_secret"
-    assert resultado.origenes["providers.groq.api_key"] == OrigenCampo(capa="global")
+    assert result.data["providers"]["groq"]["api_key"] == "gsk_secret"
+    assert result.sources["providers.groq.api_key"] == FieldOrigin(layer="global")
 
 
-def test_capa_vacia_ignorada() -> None:
+def test_empty_layer_ignored() -> None:
     """Si una capa devuelve dict vacío, no rompe el merge."""
-    repo = _repo_con_capas(
+    repo = _repo_with_layers(
         {
             (LayerName.GLOBAL, None): {"app": {"name": "Inaki"}},
             (LayerName.AGENT, "dev"): {},
         }
     )
     uc = GetEffectiveConfigUseCase(repo)
-    resultado = uc.execute(agent_id="dev")
+    result = uc.execute(agent_id="dev")
 
-    assert resultado.datos["app"]["name"] == "Inaki"
+    assert result.data["app"]["name"] == "Inaki"
 
 
 # ---------------------------------------------------------------------------
@@ -79,54 +79,54 @@ def test_capa_vacia_ignorada() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_agent_pisa_global() -> None:
+def test_agent_overrides_global() -> None:
     """Un campo en la capa agent pisa al de global → origen 'agent'."""
-    repo = _repo_con_capas(
+    repo = _repo_with_layers(
         {
             (LayerName.GLOBAL, None): {"llm": {"model": "default-model", "temperature": 0.7}},
             (LayerName.AGENT, "dev"): {"llm": {"model": "agente-model"}},
         }
     )
     uc = GetEffectiveConfigUseCase(repo)
-    resultado = uc.execute(agent_id="dev")
+    result = uc.execute(agent_id="dev")
 
     # El agente pisa el modelo
-    assert resultado.datos["llm"]["model"] == "agente-model"
-    assert resultado.origenes["llm.model"] == OrigenCampo(capa="agent")
+    assert result.data["llm"]["model"] == "agente-model"
+    assert result.sources["llm.model"] == FieldOrigin(layer="agent")
     # La temperatura viene de global (no la pisó el agente)
-    assert resultado.datos["llm"]["temperature"] == 0.7
+    assert result.data["llm"]["temperature"] == 0.7
 
 
-def test_credenciales_del_agente_tienen_origen_agent() -> None:
+def test_agent_credentials_have_agent_origin() -> None:
     """El token del canal vive en agents/{id}.yaml → origen 'agent'.
 
     Antes había una capa ``agent.secrets`` con mayor prioridad; ahora la
     credencial es un campo más de la capa del agente.
     """
-    repo = _repo_con_capas(
+    repo = _repo_with_layers(
         {
             (LayerName.GLOBAL, None): {},
             (LayerName.AGENT, "dev"): {"channels": {"telegram": {"token": "secret-token"}}},
         }
     )
     uc = GetEffectiveConfigUseCase(repo)
-    resultado = uc.execute(agent_id="dev")
+    result = uc.execute(agent_id="dev")
 
-    assert resultado.datos["channels"]["telegram"]["token"] == "secret-token"
-    assert resultado.origenes["channels.telegram.token"] == OrigenCampo(capa="agent")
+    assert result.data["channels"]["telegram"]["token"] == "secret-token"
+    assert result.sources["channels.telegram.token"] == FieldOrigin(layer="agent")
 
 
-def test_cadena_de_capas_es_global_y_agent() -> None:
+def test_layer_chain_is_global_and_agent() -> None:
     """Con agent_id, la cadena leída es exactamente global → agent."""
-    repo = _repo_con_capas({})
+    repo = _repo_with_layers({})
     uc = GetEffectiveConfigUseCase(repo)
     uc.execute(agent_id="dev")
 
-    llamadas = [call[0][0] for call in repo.read_layer.call_args_list]
-    assert llamadas == [LayerName.GLOBAL, LayerName.AGENT]
+    calls = [call[0][0] for call in repo.read_layer.call_args_list]
+    assert calls == [LayerName.GLOBAL, LayerName.AGENT]
 
 
-def test_sin_agente_no_lee_capas_de_agente() -> None:
+def test_without_agent_does_not_read_agent_layers() -> None:
     """Con agent_id=None, no se llaman las capas de agente."""
     from unittest.mock import MagicMock
 
@@ -139,6 +139,6 @@ def test_sin_agente_no_lee_capas_de_agente() -> None:
     uc.execute(agent_id=None)
 
     # Solo debe haberse llamado la capa global
-    llamadas = [call[0][0] for call in repo.read_layer.call_args_list]
-    assert llamadas == [LayerName.GLOBAL]
-    assert LayerName.AGENT not in llamadas
+    calls = [call[0][0] for call in repo.read_layer.call_args_list]
+    assert calls == [LayerName.GLOBAL]
+    assert LayerName.AGENT not in calls

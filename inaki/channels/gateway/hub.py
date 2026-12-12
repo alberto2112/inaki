@@ -1,11 +1,11 @@
 """Hub SSE: fan-out por usuario a todos sus dispositivos, con durables y retención.
 
-Lo transitorio también puede ir a UN dispositivo (``publicar_a_dispositivo``): una llamada
+Lo transitorio también puede ir a UN dispositivo (``publish_to_device``): una llamada
 de tool de dispositivo (``device.tool_call``) solo la recibe el teléfono que la ejecuta.
 
-Un suscriptor por conexión abierta. ``publicar`` persiste ANTES de repartir cuando el
+Un suscriptor por conexión abierta. ``publish`` persiste ANTES de repartir cuando el
 evento es durable (así un reconectado lo recupera con ``Last-Event-ID``); lo transitorio
-se reparte y se olvida. ``abrir_flujo`` devuelve el iterador de chunks SSE que sirve la
+se reparte y se olvida. ``open_stream`` devuelve el iterador de chunks SSE que sirve la
 ruta ``/v1/events``.
 """
 
@@ -20,11 +20,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, overload
 
-from inaki.channels.gateway.sesiones import SqliteSesiones
+from inaki.channels.gateway.sessions import SqliteSessions
 
 logger = logging.getLogger(__name__)
 
-TIPOS_DURABLES = frozenset(
+DURABLE_TYPES = frozenset(
     {
         "message.created",
         "session.created",
@@ -35,7 +35,7 @@ TIPOS_DURABLES = frozenset(
         "unread.changed",
     }
 )
-TIPOS_TRANSITORIOS = frozenset(
+TRANSIENT_TYPES = frozenset(
     {
         "turn.started",
         "turn.thinking",
@@ -48,26 +48,26 @@ TIPOS_TRANSITORIOS = frozenset(
         "device.tool_call",
     }
 )
-TIPOS_DE_DISPOSITIVO = frozenset({"device.tool_call"})
+DEVICE_TYPES = frozenset({"device.tool_call"})
 """Transitorios que van a UN dispositivo, nunca en fan-out a todo el usuario."""
 
-_MAX_PENDIENTES = 1000
+_MAX_PENDING = 1000
 """Eventos sin consumir por conexión. Un cliente que no lee se corta (reconecta y
 recupera lo durable con ``Last-Event-ID``) en vez de crecer sin tope en memoria."""
 
-_CERRAR = object()
+_CLOSE = object()
 
-Vigente = Callable[[], Awaitable[bool]]
+Current = Callable[[], Awaitable[bool]]
 
 
-def formatear_evento(tipo: str, payload: dict[str, Any], seq: int | None) -> str:
+def format_event(kind: str, payload: dict[str, Any], seq: int | None) -> str:
     """Un evento SSE. ``id`` SOLO en los durables."""
-    datos = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    cabeza = f"id: {seq}\n" if seq is not None else ""
-    return f"event: {tipo}\ndata: {datos}\n{cabeza}\n"
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    head = f"id: {seq}\n" if seq is not None else ""
+    return f"event: {kind}\ndata: {data}\n{head}\n"
 
 
-class _Flujo:
+class _Stream:
     """Iterador SSE cuyo ``aclose`` libera al suscriptor aunque nunca haya arrancado.
 
     Un generador sin iniciar no ejecuta su ``finally``; por eso el registro se libera
@@ -75,248 +75,254 @@ class _Flujo:
     """
 
     def __init__(
-        self, generador: AsyncGenerator[str, None], liberar: Callable[[], None] | None = None
+        self, generator: AsyncGenerator[str, None], release: Callable[[], None] | None = None
     ) -> None:
-        self._generador = generador
-        self._liberar = liberar
+        self._generator = generator
+        self._release = release
 
-    def __aiter__(self) -> _Flujo:
+    def __aiter__(self) -> _Stream:
         return self
 
     async def __anext__(self) -> str:
-        return await self._generador.__anext__()
+        return await self._generator.__anext__()
 
     async def aclose(self) -> None:
-        if self._liberar is not None:
-            self._liberar()
-        await self._generador.aclose()
+        if self._release is not None:
+            self._release()
+        await self._generator.aclose()
 
 
-class _Suscriptor:
-    def __init__(self, device_id: str | None, orden: int) -> None:
-        self.cola: asyncio.Queue[Any] = asyncio.Queue(maxsize=_MAX_PENDIENTES)
+class _Subscriber:
+    def __init__(self, device_id: str | None, order: int) -> None:
+        self.tail: asyncio.Queue[Any] = asyncio.Queue(maxsize=_MAX_PENDING)
         self.device_id = device_id
-        self.orden = orden
+        self.order = order
         """Orden de apertura (creciente): el flujo más nuevo tiene el número más alto."""
 
 
-class HubEventos:
+class EventHub:
     def __init__(
         self,
-        sesiones: SqliteSesiones,
+        sessions: SqliteSessions,
         *,
-        retencion_horas: int,
-        reloj: Callable[[], datetime] | None = None,
+        retention_hours: int,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
-        self._sesiones = sesiones
-        self._retencion = timedelta(hours=retencion_horas)
-        self._reloj = reloj or (lambda: datetime.now(timezone.utc))
-        self._subs: dict[str, set[_Suscriptor]] = {}
-        self._aperturas = 0
-        self._cerrado = False
+        self._sessions = sessions
+        self._retention = timedelta(hours=retention_hours)
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._subs: dict[str, set[_Subscriber]] = {}
+        self._openings = 0
+        self._closed = False
         # Persistir + repartir en orden: dos durables concurrentes llegan en orden de ``seq``.
-        self._orden = asyncio.Lock()
+        self._order = asyncio.Lock()
 
     # --- publicar -----------------------------------------------------------------
 
     @overload
-    async def publicar(
-        self, usuario_id: str, tipo: str, payload: dict[str, Any], durable: Literal[True]
+    async def publish(
+        self, user_id: str, kind: str, payload: dict[str, Any], durable: Literal[True]
     ) -> int: ...
 
     @overload
-    async def publicar(
-        self, usuario_id: str, tipo: str, payload: dict[str, Any], durable: Literal[False] = ...
+    async def publish(
+        self, user_id: str, kind: str, payload: dict[str, Any], durable: Literal[False] = ...
     ) -> None: ...
 
-    async def publicar(
-        self, usuario_id: str, tipo: str, payload: dict[str, Any], durable: bool = False
+    async def publish(
+        self, user_id: str, kind: str, payload: dict[str, Any], durable: bool = False
     ) -> int | None:
         """Reparte ``tipo`` a todos los dispositivos del usuario; devuelve el ``seq`` si es durable."""
-        if tipo not in TIPOS_DURABLES | TIPOS_TRANSITORIOS:
-            raise ValueError(f"Tipo de evento desconocido: {tipo!r}")
-        if tipo in TIPOS_DE_DISPOSITIVO:
-            raise ValueError(f"El evento {tipo!r} va a un dispositivo: publicar_a_dispositivo.")
-        if durable != (tipo in TIPOS_DURABLES):
+        if kind not in DURABLE_TYPES | TRANSIENT_TYPES:
+            raise ValueError(f"Tipo de evento desconocido: {kind!r}")
+        if kind in DEVICE_TYPES:
+            raise ValueError(f"El evento {kind!r} va a un dispositivo: publicar_a_dispositivo.")
+        if durable != (kind in DURABLE_TYPES):
             raise ValueError(
-                f"El evento {tipo!r} {'es' if tipo in TIPOS_DURABLES else 'no es'} durable."
+                f"El evento {kind!r} {'es' if kind in DURABLE_TYPES else 'no es'} durable."
             )
         if not durable:
-            self._repartir(usuario_id, (tipo, payload, None))
+            self._distribute(user_id, (kind, payload, None))
             return None
-        async with self._orden:
-            seq = await self._sesiones.agregar_evento(usuario_id, tipo, payload, self._reloj())
-            self._repartir(usuario_id, (tipo, payload, seq))
+        async with self._order:
+            seq = await self._sessions.add_event(user_id, kind, payload, self._clock())
+            self._distribute(user_id, (kind, payload, seq))
         return seq
 
-    def publicar_a_dispositivo(
-        self, usuario_id: str, device_id: str, tipo: str, payload: dict[str, Any]
+    def publish_to_device(
+        self, user_id: str, device_id: str, kind: str, payload: dict[str, Any]
     ) -> int:
         """Reparte un transitorio SOLO a los flujos de ``device_id``. Devuelve a cuántos llegó.
 
         ``0`` = el dispositivo no tiene flujo abierto: el llamador decide qué hacer.
         """
-        if tipo not in TIPOS_DE_DISPOSITIVO:
-            raise ValueError(f"El evento {tipo!r} no es de dispositivo.")
-        entregados = 0
-        for sus in list(self._subs.get(usuario_id, ())):
-            if sus.device_id == device_id:
-                self._encolar(usuario_id, sus, (tipo, payload, None))
-                entregados += 1
-        return entregados
+        if kind not in DEVICE_TYPES:
+            raise ValueError(f"El evento {kind!r} no es de dispositivo.")
+        delivered = 0
+        for subscriptions in list(self._subs.get(user_id, ())):
+            if subscriptions.device_id == device_id:
+                self._enqueue(user_id, subscriptions, (kind, payload, None))
+                delivered += 1
+        return delivered
 
-    def dispositivos_conectados(self, usuario_id: str) -> list[str]:
+    def connected_devices(self, user_id: str) -> list[str]:
         """``device_id`` con flujo abierto del usuario, del conectado más recientemente al más viejo."""
-        ultimo: dict[str, int] = {}
-        for sus in self._subs.get(usuario_id, ()):
-            if sus.device_id is not None:
-                ultimo[sus.device_id] = max(ultimo.get(sus.device_id, -1), sus.orden)
-        return sorted(ultimo, key=lambda d: ultimo[d], reverse=True)
+        last: dict[str, int] = {}
+        for subscriptions in self._subs.get(user_id, ()):
+            if subscriptions.device_id is not None:
+                last[subscriptions.device_id] = max(
+                    last.get(subscriptions.device_id, -1), subscriptions.order
+                )
+        return sorted(last, key=lambda d: last[d], reverse=True)
 
-    def _repartir(self, usuario_id: str, item: tuple[str, dict[str, Any], int | None]) -> None:
-        for sus in list(self._subs.get(usuario_id, ())):
-            self._encolar(usuario_id, sus, item)
+    def _distribute(self, user_id: str, item: tuple[str, dict[str, Any], int | None]) -> None:
+        for subscriptions in list(self._subs.get(user_id, ())):
+            self._enqueue(user_id, subscriptions, item)
 
-    def _encolar(self, usuario_id: str, sus: _Suscriptor, item: object) -> None:
+    def _enqueue(self, user_id: str, subscriptions: _Subscriber, item: object) -> None:
         try:
-            sus.cola.put_nowait(item)
+            subscriptions.tail.put_nowait(item)
         except asyncio.QueueFull:
             # Cliente que no consume: se corta; al reconectar recupera lo durable.
-            logger.warning("Un flujo SSE no consume y se cierra (usuario %s).", usuario_id)
-            self._olvidar(usuario_id, sus)
-            while not sus.cola.empty():
-                sus.cola.get_nowait()
-            sus.cola.put_nowait(_CERRAR)
+            logger.warning("Un flujo SSE no consume y se cierra (usuario %s).", user_id)
+            self._forget(user_id, subscriptions)
+            while not subscriptions.tail.empty():
+                subscriptions.tail.get_nowait()
+            subscriptions.tail.put_nowait(_CLOSE)
 
-    def _olvidar(self, usuario_id: str, sus: _Suscriptor) -> None:
-        conjunto = self._subs.get(usuario_id)
-        if conjunto is None:
+    def _forget(self, user_id: str, subscriptions: _Subscriber) -> None:
+        collection = self._subs.get(user_id)
+        if collection is None:
             return
-        conjunto.discard(sus)
-        if not conjunto:
-            del self._subs[usuario_id]
+        collection.discard(subscriptions)
+        if not collection:
+            del self._subs[user_id]
 
-    def suscriptores(self, usuario_id: str) -> int:
-        return len(self._subs.get(usuario_id, ()))
+    def subscribers(self, user_id: str) -> int:
+        return len(self._subs.get(user_id, ()))
 
     # --- flujo --------------------------------------------------------------------
 
-    def abrir_flujo(
+    def open_stream(
         self,
-        usuario_id: str,
+        user_id: str,
         last_event_id: int | None,
-        vigente: Vigente,
-        heartbeat_segundos: float,
+        current: Current,
+        heartbeat_seconds: float,
         resync: bool = False,
         device_id: str | None = None,
-    ) -> _Flujo:
+    ) -> _Stream:
         """Registra la conexión YA (antes del primer ``anext``) y devuelve sus chunks SSE.
 
         Registrar de inmediato evita perder lo que se publique entre abrir y empezar a
-        leer: la reproducción y lo vivo se reconcilian por ``seq`` en ``_iterar``.
+        leer: la reproducción y lo vivo se reconcilian por ``seq`` en ``_iterate``.
         ``resync=True`` (un ``Last-Event-ID`` inválido) fuerza el aviso ``resync``.
         ``device_id`` identifica la conexión para lo que va a un solo dispositivo.
         """
-        if self._cerrado:
-            return _Flujo(self._vacio())
-        self._aperturas += 1
-        sus = _Suscriptor(device_id, self._aperturas)
-        self._subs.setdefault(usuario_id, set()).add(sus)
-        return _Flujo(
-            self._iterar(sus, usuario_id, last_event_id, vigente, heartbeat_segundos, resync),
-            lambda: self._olvidar(usuario_id, sus),
+        if self._closed:
+            return _Stream(self._empty())
+        self._openings += 1
+        subscriptions = _Subscriber(device_id, self._openings)
+        self._subs.setdefault(user_id, set()).add(subscriptions)
+        return _Stream(
+            self._iterate(
+                subscriptions, user_id, last_event_id, current, heartbeat_seconds, resync
+            ),
+            lambda: self._forget(user_id, subscriptions),
         )
 
     @staticmethod
-    async def _vacio() -> AsyncGenerator[str, None]:
+    async def _empty() -> AsyncGenerator[str, None]:
         return
         yield  # pragma: no cover — hace de esto un generador
 
-    async def _iterar(
+    async def _iterate(
         self,
-        sus: _Suscriptor,
-        usuario_id: str,
+        subscriptions: _Subscriber,
+        user_id: str,
         last_event_id: int | None,
-        vigente: Vigente,
-        heartbeat_segundos: float,
+        current: Current,
+        heartbeat_seconds: float,
         resync: bool,
     ) -> AsyncGenerator[str, None]:
         try:
-            ultimo = 0
+            last = 0
             if resync:
-                yield formatear_evento("resync", {}, None)
+                yield format_event("resync", {}, None)
             elif last_event_id is not None:
-                eventos = await self._sesiones.eventos_desde(usuario_id, last_event_id)
+                events = await self._sessions.events_since(user_id, last_event_id)
                 # La retención se lee DESPUÉS de los eventos: una purga que corra en medio
                 # se ve acá y nunca deja un hueco silencioso.
-                purgado = await self._sesiones.purgado_hasta()
-                if purgado > 0 and last_event_id <= purgado:
+                purged = await self._sessions.purged_until()
+                if purged > 0 and last_event_id <= purged:
                     # La retención ya se llevó algo que el cliente podría no haber visto.
-                    yield formatear_evento("resync", {}, None)
+                    yield format_event("resync", {}, None)
                 else:
-                    ultimo = last_event_id
-                    for evento in eventos:
-                        ultimo = evento.seq
-                        yield formatear_evento(evento.tipo, evento.payload, evento.seq)
-            verificado = time.monotonic()
+                    last = last_event_id
+                    for event in events:
+                        last = event.seq
+                        yield format_event(event.kind, event.payload, event.seq)
+            verified = time.monotonic()
             while True:
                 try:
-                    item = await asyncio.wait_for(sus.cola.get(), timeout=heartbeat_segundos)
+                    item = await asyncio.wait_for(
+                        subscriptions.tail.get(), timeout=heartbeat_seconds
+                    )
                 except TimeoutError:
                     # Latido: aprovecha para confirmar que el vínculo sigue vivo; si un
                     # ``unlink``/``revoke`` lo cortó, el flujo se cierra acá.
-                    if not await vigente():
+                    if not await current():
                         return
-                    verificado = time.monotonic()
+                    verified = time.monotonic()
                     yield ": ping\n\n"
                     continue
-                if item is _CERRAR:
+                if item is _CLOSE:
                     return
                 # Con tráfico continuo el timeout nunca salta: se revalida por tiempo
-                # transcurrido, como mucho cada ``heartbeat_segundos``.
-                if time.monotonic() - verificado >= heartbeat_segundos:
-                    if not await vigente():
+                # transcurrido, como mucho cada ``heartbeat_seconds``.
+                if time.monotonic() - verified >= heartbeat_seconds:
+                    if not await current():
                         return
-                    verificado = time.monotonic()
-                tipo, payload, seq = item
-                if seq is not None and seq <= ultimo:
+                    verified = time.monotonic()
+                kind, payload, seq = item
+                if seq is not None and seq <= last:
                     continue  # ya salió en la reproducción
-                yield formatear_evento(tipo, payload, seq)
+                yield format_event(kind, payload, seq)
         finally:
-            self._olvidar(usuario_id, sus)
+            self._forget(user_id, subscriptions)
 
     # --- cierre y retención -------------------------------------------------------
 
-    async def cerrar(self) -> None:
+    async def close(self) -> None:
         """Avisa ``server.restarting`` a todos y termina sus flujos. Idempotente."""
-        if self._cerrado:
+        if self._closed:
             return
-        self._cerrado = True
-        for usuario_id, conjunto in list(self._subs.items()):
-            for sus in list(conjunto):
-                self._encolar(usuario_id, sus, ("server.restarting", {}, None))
-                self._encolar(usuario_id, sus, _CERRAR)
+        self._closed = True
+        for user_id, collection in list(self._subs.items()):
+            for subscriptions in list(collection):
+                self._enqueue(user_id, subscriptions, ("server.restarting", {}, None))
+                self._enqueue(user_id, subscriptions, _CLOSE)
         # Un ``yield`` al loop para que los flujos entreguen el aviso antes de que el
         # llamador apague el servidor.
         await asyncio.sleep(0)
 
-    def reabrir(self) -> None:
-        self._cerrado = False
+    def reopen(self) -> None:
+        self._closed = False
 
-    async def purgar(self) -> int:
+    async def purge(self) -> int:
         """Borra los durables más viejos que la retención. Devuelve cuántos."""
-        return await self._sesiones.purgar_eventos(self._reloj() - self._retencion)
+        return await self._sessions.purge_events(self._clock() - self._retention)
 
-    async def bucle_purga(self, cada_segundos: float = 3600.0) -> None:
-        """Purga al arrancar y luego cada ``cada_segundos``. Se cancela en ``stop()``."""
+    async def purge_loop(self, every_seconds: float = 3600.0) -> None:
+        """Purga al arrancar y luego cada ``every_seconds``. Se cancela en ``stop()``."""
         while True:
             try:
-                borrados = await self.purgar()
-                if borrados:
-                    logger.info("Gateway: %d eventos vencidos purgados.", borrados)
+                deleted_items = await self.purge()
+                if deleted_items:
+                    logger.info("Gateway: %d eventos vencidos purgados.", deleted_items)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 — la purga no puede tumbar el canal
                 logger.exception("Gateway: falló la purga de eventos; se reintenta luego.")
             with contextlib.suppress(TimeoutError):
-                await asyncio.sleep(cada_segundos)
+                await asyncio.sleep(every_seconds)

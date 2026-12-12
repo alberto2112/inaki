@@ -2,7 +2,7 @@
 
 Un canal conoce ``inaki.config`` por contrato (registra su sección), así que
 este fichero no necesita excepción: es la factory del canal. El composition
-root lo llama con lo que el bot consume de otros módulos (``FuentesDelBot``) y
+root lo llama con lo que el bot consume de otros módulos (``BotSources``) y
 recibe piezas armadas; nunca sabe cómo se decide el rol del broadcast ni qué
 tools registra un agente con token.
 """
@@ -73,18 +73,18 @@ def build_telegram_channel_settings(
     """
     if tg_cfg is None:
         return TelegramChannelSettings()
-    grupos = tg_cfg.groups
+    groups = tg_cfg.groups
     group_settings = (
         TelegramGroupSettings(
-            behavior=grupos.behavior,
-            bot_username=grupos.bot_username,
-            rate_limiter=grupos.rate_limiter,
-            rate_limiter_window=grupos.rate_limiter_window,
-            min_delay=grupos.min_delay_response,
-            max_delay=grupos.max_delay_response,
-            reactions=(tg_cfg.reactions if grupos.reactions is None else bool(grupos.reactions)),
+            behavior=groups.behavior,
+            bot_username=groups.bot_username,
+            rate_limiter=groups.rate_limiter,
+            rate_limiter_window=groups.rate_limiter_window,
+            min_delay=groups.min_delay_response,
+            max_delay=groups.max_delay_response,
+            reactions=(tg_cfg.reactions if groups.reactions is None else bool(groups.reactions)),
         )
-        if grupos is not None
+        if groups is not None
         else TelegramGroupSettings(reactions=tg_cfg.reactions)
     )
     emit_cfg = tg_cfg.broadcast.emit if tg_cfg.broadcast is not None else None
@@ -117,7 +117,7 @@ def build_telegram_bot_settings(cfg: AgentConfig) -> TelegramBotSettings:
     )
 
 
-class FuentesDelBot(Protocol):
+class BotSources(Protocol):
     """Lo que el bot consume de un agente ya wireado (scheduler, fotos, tools).
 
     Estructural: lo satisface el ``AgentRuntime`` (y el borrador del ensamblador).
@@ -138,33 +138,31 @@ class FuentesDelBot(Protocol):
     tools: IToolExecutor
 
 
-def build_telegram_bot_ports(
-    fuente: FuentesDelBot, identity_gate: IIdentityGate
-) -> TelegramBotPorts:
+def build_telegram_bot_ports(source: BotSources, identity_gate: IIdentityGate) -> TelegramBotPorts:
     """Snapshot de las dependencias del bot. Llamar DESPUÉS de las fases de
     wiring (scheduler, photos, telegram tools): los campos opcionales capturan
     el valor wired, no una referencia al agente.
 
     ``identity_gate`` es harness-global (no sale del agente): lo reparte el composition
     root a cada bot."""
-    registro = fuente.channel_outbound_registry
+    registry = source.channel_outbound_registry
     return TelegramBotPorts(
-        run_agent=fuente.run_agent,
-        history=fuente.history,
-        scope_registry=fuente.scope_registry,
+        run_agent=source.run_agent,
+        history=source.history,
+        scope_registry=source.scope_registry,
         identity_gate=identity_gate,
-        consolidate_memory=fuente.consolidate_memory,
-        reconcile_memory=fuente.reconcile_memory,
-        schedule_task=fuente.schedule_task,
-        manual_task_runner=fuente.manual_task_runner,
-        process_photo=fuente.process_photo,
-        transcribe_audio=fuente.transcribe_audio,
-        telegram_file_repo=fuente.telegram_file_repo,
-        telegram_file_downloader=fuente.telegram_file_downloader,
+        consolidate_memory=source.consolidate_memory,
+        reconcile_memory=source.reconcile_memory,
+        schedule_task=source.schedule_task,
+        manual_task_runner=source.manual_task_runner,
+        process_photo=source.process_photo,
+        transcribe_audio=source.transcribe_audio,
+        telegram_file_repo=source.telegram_file_repo,
+        telegram_file_downloader=source.telegram_file_downloader,
         channel_outbound=(
-            registro.get("telegram") if "telegram" in registro.list_channels() else None
+            registry.get("telegram") if "telegram" in registry.list_channels() else None
         ),
-        tools=fuente.tools,
+        tools=source.tools,
     )
 
 
@@ -199,14 +197,14 @@ def build_broadcast(agent_cfg: AgentConfig) -> TelegramAgentResources | None:
         return None
     flags = build_telegram_channel_settings(tg_cfg).emit
     groups_cfg = tg_cfg.groups
-    autonomo = groups_cfg is not None and groups_cfg.behavior == "autonomous"
+    standalone = groups_cfg is not None and groups_cfg.behavior == "autonomous"
     rate_limit = GroupRateLimit(
-        enabled=autonomo,
+        enabled=standalone,
         agent_id=agent_cfg.id,
         max_count=groups_cfg.rate_limiter if groups_cfg is not None else 0,
         window_seconds=groups_cfg.rate_limiter_window if groups_cfg is not None else 1,
     )
-    if autonomo:
+    if standalone:
         assert groups_cfg is not None  # narrowing: autonomo lo implica
         startup_event(
             logger,

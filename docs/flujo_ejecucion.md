@@ -215,7 +215,7 @@ when and with what. Five explicit passes:
 
 Late binding: the router, the dispatcher and the Telegram tools must resolve an
 agent or a bot AT RUNTIME, before the runtimes exist. They receive an empty dict
-that pass 5 fills (`_Registros`): same object, content arrives at the end.
+that pass 5 fills (`_Registries`): same object, content arrives at the end.
 
 **Note:** use cases never receive `AgentConfig` — each one declares its parameters
 as a frozen settings VO (`inaki/kernel/domain/agent_settings.py`); the
@@ -234,7 +234,7 @@ orphans left by a crash (`running` → `interrupted`), prunes by age/count (`awa
 by age, outside the "last 20" ranking), rehydrates the `delivery_failed` and `awaiting_input` ones
 (the latter with their pending question) and sweeps unreferenced `dwss/*` workdirs; `stop()` marks
 the live tasks `interrupted` without dispatching and leaves `awaiting_input` untouched. The
-bootstrap `al_arrancar` hook (`avisos_de_background`, composed with `componer_al_arrancar`) only
+bootstrap `on_startup` hook (`background_warnings`, composed with `compose_on_startup`) only
 *schedules* one grouped notice per conversation (interrupted tasks and still-unannounced pending
 questions together), so channel startup is never blocked by it.
 

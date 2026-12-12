@@ -23,15 +23,15 @@ class Person(BaseModel):
     """
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    nombre: str | None = None
+    name: str | None = None
     """None para personas ignoradas (skip_face). Obligatorio para personas conocidas."""
-    apellido: str | None = None
-    fecha_nacimiento: str | None = None
+    last_name: str | None = None
+    birth_date: str | None = None
     """Fecha en formato ISO YYYY-MM-DD."""
-    relacion: str | None = None
+    relationship: str | None = None
     """Relación libre: 'hijo', 'amigo', 'colega', etc."""
     notes: str | None = None
-    categoria: str | None = None
+    category: str | None = None
     """None = persona normal conocida. 'ignorada' = marcada vía skip_face.
     Extensible: 'extra_de_fondo', 'desconocida_confirmada', etc."""
     embeddings_count: int = 0
@@ -86,7 +86,7 @@ class FaceMatch(BaseModel):
     candidates: list[tuple[Person, float]]
     """Lista de candidatos (Persona, score_similitud) ordenados por score desc."""
     status: MatchStatus
-    categoria: str | None = None
+    category: str | None = None
     """Categoría del mejor candidato. Propagado de Person.categoria.
     None si no hay candidatos o el mejor es una persona normal."""
 

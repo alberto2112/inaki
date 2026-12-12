@@ -28,14 +28,14 @@ import typer
 
 from inaki.cli import _common
 
-HOSTS_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
-def es_loopback(host: str) -> bool:
-    return host in HOSTS_LOOPBACK
+def is_loopback(host: str) -> bool:
+    return host in LOOPBACK_HOSTS
 
 
-def construir_app(*, host: str, auth_key: str | None) -> Any:
+def build_app(*, host: str, auth_key: str | None) -> Any:
     """El FastAPI standalone. Fuera de loopback, ``auth_key`` es obligatoria.
 
     Raises:
@@ -49,7 +49,7 @@ def construir_app(*, host: str, auth_key: str | None) -> Any:
 
     app = FastAPI(title="Inaki — Config")
     app.state.config_web = build_config_web(daemon=False)
-    if es_loopback(host):
+    if is_loopback(host):
         # La dependencia se anula acá, en el composition root; el router queda
         # idéntico al del daemon.
         app.state.admin_auth_key = None
@@ -84,19 +84,19 @@ def web(
     import uvicorn
 
     auth_key: str | None = None
-    if not es_loopback(host):
+    if not is_loopback(host):
         from inaki.config import load_global_config
-        from inaki.config.boundary import borde_de_config
+        from inaki.config.boundary import config_boundary
 
         config_dir, _ = _common.resolve_dirs()
-        with borde_de_config(str(config_dir)):
+        with config_boundary(str(config_dir)):
             global_cfg, _ = load_global_config(config_dir)
         auth_key = global_cfg.admin.auth_key
     try:
-        app = construir_app(host=host, auth_key=auth_key)
+        app = build_app(host=host, auth_key=auth_key)
     except ValueError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=1) from exc
-    modo = "sin auth (loopback)" if es_loopback(host) else "con X-Admin-Key (admin.auth_key)"
-    typer.echo(f"UI de config en http://{host}:{port}/admin/config/ui — {modo}. Ctrl+C para salir.")
+    mode = "sin auth (loopback)" if is_loopback(host) else "con X-Admin-Key (admin.auth_key)"
+    typer.echo(f"UI de config en http://{host}:{port}/admin/config/ui — {mode}. Ctrl+C para salir.")
     uvicorn.run(app, host=host, port=port, log_level="warning")

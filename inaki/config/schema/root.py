@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from inaki.config.channels import canal_registrado, canales_registrados
+from inaki.config.channels import registered_channel, registered_channels
 from inaki.config.schema._base import _ConfigBaseModel
 from inaki.config.schema.admin import AdminConfig
 from inaki.config.schema.app import AppConfig
@@ -31,7 +31,7 @@ from inaki.config.schema.transcription import TranscriptionConfig
 from inaki.config.schema.user import UserConfig
 from inaki.config.schema.workspace import WorkspaceConfig
 
-_ModeloCanal = TypeVar("_ModeloCanal", bound=BaseModel)
+_ChannelModel = TypeVar("_ChannelModel", bound=BaseModel)
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +157,7 @@ class AgentConfig(_ConfigBaseModel):
     """Adapters de canal del agente, indexados por su clave en ``channels:``.
 
     Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá
-    **ya validados y coercionados a su modelo Pydantic** por ``_validar_channels``.
+    **ya validados y coercionados a su modelo Pydantic** por ``_validate_channels``.
     Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para
     iterar o preguntar qué canales declaró el agente.
 
@@ -174,7 +174,7 @@ class AgentConfig(_ConfigBaseModel):
 
     @field_validator("channels", mode="before")
     @classmethod
-    def _validar_channels(cls, value: Any) -> Any:
+    def _validate_channels(cls, value: Any) -> Any:
         """Valida cada bloque de canal contra el modelo que registró su canal.
 
         Es la ÚNICA puerta de validación de canales, y por eso vive acá y no en
@@ -191,40 +191,40 @@ class AgentConfig(_ConfigBaseModel):
         if not isinstance(value, dict):
             return value
 
-        resultado: dict[str, Any] = {}
-        for nombre, bloque in value.items():
-            registrado = canal_registrado(nombre)
-            if registrado is None:
-                conocidos = ", ".join(canales_registrados()) or "(ninguno registrado)"
+        result: dict[str, Any] = {}
+        for name, block in value.items():
+            registered = registered_channel(name)
+            if registered is None:
+                known = ", ".join(registered_channels()) or "(ninguno registrado)"
                 raise ValueError(
-                    f"channels.{nombre}: canal desconocido. Canales soportados: {conocidos}."
+                    f"channels.{name}: canal desconocido. Canales soportados: {known}."
                 )
-            schema = registrado.modelo
-            if isinstance(bloque, schema):
-                resultado[nombre] = bloque
+            schema = registered.model
+            if isinstance(block, schema):
+                result[name] = block
                 continue
-            if bloque is None:
-                bloque = {}
-            if not isinstance(bloque, dict):
+            if block is None:
+                block = {}
+            if not isinstance(block, dict):
                 raise ValueError(
-                    f"channels.{nombre}: se esperaba un bloque de config (mapa), "
-                    f"recibido {type(bloque).__name__}."
+                    f"channels.{name}: se esperaba un bloque de config (mapa), "
+                    f"recibido {type(block).__name__}."
                 )
             try:
-                resultado[nombre] = schema.model_validate(bloque)
+                result[name] = schema.model_validate(block)
             except ValidationError as exc:
-                raise ValueError(f"channels.{nombre}: {exc}") from exc
-        return resultado
+                raise ValueError(f"channels.{name}: {exc}") from exc
+        return result
 
-    def canal(self, nombre: str, modelo: type[_ModeloCanal]) -> _ModeloCanal | None:
+    def channel(self, name: str, model: type[_ChannelModel]) -> _ChannelModel | None:
         """Bloque ``channels.<nombre>`` tipado como ``modelo``, o ``None`` si no lo declara.
 
         El schema raíz no tiene un campo por canal: los canales se registran desde
         fuera (``inaki.config.channels``) y cada uno expone su accesor
         (``inaki.channels.telegram.config.telegram_config``) sobre este método.
         """
-        bloque = self.channels.get(nombre)
-        return bloque if isinstance(bloque, modelo) else None
+        block = self.channels.get(name)
+        return block if isinstance(block, model) else None
 
 
 class GlobalConfig(_ConfigBaseModel):
@@ -367,49 +367,49 @@ class GlobalConfig(_ConfigBaseModel):
 
     @field_validator("listeners", mode="before")
     @classmethod
-    def _validar_listeners(cls, value: Any) -> Any:
-        """Valida cada bloque de ``listeners`` contra el ``modelo_global`` de su canal.
+    def _validate_listeners(cls, value: Any) -> Any:
+        """Valida cada bloque de ``listeners`` contra el ``global_model`` de su canal.
 
-        Misma forma que ``AgentConfig._validar_channels``, y por la misma razón es la
+        Misma forma que ``AgentConfig._validate_channels``, y por la misma razón es la
         única puerta: cubre el loader, el admin server y los tests. El módulo config
         no conoce ningún canal; lo que sabe lo trae el registro.
         """
         if not isinstance(value, dict):
             return value
 
-        resultado: dict[str, Any] = {}
-        for nombre, bloque in value.items():
-            registrado = canal_registrado(nombre)
-            schema = registrado.modelo_global if registrado is not None else None
+        result: dict[str, Any] = {}
+        for name, block in value.items():
+            registered = registered_channel(name)
+            schema = registered.global_model if registered is not None else None
             if schema is None:
-                validos = ", ".join(
-                    n for n, c in canales_registrados().items() if c.modelo_global is not None
+                valid = ", ".join(
+                    n for n, c in registered_channels().items() if c.global_model is not None
                 )
                 raise ValueError(
-                    f"listeners.{nombre}: no es un canal con listener. "
-                    f"Listeners soportados: {validos or '(ninguno registrado)'}."
+                    f"listeners.{name}: no es un canal con listener. "
+                    f"Listeners soportados: {valid or '(ninguno registrado)'}."
                 )
-            if isinstance(bloque, schema):
-                resultado[nombre] = bloque
+            if isinstance(block, schema):
+                result[name] = block
                 continue
-            if bloque is None:
-                bloque = {}
-            if not isinstance(bloque, dict):
+            if block is None:
+                block = {}
+            if not isinstance(block, dict):
                 raise ValueError(
-                    f"listeners.{nombre}: se esperaba un bloque de config (mapa), "
-                    f"recibido {type(bloque).__name__}."
+                    f"listeners.{name}: se esperaba un bloque de config (mapa), "
+                    f"recibido {type(block).__name__}."
                 )
             try:
-                resultado[nombre] = schema.model_validate(bloque)
+                result[name] = schema.model_validate(block)
             except ValidationError as exc:
-                raise ValueError(f"listeners.{nombre}: {exc}") from exc
-        return resultado
+                raise ValueError(f"listeners.{name}: {exc}") from exc
+        return result
 
-    def listener(self, nombre: str, modelo: type[_ModeloCanal]) -> _ModeloCanal | None:
+    def listener(self, name: str, model: type[_ChannelModel]) -> _ChannelModel | None:
         """Bloque ``listeners.<nombre>`` tipado como ``modelo``, o ``None`` si no lo declara.
 
         Gemelo de ``AgentConfig.canal``: cada canal con listener expone su accesor
         sobre este método.
         """
-        bloque = self.listeners.get(nombre)
-        return bloque if isinstance(bloque, modelo) else None
+        block = self.listeners.get(name)
+        return block if isinstance(block, model) else None

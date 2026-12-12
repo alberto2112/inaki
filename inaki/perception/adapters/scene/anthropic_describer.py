@@ -16,7 +16,7 @@ import logging
 
 import httpx
 
-from inaki.perception.adapters.scene._media_type import detectar_media_type
+from inaki.perception.adapters.scene._media_type import detect_media_type
 from inaki.perception.ports.scene import ISceneDescriberPort
 from inaki.shared.errors import SceneDescriptionError
 
@@ -45,7 +45,7 @@ class AnthropicSceneDescriberAdapter(ISceneDescriberPort):
         prompt_template: str | None = None,
     ) -> None:
         self._api_key = api_key
-        self._modelo = model
+        self._model = model
         self._prompt_template = prompt_template
         self._headers = {
             "x-api-key": api_key,
@@ -78,14 +78,14 @@ class AnthropicSceneDescriberAdapter(ISceneDescriberPort):
             SceneDescriptionError: Si el formato no es soportado, o si Anthropic
                 falla, timeout o error HTTP.
         """
-        texto_prompt = self._resolver_prompt(prompt)
-        media_type = detectar_media_type(image_bytes)
-        datos_b64 = base64.b64encode(image_bytes).decode()
+        prompt_text = self._resolver_prompt(prompt)
+        media_type = detect_media_type(image_bytes)
+        b64_data = base64.b64encode(image_bytes).decode()
 
         payload = {
-            "model": self._modelo,
+            "model": self._model,
             "max_tokens": _MAX_TOKENS,
-            "system": texto_prompt,
+            "system": prompt_text,
             "messages": [
                 {
                     "role": "user",
@@ -95,7 +95,7 @@ class AnthropicSceneDescriberAdapter(ISceneDescriberPort):
                             "source": {
                                 "type": "base64",
                                 "media_type": media_type,
-                                "data": datos_b64,
+                                "data": b64_data,
                             },
                         },
                     ],
@@ -104,26 +104,26 @@ class AnthropicSceneDescriberAdapter(ISceneDescriberPort):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=60) as cliente:
-                respuesta = await cliente.post(
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.post(
                     _ENDPOINT,
                     headers=self._headers,
                     json=payload,
                 )
-                respuesta.raise_for_status()
-                datos = respuesta.json()
+                response.raise_for_status()
+                data = response.json()
         except httpx.HTTPStatusError as exc:
-            cuerpo = exc.response.text[:500]
+            body = exc.response.text[:500]
             raise SceneDescriptionError(
-                f"Anthropic HTTP {exc.response.status_code}: {cuerpo}"
+                f"Anthropic HTTP {exc.response.status_code}: {body}"
             ) from exc
         except httpx.HTTPError as exc:
             raise SceneDescriptionError(f"Error de conexión con Anthropic: {exc}") from exc
 
         try:
-            texto = datos["content"][0]["text"]
+            text = data["content"][0]["text"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise SceneDescriptionError(f"Respuesta de Anthropic inesperada: {datos}") from exc
+            raise SceneDescriptionError(f"Respuesta de Anthropic inesperada: {data}") from exc
 
-        logger.info("Anthropic escena descrita: %d chars", len(texto))
-        return texto
+        logger.info("Anthropic escena descrita: %d chars", len(text))
+        return text

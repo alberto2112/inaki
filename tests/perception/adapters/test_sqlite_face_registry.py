@@ -61,7 +61,7 @@ async def registry(db_path) -> SqliteFaceRegistryAdapter:
 # ---------------------------------------------------------------------------
 
 
-async def test_schema_meta_dimension_mismatch_lanza_error(db_path):
+async def test_schema_meta_dimension_mismatch_raises_error(db_path):
     """Si la DB ya tiene dim=512 y se intenta abrir con dim=256, debe lanzar EmbeddingDimensionMismatchError."""
     # Crear DB con dim=512
     r1 = SqliteFaceRegistryAdapter(db_path=db_path, embedding_dim=512)
@@ -80,21 +80,21 @@ async def test_schema_meta_dimension_mismatch_lanza_error(db_path):
 
 async def test_register_person_normal(registry):
     persona = await registry.register_person(
-        nombre="Ana",
-        apellido="García",
-        fecha_nacimiento=None,
-        relacion="amiga",
+        name="Ana",
+        last_name="García",
+        birth_date=None,
+        relationship="amiga",
         embedding=_rand_embedding(0),
         source_history_id=1,
         source_face_ref="1#0",
-        categoria=None,
+        category=None,
     )
 
     assert persona.id is not None
-    assert persona.nombre == "Ana"
-    assert persona.apellido == "García"
-    assert persona.relacion == "amiga"
-    assert persona.categoria is None
+    assert persona.name == "Ana"
+    assert persona.last_name == "García"
+    assert persona.relationship == "amiga"
+    assert persona.category is None
     assert persona.embeddings_count == 1
 
 
@@ -103,20 +103,20 @@ async def test_register_person_normal(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_register_person_ignorada(registry):
+async def test_register_person_ignored(registry):
     persona = await registry.register_person(
-        nombre=None,
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name=None,
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(1),
         source_history_id=2,
         source_face_ref="2#0",
-        categoria="ignorada",
+        category="ignorada",
     )
 
-    assert persona.nombre is None
-    assert persona.categoria == "ignorada"
+    assert persona.name is None
+    assert persona.category == "ignorada"
     assert persona.embeddings_count == 1
 
 
@@ -125,12 +125,12 @@ async def test_register_person_ignorada(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_add_embedding_actualiza_count(registry):
+async def test_add_embedding_updates_count(registry):
     persona = await registry.register_person(
-        nombre="Luis",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Luis",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=10,
         source_face_ref="10#0",
@@ -144,20 +144,20 @@ async def test_add_embedding_actualiza_count(registry):
         source_face_ref="11#0",
     )
 
-    actualizada = await registry.get_person(persona.id)
-    assert actualizada is not None
-    assert actualizada.embeddings_count == 2
+    updated = await registry.get_person(persona.id)
+    assert updated is not None
+    assert updated.embeddings_count == 2
 
 
-async def test_add_embedding_aparece_en_find_matches(registry):
+async def test_add_embedding_appears_in_find_matches(registry):
     """El embedding añadido debe poder ser recuperado vía find_matches."""
     # Persona con embedding conocido
     embedding_target = _rand_embedding(seed=42)
     persona = await registry.register_person(
-        nombre="Target",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Target",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=embedding_target,
         source_history_id=20,
         source_face_ref="20#0",
@@ -177,25 +177,25 @@ async def test_add_embedding_aparece_en_find_matches(registry):
 async def test_find_matches_top_k(registry):
     """find_matches retorna hasta k resultados, ordenados por similitud desc."""
     # Registrar 3 personas con embeddings distintos
-    personas = []
+    people = []
     for i in range(3):
         p = await registry.register_person(
-            nombre=f"Persona{i}",
-            apellido=None,
-            fecha_nacimiento=None,
-            relacion=None,
+            name=f"Persona{i}",
+            last_name=None,
+            birth_date=None,
+            relationship=None,
             embedding=_rand_embedding(seed=i * 10),
             source_history_id=i,
             source_face_ref=f"{i}#0",
         )
-        personas.append(p)
+        people.append(p)
 
     query = _rand_embedding(seed=0)  # igual al primero
     matches = await registry.find_matches(embedding=query, k=2)
 
     assert len(matches) <= 2
     # El primer match debe ser la persona 0 (mismo embedding)
-    assert matches[0].candidates[0][0].id == personas[0].id
+    assert matches[0].candidates[0][0].id == people[0].id
 
 
 # ---------------------------------------------------------------------------
@@ -203,24 +203,24 @@ async def test_find_matches_top_k(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_find_matches_incluye_ignoradas(registry):
+async def test_find_matches_includes_ignored(registry):
     """find_matches debe retornar ignoradas con categoria='ignorada' en el FaceMatch."""
-    embedding_ignorada = _rand_embedding(seed=99)
-    persona_ignorada = await registry.register_person(
-        nombre=None,
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
-        embedding=embedding_ignorada,
+    ignored_embedding = _rand_embedding(seed=99)
+    ignored_person = await registry.register_person(
+        name=None,
+        last_name=None,
+        birth_date=None,
+        relationship=None,
+        embedding=ignored_embedding,
         source_history_id=99,
         source_face_ref="99#0",
-        categoria="ignorada",
+        category="ignorada",
     )
 
-    matches = await registry.find_matches(embedding=embedding_ignorada, k=1)
+    matches = await registry.find_matches(embedding=ignored_embedding, k=1)
     assert len(matches) == 1
-    assert matches[0].candidates[0][0].id == persona_ignorada.id
-    assert matches[0].candidates[0][0].categoria == "ignorada"
+    assert matches[0].candidates[0][0].id == ignored_person.id
+    assert matches[0].candidates[0][0].category == "ignorada"
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +228,7 @@ async def test_find_matches_incluye_ignoradas(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_find_matches_registro_vacio(registry):
+async def test_find_matches_empty_registry(registry):
     matches = await registry.find_matches(embedding=_rand_embedding(0), k=3)
     assert matches == []
 
@@ -238,31 +238,31 @@ async def test_find_matches_registro_vacio(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_list_persons_excluye_ignoradas(registry):
+async def test_list_persons_excludes_ignored(registry):
     await registry.register_person(
-        nombre="Normal",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Normal",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=1,
         source_face_ref="1#0",
-        categoria=None,
+        category=None,
     )
     await registry.register_person(
-        nombre=None,
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name=None,
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(1),
         source_history_id=2,
         source_face_ref="2#0",
-        categoria="ignorada",
+        category="ignorada",
     )
 
-    personas = await registry.list_persons(incluir_ignoradas=False)
-    assert len(personas) == 1
-    assert personas[0].nombre == "Normal"
+    people = await registry.list_persons(include_ignored=False)
+    assert len(people) == 1
+    assert people[0].name == "Normal"
 
 
 # ---------------------------------------------------------------------------
@@ -270,30 +270,30 @@ async def test_list_persons_excluye_ignoradas(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_list_persons_incluir_ignoradas(registry):
+async def test_list_persons_include_ignored(registry):
     await registry.register_person(
-        nombre="Normal",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Normal",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=1,
         source_face_ref="1#0",
-        categoria=None,
+        category=None,
     )
     await registry.register_person(
-        nombre=None,
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name=None,
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(1),
         source_history_id=2,
         source_face_ref="2#0",
-        categoria="ignorada",
+        category="ignorada",
     )
 
-    personas = await registry.list_persons(incluir_ignoradas=True)
-    assert len(personas) == 2
+    people = await registry.list_persons(include_ignored=True)
+    assert len(people) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -301,12 +301,12 @@ async def test_list_persons_incluir_ignoradas(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_forget_person_elimina_todo(registry):
+async def test_forget_person_removes_all(registry):
     persona = await registry.register_person(
-        nombre="Borrar",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Borrar",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=100,
         source_face_ref="100#0",
@@ -315,8 +315,8 @@ async def test_forget_person_elimina_todo(registry):
 
     await registry.forget_person(person_id)
 
-    recuperada = await registry.get_person(person_id)
-    assert recuperada is None
+    recovered = await registry.get_person(person_id)
+    assert recovered is None
 
     # find_matches ya no debe retornar la persona borrada
     matches = await registry.find_matches(embedding=_rand_embedding(0), k=3)
@@ -332,30 +332,30 @@ async def test_forget_person_elimina_todo(registry):
 
 async def test_merge_persons(registry):
     source = await registry.register_person(
-        nombre="Source",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Source",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(10),
         source_history_id=200,
         source_face_ref="200#0",
     )
     target = await registry.register_person(
-        nombre="Target",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Target",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(20),
         source_history_id=201,
         source_face_ref="201#0",
     )
 
-    target_actualizado = await registry.merge_persons(source_id=source.id, target_id=target.id)
+    updated_target = await registry.merge_persons(source_id=source.id, target_id=target.id)
 
     # Source debe haber sido eliminado
     assert await registry.get_person(source.id) is None
     # Target debe tener 2 embeddings
-    assert target_actualizado.embeddings_count == 2
+    assert updated_target.embeddings_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -365,26 +365,26 @@ async def test_merge_persons(registry):
 
 async def test_update_person_metadata(registry):
     persona = await registry.register_person(
-        nombre="Juan",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Juan",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=300,
         source_face_ref="300#0",
     )
 
-    actualizada = await registry.update_person_metadata(
+    updated = await registry.update_person_metadata(
         person_id=persona.id,
         apellido="Pérez",
         relacion="amigo",
         notes="conocido del trabajo",
     )
 
-    assert actualizada.nombre == "Juan"  # sin cambiar
-    assert actualizada.apellido == "Pérez"
-    assert actualizada.relacion == "amigo"
-    assert actualizada.notes == "conocido del trabajo"
+    assert updated.name == "Juan"  # sin cambiar
+    assert updated.last_name == "Pérez"
+    assert updated.relationship == "amigo"
+    assert updated.notes == "conocido del trabajo"
 
 
 # ---------------------------------------------------------------------------
@@ -392,26 +392,26 @@ async def test_update_person_metadata(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_get_person_existente(registry):
+async def test_get_person_existing(registry):
     persona = await registry.register_person(
-        nombre="María",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="María",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=400,
         source_face_ref="400#0",
     )
 
-    recuperada = await registry.get_person(persona.id)
-    assert recuperada is not None
-    assert recuperada.id == persona.id
-    assert recuperada.nombre == "María"
+    recovered = await registry.get_person(persona.id)
+    assert recovered is not None
+    assert recovered.id == persona.id
+    assert recovered.name == "María"
 
 
-async def test_get_person_inexistente(registry):
-    resultado = await registry.get_person("id-que-no-existe-uuid-falso")
-    assert resultado is None
+async def test_get_person_nonexistent(registry):
+    result = await registry.get_person("id-que-no-existe-uuid-falso")
+    assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -419,15 +419,15 @@ async def test_get_person_inexistente(registry):
 # ---------------------------------------------------------------------------
 
 
-async def test_get_centroid_promedio_de_embeddings(registry):
+async def test_get_centroid_average_of_embeddings(registry):
     emb1 = _rand_embedding(seed=0)
     emb2 = _rand_embedding(seed=1)
 
     persona = await registry.register_person(
-        nombre="Persona",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="Persona",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=emb1,
         source_history_id=500,
         source_face_ref="500#0",
@@ -439,32 +439,32 @@ async def test_get_centroid_promedio_de_embeddings(registry):
         source_face_ref="501#0",
     )
 
-    centroide = await registry.get_centroid(persona.id)
-    assert centroide is not None
-    assert centroide.shape == (DIM,)
+    centroid = await registry.get_centroid(persona.id)
+    assert centroid is not None
+    assert centroid.shape == (DIM,)
 
     # El centroide debe ser el promedio de los dos embeddings
-    esperado = (emb1 + emb2) / 2.0
-    np.testing.assert_allclose(centroide, esperado, rtol=1e-5)
+    expected = (emb1 + emb2) / 2.0
+    np.testing.assert_allclose(centroid, expected, rtol=1e-5)
 
 
-async def test_get_centroid_sin_embeddings(registry):
+async def test_get_centroid_without_embeddings(registry):
     """Una persona recién creada sin embeddings manuales → centroide del embedding de registro."""
     persona = await registry.register_person(
-        nombre="SinExtra",
-        apellido=None,
-        fecha_nacimiento=None,
-        relacion=None,
+        name="SinExtra",
+        last_name=None,
+        birth_date=None,
+        relationship=None,
         embedding=_rand_embedding(0),
         source_history_id=600,
         source_face_ref="600#0",
     )
     # register_person ya guarda 1 embedding, así que centroide = ese embedding
-    centroide = await registry.get_centroid(persona.id)
-    assert centroide is not None
+    centroid = await registry.get_centroid(persona.id)
+    assert centroid is not None
 
 
-async def test_get_centroid_persona_sin_embeddings_retorna_none(db_path):
+async def test_get_centroid_person_without_embeddings_returns_none(db_path):
     """Persona recién inserida sin embeddings (bypass manual) → centroide None."""
     # Para testear este caso, necesitamos insertar la persona sin pasar por register_person
     # Esto es un caso de borde — si se hace forget + no se re-registra, no hay centroide
@@ -474,5 +474,5 @@ async def test_get_centroid_persona_sin_embeddings_retorna_none(db_path):
     # Crear persona sin embeddings manualmente via SQL sería invasivo —
     # en cambio, registrar y borrar los embeddings manualmente (caso de prueba de borde del repo)
     # Este test simplemente verifica que get_centroid(id_inexistente) → None
-    resultado = await r.get_centroid("id-que-no-existe")
-    assert resultado is None
+    result = await r.get_centroid("id-que-no-existe")
+    assert result is None

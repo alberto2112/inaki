@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from telegram.error import BadRequest, NetworkError, TimedOut
 
-from tests.channels.telegram.conftest import ADMISION_PRIVADA
+from tests.channels.telegram.conftest import ADMISSION_PRIVATE
 from inaki.channels.telegram.ports import TelegramChannelSettings
 
 
@@ -48,7 +48,7 @@ def _ctx(error: Exception) -> MagicMock:
     return context
 
 
-async def test_error_handler_registrado_en_application(settings) -> None:
+async def test_error_handler_registered_in_application(settings) -> None:
     """El bot registra _on_error como error handler del Application."""
     with patch("inaki.channels.telegram.bot.Application") as mock_app_cls:
         mock_app = MagicMock()
@@ -60,7 +60,7 @@ async def test_error_handler_registrado_en_application(settings) -> None:
     mock_app.add_error_handler.assert_called_once_with(b._on_error)
 
 
-async def test_timed_out_se_loguea_warning_y_no_propaga(bot, caplog) -> None:
+async def test_timed_out_is_logged_as_warning_and_does_not_propagate(bot, caplog) -> None:
     """Un TimedOut (red) se loguea a WARNING y NO se re-lanza."""
     with caplog.at_level(logging.WARNING):
         await bot._on_error(MagicMock(), _ctx(TimedOut()))
@@ -71,7 +71,7 @@ async def test_timed_out_se_loguea_warning_y_no_propaga(bot, caplog) -> None:
     assert not any(r.levelno >= logging.ERROR for r in caplog.records)
 
 
-async def test_network_error_generico_se_loguea_warning(bot, caplog) -> None:
+async def test_generic_network_error_is_logged_as_warning(bot, caplog) -> None:
     """Cualquier NetworkError (no BadRequest) se trata como blip de red."""
     with caplog.at_level(logging.WARNING):
         await bot._on_error(MagicMock(), _ctx(NetworkError("connection reset")))
@@ -80,7 +80,7 @@ async def test_network_error_generico_se_loguea_warning(bot, caplog) -> None:
     assert not any(r.levelno >= logging.ERROR for r in caplog.records)
 
 
-async def test_bad_request_se_loguea_error(bot, caplog) -> None:
+async def test_bad_request_is_logged_as_error(bot, caplog) -> None:
     """BadRequest hereda de NetworkError pero es bug nuestro → ERROR completo."""
     with caplog.at_level(logging.WARNING):
         await bot._on_error(MagicMock(), _ctx(BadRequest("chat not found")))
@@ -89,7 +89,7 @@ async def test_bad_request_se_loguea_error(bot, caplog) -> None:
     assert not any(r.levelno == logging.WARNING for r in caplog.records)
 
 
-async def test_excepcion_inesperada_se_loguea_error(bot, caplog) -> None:
+async def test_unexpected_exception_is_logged_as_error(bot, caplog) -> None:
     """Una excepción no-Telegram se loguea a ERROR con traceback."""
     with caplog.at_level(logging.WARNING):
         await bot._on_error(MagicMock(), _ctx(RuntimeError("boom")))
@@ -113,7 +113,7 @@ def _pipeline_update() -> MagicMock:
     return update
 
 
-async def test_run_pipeline_timed_out_no_muestra_error_al_usuario(bot, caplog) -> None:
+async def test_run_pipeline_timed_out_does_not_show_error_to_user(bot, caplog) -> None:
     """Un TimedOut entregando la respuesta (ya persistida) se loguea WARNING y se traga.
 
     NO se le manda "Error: Timed out" al usuario: el turno corrió y la respuesta
@@ -134,7 +134,7 @@ async def test_run_pipeline_timed_out_no_muestra_error_al_usuario(bot, caplog) -
         ),
         caplog.at_level(logging.WARNING),
     ):
-        await bot._turns.run(update, "hola", ADMISION_PRIVADA, chat_type="private")
+        await bot._turns.run(update, "hola", ADMISSION_PRIVATE, chat_type="private")
 
     # Se logueó como blip de red, sin ERROR ni traceback.
     assert any("error de red entregando" in r.getMessage() for r in caplog.records)
@@ -143,7 +143,7 @@ async def test_run_pipeline_timed_out_no_muestra_error_al_usuario(bot, caplog) -
     update.message.reply_text.assert_not_called()
 
 
-async def test_run_pipeline_error_real_si_muestra_error(bot, caplog) -> None:
+async def test_run_pipeline_real_error_does_show_error(bot, caplog) -> None:
     """Una excepción NO de red sigue avisándole al usuario con 'Error: ...'."""
     update = _pipeline_update()
     bot._ports.run_agent.get_agent_info.return_value.id = "dev"
@@ -161,7 +161,7 @@ async def test_run_pipeline_error_real_si_muestra_error(bot, caplog) -> None:
         ),
         caplog.at_level(logging.WARNING),
     ):
-        await bot._turns.run(update, "hola", ADMISION_PRIVADA, chat_type="private")
+        await bot._turns.run(update, "hola", ADMISSION_PRIVATE, chat_type="private")
 
     assert any(r.levelno == logging.ERROR for r in caplog.records)
     update.message.reply_text.assert_awaited_once()

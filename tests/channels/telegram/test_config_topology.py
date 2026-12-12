@@ -23,14 +23,14 @@ from inaki.channels.telegram.config import (
 # ---------------------------------------------------------------------------
 
 
-def test_modo_server_valido():
+def test_valid_server_mode():
     cfg = BroadcastConfig(auth="s" * 16, server=BroadcastServerConfig(port=6499))
     assert cfg.enabled is True
     assert cfg.server is not None and cfg.server.port == 6499
     assert cfg.client is None
 
 
-def test_modo_client_valido():
+def test_valid_client_mode():
     cfg = BroadcastConfig(
         auth="s" * 16, client=BroadcastClientConfig(host="192.168.1.50", port=6499)
     )
@@ -45,7 +45,7 @@ def test_modo_client_valido():
 # ---------------------------------------------------------------------------
 
 
-def test_server_y_client_simultaneos_rechazado():
+def test_simultaneous_server_and_client_rejected():
     with pytest.raises(ValidationError, match="mutuamente excluyentes"):
         BroadcastConfig(
             auth="s",
@@ -54,12 +54,12 @@ def test_server_y_client_simultaneos_rechazado():
         )
 
 
-def test_sin_server_ni_client_rechazado():
+def test_without_server_or_client_rejected():
     with pytest.raises(ValidationError, match="'server'.*'client'"):
         BroadcastConfig(auth="s")
 
 
-def test_auth_obligatorio_con_enabled():
+def test_auth_required_with_enabled():
     with pytest.raises(ValidationError, match="auth"):
         BroadcastConfig(server=BroadcastServerConfig(port=6499))
 
@@ -69,7 +69,7 @@ def test_auth_obligatorio_con_enabled():
 # ---------------------------------------------------------------------------
 
 
-def test_enabled_false_permite_bloque_incompleto():
+def test_enabled_false_allows_incomplete_block():
     """``broadcast: {enabled: false}`` es un kill-switch válido: no se exige
     topología ni auth mientras el transporte está apagado."""
     cfg = BroadcastConfig(enabled=False)
@@ -77,7 +77,7 @@ def test_enabled_false_permite_bloque_incompleto():
     assert cfg.server is None and cfg.client is None and cfg.auth is None
 
 
-def test_enabled_false_conserva_config_completa():
+def test_enabled_false_keeps_full_config():
     """Apagar no borra: el bloque completo sigue cargando con enabled=false."""
     cfg = BroadcastConfig(enabled=False, auth="s", server=BroadcastServerConfig(port=6499))
     assert cfg.server is not None and cfg.server.port == 6499
@@ -88,13 +88,13 @@ def test_enabled_false_conserva_config_completa():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("puerto", [80, 1023, 65536])
-def test_server_port_fuera_de_rango(puerto: int):
+@pytest.mark.parametrize("port", [80, 1023, 65536])
+def test_server_port_out_of_range(port: int):
     with pytest.raises(ValidationError):
-        BroadcastServerConfig(port=puerto)
+        BroadcastServerConfig(port=port)
 
 
-@pytest.mark.parametrize("puerto", [80, 1023, 65536])
-def test_client_port_fuera_de_rango(puerto: int):
+@pytest.mark.parametrize("port", [80, 1023, 65536])
+def test_client_port_out_of_range(port: int):
     with pytest.raises(ValidationError):
-        BroadcastClientConfig(host="h", port=puerto)
+        BroadcastClientConfig(host="h", port=port)

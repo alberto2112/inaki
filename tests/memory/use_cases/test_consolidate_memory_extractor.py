@@ -17,24 +17,24 @@ from inaki.kernel.domain.agent_settings import ConsolidationSettings, MemorySett
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.shared.errors import ConsolidationError
-from inaki.kernel.ports.history_port import LotePendiente
+from inaki.kernel.ports.history_port import PendingBatch
 from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, Role
 
 
-def _lotes(*mensajes: Message) -> list[LotePendiente]:
+def _batches(*messages: Message) -> list[PendingBatch]:
     """Arma lotes pendientes agrupando por ``(channel, chat_id)`` (sin identidades guardadas)."""
-    grupos: dict[IdentityScope, list[tuple[int, Message]]] = {}
-    for n, m in enumerate(mensajes, start=1):
-        clave = IdentityScope(m.channel or "", m.chat_id or "")
-        grupos.setdefault(clave, []).append((n, m))
+    groups: dict[IdentityScope, list[tuple[int, Message]]] = {}
+    for n, m in enumerate(messages, start=1):
+        key = IdentityScope(m.channel or "", m.chat_id or "")
+        groups.setdefault(key, []).append((n, m))
     return [
-        LotePendiente(
-            identidad=clave,
-            ids=tuple(n for n, _ in filas),
-            mensajes=tuple(m for _, m in filas),
+        PendingBatch(
+            identity=key,
+            ids=tuple(n for n, _ in rows),
+            messages=tuple(m for _, m in rows),
         )
-        for clave, filas in grupos.items()
+        for key, rows in groups.items()
     ]
 
 
@@ -62,7 +62,7 @@ def use_case(mock_llm, mock_memory, mock_embedder, mock_history, memory_config):
 
 @pytest.fixture
 def messages_in_history(mock_history):
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="me gusta el café"),
         Message(role=Role.ASSISTANT, content="Anotado."),
     )
@@ -132,7 +132,7 @@ async def test_set_extractor_passes_history_as_task(
     assert "me gusta el café" not in call_kwargs["system_prompt"]
 
 
-async def test_set_extractor_con_override_usa_prompt_del_subagente(
+async def test_set_extractor_with_override_uses_subagent_prompt(
     use_case, mock_memory, mock_history, messages_in_history
 ):
     """Si el sub-agente declara system_prompt propio, sobreescribe el default."""

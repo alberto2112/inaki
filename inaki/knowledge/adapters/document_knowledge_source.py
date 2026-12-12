@@ -27,7 +27,7 @@ import sqlite_vec
 from inaki.kernel.domain.knowledge_chunk import KnowledgeChunk
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.knowledge_port import IIndexableKnowledgeSource
-from inaki.knowledge.adapters._chunker import chunkear_archivo
+from inaki.knowledge.adapters._chunker import chunk_file
 from inaki.shared.errors import KnowledgeError
 
 logger = logging.getLogger(__name__)
@@ -148,7 +148,7 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
             )
             return {"archivos_procesados": 0, "archivos_saltados": 0, "chunks_nuevos": 0}
 
-        archivos = list(self._docs_path.glob(self._glob))
+        files = list(self._docs_path.glob(self._glob))
         stats = {"archivos_procesados": 0, "archivos_saltados": 0, "chunks_nuevos": 0}
 
         async with self._conn() as conn:
@@ -156,28 +156,28 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
 
             # Cargar registro de archivos ya indexados
             rows = await conn.execute_fetchall("SELECT file_path, mtime FROM files_indexed")
-            indexados: dict[str, float] = {row["file_path"]: row["mtime"] for row in rows}
+            indexed_items: dict[str, float] = {row["file_path"]: row["mtime"] for row in rows}
 
-            for archivo in sorted(archivos):
-                ruta_str = str(archivo)
+            for indexed_file in sorted(files):
+                path_str = str(indexed_file)
                 try:
-                    mtime_actual = archivo.stat().st_mtime
+                    current_mtime = indexed_file.stat().st_mtime
                 except OSError as exc:
                     logger.warning(
                         "DocumentKnowledgeSource '%s': no se pudo leer stat de %s: %s",
                         self._source_id,
-                        ruta_str,
+                        path_str,
                         exc,
                     )
                     continue
 
-                mtime_indexado = indexados.get(ruta_str)
-                if mtime_indexado is not None and abs(mtime_actual - mtime_indexado) < 0.001:
+                indexed_mtime = indexed_items.get(path_str)
+                if indexed_mtime is not None and abs(current_mtime - indexed_mtime) < 0.001:
                     stats["archivos_saltados"] += 1
                     continue
 
                 # Archivo nuevo o modificado → re-indexar
-                chunk_count = await self._index_file(conn, archivo, mtime_actual)
+                chunk_count = await self._index_file(conn, indexed_file, current_mtime)
                 if chunk_count is None:
                     continue
                 await conn.commit()
@@ -190,8 +190,8 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
     async def _index_file(
         self,
         conn: aiosqlite.Connection,
-        archivo: Path,
-        mtime_actual: float,
+        indexed_file: Path,
+        current_mtime: float,
     ) -> int | None:
         """Indexa un único archivo: chunkea, borra chunks viejos, embebe e inserta.
 
@@ -203,44 +203,44 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
             Número de chunks insertados, o ``None`` si el archivo no se pudo
             chunkear (error logueado, el caller debe saltearlo).
         """
-        ruta_str = str(archivo)
-        logger.debug("DocumentKnowledgeSource '%s': indexando %s", self._source_id, ruta_str)
+        path_str = str(indexed_file)
+        logger.debug("DocumentKnowledgeSource '%s': indexando %s", self._source_id, path_str)
 
         try:
-            chunks = chunkear_archivo(archivo, self._chunk_size, self._chunk_overlap)
+            chunks = chunk_file(indexed_file, self._chunk_size, self._chunk_overlap)
         except Exception as exc:
             logger.warning(
                 "DocumentKnowledgeSource '%s': error chunkando %s: %s",
                 self._source_id,
-                ruta_str,
+                path_str,
                 exc,
             )
             return None
 
         # Borrar chunks viejos: primero recuperar IDs para borrar embeddings,
         # luego borrar chunks (el orden importa por la FK implícita en vec0).
-        ids_viejos = await conn.execute_fetchall(
-            "SELECT id FROM chunks WHERE file_path = ?", (ruta_str,)
+        old_ids = await conn.execute_fetchall(
+            "SELECT id FROM chunks WHERE file_path = ?", (path_str,)
         )
-        for row in ids_viejos:
+        for row in old_ids:
             await conn.execute("DELETE FROM chunk_embeddings WHERE id = ?", (row["id"],))
-        await conn.execute("DELETE FROM chunks WHERE file_path = ?", (ruta_str,))
+        await conn.execute("DELETE FROM chunks WHERE file_path = ?", (path_str,))
 
-        ahora = datetime.now(timezone.utc).isoformat()
+        now_ts = datetime.now(timezone.utc).isoformat()
         chunk_count = 0
 
-        for idx, contenido in enumerate(chunks):
+        for idx, content in enumerate(chunks):
             chunk_id = str(uuid.uuid4())
             await conn.execute(
                 """
                 INSERT INTO chunks (id, file_path, file_mtime, chunk_idx, content, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (chunk_id, ruta_str, mtime_actual, idx, contenido, ahora),
+                (chunk_id, path_str, current_mtime, idx, content, now_ts),
             )
 
             try:
-                embedding = await self._embedder.embed_query(contenido)
+                embedding = await self._embedder.embed_query(content)
                 vec_bytes = struct.pack(f"{len(embedding)}f", *embedding)
                 await conn.execute(
                     "INSERT INTO chunk_embeddings (id, embedding) VALUES (?, ?)",
@@ -251,7 +251,7 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
                     "DocumentKnowledgeSource '%s': error embebiendo chunk %d de %s: %s",
                     self._source_id,
                     idx,
-                    ruta_str,
+                    path_str,
                     exc,
                 )
                 # Borrar el chunk sin embedding para mantener consistencia
@@ -266,13 +266,13 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
             INSERT OR REPLACE INTO files_indexed (file_path, mtime, chunk_count)
             VALUES (?, ?, ?)
             """,
-            (ruta_str, mtime_actual, chunk_count),
+            (path_str, current_mtime, chunk_count),
         )
 
         logger.info(
             "DocumentKnowledgeSource '%s': indexado %s (%d chunks)",
             self._source_id,
-            archivo.name,
+            indexed_file.name,
             chunk_count,
         )
         return chunk_count
@@ -362,16 +362,16 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
                 )
                 return []
 
-        fragmentos: list[KnowledgeChunk] = []
+        fragments: list[KnowledgeChunk] = []
         for row in rows:
-            distancia = row["distance"]
-            score = 1.0 - (distancia**2) / 2.0
-            score_efectivo = max(0.0, score)
+            distance = row["distance"]
+            score = 1.0 - (distance**2) / 2.0
+            effective_score = max(0.0, score)
 
-            if score_efectivo < min_score:
+            if effective_score < min_score:
                 continue
 
-            fragmentos.append(
+            fragments.append(
                 KnowledgeChunk(
                     source_id=self._source_id,
                     content=row["content"],
@@ -383,7 +383,7 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
                 )
             )
 
-        return fragmentos
+        return fragments
 
     async def get_stats(self) -> dict[str, int | str | float | None]:
         """Devuelve estadísticas del índice: archivos, chunks, última indexación y dimensión."""
@@ -431,51 +431,51 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
         su forma absoluta dentro de la carpeta de la fuente — así el caller puede
         borrar pasando solo el nombre del archivo (``doc.txt``) o la ruta completa.
         """
-        ruta_indexada = await self._resolver_file_path(file_path)
-        if ruta_indexada is None:
+        indexed_path = await self._resolver_file_path(file_path)
+        if indexed_path is None:
             return 0
 
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             ids = list(
                 await conn.execute_fetchall(
-                    "SELECT id FROM chunks WHERE file_path = ?", (ruta_indexada,)
+                    "SELECT id FROM chunks WHERE file_path = ?", (indexed_path,)
                 )
             )
             for row in ids:
                 await conn.execute("DELETE FROM chunk_embeddings WHERE id = ?", (row["id"],))
-            await conn.execute("DELETE FROM chunks WHERE file_path = ?", (ruta_indexada,))
-            await conn.execute("DELETE FROM files_indexed WHERE file_path = ?", (ruta_indexada,))
+            await conn.execute("DELETE FROM chunks WHERE file_path = ?", (indexed_path,))
+            await conn.execute("DELETE FROM files_indexed WHERE file_path = ?", (indexed_path,))
             await conn.commit()
 
-        borrados = len(ids)
+        deleted_items = len(ids)
 
         # Borrado físico opcional: SOLO si el archivo vive dentro de la carpeta de
         # la fuente. Defensa contra borrar documentos del usuario fuera del inbox.
-        if remove_physical and borrados:
-            archivo = Path(ruta_indexada)
+        if remove_physical and deleted_items:
+            indexed_file = Path(indexed_path)
             try:
-                dentro = archivo.resolve().is_relative_to(self._docs_path)
+                inside = indexed_file.resolve().is_relative_to(self._docs_path)
             except (OSError, ValueError):
-                dentro = False
-            if dentro and archivo.exists():
+                inside = False
+            if inside and indexed_file.exists():
                 try:
-                    archivo.unlink()
+                    indexed_file.unlink()
                 except OSError as exc:
                     logger.warning(
                         "DocumentKnowledgeSource '%s': no pude borrar archivo físico %s: %s",
                         self._source_id,
-                        ruta_indexada,
+                        indexed_path,
                         exc,
                     )
 
         logger.info(
             "DocumentKnowledgeSource '%s': borrados %d chunks de %s",
             self._source_id,
-            borrados,
-            ruta_indexada,
+            deleted_items,
+            indexed_path,
         )
-        return borrados
+        return deleted_items
 
     async def _resolver_file_path(self, file_path: str) -> str | None:
         """Mapea ``file_path`` (nombre o ruta) a la ruta exacta presente en el índice.
@@ -486,19 +486,19 @@ class DocumentKnowledgeSource(IIndexableKnowledgeSource):
             await self._ensure_schema(conn)
             rows = await conn.execute_fetchall("SELECT file_path FROM files_indexed")
 
-        indexadas = [row["file_path"] for row in rows]
-        if file_path in indexadas:
+        indexed = [row["file_path"] for row in rows]
+        if file_path in indexed:
             return file_path
 
         # Match por forma absoluta dentro de la carpeta de la fuente.
-        candidato = str((self._docs_path / Path(file_path).name).resolve())
-        if candidato in indexadas:
-            return candidato
+        candidate = str((self._docs_path / Path(file_path).name).resolve())
+        if candidate in indexed:
+            return candidate
 
         # Match por nombre de archivo (último recurso, si es inequívoco).
-        nombre = Path(file_path).name
-        por_nombre = [p for p in indexadas if Path(p).name == nombre]
-        if len(por_nombre) == 1:
-            return por_nombre[0]
+        name = Path(file_path).name
+        by_name = [p for p in indexed if Path(p).name == name]
+        if len(by_name) == 1:
+            return by_name[0]
 
         return None

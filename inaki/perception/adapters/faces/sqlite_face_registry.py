@@ -103,12 +103,12 @@ def _pack_vec(embedding: np.ndarray) -> bytes:
 def _row_to_person(row: aiosqlite.Row) -> Person:
     return Person(
         id=row["id"],
-        nombre=row["nombre"],
-        apellido=row["apellido"],
-        fecha_nacimiento=row["fecha_nacimiento"],
-        relacion=row["relacion"],
+        name=row["nombre"],
+        last_name=row["apellido"],
+        birth_date=row["fecha_nacimiento"],
+        relationship=row["relacion"],
         notes=row["notes"],
-        categoria=row["categoria"],
+        category=row["categoria"],
         embeddings_count=row["embeddings_count"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
@@ -180,12 +180,12 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
             logger.info("faces.db inicializada: embedding_dim=%d", self._embedding_dim)
         else:
             # Validar que coincide con lo guardado
-            guardada = int(row["value"])
-            if guardada != self._embedding_dim:
+            saved_item = int(row["value"])
+            if saved_item != self._embedding_dim:
                 raise EmbeddingDimensionMismatchError(
-                    esperada=guardada,
-                    encontrada=self._embedding_dim,
-                    modelo=f"configurado-dim-{self._embedding_dim}",
+                    expected=saved_item,
+                    found=self._embedding_dim,
+                    model=f"configurado-dim-{self._embedding_dim}",
                 )
 
     # ------------------------------------------------------------------
@@ -194,17 +194,17 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
 
     async def register_person(
         self,
-        nombre: str | None,
-        apellido: str | None,
-        fecha_nacimiento: str | None,
-        relacion: str | None,
+        name: str | None,
+        last_name: str | None,
+        birth_date: str | None,
+        relationship: str | None,
         embedding: np.ndarray,
         source_history_id: int,
         source_face_ref: str,
-        categoria: str | None = None,
+        category: str | None = None,
     ) -> Person:
         """Registra una nueva persona con su embedding inicial."""
-        ahora = datetime.now(timezone.utc).isoformat()
+        now_ts = datetime.now(timezone.utc).isoformat()
         person_id = str(uuid.uuid4())
         embedding_id = str(uuid.uuid4())
 
@@ -221,13 +221,13 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
                 """,
                 (
                     person_id,
-                    nombre,
-                    apellido,
-                    fecha_nacimiento,
-                    relacion,
-                    categoria,
-                    ahora,
-                    ahora,
+                    name,
+                    last_name,
+                    birth_date,
+                    relationship,
+                    category,
+                    now_ts,
+                    now_ts,
                 ),
             )
 
@@ -238,7 +238,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
                     (id, person_id, source_history_id, source_face_ref, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (embedding_id, person_id, source_history_id, source_face_ref, ahora),
+                (embedding_id, person_id, source_history_id, source_face_ref, now_ts),
             )
 
             # Insertar en la tabla vec0
@@ -250,19 +250,19 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
 
             await conn.commit()
 
-        logger.debug("Persona registrada: id=%s nombre=%r", person_id, nombre)
+        logger.debug("Persona registrada: id=%s nombre=%r", person_id, name)
 
         return Person(
             id=person_id,
-            nombre=nombre,
-            apellido=apellido,
-            fecha_nacimiento=fecha_nacimiento,
-            relacion=relacion,
+            name=name,
+            last_name=last_name,
+            birth_date=birth_date,
+            relationship=relationship,
             notes=None,
-            categoria=categoria,
+            category=category,
             embeddings_count=1,
-            created_at=datetime.fromisoformat(ahora),
-            updated_at=datetime.fromisoformat(ahora),
+            created_at=datetime.fromisoformat(now_ts),
+            updated_at=datetime.fromisoformat(now_ts),
         )
 
     # ------------------------------------------------------------------
@@ -277,7 +277,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
         source_face_ref: str,
     ) -> None:
         """Agrega un embedding adicional a una persona existente."""
-        ahora = datetime.now(timezone.utc).isoformat()
+        now_ts = datetime.now(timezone.utc).isoformat()
         embedding_id = str(uuid.uuid4())
         vec_bytes = _pack_vec(embedding)
 
@@ -296,7 +296,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
                     (id, person_id, source_history_id, source_face_ref, created_at)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (embedding_id, person_id, source_history_id, source_face_ref, ahora),
+                (embedding_id, person_id, source_history_id, source_face_ref, now_ts),
             )
 
             # Insertar en vec0
@@ -308,7 +308,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
             # Actualizar contador
             await conn.execute(
                 "UPDATE persons SET embeddings_count = embeddings_count + 1, updated_at = ? WHERE id = ?",
-                (ahora, person_id),
+                (now_ts, person_id),
             )
 
             await conn.commit()
@@ -369,23 +369,23 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
 
         # Construir FaceMatch: un candidato por resultado KNN
         # (el face_ref se construye con un placeholder — el use case lo completa)
-        resultado: list[FaceMatch] = []
+        result: list[FaceMatch] = []
         for row in rows:
             persona = _row_to_person(row)
-            distancia = row["distance"]
+            distance = row["distance"]
             # score coseno: para vectores unitarios, dist_L2² = 2(1 - cosθ)
-            score = 1.0 - (distancia**2) / 2.0
+            score = 1.0 - (distance**2) / 2.0
 
             face_match = FaceMatch(
                 face_ref="",  # Placeholder — el use case asigna el face_ref real
                 bbox=BBox(x=0, y=0, w=0, h=0),  # Placeholder
                 candidates=[(persona, float(score))],
                 status=MatchStatus.UNKNOWN,  # El use case aplica los thresholds
-                categoria=persona.categoria,
+                category=persona.category,
             )
-            resultado.append(face_match)
+            result.append(face_match)
 
-        return resultado
+        return result
 
     # ------------------------------------------------------------------
     # list_persons
@@ -393,13 +393,13 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
 
     async def list_persons(
         self,
-        incluir_ignoradas: bool = False,
+        include_ignored: bool = False,
     ) -> list[Person]:
         """Lista todas las personas registradas."""
         async with self._conn() as conn:
             await self._init_db(conn)
 
-            if incluir_ignoradas:
+            if include_ignored:
                 rows = await conn.execute_fetchall(
                     "SELECT * FROM persons ORDER BY nombre ASC NULLS LAST"
                 )
@@ -486,12 +486,12 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
                 assert row is not None
                 total_embeddings = row["cnt"]
 
-            ahora = datetime.now(timezone.utc).isoformat()
+            now_ts = datetime.now(timezone.utc).isoformat()
 
             # Actualizar contador del target
             await conn.execute(
                 "UPDATE persons SET embeddings_count = ?, updated_at = ? WHERE id = ?",
-                (total_embeddings, ahora, target_id),
+                (total_embeddings, now_ts, target_id),
             )
 
             # Borrar la persona source (sin borrar sus embeddings — ya fueron re-asignados)
@@ -523,7 +523,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
         **fields: object,
     ) -> Person:
         """Actualiza campos de metadata de una persona."""
-        campos_permitidos = {
+        allowed_fields = {
             "nombre",
             "apellido",
             "fecha_nacimiento",
@@ -531,27 +531,27 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
             "notes",
             "categoria",
         }
-        campos_a_actualizar = {k: v for k, v in fields.items() if k in campos_permitidos}
+        fields_to_update = {k: v for k, v in fields.items() if k in allowed_fields}
 
-        if not campos_a_actualizar:
+        if not fields_to_update:
             # Sin cambios — retornar la persona tal como está
             persona = await self.get_person(person_id)
             if persona is None:
                 raise FaceRegistryError(f"Persona no encontrada: {person_id!r}")
             return persona
 
-        ahora = datetime.now(timezone.utc).isoformat()
-        campos_a_actualizar["updated_at"] = ahora
+        now_ts = datetime.now(timezone.utc).isoformat()
+        fields_to_update["updated_at"] = now_ts
 
-        set_clause = ", ".join(f"{k} = ?" for k in campos_a_actualizar)
-        valores = list(campos_a_actualizar.values()) + [person_id]
+        set_clause = ", ".join(f"{k} = ?" for k in fields_to_update)
+        values = list(fields_to_update.values()) + [person_id]
 
         async with self._conn() as conn:
             await self._init_db(conn)
 
             cursor = await conn.execute(
                 f"UPDATE persons SET {set_clause} WHERE id = ?",
-                valores,
+                values,
             )
             if cursor.rowcount == 0:
                 raise FaceRegistryError(f"Persona no encontrada: {person_id!r}")
@@ -607,7 +607,7 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
         # Leer los vectores de la tabla vec0
         # Nota: sqlite-vec no permite SELECT embedding FROM vec0 directamente en modo batch;
         # hacemos queries individuales para cada embedding_id.
-        vectores: list[np.ndarray] = []
+        vectors: list[np.ndarray] = []
 
         async with self._conn() as conn:
             for emb_id in embedding_ids:
@@ -619,9 +619,9 @@ class SqliteFaceRegistryAdapter(IFaceRegistryPort):
                 if row is not None:
                     raw = bytes(row["embedding"])
                     arr = np.frombuffer(raw, dtype=np.float32).copy()
-                    vectores.append(arr)
+                    vectors.append(arr)
 
-        if not vectores:
+        if not vectors:
             return None
 
-        return np.mean(vectores, axis=0).astype(np.float32)
+        return np.mean(vectors, axis=0).astype(np.float32)

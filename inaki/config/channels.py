@@ -5,10 +5,10 @@ su **modelo global** (la sección ``listeners.<nombre>`` de ``global.yaml``, par
 canales que escuchan en el proceso y no son per-agente), sus **migraciones** automáticas sobre los YAML del operador, un **aviso sobre el YAML
 crudo** de cada agente (paths equivocados) y una **validación cruzada** entre
 agentes (identidades de canal repetidas). Lo registra el composition root con los
-canales INSTALADOS (``inaki.channels.registrar_canales_instalados``); con cien
+canales INSTALADOS (``inaki.channels.register_installed_channels``); con cien
 canales publicados y dos instalados, el schema conoce dos.
 
-Consumidores: ``AgentConfig._validar_channels`` y ``GlobalConfig._validar_listeners``
+Consumidores: ``AgentConfig._validate_channels`` y ``GlobalConfig._validate_listeners``
 (validación), ``loader`` (migraciones y hooks), ``introspection`` (secretos) y ``docs``
 (``config-reference.md``).
 """
@@ -22,62 +22,62 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from inaki.shared.identity import CANAL_USUARIO
+from inaki.shared.identity import USER_CHANNEL
 
-Migracion = Callable[[Path, Path], None]
+Migration = Callable[[Path, Path], None]
 """``(config_dir, agents_dir) -> None``; idempotente; corre en ``ensure_user_config``."""
-ValidacionRaw = Callable[[str, dict], None]
+RawValidation = Callable[[str, dict], None]
 """``(agent_id, yaml_crudo_del_agente) -> None``; avisa o lanza ``ConfigError``."""
-ValidacionAgentes = Callable[[dict[str, Any]], None]
+AgentsValidation = Callable[[dict[str, Any]], None]
 """``({agent_id: AgentConfig}) -> None``; lanza ``ConfigError`` ante conflictos entre agentes."""
 
 
 @dataclass(frozen=True)
-class CanalRegistrado:
-    nombre: str
-    modelo: type[BaseModel]
-    modelo_global: type[BaseModel] | None = None
-    migraciones: tuple[Migracion, ...] = ()
-    validar_raw: ValidacionRaw | None = None
-    validar_agentes: ValidacionAgentes | None = None
+class RegisteredChannel:
+    name: str
+    model: type[BaseModel]
+    global_model: type[BaseModel] | None = None
+    migrations: tuple[Migration, ...] = ()
+    validate_raw: RawValidation | None = None
+    validate_agents: AgentsValidation | None = None
 
 
-_registro: dict[str, CanalRegistrado] = {}
+_registry: dict[str, RegisteredChannel] = {}
 
 
-def registrar_canal(
-    nombre: str,
-    modelo: type[BaseModel],
+def register_channel(
+    name: str,
+    model: type[BaseModel],
     *,
-    modelo_global: type[BaseModel] | None = None,
-    migraciones: tuple[Migracion, ...] = (),
-    validar_raw: ValidacionRaw | None = None,
-    validar_agentes: ValidacionAgentes | None = None,
+    global_model: type[BaseModel] | None = None,
+    migrations: tuple[Migration, ...] = (),
+    validate_raw: RawValidation | None = None,
+    validate_agents: AgentsValidation | None = None,
 ) -> None:
     """Registra (o reemplaza) el canal ``nombre``. Idempotente.
 
-    ``modelo_global`` es opcional: lo declaran solo los canales con un recurso de
+    ``global_model`` es opcional: lo declaran solo los canales con un recurso de
     nivel proceso (un listener HTTP) cuya config vive en ``listeners.<nombre>`` de
     ``global.yaml``. Sin él, ``listeners.<nombre>`` se rechaza.
     """
-    if nombre == CANAL_USUARIO:
+    if name == USER_CHANNEL:
         raise ValueError(
-            f"El nombre de canal '{CANAL_USUARIO}' está reservado para la identidad de usuario."
+            f"El nombre de canal '{USER_CHANNEL}' está reservado para la identidad de usuario."
         )
-    _registro[nombre] = CanalRegistrado(
-        nombre, modelo, modelo_global, migraciones, validar_raw, validar_agentes
+    _registry[name] = RegisteredChannel(
+        name, model, global_model, migrations, validate_raw, validate_agents
     )
 
 
-def canal_registrado(nombre: str) -> CanalRegistrado | None:
-    return _registro.get(nombre)
+def registered_channel(name: str) -> RegisteredChannel | None:
+    return _registry.get(name)
 
 
-def canales_registrados() -> dict[str, CanalRegistrado]:
+def registered_channels() -> dict[str, RegisteredChannel]:
     """Copia ordenada por nombre del registro actual."""
-    return {k: _registro[k] for k in sorted(_registro)}
+    return {k: _registry[k] for k in sorted(_registry)}
 
 
-def limpiar_registro() -> None:
+def clear_registry() -> None:
     """Vacía el registro. Solo para tests que prueban el registro en sí."""
-    _registro.clear()
+    _registry.clear()

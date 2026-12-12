@@ -43,7 +43,7 @@ def _users(runner: CliRunner, home: Path, *args: str):
     return runner.invoke(app, ["--home", str(home), "users", *args])
 
 
-def test_add_operador_con_daemon_parado(runner: CliRunner, home: Path) -> None:
+def test_add_operator_with_daemon_stopped(runner: CliRunner, home: Path) -> None:
     # Ningún daemon: cualquier intento de hablar con él explota.
     with patch(
         "inaki.cli._common.build_daemon_client", side_effect=AssertionError("usó el daemon")
@@ -57,7 +57,7 @@ def test_add_operador_con_daemon_parado(runner: CliRunner, home: Path) -> None:
     assert "operator" in out.output
 
 
-def test_add_duplicado_error_claro(runner: CliRunner, home: Path) -> None:
+def test_add_duplicate_clear_error(runner: CliRunner, home: Path) -> None:
     assert _users(runner, home, "add", "alberto").exit_code == 0
 
     result = _users(runner, home, "add", "alberto")
@@ -68,7 +68,7 @@ def test_add_duplicado_error_claro(runner: CliRunner, home: Path) -> None:
     assert "alberto" in result.output
 
 
-def test_add_slug_invalido_error_claro(runner: CliRunner, home: Path) -> None:
+def test_add_invalid_slug_clear_error(runner: CliRunner, home: Path) -> None:
     result = _users(runner, home, "add", "Al Berto")
 
     assert result.exit_code != 0
@@ -76,7 +76,7 @@ def test_add_slug_invalido_error_claro(runner: CliRunner, home: Path) -> None:
     assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
-def test_usuario_inexistente_error_claro(runner: CliRunner, home: Path) -> None:
+def test_nonexistent_user_clear_error(runner: CliRunner, home: Path) -> None:
     result = _users(runner, home, "show", "nadie")
 
     assert result.exit_code != 0
@@ -84,7 +84,7 @@ def test_usuario_inexistente_error_claro(runner: CliRunner, home: Path) -> None:
     assert result.exception is None or isinstance(result.exception, SystemExit)
 
 
-def test_token_se_imprime(runner: CliRunner, home: Path) -> None:
+def test_token_is_printed(runner: CliRunner, home: Path) -> None:
     _users(runner, home, "add", "ana")
 
     result = _users(runner, home, "token", "ana")
@@ -93,7 +93,7 @@ def test_token_se_imprime(runner: CliRunner, home: Path) -> None:
     assert _TOKEN_RE.search(result.output)
 
 
-def test_token_no_va_a_ningun_log(
+def test_token_goes_to_no_log(
     runner: CliRunner, home: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level("DEBUG")
@@ -104,31 +104,31 @@ def test_token_no_va_a_ningun_log(
     assert token.group(0) not in caplog.text
 
 
-def test_revoke_cli_luego_resolver_none(runner: CliRunner, home: Path) -> None:
+def test_revoke_cli_then_resolve_none(runner: CliRunner, home: Path) -> None:
     """Misma DB: lo que el CLI revoca, el gate del daemon deja de resolverlo."""
     assert _users(runner, home, "add", "alberto").exit_code == 0
 
-    async def _vincular_y_resolver():
+    async def _link_and_resolve():
         from inaki.identity.adapters.sqlite_identity_store import SqliteIdentityStore
-        from inaki.identity.rate_limit import LimitadorDeCanjes
-        from inaki.identity.use_cases.identificar import IdentificarUseCase
+        from inaki.identity.rate_limit import RedemptionLimiter
+        from inaki.identity.use_cases.identify import IdentifyUseCase
 
         cfg = load_global_config(home / "config")[0].identity
         manage = build_identity_cli(cfg)
         store = SqliteIdentityStore(manage._settings)
-        gate = IdentificarUseCase(
+        gate = IdentifyUseCase(
             store=store,
-            limitador=LimitadorDeCanjes(maximo_fallidos=5, ventana=timedelta(hours=1)),
-            reetiquetador=AsyncMock(),
-            entrega=AsyncMock(),
+            limiter=RedemptionLimiter(max_failed=5, window=timedelta(hours=1)),
+            relabeler=AsyncMock(),
+            delivery=AsyncMock(),
         )
         token = await manage.token("alberto")
-        await gate.canjear(token.mostrar(), "telegram", "42", "alberto", agent_id="general")
-        antes = await gate.resolver("telegram", "42")
-        return gate, antes
+        await gate.redeem(token.display(), "telegram", "42", "alberto", agent_id="general")
+        before = await gate.resolver("telegram", "42")
+        return gate, before
 
-    gate, antes = asyncio.run(_vincular_y_resolver())
-    assert antes is not None
+    gate, before = asyncio.run(_link_and_resolve())
+    assert before is not None
 
     result = _users(runner, home, "revoke", "alberto")
 
@@ -136,7 +136,7 @@ def test_revoke_cli_luego_resolver_none(runner: CliRunner, home: Path) -> None:
     assert asyncio.run(gate.resolver("telegram", "42")) is None
 
 
-def test_remove_cli_libera_el_id(runner: CliRunner, home: Path) -> None:
+def test_remove_cli_frees_the_id(runner: CliRunner, home: Path) -> None:
     assert _users(runner, home, "add", "alberto").exit_code == 0
     assert _users(runner, home, "revoke", "alberto").exit_code == 0
 
@@ -148,7 +148,7 @@ def test_remove_cli_libera_el_id(runner: CliRunner, home: Path) -> None:
     assert _users(runner, home, "add", "alberto").exit_code == 0
 
 
-def test_remove_cli_pide_confirmacion(runner: CliRunner, home: Path) -> None:
+def test_remove_cli_asks_confirmation(runner: CliRunner, home: Path) -> None:
     assert _users(runner, home, "add", "alberto").exit_code == 0
 
     result = runner.invoke(app, ["--home", str(home), "users", "remove", "alberto"], input="n\n")
@@ -157,22 +157,22 @@ def test_remove_cli_pide_confirmacion(runner: CliRunner, home: Path) -> None:
     assert _users(runner, home, "show", "alberto").exit_code == 0
 
 
-def test_remove_cli_inexistente_falla(runner: CliRunner, home: Path) -> None:
+def test_remove_cli_nonexistent_fails(runner: CliRunner, home: Path) -> None:
     result = _users(runner, home, "remove", "nadie", "--yes")
 
     assert result.exit_code == 1
     assert "No existe el usuario 'nadie'" in result.output
 
 
-def test_cli_no_reetiqueta(runner: CliRunner, home: Path) -> None:
+def test_cli_does_not_relabel(runner: CliRunner, home: Path) -> None:
     """Ni reetiqueta ni avisa: las operaciones del CLI solo tocan identity.db."""
     with (
         patch(
-            "inaki.identity.use_cases.reetiquetar.ReetiquetarVinculoUseCase.execute",
+            "inaki.identity.use_cases.relabel.RelabelLinkUseCase.execute",
             new=AsyncMock(side_effect=AssertionError("reetiquetó")),
         ),
         patch(
-            "inaki.identity.adapters.entrega_por_canal.EntregaPorCanal.enviar",
+            "inaki.identity.adapters.delivery_by_channel.ChannelDelivery.send",
             new=AsyncMock(side_effect=AssertionError("avisó")),
         ),
     ):
@@ -198,87 +198,89 @@ def test_list_links_unlink_role_agents_rename(runner: CliRunner, home: Path) -> 
     assert "Ana Pérez" in _users(runner, home, "show", "ana").output
     assert _users(runner, home, "agents", "ana", "todos").exit_code == 0
     assert _users(runner, home, "links", "ana").exit_code == 0
-    sin_vinculo = _users(runner, home, "unlink", "telegram", "999")
-    assert sin_vinculo.exit_code != 0
-    assert "telegram" in sin_vinculo.output
+    without_link = _users(runner, home, "unlink", "telegram", "999")
+    assert without_link.exit_code != 0
+    assert "telegram" in without_link.output
 
 
 # --- QR de emparejamiento con pin TLS (tls-pin-contract) ---------------------------
 
 
-def _cert_del_canal(home: Path):
-    from inaki.channels.gateway.tls import asegurar_certificado, cargar_certificado
+def _channel_cert(home: Path):
+    from inaki.channels.gateway.tls import ensure_certificate, load_certificate
 
-    asegurar_certificado(home / "data" / "gateway_tls")
-    return cargar_certificado(home / "data" / "gateway_tls")
+    ensure_certificate(home / "data" / "gateway_tls")
+    return load_certificate(home / "data" / "gateway_tls")
 
 
-def _qr_capturado(runner: CliRunner, home: Path, *args: str) -> tuple[list[str], str]:
-    capturados: list[str] = []
-    with patch("inaki.cli.users.imprimir_qr", side_effect=capturados.append):
+def _captured_qr(runner: CliRunner, home: Path, *args: str) -> tuple[list[str], str]:
+    captured: list[str] = []
+    with patch("inaki.cli.users.print_qr", side_effect=captured.append):
         result = _users(runner, home, *args)
     assert result.exit_code == 0, result.output
-    return capturados, result.output
+    return captured, result.output
 
 
-@pytest.mark.parametrize("comando", ["add", "token"])
-def test_qr_con_certificado_lleva_token_y_pin_e_imprime_la_huella(
-    runner: CliRunner, home: Path, comando: str
+@pytest.mark.parametrize("command", ["add", "token"])
+def test_qr_with_certificate_carries_token_and_pin_and_prints_fingerprint(
+    runner: CliRunner, home: Path, command: str
 ) -> None:
-    from inaki.channels.gateway.tls import huella, pin
+    from inaki.channels.gateway.tls import cert_fingerprint, pin
 
-    cert = _cert_del_canal(home)
-    if comando == "token":
+    cert = _channel_cert(home)
+    if command == "token":
         assert _users(runner, home, "add", "ana").exit_code == 0
 
-    capturados, salida = _qr_capturado(runner, home, comando, "ana", "--qr")
+    captured, output = _captured_qr(runner, home, command, "ana", "--qr")
 
-    token = _TOKEN_RE.search(salida)
-    assert token, salida
-    assert capturados == [f"inaki://pair?token={token.group(0)}&pin={pin(cert)}"]
-    assert huella(cert) in salida
-
-
-def test_qr_sin_certificado_lleva_el_token_pelado(runner: CliRunner, home: Path) -> None:
-    capturados, salida = _qr_capturado(runner, home, "add", "ana", "--qr")
-
-    token = _TOKEN_RE.search(salida)
-    assert token, salida
-    assert capturados == [token.group(0)]
-    assert "Huella" not in salida
+    token = _TOKEN_RE.search(output)
+    assert token, output
+    assert captured == [f"inaki://pair?token={token.group(0)}&pin={pin(cert)}"]
+    assert cert_fingerprint(cert) in output
 
 
-def test_sin_qr_no_dibuja_qr(runner: CliRunner, home: Path) -> None:
-    _cert_del_canal(home)
-    capturados, _ = _qr_capturado(runner, home, "add", "ana")
-    assert capturados == []
+def test_qr_without_certificate_carries_bare_token(runner: CliRunner, home: Path) -> None:
+    captured, output = _captured_qr(runner, home, "add", "ana", "--qr")
+
+    token = _TOKEN_RE.search(output)
+    assert token, output
+    assert captured == [token.group(0)]
+    assert "Huella" not in output
 
 
-def test_gateway_fingerprint_imprime_solo_la_huella(runner: CliRunner, home: Path) -> None:
-    from inaki.channels.gateway.tls import huella
+def test_without_qr_draws_no_qr(runner: CliRunner, home: Path) -> None:
+    _channel_cert(home)
+    captured, _ = _captured_qr(runner, home, "add", "ana")
+    assert captured == []
 
-    cert = _cert_del_canal(home)
+
+def test_gateway_fingerprint_prints_only_fingerprint(runner: CliRunner, home: Path) -> None:
+    from inaki.channels.gateway.tls import cert_fingerprint
+
+    cert = _channel_cert(home)
     result = runner.invoke(app, ["--home", str(home), "gateway", "fingerprint"])
 
     assert result.exit_code == 0, result.output
-    assert result.output.strip() == huella(cert)
+    assert result.output.strip() == cert_fingerprint(cert)
 
 
-def test_gateway_fingerprint_sin_certificado_falla_claro(runner: CliRunner, home: Path) -> None:
+def test_gateway_fingerprint_without_certificate_fails_clearly(
+    runner: CliRunner, home: Path
+) -> None:
     result = runner.invoke(app, ["--home", str(home), "gateway", "fingerprint"])
 
     assert result.exit_code == 1
     assert "certificado" in result.output
 
 
-def test_imprimir_qr_dibuja_algo_en_la_terminal(capsys: pytest.CaptureFixture[str]) -> None:
-    from inaki.cli.users import imprimir_qr
+def test_print_qr_draws_something_in_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+    from inaki.cli.users import print_qr
 
-    imprimir_qr("inaki://pair?token=ABCD-EFGH&pin=x")
+    print_qr("inaki://pair?token=ABCD-EFGH&pin=x")
     assert len(capsys.readouterr().out.splitlines()) > 10
 
 
-def test_imprimir_qr_pinta_colores_explicitos_sin_depender_del_tema(
+def test_print_qr_paints_explicit_colors_regardless_of_theme(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Oscuro = fondo negro y claro = fondo blanco, en cualquier tema de terminal."""
@@ -286,24 +288,24 @@ def test_imprimir_qr_pinta_colores_explicitos_sin_depender_del_tema(
 
     import segno
 
-    from inaki.cli.users import imprimir_qr
+    from inaki.cli.users import print_qr
 
-    texto = "inaki://pair?token=ABCD-EFGH&pin=x"
-    imprimir_qr(texto)
-    salida = capsys.readouterr().out
+    text = "inaki://pair?token=ABCD-EFGH&pin=x"
+    print_qr(text)
+    output = capsys.readouterr().out
 
-    assert "\x1b[7m" not in salida and "\x1b[49m" not in salida
-    assert not any(c in salida for c in "▀▄█")
-    esperado = [
-        ["40" if bit else "107" for bit in fila]
-        for fila in segno.make(texto, error="m").matrix_iter(border=4)
+    assert "\x1b[7m" not in output and "\x1b[49m" not in output
+    assert not any(c in output for c in "▀▄█")
+    expected = [
+        ["40" if bit else "107" for bit in row]
+        for row in segno.make(text, error="m").matrix_iter(border=4)
     ]
-    dibujado = [
+    drawn = [
         [
-            codigo
-            for codigo, espacios in re.findall(r"\x1b\[(\d+)m((?:  )+)\x1b\[0m", linea)
-            for _ in range(len(espacios) // 2)
+            code
+            for code, spaces in re.findall(r"\x1b\[(\d+)m((?:  )+)\x1b\[0m", line)
+            for _ in range(len(spaces) // 2)
         ]
-        for linea in salida.splitlines()
+        for line in output.splitlines()
     ]
-    assert dibujado == esperado
+    assert drawn == expected

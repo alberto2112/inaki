@@ -1,6 +1,6 @@
 """Token de registro: generación, hash y entidad persistida.
 
-El texto del token NUNCA se persiste ni se loguea: solo vive en ``TokenGenerado``
+El texto del token NUNCA se persiste ni se loguea: solo vive en ``GeneratedToken``
 (oculto en ``repr``/``str``) hasta que se entrega a quien lo va a canjear. Lo que se
 guarda es el sha256 de su forma normalizada ``XXXX-XXXX``.
 """
@@ -14,38 +14,38 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from inaki.shared.identity import normalizar_token
+from inaki.shared.identity import normalize_token
 
-_ALFABETO_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-_LARGO = 8
-
-
-class OrigenToken(StrEnum):
-    INVITACION = "invitacion"
-    AUTOSERVICIO = "autoservicio"
+_BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+_LENGTH = 8
 
 
-def hashear_token(texto: str) -> str:
+class TokenOrigin(StrEnum):
+    INVITATION = "invitacion"
+    SELF_SERVICE = "autoservicio"
+
+
+def hash_token(text: str) -> str:
     """sha256 hexadecimal de la forma normalizada (``XXXX-XXXX`` en mayúsculas)."""
-    return hashlib.sha256(normalizar_token(texto).encode("utf-8")).hexdigest()
+    return hashlib.sha256(normalize_token(text).encode("utf-8")).hexdigest()
 
 
-class TokenGenerado:
+class GeneratedToken:
     """Token recién emitido: el texto en claro y su hash.
 
     ``repr`` y ``str`` ocultan el texto para que no se cuele en un log; la única
-    forma de leerlo es ``mostrar()``, y solo debe usarla quien lo entrega.
+    forma de leerlo es ``display()``, y solo debe usarla quien lo entrega.
     """
 
-    __slots__ = ("_texto", "sha256")
+    __slots__ = ("_text", "sha256")
 
-    def __init__(self, texto: str) -> None:
-        self._texto = normalizar_token(texto)
-        self.sha256 = hashear_token(self._texto)
+    def __init__(self, text: str) -> None:
+        self._text = normalize_token(text)
+        self.sha256 = hash_token(self._text)
 
-    def mostrar(self) -> str:
+    def display(self) -> str:
         """El token en claro, ``XXXX-XXXX``."""
-        return self._texto
+        return self._text
 
     def __repr__(self) -> str:
         return f"TokenGenerado(sha256={self.sha256[:8]}…, texto=<oculto>)"
@@ -53,21 +53,21 @@ class TokenGenerado:
     __str__ = __repr__
 
 
-def generar_token() -> TokenGenerado:
+def generate_token() -> GeneratedToken:
     """Genera un token de 8 caracteres base32 con ``secrets`` (unos 40 bits)."""
-    plano = "".join(secrets.choice(_ALFABETO_BASE32) for _ in range(_LARGO))
-    return TokenGenerado(f"{plano[:4]}-{plano[4:]}")
+    flat = "".join(secrets.choice(_BASE32_ALPHABET) for _ in range(_LENGTH))
+    return GeneratedToken(f"{flat[:4]}-{flat[4:]}")
 
 
-class TokenDeRegistro(BaseModel):
+class RegistrationToken(BaseModel):
     """Fila de ``tokens``: la llave (por hash) para dar de alta UNA puerta."""
 
     model_config = ConfigDict(frozen=True)
 
     sha256: str
-    usuario_id: str
-    origen: OrigenToken
-    creado_en: datetime
-    expira: datetime
-    usado_en: datetime | None = None
-    invalidado_en: datetime | None = None
+    user_id: str
+    source: TokenOrigin
+    created_at: datetime
+    expires: datetime
+    used_at: datetime | None = None
+    invalidated_at: datetime | None = None

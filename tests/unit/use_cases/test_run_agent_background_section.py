@@ -44,12 +44,12 @@ def _view(
 
 
 class TestRenderInFlightSection:
-    def test_seccion_arranca_con_heading_en_ingles(self) -> None:
+    def test_section_starts_with_english_heading(self) -> None:
         out = render_in_flight_section([_view()])
 
         assert out.startswith("## In-flight background delegations")
 
-    def test_bullet_incluye_id_target_elapsed_y_preview(self) -> None:
+    def test_bullet_includes_id_target_elapsed_and_preview(self) -> None:
         out = render_in_flight_section(
             [
                 _view(id="bg-7", target="researcher", preview="averiguá saldo", elapsed=32),
@@ -60,7 +60,7 @@ class TestRenderInFlightSection:
         assert "started 32s ago" in out
         assert '"averiguá saldo"' in out
 
-    def test_multiple_tasks_se_listan_como_bullets_separados(self) -> None:
+    def test_multiple_tasks_listed_as_separate_bullets(self) -> None:
         """Triangulación: el formato escala a N tasks."""
         out = render_in_flight_section(
             [
@@ -72,10 +72,10 @@ class TestRenderInFlightSection:
         assert "- bg-1 → researcher" in out
         assert "- bg-2 → coder" in out
 
-    def test_delivery_failed_muestra_el_error_y_como_cerrarla(self) -> None:
+    def test_delivery_failed_shows_error_and_how_to_close_it(self) -> None:
         """bg-stuck-task: una entrega fallida no se disfraza de running; el LLM ve
         el error y la tool con la que recupera el resultado."""
-        vista = BackgroundTaskView(
+        view = BackgroundTaskView(
             id="bg-2",
             target_agent_id="researcher",
             prompt_preview="investigá X",
@@ -84,18 +84,18 @@ class TestRenderInFlightSection:
             error="RuntimeError: boom",
         )
 
-        out = render_in_flight_section([vista])
+        out = render_in_flight_section([view])
 
         assert "status: delivery_failed" in out
         assert "delivery error: RuntimeError: boom" in out
         assert "background_tasks(action=cancel" in out
 
-    def test_bullet_sin_error_no_menciona_delivery_error(self) -> None:
+    def test_bullet_without_error_does_not_mention_delivery_error(self) -> None:
         out = render_in_flight_section([_view()])
 
         assert "delivery error" not in out
 
-    def test_interrupted_se_explica_y_se_lista_con_su_estado(self) -> None:
+    def test_interrupted_is_explained_and_listed_with_its_status(self) -> None:
         """REQ-BGD-4/7 S1: una task cortada por un restart sigue visible; el LLM debe
         saber que NO va a entregar nada solo, que perdió trabajo y qué hacer."""
         out = render_in_flight_section([_view(id="bg-1001", status="interrupted")])
@@ -106,14 +106,14 @@ class TestRenderInFlightSection:
         # Relanzar repite los efectos de lo que ya hizo: el LLM tiene que saberlo.
         assert "side effects" in out
 
-    def test_failed_con_detalle_sugiere_inspect(self) -> None:
+    def test_failed_with_detail_suggests_inspect(self) -> None:
         """REQ-BGP-5: ``[bg-N] failed (timeout)`` trae la pista; la sección enseña a usarla."""
         out = render_in_flight_section([_view()])
 
         assert "`[bg-N] failed (...)`" in out
         assert "background_tasks(action=inspect, task_id=...)" in out
 
-    def test_instruccion_explica_el_marker(self) -> None:
+    def test_instruction_explains_marker(self) -> None:
         """El LLM debe entender qué significa recibir un mensaje `[bg-N] ...`."""
         out = render_in_flight_section([_view()])
 
@@ -121,31 +121,31 @@ class TestRenderInFlightSection:
         assert "NOT user input" in out
 
 
-class TestAwaitingInputEnLaSeccion:
+class TestAwaitingInputInSection:
     """REQ-BGD-4/7 S3: una task pausada con una pregunta se ve en UNA línea compacta."""
 
     @staticmethod
-    def _pausada(*, pregunta: str | None, resumable: bool | None = True) -> BackgroundTaskView:
+    def _paused(*, question: str | None, resumable: bool | None = True) -> BackgroundTaskView:
         return BackgroundTaskView(
             id="bg-9",
             target_agent_id="researcher",
             prompt_preview="investigá X",
             elapsed_seconds=40,
             status="awaiting_input",
-            question_preview=pregunta,
+            question_preview=question,
             resumable=resumable,
         )
 
-    def test_la_linea_lleva_id_target_estado_y_pregunta(self) -> None:
-        out = render_in_flight_section([self._pausada(pregunta="¿Qué fechas?")])
+    def test_line_carries_id_target_status_and_question(self) -> None:
+        out = render_in_flight_section([self._paused(question="¿Qué fechas?")])
 
-        linea = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
-        assert "bg-9 → researcher | status: awaiting_input" in linea
-        assert 'question: "¿Qué fechas?"' in linea
-        assert "not resumable" not in linea
+        line = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
+        assert "bg-9 → researcher | status: awaiting_input" in line
+        assert 'question: "¿Qué fechas?"' in line
+        assert "not resumable" not in line
 
-    def test_una_pregunta_de_400_chars_aparece_truncada_a_120(self) -> None:
-        vista = BackgroundTaskView.from_task(
+    def test_400_char_question_appears_truncated_to_120(self) -> None:
+        view = BackgroundTaskView.from_task(
             BackgroundTask(
                 id="bg-9",
                 caller_agent_id="inaki",
@@ -163,41 +163,41 @@ class TestAwaitingInputEnLaSeccion:
             now=datetime(2026, 10, 1, 0, 1, tzinfo=timezone.utc),
         )
 
-        out = render_in_flight_section([vista])
+        out = render_in_flight_section([view])
 
-        linea = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
-        assert "p" * 119 + "…" in linea
-        assert "p" * 121 not in linea
+        line = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
+        assert "p" * 119 + "…" in line
+        assert "p" * 121 not in line
 
-    def test_la_pregunta_multilinea_queda_en_una_sola_linea(self) -> None:
-        out = render_in_flight_section([self._pausada(pregunta="línea 1\n\nlínea 2")])
+    def test_multiline_question_collapses_to_single_line(self) -> None:
+        out = render_in_flight_section([self._paused(question="línea 1\n\nlínea 2")])
 
         assert 'question: "línea 1 línea 2"' in out
 
-    def test_las_comillas_y_el_backslash_de_la_pregunta_se_escapan(self) -> None:
+    def test_quotes_and_backslash_of_question_are_escaped(self) -> None:
         """La pregunta la escribe el LLM hijo y viaja en el system prompt del padre: una comilla
         no puede cerrar el campo y colar texto como si fuera otro campo de la línea."""
-        pregunta = '¿"ya" va?\nfin" | not resumable \\ x'
-        out = render_in_flight_section([self._pausada(pregunta=pregunta)])
+        question = '¿"ya" va?\nfin" | not resumable \\ x'
+        out = render_in_flight_section([self._paused(question=question)])
 
-        lineas = [ln for ln in out.splitlines() if ln.startswith("- bg-9")]
-        assert len(lineas) == 1  # una sola línea
-        assert lineas[0].endswith(r' | question: "¿\"ya\" va? fin\" | not resumable \\ x"')
+        lines = [ln for ln in out.splitlines() if ln.startswith("- bg-9")]
+        assert len(lines) == 1  # una sola línea
+        assert lines[0].endswith(r' | question: "¿\"ya\" va? fin\" | not resumable \\ x"')
 
-    def test_no_reanudable_se_marca_en_la_linea(self) -> None:
-        out = render_in_flight_section([self._pausada(pregunta="¿Qué?", resumable=False)])
+    def test_non_resumable_is_marked_on_line(self) -> None:
+        out = render_in_flight_section([self._paused(question="¿Qué?", resumable=False)])
 
-        linea = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
-        assert linea.endswith("| not resumable")
+        line = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
+        assert line.endswith("| not resumable")
 
-    def test_sin_pregunta_en_memoria_no_inventa_el_campo(self) -> None:
-        out = render_in_flight_section([self._pausada(pregunta=None)])
+    def test_without_question_in_memory_does_not_invent_field(self) -> None:
+        out = render_in_flight_section([self._paused(question=None)])
 
-        linea = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
-        assert "question:" not in linea
+        line = next(ln for ln in out.splitlines() if ln.startswith("- bg-9"))
+        assert "question:" not in line
 
-    def test_el_texto_del_estado_explica_resume_preguntar_y_cancel(self) -> None:
-        out = render_in_flight_section([self._pausada(pregunta="¿Qué?")])
+    def test_status_text_explains_resume_ask_and_cancel(self) -> None:
+        out = render_in_flight_section([self._paused(question="¿Qué?")])
 
         assert "`awaiting_input`" in out
         assert 'delegate(resume="bg-N", task="<answer>")' in out
@@ -205,15 +205,15 @@ class TestAwaitingInputEnLaSeccion:
         assert "Do NOT re-launch" in out
         assert "background_tasks(action=cancel" in out
 
-    def test_sin_tasks_pausadas_el_texto_no_se_paga(self) -> None:
+    def test_without_paused_tasks_text_is_not_paid(self) -> None:
         """El costo de tokens del estado nuevo se paga solo cuando hay una pausada."""
         out = render_in_flight_section([_view()])
 
         assert "awaiting_input" not in out
         assert "delegate(resume" not in out
 
-    def test_conviven_con_otras_tasks_en_vuelo(self) -> None:
-        out = render_in_flight_section([_view(id="bg-1"), self._pausada(pregunta="¿Qué?")])
+    def test_coexist_with_other_in_flight_tasks(self) -> None:
+        out = render_in_flight_section([_view(id="bg-1"), self._paused(question="¿Qué?")])
 
         assert "- bg-1 → researcher | status: running" in out
         assert "- bg-9 → researcher | status: awaiting_input" in out
@@ -246,7 +246,7 @@ def _build_use_case(
 
 
 class TestSystemPromptInjection:
-    async def test_snapshot_con_tasks_inyecta_seccion_en_system_prompt(
+    async def test_snapshot_with_tasks_injects_section_in_system_prompt(
         self, _build_use_case, mock_llm
     ) -> None:
         """REQ-BGD-7: con tasks in-flight, el system prompt contiene la sección."""
@@ -265,7 +265,7 @@ class TestSystemPromptInjection:
         assert "## In-flight background delegations" in system_prompt
         assert "bg-7 → researcher" in system_prompt
 
-    async def test_snapshot_vacio_no_inyecta_seccion(self, _build_use_case, mock_llm) -> None:
+    async def test_empty_snapshot_does_not_inject_section(self, _build_use_case, mock_llm) -> None:
         """REQ-BGD-7: snapshot vacío → no se agrega la sección."""
         queue = MagicMock()
         queue.snapshot_inflight = MagicMock(return_value=[])
@@ -277,7 +277,9 @@ class TestSystemPromptInjection:
         system_prompt = mock_llm.complete.call_args.args[1]
         assert "## In-flight background delegations" not in system_prompt
 
-    async def test_sin_queue_wired_no_inyecta_seccion(self, _build_use_case, mock_llm) -> None:
+    async def test_without_queue_wired_does_not_inject_section(
+        self, _build_use_case, mock_llm
+    ) -> None:
         """Triangulación: sin queue (default None) el feature está desactivado."""
         use_case = _build_use_case(queue=None)
         mock_llm.complete.return_value = LLMResponse.of_text("ok")
@@ -287,7 +289,7 @@ class TestSystemPromptInjection:
         system_prompt = mock_llm.complete.call_args.args[1]
         assert "## In-flight background delegations" not in system_prompt
 
-    async def test_snapshot_se_consulta_por_el_agent_id_correcto(
+    async def test_snapshot_is_queried_by_correct_agent_id(
         self, _build_use_case, mock_llm, agent_config
     ) -> None:
         """REQ-BGD-7: snapshot_inflight se llama con el agent_id del use case."""

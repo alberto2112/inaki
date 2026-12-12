@@ -13,12 +13,12 @@ import pytest
 
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
 def _ports() -> MagicMock:
     ports = MagicMock()
-    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    ports.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return ports
 
 
@@ -46,7 +46,7 @@ def reloader() -> MagicMock:
     return r
 
 
-async def test_reload_responde_con_los_descartados(reloader):
+async def test_reload_replies_with_the_discarded(reloader):
     reloader.request_reload.return_value = ["dev: llm.model = 'x'", "dev: llm.temperature = 0.3"]
     update = _update()
 
@@ -54,14 +54,14 @@ async def test_reload_responde_con_los_descartados(reloader):
 
     reloader.request_reload.assert_called_once_with()
     update.message.reply_text.assert_awaited_once()
-    texto = update.message.reply_text.await_args.args[0]
-    assert texto.startswith("Reiniciando daemon...")
-    assert "Se descartan los cambios de runtime" in texto
-    assert "dev: llm.model = 'x'" in texto
-    assert "dev: llm.temperature = 0.3" in texto
+    text = update.message.reply_text.await_args.args[0]
+    assert text.startswith("Reiniciando daemon...")
+    assert "Se descartan los cambios de runtime" in text
+    assert "dev: llm.model = 'x'" in text
+    assert "dev: llm.temperature = 0.3" in text
 
 
-async def test_reload_sin_descartados_responde_el_mensaje_de_siempre(reloader):
+async def test_reload_without_discarded_replies_the_usual_message(reloader):
     update = _update()
 
     await _bot(reloader)._commands.cmd_reload(update, MagicMock())
@@ -70,7 +70,7 @@ async def test_reload_sin_descartados_responde_el_mensaje_de_siempre(reloader):
     update.message.reply_text.assert_awaited_once_with("Reiniciando daemon...")
 
 
-async def test_reload_de_usuario_no_listado_no_hace_nada(reloader):
+async def test_reload_from_unlisted_user_does_nothing(reloader):
     update = _update(user_id=999)
 
     await _bot(reloader)._commands.cmd_reload(update, MagicMock())
@@ -79,10 +79,10 @@ async def test_reload_de_usuario_no_listado_no_hace_nada(reloader):
     update.message.reply_text.assert_not_awaited()
 
 
-async def test_reload_sin_reloader_avisa_que_no_esta_disponible():
+async def test_reload_without_reloader_warns_unavailable():
     update = _update()
 
     await _bot(None)._commands.cmd_reload(update, MagicMock())
 
-    texto = update.message.reply_text.await_args.args[0]
-    assert "Reload no disponible" in texto
+    text = update.message.reply_text.await_args.args[0]
+    assert "Reload no disponible" in text

@@ -25,21 +25,21 @@ logger = logging.getLogger(__name__)
 
 # Color del rectángulo y del texto numerado
 _COLOR_RECT = (255, 0, 0)  # rojo
-_COLOR_TEXTO = (255, 255, 255)  # blanco
-_COLOR_FONDO_TEXTO = (255, 0, 0)  # fondo rojo para el número
-_GROSOR_BORDE = 2
-_PADDING_TEXTO = 2
+_TEXT_COLOR = (255, 255, 255)  # blanco
+_TEXT_BACKGROUND_COLOR = (255, 0, 0)  # fondo rojo para el número
+_BORDER_THICKNESS = 2
+_TEXT_PADDING = 2
 
 
-def _cargar_fuente(tamaño: int = 16) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+def _load_font(size: int = 16) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     """Carga una fuente con fallback al bitmap embebido.
 
     Intenta cargar ``DejaVuSans`` o ``Arial``. Si no encuentra ninguna,
     usa la fuente bitmap por defecto de Pillow — siempre disponible.
     """
-    for nombre in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "Arial.ttf", "arial.ttf"):
+    for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "Arial.ttf", "arial.ttf"):
         try:
-            return ImageFont.truetype(nombre, tamaño)
+            return ImageFont.truetype(name, size)
         except (IOError, OSError):
             continue
     # Fallback garantizado
@@ -53,7 +53,7 @@ class PillowPhotoAnnotator:
     Se instancia sin parámetros; no tiene estado mutable.
     """
 
-    def draw_numbered(self, image_bytes: bytes, caras: list[FaceMatch]) -> bytes:
+    def draw_numbered(self, image_bytes: bytes, faces: list[FaceMatch]) -> bytes:
         """Dibuja rectángulos numerados sobre las caras UNKNOWN y AMBIGUOUS.
 
         Args:
@@ -68,13 +68,13 @@ class PillowPhotoAnnotator:
         """
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         draw = ImageDraw.Draw(img)
-        fuente = _cargar_fuente(16)
+        source = _load_font(16)
 
-        for cara in caras:
-            if cara.status not in (MatchStatus.UNKNOWN, MatchStatus.AMBIGUOUS):
+        for face in faces:
+            if face.status not in (MatchStatus.UNKNOWN, MatchStatus.AMBIGUOUS):
                 continue
 
-            bbox = cara.bbox
+            bbox = face.bbox
             x0 = bbox.x
             y0 = bbox.y
             x1 = bbox.x + bbox.w
@@ -84,34 +84,34 @@ class PillowPhotoAnnotator:
             draw.rectangle(
                 [x0, y0, x1, y1],
                 outline=_COLOR_RECT,
-                width=_GROSOR_BORDE,
+                width=_BORDER_THICKNESS,
             )
 
             # Etiqueta: idx extraído del face_ref ("{history_id}#{idx}") para que
             # coincida exactamente con lo que el agente ve en el contexto textual.
-            idx_str = cara.face_ref.split("#")[-1] if "#" in cara.face_ref else cara.face_ref
-            etiqueta = f"[{idx_str}]"
+            idx_str = face.face_ref.split("#")[-1] if "#" in face.face_ref else face.face_ref
+            label = f"[{idx_str}]"
             try:
                 # Pillow ≥ 9.2: getbbox disponible
-                caja_texto = fuente.getbbox(etiqueta)
-                ancho_texto = caja_texto[2] - caja_texto[0]
-                alto_texto = caja_texto[3] - caja_texto[1]
+                text_box = source.getbbox(label)
+                text_width = text_box[2] - text_box[0]
+                text_height = text_box[3] - text_box[1]
             except AttributeError:
                 # Fallback para fuentes bitmap antiguas
-                ancho_texto, alto_texto = draw.textlength(etiqueta, font=fuente), 16
+                text_width, text_height = draw.textlength(label, font=source), 16
 
             tx0 = x0
-            ty0 = max(0, y0 - alto_texto - _PADDING_TEXTO * 2)
-            tx1 = x0 + ancho_texto + _PADDING_TEXTO * 2
+            ty0 = max(0, y0 - text_height - _TEXT_PADDING * 2)
+            tx1 = x0 + text_width + _TEXT_PADDING * 2
             ty1 = y0
 
             # Fondo opaco para el número
-            draw.rectangle([tx0, ty0, tx1, ty1], fill=_COLOR_FONDO_TEXTO)
+            draw.rectangle([tx0, ty0, tx1, ty1], fill=_TEXT_BACKGROUND_COLOR)
             draw.text(
-                (tx0 + _PADDING_TEXTO, ty0 + _PADDING_TEXTO),
-                etiqueta,
-                fill=_COLOR_TEXTO,
-                font=fuente,
+                (tx0 + _TEXT_PADDING, ty0 + _TEXT_PADDING),
+                label,
+                fill=_TEXT_COLOR,
+                font=source,
             )
 
         buf = io.BytesIO()

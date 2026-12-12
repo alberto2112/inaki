@@ -1,6 +1,6 @@
 """``/start <token>`` (enlace profundo) es la MISMA compuerta que el texto plano.
 
-No es un slash del operador: lo atiende ``cmd_start`` → ``canjear_desde``, sin
+No es un slash del operador: lo atiende ``cmd_start`` → ``redeem_from``, sin
 consultar listas de usuarios. Sin argumentos: vinculado → presentación; privado no vinculado →
 "No te conozco…"; grupo → silencio.
 """
@@ -33,20 +33,20 @@ def _context(*args: str) -> MagicMock:
     return context
 
 
-async def test_start_con_token_canjea(make_bot, fake_identity_gate) -> None:
-    fake_identity_gate.registrar_token(TOKEN, ALBERTO)
+async def test_start_with_token_redeems(make_bot, fake_identity_gate) -> None:
+    fake_identity_gate.register_token(TOKEN, ALBERTO)
     bot, ports = make_bot()
     update = _update()
 
     await bot._commands.cmd_start(update, _context(TOKEN))
 
-    assert fake_identity_gate.canjes == [(TOKEN, "telegram", "7", "@ana", "inaki")]
+    assert fake_identity_gate.redemptions == [(TOKEN, "telegram", "7", "@ana", "inaki")]
     update.message.delete.assert_awaited_once()
     update.effective_chat.send_message.assert_awaited_once_with("Hola, Alberto")
     ports.history.record_user_message.assert_not_awaited()
 
 
-async def test_start_con_token_invalido(make_bot) -> None:
+async def test_start_with_invalid_token(make_bot) -> None:
     bot, _ = make_bot()
     update = _update()
 
@@ -55,8 +55,8 @@ async def test_start_con_token_invalido(make_bot) -> None:
     update.effective_chat.send_message.assert_awaited_once_with("Token inválido o vencido.")
 
 
-async def test_start_sin_args_vinculado_presenta(make_bot, fake_identity_gate) -> None:
-    fake_identity_gate.registrar("telegram", "7", ANA)
+async def test_start_without_args_linked_introduces(make_bot, fake_identity_gate) -> None:
+    fake_identity_gate.register("telegram", "7", ANA)
     bot, _ = make_bot()
     update = _update()
 
@@ -65,7 +65,7 @@ async def test_start_sin_args_vinculado_presenta(make_bot, fake_identity_gate) -
     update.message.reply_text.assert_awaited_once_with("Hola, soy Inaki. Asistente")
 
 
-async def test_start_sin_args_no_vinculado_no_conozco(make_bot) -> None:
+async def test_start_without_args_unlinked_unknown_user(make_bot) -> None:
     bot, _ = make_bot()
     update = _update()
 
@@ -77,23 +77,23 @@ async def test_start_sin_args_no_vinculado_no_conozco(make_bot) -> None:
     update.message.reply_text.assert_not_awaited()
 
 
-async def test_start_en_grupo_silencio(make_bot, fake_identity_gate) -> None:
-    fake_identity_gate.registrar_token(TOKEN, ANA)
+async def test_start_in_group_silence(make_bot, fake_identity_gate) -> None:
+    fake_identity_gate.register_token(TOKEN, ANA)
     bot, _ = make_bot()
     update = _update(chat_type="supergroup")
 
     await bot._commands.cmd_start(update, _context())
     await bot._commands.cmd_start(update, _context(TOKEN))
 
-    assert fake_identity_gate.canjes == []
+    assert fake_identity_gate.redemptions == []
     update.message.reply_text.assert_not_awaited()
     update.effective_chat.send_message.assert_not_awaited()
     update.message.delete.assert_not_awaited()
 
 
-async def test_start_no_es_slash_de_operador(make_bot, fake_identity_gate) -> None:
+async def test_start_is_not_operator_slash(make_bot, fake_identity_gate) -> None:
     """Un usuario sin vínculo previo canjea su token por ``/start``."""
-    fake_identity_gate.registrar_token(TOKEN, ANA)
+    fake_identity_gate.register_token(TOKEN, ANA)
     bot, _ = make_bot()
     update = _update(user_id=7)
 

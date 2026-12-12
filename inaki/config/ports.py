@@ -12,7 +12,7 @@ from enum import Enum
 from typing import Literal, Protocol, runtime_checkable
 
 
-class CapaNoBorrableError(ValueError):
+class UndeletableLayerError(ValueError):
     """La capa existe pero no se puede borrar desde un editor de config.
 
     Caso: la carpeta del agente tiene algo más que su config (un ``ext/`` con
@@ -111,7 +111,7 @@ class IConfigRepository(Protocol):
 
         Si no existe es no-op (idempotente). Para un agente quita su carpeta;
         si la carpeta tiene algo más que su config, levanta
-        ``CapaNoBorrableError`` sin borrar nada.
+        ``UndeletableLayerError`` sin borrar nada.
 
         Args:
             layer: Capa a eliminar.
@@ -128,13 +128,13 @@ class IConfigRepository(Protocol):
         ...
 
 
-ModoReload = Literal["aplicar", "descartar"]
+ReloadMode = Literal["aplicar", "descartar"]
 """Qué hace el reload pedido: ``aplicar`` conserva los overrides de runtime (lo pidió
 ``config set``); ``descartar`` los tira (reload manual: gana siempre)."""
 
 
 @runtime_checkable
-class ISolicitanteDeReload(Protocol):
+class IReloadRequester(Protocol):
     """Lo que el use case de overrides necesita del reloader del daemon.
 
     Lo implementa ``DaemonReloader`` (composition root) sin que ``config`` importe
@@ -143,12 +143,12 @@ class ISolicitanteDeReload(Protocol):
     """
 
     @property
-    def modo(self) -> ModoReload | None:
+    def mode(self) -> ReloadMode | None:
         """``None`` mientras nadie pidió un reload."""
         ...
 
     def was_triggered(self) -> bool: ...
 
-    def request_reload_para_aplicar(self) -> None:
+    def request_reload_to_apply(self) -> None:
         """Pide el reload que CONSERVA los overrides. Idempotente; no pisa un manual."""
         ...

@@ -12,7 +12,7 @@ import pytest
 from inaki.channels.telegram.broadcast.port import BroadcastMessage
 
 
-def test_assistant_response_construye_con_sender_vacio_por_default():
+def test_assistant_response_builds_with_empty_sender_by_default():
     """assistant_response no requiere sender — default vacío."""
     msg = BroadcastMessage(
         timestamp=1000.0,
@@ -26,7 +26,7 @@ def test_assistant_response_construye_con_sender_vacio_por_default():
     assert msg.content == "hola"
 
 
-def test_user_input_voice_lleva_sender_y_content():
+def test_user_input_voice_carries_sender_and_content():
     """user_input_voice carga el nombre humano y la transcripción."""
     msg = BroadcastMessage(
         timestamp=1000.0,
@@ -41,7 +41,7 @@ def test_user_input_voice_lleva_sender_y_content():
     assert msg.content == "cuánto es 5+5"
 
 
-def test_user_input_photo_lleva_sender_y_descripcion():
+def test_user_input_photo_carries_sender_and_description():
     """user_input_photo carga el nombre humano y la descripción de escena."""
     msg = BroadcastMessage(
         timestamp=1000.0,
@@ -56,7 +56,7 @@ def test_user_input_photo_lleva_sender_y_descripcion():
     assert msg.content == "persona caminando hacia la cámara"
 
 
-def test_message_es_inmutable():
+def test_message_is_immutable():
     """BroadcastMessage es frozen — no se pueden modificar sus campos."""
     msg = BroadcastMessage(
         timestamp=1000.0,
@@ -69,7 +69,7 @@ def test_message_es_inmutable():
         msg.content = "y"  # type: ignore[misc]
 
 
-def test_chat_id_siempre_es_string():
+def test_chat_id_is_always_string():
     """chat_id debe ser string — consistente con TelegramChannelConfig."""
     msg = BroadcastMessage(
         timestamp=1000.0,

@@ -23,7 +23,7 @@ from typing import Any
 import httpx
 import pytest
 
-from inaki.llm.anthropic import AnthropicProvider, _huella_prefijo
+from inaki.llm.anthropic import AnthropicProvider, _prefix_fingerprint
 from inaki.llm.base import ResolvedLLMConfig
 from inaki.shared.errors import ConfigError, LLMError
 from inaki.shared.message import Message, Role
@@ -48,14 +48,14 @@ def _cfg(**overrides: Any) -> ResolvedLLMConfig:
 
 def test_build_messages_user() -> None:
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.USER, content="hola")], con_tools=True
+        [Message(role=Role.USER, content="hola")], with_tools=True
     )
     assert result == [{"role": "user", "content": [{"type": "text", "text": "hola"}]}]
 
 
 def test_build_messages_assistant_text_only() -> None:
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.ASSISTANT, content="respuesta")], con_tools=True
+        [Message(role=Role.ASSISTANT, content="respuesta")], with_tools=True
     )
     assert result[-1] == {"role": "assistant", "content": [{"type": "text", "text": "respuesta"}]}
 
@@ -69,7 +69,7 @@ def test_build_messages_assistant_with_tool_calls_and_text() -> None:
         }
     ]
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.ASSISTANT, content="voy a buscar", tool_calls=tc)], con_tools=True
+        [Message(role=Role.ASSISTANT, content="voy a buscar", tool_calls=tc)], with_tools=True
     )
     assert result[-1] == {
         "role": "assistant",
@@ -83,14 +83,15 @@ def test_build_messages_assistant_with_tool_calls_and_text() -> None:
 def test_build_messages_assistant_tool_calls_no_text() -> None:
     tc = [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.ASSISTANT, content="", tool_calls=tc)], con_tools=True
+        [Message(role=Role.ASSISTANT, content="", tool_calls=tc)], with_tools=True
     )
     assert result[-1]["content"] == [{"type": "tool_use", "id": "c1", "name": "f", "input": {}}]
 
 
 def test_build_messages_tool_result_becomes_user_block() -> None:
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.TOOL, content='{"result": 42}', tool_call_id="call_xyz")], con_tools=True
+        [Message(role=Role.TOOL, content='{"result": 42}', tool_call_id="call_xyz")],
+        with_tools=True,
     )
     assert result == [
         {
@@ -108,7 +109,7 @@ def test_build_messages_consecutive_tool_results_grouped() -> None:
         Message(role=Role.TOOL, content="r1", tool_call_id="c1"),
         Message(role=Role.TOOL, content="r2", tool_call_id="c2"),
     ]
-    result = AnthropicProvider._build_anthropic_messages(msgs, con_tools=True)
+    result = AnthropicProvider._build_anthropic_messages(msgs, with_tools=True)
     assert len(result) == 1
     assert result[0]["role"] == "user"
     assert result[0]["content"] == [
@@ -123,7 +124,7 @@ def test_build_messages_user_after_tool_result_not_grouped() -> None:
         Message(role=Role.TOOL, content="r1", tool_call_id="c1"),
         Message(role=Role.USER, content="seguí"),
     ]
-    result = AnthropicProvider._build_anthropic_messages(msgs, con_tools=True)
+    result = AnthropicProvider._build_anthropic_messages(msgs, with_tools=True)
     assert len(result) == 2
     assert result[0]["content"][0]["type"] == "tool_result"
     assert result[1]["content"] == [{"type": "text", "text": "seguí"}]
@@ -137,7 +138,7 @@ def test_build_messages_full_conversation() -> None:
         Message(role=Role.TOOL, content="resultado", tool_call_id="c1"),
         Message(role=Role.ASSISTANT, content="listo"),
     ]
-    result = AnthropicProvider._build_anthropic_messages(msgs, con_tools=True)
+    result = AnthropicProvider._build_anthropic_messages(msgs, with_tools=True)
     roles = [m["role"] for m in result]
     assert roles == ["user", "assistant", "user", "assistant"]
     assert result[1]["content"][0]["type"] == "tool_use"
@@ -196,15 +197,15 @@ def test_build_messages_never_emits_empty_text_blocks() -> None:
         Message(role=Role.USER, content=""),
         Message(role=Role.USER, content="sigo"),
     ]
-    result = AnthropicProvider._build_anthropic_messages(msgs, con_tools=True)
-    textos = [b.get("text") for m in result for b in m["content"]]
-    assert "" not in textos and "   " not in textos
+    result = AnthropicProvider._build_anthropic_messages(msgs, with_tools=True)
+    texts = [b.get("text") for m in result for b in m["content"]]
+    assert "" not in texts and "   " not in texts
     assert [m["role"] for m in result] == ["user", "user"]
 
 
 def test_build_messages_empty_tool_result_gets_placeholder() -> None:
     result = AnthropicProvider._build_anthropic_messages(
-        [Message(role=Role.TOOL, content="", tool_call_id="c1")], con_tools=True
+        [Message(role=Role.TOOL, content="", tool_call_id="c1")], with_tools=True
     )
     assert result[0]["content"][0]["content"] == "(sin salida)"
 
@@ -212,7 +213,7 @@ def test_build_messages_empty_tool_result_gets_placeholder() -> None:
 def test_build_messages_prepends_user_when_window_starts_with_assistant() -> None:
     result = AnthropicProvider._build_anthropic_messages(
         [Message(role=Role.ASSISTANT, content="hola"), Message(role=Role.USER, content="?")],
-        con_tools=True,
+        with_tools=True,
     )
     assert result[0]["role"] == "user"
     assert result[1] == {"role": "assistant", "content": [{"type": "text", "text": "hola"}]}
@@ -225,16 +226,16 @@ def test_build_messages_flattens_tool_blocks_without_tools() -> None:
         Message(role=Role.ASSISTANT, content="", tool_calls=_tc("c1", "search", '{"q":"x"}')),
         Message(role=Role.TOOL, content="encontré 3", tool_call_id="c1"),
     ]
-    result = AnthropicProvider._build_anthropic_messages(msgs, con_tools=False)
-    tipos = {b["type"] for m in result for b in m["content"]}
-    assert tipos == {"text"}
+    result = AnthropicProvider._build_anthropic_messages(msgs, with_tools=False)
+    kinds = {b["type"] for m in result for b in m["content"]}
+    assert kinds == {"text"}
     assert "search" in result[1]["content"][0]["text"]
     assert "encontré 3" in result[2]["content"][0]["text"]
 
 
 def test_build_messages_replays_provider_content_verbatim() -> None:
     """El assistant en vuelo vuelve LITERAL, con su thinking firmado y en su orden."""
-    bloques = [
+    blocks = [
         {"type": "thinking", "thinking": "pienso", "signature": "firma"},
         {"type": "text", "text": "voy"},
         {"type": "tool_use", "id": "c1", "name": "f", "input": {}},
@@ -243,15 +244,17 @@ def test_build_messages_replays_provider_content_verbatim() -> None:
         role=Role.ASSISTANT,
         content="voy",
         tool_calls=_tc(),
-        provider_content={"content": bloques, "huella": "h1"},
+        provider_content={"content": blocks, "huella": "h1"},
     )
-    result = AnthropicProvider._build_anthropic_messages([msg], con_tools=True, huella="h1")
-    assert result[-1] == {"role": "assistant", "content": bloques}
+    result = AnthropicProvider._build_anthropic_messages(
+        [msg], with_tools=True, cert_fingerprint="h1"
+    )
+    assert result[-1] == {"role": "assistant", "content": blocks}
 
 
 def test_build_messages_strips_thinking_when_prefix_changed() -> None:
     """Si cambiaron system/tools (page-in), el thinking guardado ya no es válido."""
-    bloques = [
+    blocks = [
         {"type": "thinking", "thinking": "pienso", "signature": "firma"},
         {"type": "redacted_thinking", "data": "xx"},
         {"type": "tool_use", "id": "c1", "name": "f", "input": {}},
@@ -260,9 +263,11 @@ def test_build_messages_strips_thinking_when_prefix_changed() -> None:
         role=Role.ASSISTANT,
         content="",
         tool_calls=_tc(),
-        provider_content={"content": bloques, "huella": "vieja"},
+        provider_content={"content": blocks, "huella": "vieja"},
     )
-    result = AnthropicProvider._build_anthropic_messages([msg], con_tools=True, huella="nueva")
+    result = AnthropicProvider._build_anthropic_messages(
+        [msg], with_tools=True, cert_fingerprint="nueva"
+    )
     assert result[-1]["content"] == [{"type": "tool_use", "id": "c1", "name": "f", "input": {}}]
 
 
@@ -273,7 +278,7 @@ def test_build_messages_ignores_provider_content_without_tools() -> None:
         tool_calls=_tc(),
         provider_content={"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
     )
-    result = AnthropicProvider._build_anthropic_messages([msg], con_tools=False)
+    result = AnthropicProvider._build_anthropic_messages([msg], with_tools=False)
     assert all(b["type"] == "text" for m in result for b in m["content"])
 
 
@@ -327,7 +332,7 @@ def test_parse_content_provider_content_keeps_signed_thinking_and_order() -> Non
             {"type": "text", "text": ""},
             {"type": "tool_use", "id": "t1", "name": "f", "input": {"a": 1}, "caller": None},
         ],
-        huella="h",
+        cert_fingerprint="h",
     )
     assert provider_content == {
         "content": [
@@ -352,11 +357,11 @@ def test_parse_content_ignores_unknown_blocks() -> None:
 # _build_payload — sampling, thinking y effort
 # ---------------------------------------------------------------------------
 
-_MODELOS = ["claude-opus-4-6", "claude-sonnet-5", "claude-opus-5-5"]
+_MODELS = ["claude-opus-4-6", "claude-sonnet-5", "claude-opus-5-5"]
 _TOOLS = [{"type": "function", "function": {"name": "f", "description": "d", "parameters": {}}}]
 
 
-@pytest.mark.parametrize("model", _MODELOS)
+@pytest.mark.parametrize("model", _MODELS)
 @pytest.mark.parametrize("tools", [None, _TOOLS])
 @pytest.mark.parametrize("effort", [None, "low", "high"])
 def test_payload_never_sends_rejected_params(model, tools, effort) -> None:
@@ -396,26 +401,26 @@ def test_payload_no_effort_no_thinking_params() -> None:
 
 def test_payload_passes_fingerprint_of_system_and_tools() -> None:
     """La huella con la que se valida el thinking guardado es la de ESTA request."""
-    bloques = [
+    blocks = [
         {"type": "thinking", "thinking": "", "signature": "s"},
         {"type": "tool_use", "id": "c1", "name": "f", "input": {}},
     ]
     provider = AnthropicProvider(_cfg())
-    convertidas = AnthropicProvider._convert_tools(_TOOLS)
+    converted = AnthropicProvider._convert_tools(_TOOLS)
     msgs = [
         Message(role=Role.USER, content="x"),
         Message(
             role=Role.ASSISTANT,
             content="",
             tool_calls=_tc(),
-            provider_content={"content": bloques, "huella": _huella_prefijo("sys", convertidas)},
+            provider_content={"content": blocks, "huella": _prefix_fingerprint("sys", converted)},
         ),
         Message(role=Role.TOOL, content="r", tool_call_id="c1"),
     ]
-    mismo = provider._build_payload(msgs, "sys", _TOOLS)
-    assert mismo["messages"][1]["content"][0]["type"] == "thinking"
-    otro_system = provider._build_payload(msgs, "sys cambiado", _TOOLS)
-    assert otro_system["messages"][1]["content"][0]["type"] == "tool_use"
+    same = provider._build_payload(msgs, "sys", _TOOLS)
+    assert same["messages"][1]["content"][0]["type"] == "thinking"
+    other_system = provider._build_payload(msgs, "sys cambiado", _TOOLS)
+    assert other_system["messages"][1]["content"][0]["type"] == "tool_use"
 
 
 @pytest.mark.parametrize("effort", ["xhigh", "max", "MEDIUM"])
@@ -621,14 +626,14 @@ async def test_complete_uses_configured_timeout(monkeypatch, fake_payload) -> No
     assert captured["timeout"] == 180
 
 
-def _mock_post(monkeypatch, respuesta: dict) -> dict:
+def _mock_post(monkeypatch, response: dict) -> dict:
     """Mockea httpx para que ``post`` devuelva ``respuesta``; captura el payload."""
     captured: dict = {}
 
     class FakeResponse:
         def raise_for_status(self): ...
         def json(self):
-            return respuesta
+            return response
 
     class FakeClient:
         async def __aenter__(self):
@@ -647,14 +652,14 @@ def _mock_post(monkeypatch, respuesta: dict) -> dict:
 
 async def test_complete_tool_loop_roundtrip_preserves_signed_thinking(monkeypatch) -> None:
     """Iteración 1 devuelve thinking+tool_use; la 2 debe reenviarlo literal."""
-    respuesta = {
+    response = {
         "content": [
             {"type": "thinking", "thinking": "resumen", "signature": "firma-1"},
             {"type": "tool_use", "id": "toolu_1", "name": "f", "input": {"a": 1}},
         ],
         "stop_reason": "tool_use",
     }
-    captured = _mock_post(monkeypatch, respuesta)
+    captured = _mock_post(monkeypatch, response)
     provider = AnthropicProvider(_cfg(reasoning_effort="high", max_tokens=16000))
     user = Message(role=Role.USER, content="hacé algo")
     r1 = await provider.complete([user], "sys", tools=_TOOLS)
@@ -669,13 +674,13 @@ async def test_complete_tool_loop_roundtrip_preserves_signed_thinking(monkeypatc
     )
     tool = Message(role=Role.TOOL, content="ok", tool_call_id="toolu_1")
     await provider.complete([user, assistant, tool], "sys", tools=_TOOLS)
-    reenviado = captured["json"]["messages"][1]
-    assert reenviado["content"][0] == {
+    forwarded = captured["json"]["messages"][1]
+    assert forwarded["content"][0] == {
         "type": "thinking",
         "thinking": "resumen",
         "signature": "firma-1",
     }
-    assert reenviado["content"][1]["type"] == "tool_use"
+    assert forwarded["content"][1]["type"] == "tool_use"
 
 
 async def test_complete_refusal_raises(monkeypatch) -> None:

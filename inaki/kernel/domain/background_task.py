@@ -256,9 +256,9 @@ class BackgroundTaskView(BaseModel):
 
         elapsed = int((now - task.started_at).total_seconds())
 
-        en_pausa = task.status == "awaiting_input"
+        paused = task.status == "awaiting_input"
         question_preview: str | None = None
-        if en_pausa and task.question is not None:
+        if paused and task.question is not None:
             question_preview = task.question
             if len(question_preview) > _QUESTION_PREVIEW_MAX:
                 question_preview = question_preview[: _QUESTION_PREVIEW_MAX - 1] + _ELLIPSIS
@@ -273,7 +273,7 @@ class BackgroundTaskView(BaseModel):
             status=task.status,  # type: ignore[arg-type]
             error=task.error,
             question_preview=question_preview,
-            resumable=(not task.transcript_incomplete) if en_pausa else None,
+            resumable=(not task.transcript_incomplete) if paused else None,
         )
 
 
@@ -401,7 +401,7 @@ InputFilesRejection = Literal[
 
 # Mensajes dirigidos al LLM (en inglés). ``{path}`` es la ruta ofensora (o el nombre en
 # colisiones); los motivos con cifras (too_many / too_large) los arma quien los lanza.
-_MENSAJES_RECHAZO: dict[str, str] = {
+_REJECTION_MESSAGES: dict[str, str] = {
     "input_files_require_background": "input_files requires background mode (wait=false).",
     "input_files_require_workdir": (
         "input_files requires a working directory, and this agent is not granted one "
@@ -435,9 +435,9 @@ class InputFilesRejected(Exception):
         *,
         message: str | None = None,
     ) -> None:
-        plantilla = _MENSAJES_RECHAZO.get(reason)
-        if plantilla is None:
+        template = _REJECTION_MESSAGES.get(reason)
+        if template is None:
             raise ValueError(f"InputFilesRejected: reason desconocido {reason!r}")
         self.reason: InputFilesRejection = reason
         self.path = path
-        super().__init__(message or plantilla.format(path=path if path is not None else "?"))
+        super().__init__(message or template.format(path=path if path is not None else "?"))

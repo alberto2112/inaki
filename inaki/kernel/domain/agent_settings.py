@@ -157,7 +157,7 @@ class RunAgentSettings(BaseModel, frozen=True):
     # Ventana del historial en mensajes CONVERSACIONALES (``chat_history.max_messages``).
     # La aplica ``SQLiteHistoryStore.load`` en SQL; el turno inyectado la aplica en
     # memoria sobre el historial que manda el cliente. ``0`` = sin límite.
-    historial_max_mensajes: int = 0
+    history_max_messages: int = 0
     min_words_threshold: int = 0
     skills_min_skills: int = 10
     skills_top_k: int = 3

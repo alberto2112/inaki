@@ -7,7 +7,7 @@ mensaje es lo mismo que decide Telegram:
 - texto: turno normal;
 - una nota de voz: se transcribe; el bloque ``@audio`` queda SIEMPRE (con o sin
   transcripción) y sin transcripción no hay turno (``depositado`` + ``aviso``);
-- una foto: análisis con el slot ya tomado (``GestorTurnos.iniciar_foto``);
+- una foto: análisis con el slot ya tomado (``TurnManager.start_photo``);
 - varios ficheros: un ``@album`` sin análisis;
 - un solo fichero: con caption corre el turno; sin caption es un depósito sin turno.
 """
@@ -19,201 +19,197 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from inaki.channels.gateway.errores import ErrorApi
-from inaki.channels.gateway.ficheros import AlmacenFicheros, Fichero, tipo_de_adjunto
-from inaki.channels.gateway.ports import AgenteAlcanzable
-from inaki.channels.gateway.sesiones import Sesion
-from inaki.channels.gateway.subidas import Entrada, Subida
-from inaki.channels.gateway.turnos import (
-    ERROR_SESION_BORRANDOSE,
-    ERROR_SESION_NO_ENCONTRADA,
-    GestorTurnos,
+from inaki.channels.gateway.errors import ErrorApi
+from inaki.channels.gateway.files import FileStore, File, attachment_type
+from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.sessions import Session
+from inaki.channels.gateway.uploads import Input, Upload
+from inaki.channels.gateway.turns import (
+    ERROR_SESSION_BEING_DELETED,
+    ERROR_SESSION_NOT_FOUND,
+    TurnManager,
 )
-from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.kernel.domain.identity import ResolvedUser
 from inaki.shared.attachment import IncomingAttachment, format_album, format_attachment
 from inaki.shared.errors import TranscriptionError, TranscriptionFileTooLargeError
 
 logger = logging.getLogger(__name__)
 
-MIME_VOZ_POR_DEFECTO = "audio/ogg"
+DEFAULT_VOICE_MIME = "audio/ogg"
 
-AVISO_VOZ_DESHABILITADA = "voz_deshabilitada"
-AVISO_AUDIO_GRANDE = "audio_demasiado_grande"
-AVISO_TRANSCRIPCION_FALLIDA = "transcripcion_fallida"
+VOICE_DISABLED_WARNING = "voz_deshabilitada"
+LARGE_AUDIO_WARNING = "audio_demasiado_grande"
+TRANSCRIPTION_FAILED_WARNING = "transcripcion_fallida"
 """Avisos estables de una voz que quedó depositada sin turno: la app decide qué mostrar."""
 
 
 @dataclass
-class Resultado:
+class Result:
     """Lo que ``POST .../messages`` le responde a la app."""
 
-    estado: str
-    adjuntos: list[dict[str, object]] = field(default_factory=list)
-    aviso: str | None = None
+    status: str
+    attachments: list[dict[str, object]] = field(default_factory=list)
+    warning: str | None = None
 
     def a_json(self) -> dict[str, Any]:
-        salida: dict[str, Any] = {"estado": self.estado}
-        if self.adjuntos:
-            salida["adjuntos"] = self.adjuntos
-        if self.aviso:
-            salida["aviso"] = self.aviso
-        return salida
+        output: dict[str, Any] = {"estado": self.status}
+        if self.attachments:
+            output["adjuntos"] = self.attachments
+        if self.warning:
+            output["aviso"] = self.warning
+        return output
 
 
-def _adjunto(fichero: Fichero, tipo: str | None = None) -> IncomingAttachment:
+def _attachment(file: File, kind: str | None = None) -> IncomingAttachment:
     """El attachment de la gramática de un fichero ya guardado (``file_ref`` = ``file_id``)."""
     return IncomingAttachment(
-        type=tipo or tipo_de_adjunto(fichero.mime),  # type: ignore[arg-type]
-        path=fichero.ruta,
-        name=fichero.nombre,
-        mime=fichero.mime,
-        file_ref=fichero.file_id,
+        type=kind or attachment_type(file.mime),  # type: ignore[arg-type]
+        path=file.path,
+        name=file.name,
+        mime=file.mime,
+        file_ref=file.file_id,
     )
 
 
-class ServicioMedia:
+class MediaService:
     def __init__(
         self,
         *,
-        agentes: Mapping[str, AgenteAlcanzable],
-        almacen: AlmacenFicheros,
-        turnos: GestorTurnos,
+        agents: Mapping[str, ReachableAgent],
+        file_store: FileStore,
+        turns: TurnManager,
     ) -> None:
-        self._agentes = agentes
-        self._almacen = almacen
-        self._turnos = turnos
+        self._agents = agents
+        self._file_store = file_store
+        self._turns = turns
 
-    async def _guardar(
+    async def _save(
         self,
-        usuario: UsuarioResuelto,
-        sesion: Sesion,
-        subida: Subida,
-        guardados: list[Fichero],
-    ) -> Fichero:
-        agente = self._agentes[sesion.agent_id]
-        fichero = await self._almacen.guardar(
-            workspace=agente.agent_config.workspace.path,
-            usuario_id=usuario.usuario_id,
-            session_id=sesion.session_id,
-            agent_id=sesion.agent_id,
-            nombre=subida.nombre,
-            mime=subida.mime,
-            datos=subida.datos,
+        user: ResolvedUser,
+        session: Session,
+        upload: Upload,
+        saved: list[File],
+    ) -> File:
+        agent = self._agents[session.agent_id]
+        file = await self._file_store.save(
+            workspace=agent.agent_config.workspace.path,
+            user_id=user.user_id,
+            session_id=session.session_id,
+            agent_id=session.agent_id,
+            name=upload.name,
+            mime=upload.mime,
+            data=upload.data,
         )
-        guardados.append(fichero)
-        return fichero
+        saved.append(file)
+        return file
 
-    async def recibir(
-        self, usuario: UsuarioResuelto, sesion: Sesion, entrada: Entrada
-    ) -> Resultado:
+    async def receive(self, user: ResolvedUser, session: Session, entry: Input) -> Result:
         """Despacha un mensaje ya leído y validado (texto, ficheros o voz).
 
         Si el lanzamiento se rechaza porque la sesión ya no existe o se está borrando, los
         ficheros que este mensaje ya había guardado se descartan (fila y, si quedan huérfanos,
         disco): nadie los referencia y el borrado de la sesión ya pasó por delante.
         """
-        guardados: list[Fichero] = []
+        saved: list[File] = []
         try:
-            return await self._recibir(usuario, sesion, entrada, guardados)
+            return await self._receive(user, session, entry, saved)
         except ErrorApi as exc:
-            if guardados and exc.error in (ERROR_SESION_NO_ENCONTRADA, ERROR_SESION_BORRANDOSE):
-                workspace = self._agentes[sesion.agent_id].agent_config.workspace.path
-                await self._almacen.descartar(workspace, guardados)
+            if saved and exc.error in (ERROR_SESSION_NOT_FOUND, ERROR_SESSION_BEING_DELETED):
+                workspace = self._agents[session.agent_id].agent_config.workspace.path
+                await self._file_store.discard(workspace, saved)
             raise
 
-    async def _recibir(
+    async def _receive(
         self,
-        usuario: UsuarioResuelto,
-        sesion: Sesion,
-        entrada: Entrada,
-        guardados: list[Fichero],
-    ) -> Resultado:
-        if entrada.voz is not None:
-            return await self._voz(usuario, sesion, entrada.voz, entrada.texto, guardados)
-        if not entrada.ficheros:
-            assert entrada.texto is not None  # leer_entrada exige texto, ficheros o voz
-            return Resultado(await self._turnos.iniciar(usuario, sesion, entrada.texto))
+        user: ResolvedUser,
+        session: Session,
+        entry: Input,
+        saved: list[File],
+    ) -> Result:
+        if entry.voice is not None:
+            return await self._voice(user, session, entry.voice, entry.text, saved)
+        if not entry.files:
+            assert entry.text is not None  # leer_entrada exige texto, ficheros o voz
+            return Result(await self._turns.start(user, session, entry.text))
 
-        subidos = [await self._guardar(usuario, sesion, s, guardados) for s in entrada.ficheros]
-        adjuntos = [f.a_json() for f in subidos]
-        atts = [_adjunto(f) for f in subidos]
-        caption = entrada.texto or ""
+        uploaded = [await self._save(user, session, s, saved) for s in entry.files]
+        attachments = [f.a_json() for f in uploaded]
+        atts = [_attachment(f) for f in uploaded]
+        caption = entry.text or ""
 
         if len(atts) > 1:
-            estado = await self._turnos.iniciar_album(
-                usuario, sesion, format_album(atts, caption=caption), adjuntos
+            status = await self._turns.start_album(
+                user, session, format_album(atts, caption=caption), attachments
             )
-            return Resultado(estado, adjuntos)
+            return Result(status, attachments)
 
         att = atts[0]
-        proceso = self._agentes[sesion.agent_id].process_photo
-        if att.type == "photo" and proceso is not None:
-            estado = await self._turnos.iniciar_foto(
-                usuario,
-                sesion,
+        process = self._agents[session.agent_id].process_photo
+        if att.type == "photo" and process is not None:
+            status = await self._turns.start_photo(
+                user,
+                session,
                 att=att,
                 caption=caption,
-                imagen=entrada.ficheros[0].datos,
-                procesar=proceso,
-                adjuntos=adjuntos,
+                image=entry.files[0].data,
+                process=process,
+                attachments=attachments,
             )
-            return Resultado(estado, adjuntos)
+            return Result(status, attachments)
 
-        bloque = format_attachment(att, caption=caption)
+        block = format_attachment(att, caption=caption)
         # Una foto sin ``process_photo`` es un bloque plano; un fichero sin instrucción es un
         # depósito (como Telegram: sin caption no hay turno ni gasto de tokens).
         if att.type != "photo" and not caption:
-            return Resultado(
-                await self._turnos.depositar(usuario, sesion, bloque, adjuntos), adjuntos
-            )
-        return Resultado(await self._turnos.iniciar(usuario, sesion, bloque, adjuntos), adjuntos)
+            return Result(await self._turns.deposit(user, session, block, attachments), attachments)
+        return Result(await self._turns.start(user, session, block, attachments), attachments)
 
-    async def _voz(
+    async def _voice(
         self,
-        usuario: UsuarioResuelto,
-        sesion: Sesion,
-        voz: Subida,
-        texto: str | None,
-        guardados: list[Fichero],
-    ) -> Resultado:
+        user: ResolvedUser,
+        session: Session,
+        voice: Upload,
+        text: str | None,
+        saved: list[File],
+    ) -> Result:
         """Pipeline de voz: guardar → ``check_size`` → transcribir → turno con ``@audio``.
 
         Toda salida sin transcripción deja igualmente el bloque ``@audio`` en el historial
         (persistencia simétrica): sin él el agente no tendría forma de saber qué le mandaron.
         """
-        subida = Subida(voz.nombre, voz.mime or MIME_VOZ_POR_DEFECTO, voz.datos)
-        fichero = await self._guardar(usuario, sesion, subida, guardados)
-        adjuntos = [fichero.a_json()]
-        att = _adjunto(fichero, "audio")
-        marcador = format_attachment(att, caption=texto or "")
+        upload = Upload(voice.name, voice.mime or DEFAULT_VOICE_MIME, voice.data)
+        file = await self._save(user, session, upload, saved)
+        attachments = [file.a_json()]
+        att = _attachment(file, "audio")
+        marker = format_attachment(att, caption=text or "")
 
-        async def depositar(aviso: str) -> Resultado:
-            estado = await self._turnos.depositar(usuario, sesion, marcador, adjuntos)
-            return Resultado(estado, adjuntos, aviso)
+        async def deposit(warning: str) -> Result:
+            status = await self._turns.deposit(user, session, marker, attachments)
+            return Result(status, attachments, warning)
 
-        transcribir = self._agentes[sesion.agent_id].transcribe_audio
-        if transcribir is None:
-            return await depositar(AVISO_VOZ_DESHABILITADA)
+        transcribe = self._agents[session.agent_id].transcribe_audio
+        if transcribe is None:
+            return await deposit(VOICE_DISABLED_WARNING)
         try:
-            transcribir.check_size(fichero.tamano)
-            transcripcion = await transcribir.execute(
-                voz.datos, fichero.mime, declared_size=fichero.tamano
-            )
+            transcribe.check_size(file.size)
+            transcription = await transcribe.execute(voice.data, file.mime, declared_size=file.size)
         except TranscriptionFileTooLargeError as exc:
             logger.warning(
                 "Gateway: audio demasiado grande para '%s': %d bytes > límite %d bytes",
-                sesion.agent_id,
+                session.agent_id,
                 exc.size_bytes,
                 exc.limit_bytes,
             )
-            return await depositar(AVISO_AUDIO_GRANDE)
+            return await deposit(LARGE_AUDIO_WARNING)
         except TranscriptionError as exc:
             # Cubre también la transcripción vacía. Solo la clase al log: el texto del
             # provider puede traer datos que no son del cliente.
             logger.warning(
-                "Gateway: transcripción fallida para '%s' (%s)", sesion.agent_id, type(exc).__name__
+                "Gateway: transcripción fallida para '%s' (%s)",
+                session.agent_id,
+                type(exc).__name__,
             )
-            return await depositar(AVISO_TRANSCRIPCION_FALLIDA)
+            return await deposit(TRANSCRIPTION_FAILED_WARNING)
 
-        bloque = format_attachment(att, transcription=transcripcion, caption=texto or "")
-        return Resultado(await self._turnos.iniciar(usuario, sesion, bloque, adjuntos), adjuntos)
+        block = format_attachment(att, transcription=transcription, caption=text or "")
+        return Result(await self._turns.start(user, session, block, attachments), attachments)

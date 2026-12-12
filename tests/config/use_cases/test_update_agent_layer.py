@@ -8,8 +8,8 @@ import pytest
 
 from inaki.config.ports import IConfigRepository, LayerName
 from inaki.config.use_cases.update_agent_layer import (
-    CampoTriestado,
-    TristadoValor,
+    TristateField,
+    TristateValue,
     UpdateAgentLayerUseCase,
 )
 
@@ -26,48 +26,48 @@ def repo() -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
-def test_escribe_en_capa_agent_por_defecto(repo: MagicMock) -> None:
+def test_writes_to_agent_layer_by_default(repo: MagicMock) -> None:
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute("dev", {})
 
-    layer_escrita = repo.write_layer.call_args[0][0]
-    assert layer_escrita == LayerName.AGENT
+    layer_written = repo.write_layer.call_args[0][0]
+    assert layer_written == LayerName.AGENT
 
 
-def test_credenciales_van_a_la_capa_agent(repo: MagicMock) -> None:
+def test_credentials_go_to_agent_layer(repo: MagicMock) -> None:
     """Las credenciales del agente se escriben en AGENT — ya no hay capa de secrets."""
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute("dev", {"channels": {"telegram": {"token": "T"}}})
 
-    layer_escrita, datos_escritos, *_ = repo.write_layer.call_args[0]
-    assert layer_escrita == LayerName.AGENT
-    assert datos_escritos["channels"]["telegram"]["token"] == "T"
+    layer_written, data_written, *_ = repo.write_layer.call_args[0]
+    assert layer_written == LayerName.AGENT
+    assert data_written["channels"]["telegram"]["token"] == "T"
 
 
-def test_capa_global_lanza_error(repo: MagicMock) -> None:
+def test_global_layer_raises_error(repo: MagicMock) -> None:
     uc = UpdateAgentLayerUseCase(repo)
     with pytest.raises(ValueError, match="solo acepta capas de agente"):
         uc.execute("dev", {}, layer=LayerName.GLOBAL)
 
 
-def test_escribe_en_capa_sub_agent(repo: MagicMock) -> None:
+def test_writes_to_sub_agent_layer(repo: MagicMock) -> None:
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute("researcher", {}, layer=LayerName.SUB_AGENT)
 
     assert repo.write_layer.call_args[0][0] == LayerName.SUB_AGENT
 
 
-def test_credenciales_van_a_la_capa_sub_agent(repo: MagicMock) -> None:
+def test_credentials_go_to_sub_agent_layer(repo: MagicMock) -> None:
     """Mismo carril para el sub-agente: las credenciales van a SUB_AGENT."""
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute("researcher", {"llm": {"api_key": "sk"}}, layer=LayerName.SUB_AGENT)
 
-    layer_escrita, datos_escritos, *_ = repo.write_layer.call_args[0]
-    assert layer_escrita == LayerName.SUB_AGENT
-    assert datos_escritos["llm"]["api_key"] == "sk"
+    layer_written, data_written, *_ = repo.write_layer.call_args[0]
+    assert layer_written == LayerName.SUB_AGENT
+    assert data_written["llm"]["api_key"] == "sk"
 
 
-def test_pasa_agent_id_al_repo(repo: MagicMock) -> None:
+def test_passes_agent_id_to_repo(repo: MagicMock) -> None:
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute("mi-agente", {"name": "Nuevo"})
 
@@ -84,59 +84,55 @@ def test_pasa_agent_id_al_repo(repo: MagicMock) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tristado_inherit_elimina_clave(repo: MagicMock) -> None:
+def test_tristate_inherit_deletes_key(repo: MagicMock) -> None:
     """INHERIT → la clave debe estar AUSENTE del YAML resultante."""
     repo.read_layer.return_value = {"memory": {"llm": {"model": "valor-viejo"}}}
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute(
         "dev",
-        {"memory": {"llm": {"model": CampoTriestado(TristadoValor.INHERIT)}}},
+        {"memory": {"llm": {"model": TristateField(TristateValue.INHERIT)}}},
     )
 
-    datos = repo.write_layer.call_args[0][1]
-    assert "model" not in datos.get("memory", {}).get("llm", {})
+    data = repo.write_layer.call_args[0][1]
+    assert "model" not in data.get("memory", {}).get("llm", {})
 
 
-def test_tristado_override_valor_escribe_valor(repo: MagicMock) -> None:
+def test_tristate_override_value_writes_value(repo: MagicMock) -> None:
     """OVERRIDE_VALOR → la clave tiene el valor explícito."""
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute(
         "dev",
-        {
-            "memory": {
-                "llm": {"model": CampoTriestado(TristadoValor.OVERRIDE_VALOR, "claude-haiku")}
-            }
-        },
+        {"memory": {"llm": {"model": TristateField(TristateValue.OVERRIDE_VALUE, "claude-haiku")}}},
     )
 
-    datos = repo.write_layer.call_args[0][1]
-    assert datos["memory"]["llm"]["model"] == "claude-haiku"
+    data = repo.write_layer.call_args[0][1]
+    assert data["memory"]["llm"]["model"] == "claude-haiku"
 
 
-def test_tristado_override_null_escribe_null(repo: MagicMock) -> None:
+def test_tristate_override_null_writes_null(repo: MagicMock) -> None:
     """OVERRIDE_NULL → la clave está presente con valor None (null explícito)."""
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute(
         "dev",
-        {"memory": {"llm": {"reasoning_effort": CampoTriestado(TristadoValor.OVERRIDE_NULL)}}},
+        {"memory": {"llm": {"reasoning_effort": TristateField(TristateValue.OVERRIDE_NULL)}}},
     )
 
-    datos = repo.write_layer.call_args[0][1]
-    llm_override = datos["memory"]["llm"]
+    data = repo.write_layer.call_args[0][1]
+    llm_override = data["memory"]["llm"]
     assert "reasoning_effort" in llm_override
     assert llm_override["reasoning_effort"] is None
 
 
-def test_tristado_inherit_no_elimina_otros_campos(repo: MagicMock) -> None:
+def test_tristate_inherit_does_not_delete_other_fields(repo: MagicMock) -> None:
     """INHERIT en un campo no afecta a los otros campos del mismo sub-dict."""
     repo.read_layer.return_value = {"memory": {"llm": {"model": "viejo", "temperature": 0.5}}}
     uc = UpdateAgentLayerUseCase(repo)
     uc.execute(
         "dev",
-        {"memory": {"llm": {"model": CampoTriestado(TristadoValor.INHERIT)}}},
+        {"memory": {"llm": {"model": TristateField(TristateValue.INHERIT)}}},
     )
 
-    datos = repo.write_layer.call_args[0][1]
-    llm = datos["memory"]["llm"]
+    data = repo.write_layer.call_args[0][1]
+    llm = data["memory"]["llm"]
     assert "model" not in llm
     assert llm.get("temperature") == 0.5

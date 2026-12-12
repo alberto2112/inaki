@@ -31,10 +31,10 @@ from typing import AsyncIterator
 import aiosqlite
 
 from inaki.kernel.domain.conversation_state import ConversationState
-from inaki.kernel.domain.historial_protocolar import normalizar_grupos_protocolares
+from inaki.kernel.domain.protocol_history import normalize_protocol_groups
 from inaki.kernel.ports.history_port import (
     IHistoryStore,
-    LotePendiente,
+    PendingBatch,
     ToolOutputArchive,
 )
 from inaki.shared.identity import IdentityScope
@@ -146,18 +146,18 @@ def _build_where_filters(
 
     Retorna la cadena de condiciones y la tupla de parámetros para sqlite.
     """
-    condiciones = ["agent_id = ?"]
+    conditions = ["agent_id = ?"]
     params: list = [agent_id]
 
     if channel is not None:
-        condiciones.append("channel = ?")
+        conditions.append("channel = ?")
         params.append(channel)
 
     if chat_id is not None:
-        condiciones.append("chat_id = ?")
+        conditions.append("chat_id = ?")
         params.append(chat_id)
 
-    return " AND ".join(condiciones), tuple(params)
+    return " AND ".join(conditions), tuple(params)
 
 
 class SQLiteHistoryStore(IHistoryStore):
@@ -310,7 +310,7 @@ class SQLiteHistoryStore(IHistoryStore):
         channel: str | None = None,
         chat_id: str | None = None,
     ) -> list[Message]:
-        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             if self._max_n > 0:
@@ -325,11 +325,11 @@ class SQLiteHistoryStore(IHistoryStore):
                 # del scope; se trae todo desde ahí, rastro incluido. Con menos
                 # conversación que la ventana, la subconsulta da NULL → sin corte.
                 # Si el corte cae dentro de un grupo protocolar (un mensaje
-                # intercalado), `normalizar_grupos_protocolares` lo normaliza abajo.
+                # intercalado), `normalize_protocol_groups` lo normaliza abajo.
                 rows = list(
                     await conn.execute_fetchall(
-                        f"SELECT {_COLS} FROM history WHERE {filtros} AND id >= COALESCE(("
-                        f"  SELECT id FROM history WHERE {filtros}"
+                        f"SELECT {_COLS} FROM history WHERE {filters} AND id >= COALESCE(("
+                        f"  SELECT id FROM history WHERE {filters}"
                         "   AND role IN ('user', 'assistant') AND tool_calls IS NULL"
                         "   ORDER BY id DESC LIMIT 1 OFFSET ?"
                         "), 0) ORDER BY id ASC",
@@ -339,12 +339,12 @@ class SQLiteHistoryStore(IHistoryStore):
             else:
                 rows = list(
                     await conn.execute_fetchall(
-                        f"SELECT {_COLS} FROM history WHERE {filtros} ORDER BY id ASC",
+                        f"SELECT {_COLS} FROM history WHERE {filters} ORDER BY id ASC",
                         params,
                     )
                 )
             msgs = [self._row_to_message(r) for r in rows]
-        return normalizar_grupos_protocolares(msgs)
+        return normalize_protocol_groups(msgs)
 
     async def load_page(
         self,
@@ -354,15 +354,15 @@ class SQLiteHistoryStore(IHistoryStore):
         before_id: int | None,
         limit: int,
     ) -> list[tuple[int, Message]]:
-        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         if before_id is not None:
-            filtros += " AND id < ?"
+            filters += " AND id < ?"
             params = (*params, before_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = list(
                 await conn.execute_fetchall(
-                    f"SELECT id, {_COLS} FROM history WHERE {filtros} ORDER BY id DESC LIMIT ?",
+                    f"SELECT id, {_COLS} FROM history WHERE {filters} ORDER BY id DESC LIMIT ?",
                     (*params, max(limit, 0)),
                 )
             )
@@ -383,12 +383,12 @@ class SQLiteHistoryStore(IHistoryStore):
         channel: str = "",
         chat_id: str = "",
     ) -> int:
-        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = list(
                 await conn.execute_fetchall(
-                    f"SELECT COALESCE(MAX(id), 0) FROM history WHERE {filtros}",
+                    f"SELECT COALESCE(MAX(id), 0) FROM history WHERE {filters}",
                     params,
                 )
             )
@@ -400,7 +400,7 @@ class SQLiteHistoryStore(IHistoryStore):
         channel: str | None = None,
         chat_id: str | None = None,
     ) -> datetime | None:
-        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             # MAX de los MIN POR SCOPE, no el MIN global: `trim` borra por scope,
@@ -413,19 +413,19 @@ class SQLiteHistoryStore(IHistoryStore):
             rows = list(
                 await conn.execute_fetchall(
                     "SELECT MAX(primero) FROM ("
-                    f"  SELECT MIN(created_at) AS primero FROM history WHERE {filtros}"
+                    f"  SELECT MIN(created_at) AS primero FROM history WHERE {filters}"
                     "   GROUP BY channel, chat_id"
                     ")",
                     params,
                 )
             )
-        crudo = rows[0][0] if rows else None
-        if not crudo:
+        raw = rows[0][0] if rows else None
+        if not raw:
             return None
         try:
-            return datetime.fromisoformat(crudo)
+            return datetime.fromisoformat(raw)
         except ValueError:
-            logger.warning("created_at ilegible en history (%r) — sin horizonte", crudo)
+            logger.warning("created_at ilegible en history (%r) — sin horizonte", raw)
             return None
 
     async def load_user_messages_since(
@@ -440,12 +440,12 @@ class SQLiteHistoryStore(IHistoryStore):
         # cuando un mensaje nuevo expulsa a otro del borde, y eso hacía
         # invisible el drainage in-flight en conversaciones largas (bug del
         # "para" ignorado, 2026-07-12).
-        filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = list(
                 await conn.execute_fetchall(
-                    f"SELECT id, {_COLS} FROM history WHERE {filtros} "
+                    f"SELECT id, {_COLS} FROM history WHERE {filters} "
                     "AND role = 'user' AND id > ? ORDER BY id ASC",
                     (*params, after_id),
                 )
@@ -465,27 +465,27 @@ class SQLiteHistoryStore(IHistoryStore):
     ) -> list[Message]:
         # Reusa el builder de filtros base (agent_id obligatorio + channel/chat_id
         # opcionales) y le agrega el filtro de texto y rol propios de la búsqueda.
-        filtros, params_base = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
-        condiciones = [filtros]
+        filters, params_base = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        conditions = [filters]
         params: list = list(params_base)
 
         if query:
             # Escapamos los comodines para tratar la query como literal: buscar
             # "50%" no debe matchear todo. ESCAPE define el carácter de escape.
-            condiciones.append("content LIKE ? ESCAPE '\\'")
+            conditions.append("content LIKE ? ESCAPE '\\'")
             params.append(f"%{_escape_like(query)}%")
 
         if role:
-            condiciones.append("role = ?")
+            conditions.append("role = ?")
             params.append(role)
         else:
             # Sin filtro de rol explícito ocultamos el plumbing de tool calls
             # (mensajes role=tool de persist-tool-calls): una búsqueda de texto es
             # para la conversación humana, no para el rastro de herramientas.
-            condiciones.append("role != ?")
+            conditions.append("role != ?")
             params.append(Role.TOOL.value)
 
-        where = " AND ".join(condiciones)
+        where = " AND ".join(conditions)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = await conn.execute_fetchall(
@@ -495,12 +495,12 @@ class SQLiteHistoryStore(IHistoryStore):
         # DESC en el SQL → más recientes primero (lo que se quiere en una búsqueda).
         return [self._row_to_message(r) for r in rows]
 
-    async def load_uninfused_por_identidad(
+    async def load_uninfused_by_identity(
         self,
         agent_id: str,
         channels: list[str] | None = None,
-        conversacion: IdentityScope | None = None,
-    ) -> list[LotePendiente]:
+        conversation: IdentityScope | None = None,
+    ) -> list[PendingBatch]:
         # La identidad efectiva es la de la conversación si la tiene guardada y,
         # si no, la propia conversación (LEFT JOIN + COALESCE).
         cols = ", ".join(f"h.{c.strip()}" for c in _COLS.split(","))
@@ -517,21 +517,21 @@ class SQLiteHistoryStore(IHistoryStore):
         if channels:
             sql += f" AND h.channel IN ({', '.join('?' * len(channels))})"
             params.extend(channels)
-        if conversacion is not None:
+        if conversation is not None:
             sql += " AND h.channel = ? AND h.chat_id = ?"
-            params.extend([conversacion.channel, conversacion.chat_id])
+            params.extend([conversation.channel, conversation.chat_id])
         sql += " ORDER BY h.id ASC"
 
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = list(await conn.execute_fetchall(sql, tuple(params)))
 
-        grupos: dict[IdentityScope, tuple[list[int], list[Message]]] = {}
+        groups: dict[IdentityScope, tuple[list[int], list[Message]]] = {}
         for r in rows:
-            clave = IdentityScope(r["ident_channel"], r["ident_chat_id"])
-            ids, mensajes = grupos.setdefault(clave, ([], []))
+            key = IdentityScope(r["ident_channel"], r["ident_chat_id"])
+            ids, messages = groups.setdefault(key, ([], []))
             ids.append(int(r["rowid_h"]))
-            mensajes.append(self._row_to_message(r))
+            messages.append(self._row_to_message(r))
 
         logger.info(
             "load_uninfused_por_identidad: db=%s agent_id=%r channels=%r filas=%d lotes=%d",
@@ -539,45 +539,45 @@ class SQLiteHistoryStore(IHistoryStore):
             agent_id,
             channels,
             len(rows),
-            len(grupos),
+            len(groups),
         )
         return [
-            LotePendiente(identidad=clave, ids=tuple(ids), mensajes=tuple(mensajes))
-            for clave, (ids, mensajes) in grupos.items()
+            PendingBatch(identity=key, ids=tuple(ids), messages=tuple(messages))
+            for key, (ids, messages) in groups.items()
         ]
 
-    async def count_uninfused(self, agent_id: str, conversacion: IdentityScope) -> int:
+    async def count_uninfused(self, agent_id: str, conversation: IdentityScope) -> int:
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = await conn.execute_fetchall(
                 "SELECT COUNT(*) FROM history WHERE agent_id = ? AND channel = ? "
                 "AND chat_id = ? AND infused = 0 "
                 "AND role IN ('user', 'assistant') AND tool_calls IS NULL",
-                (agent_id, conversacion.channel, conversacion.chat_id),
+                (agent_id, conversation.channel, conversation.chat_id),
             )
         return int(list(rows)[0][0])
 
     async def mark_infused_ids(self, agent_id: str, ids: Sequence[int]) -> int:
         if not ids:
             return 0
-        marcadas = 0
+        marked = 0
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             # Por tandas: SQLite limita las variables de una sentencia.
             for i in range(0, len(ids), 500):
-                tanda = list(ids[i : i + 500])
+                batch = list(ids[i : i + 500])
                 cursor = await conn.execute(
                     "UPDATE history SET infused = 1 WHERE agent_id = ? AND infused = 0 "
-                    f"AND id IN ({', '.join('?' * len(tanda))})",
-                    (agent_id, *tanda),
+                    f"AND id IN ({', '.join('?' * len(batch))})",
+                    (agent_id, *batch),
                 )
-                marcadas += cursor.rowcount or 0
+                marked += cursor.rowcount or 0
             await conn.commit()
-        if marcadas:
+        if marked:
             logger.info(
-                "Historial de '%s': %d mensaje(s) marcado(s) como infused", agent_id, marcadas
+                "Historial de '%s': %d mensaje(s) marcado(s) como infused", agent_id, marked
             )
-        return marcadas
+        return marked
 
     async def trim(self, agent_id: str, keep_last: int) -> None:
         if keep_last <= 0:
@@ -602,7 +602,7 @@ class SQLiteHistoryStore(IHistoryStore):
             # presupuesto no tiene corte → la subconsulta da NULL, `id < NULL`
             # es NULL, y no se borra nada. El rastro que sobrevive al corte
             # queda íntegro; si el corte cayera dentro de un grupo protocolar,
-            # `normalizar_grupos_protocolares` normaliza al cargar.
+            # `normalize_protocol_groups` normaliza al cargar.
             cursor = await conn.execute(
                 """
                 WITH cortes AS (
@@ -654,8 +654,8 @@ class SQLiteHistoryStore(IHistoryStore):
                 await conn.execute("DELETE FROM agent_state WHERE agent_id = ?", (agent_id,))
             else:
                 # Limpieza scoped: history + agent_state del scope (channel, chat_id).
-                filtros, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
-                await conn.execute(f"DELETE FROM history WHERE {filtros}", params)
+                filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+                await conn.execute(f"DELETE FROM history WHERE {filters}", params)
                 await conn.execute(
                     "DELETE FROM agent_state WHERE agent_id = ? AND channel = ? AND chat_id = ?",
                     (agent_id, channel or "", chat_id or ""),
@@ -751,8 +751,8 @@ class SQLiteHistoryStore(IHistoryStore):
     async def save_identity(
         self,
         agent_id: str,
-        conversacion: IdentityScope,
-        identidad: IdentityScope,
+        conversation: IdentityScope,
+        identity: IdentityScope,
     ) -> None:
         async with self._conn() as conn:
             await self._ensure_schema(conn)
@@ -763,7 +763,7 @@ class SQLiteHistoryStore(IHistoryStore):
                 "ON CONFLICT(agent_id, channel, chat_id) DO UPDATE SET "
                 "identity_channel = excluded.identity_channel, "
                 "identity_chat_id = excluded.identity_chat_id",
-                (agent_id, conversacion.channel, conversacion.chat_id, *identidad),
+                (agent_id, conversation.channel, conversation.chat_id, *identity),
             )
             await conn.commit()
 

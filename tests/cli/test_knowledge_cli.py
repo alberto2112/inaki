@@ -249,8 +249,8 @@ class TestKnowledgeIngest:
     def test_ingest_ok(self, runner, docs_dir: Path, tmp_path: Path) -> None:
         """ingest de un archivo existente muestra stored_path y chunks."""
         global_cfg = _build_global_config_mock(docs_dir)
-        archivo = tmp_path / "nota.txt"
-        archivo.write_text("contenido a ingerir")
+        file_path = tmp_path / "nota.txt"
+        file_path.write_text("contenido a ingerir")
 
         mock_source = MagicMock()
         mock_source.ingest_file = AsyncMock(
@@ -261,13 +261,13 @@ class TestKnowledgeIngest:
             patch("inaki.cli.knowledge._load_global_config", return_value=global_cfg),
             patch("inaki.cli.knowledge._build_document_source", return_value=mock_source),
         ):
-            result = runner.invoke(app, ["knowledge", "ingest", "test-docs", str(archivo)])
+            result = runner.invoke(app, ["knowledge", "ingest", "test-docs", str(file_path)])
 
         assert result.exit_code == 0, result.output
         assert "Done" in result.output
         assert "4" in result.output
 
-    def test_ingest_path_inexistente_exits_2(self, runner, docs_dir: Path) -> None:
+    def test_ingest_nonexistent_path_exits_2(self, runner, docs_dir: Path) -> None:
         """ingest de un path inexistente → typer valida exists=True (exit 2)."""
         global_cfg = _build_global_config_mock(docs_dir)
         with patch("inaki.cli.knowledge._load_global_config", return_value=global_cfg):

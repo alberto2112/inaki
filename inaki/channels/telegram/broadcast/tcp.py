@@ -40,7 +40,7 @@ _FRESHNESS_WINDOW = 60.0
 _VALID_EVENT_TYPES = frozenset({"assistant_response", "user_input_voice", "user_input_photo"})
 
 
-def _firmar(
+def _sign(
     auth: str,
     timestamp: float,
     agent_id: str,
@@ -67,11 +67,11 @@ def _firmar(
     Returns:
         Hex digest del HMAC.
     """
-    canonico = f"{timestamp}|{agent_id}|{chat_id}|{event_type}|{sender}|{content}"
-    return hmac.new(auth.encode(), canonico.encode(), hashlib.sha256).hexdigest()
+    canonical = f"{timestamp}|{agent_id}|{chat_id}|{event_type}|{sender}|{content}"
+    return hmac.new(auth.encode(), canonical.encode(), hashlib.sha256).hexdigest()
 
 
-def _verificar_hmac(
+def _verify_hmac(
     auth: str,
     timestamp: float,
     agent_id: str,
@@ -79,7 +79,7 @@ def _verificar_hmac(
     event_type: str,
     sender: str,
     content: str,
-    digest_recibido: str,
+    received_digest: str,
 ) -> bool:
     """Verifica en tiempo constante el HMAC de un mensaje recibido.
 
@@ -96,8 +96,8 @@ def _verificar_hmac(
     Returns:
         ``True`` si el HMAC es válido, ``False`` en caso contrario.
     """
-    esperado = _firmar(auth, timestamp, agent_id, chat_id, event_type, sender, content)
-    return hmac.compare_digest(esperado, digest_recibido)
+    expected = _sign(auth, timestamp, agent_id, chat_id, event_type, sender, content)
+    return hmac.compare_digest(expected, received_digest)
 
 
 class TcpBroadcastAdapter:
@@ -144,13 +144,13 @@ class TcpBroadcastAdapter:
         self._callbacks: list[BroadcastCallback] = []
 
         # Estado de lifecycle
-        self._iniciado = False
-        self._tarea_principal: asyncio.Task | None = None
+        self._started = False
+        self._main_task: asyncio.Task | None = None
 
         # --- Modo server ---
         # Conjunto de writers de los clientes conectados. Accedido SOLO desde
         # el event loop (sin locks necesarios con asyncio single-threaded).
-        self._clientes: set[asyncio.StreamWriter] = set()
+        self._clients: set[asyncio.StreamWriter] = set()
         self._server_obj: asyncio.Server | None = None
 
         # --- Modo client ---
@@ -182,16 +182,16 @@ class TcpBroadcastAdapter:
         Args:
             msg: Mensaje a emitir.
         """
-        linea = self._serializar(msg)
-        datos = (linea + "\n").encode()
+        line = self._serialize(msg)
+        data = (line + "\n").encode()
 
         if self._role == "server":
-            await self._escribir_a_todos(datos, excluir=None)
+            await self._write_to_all(data, exclude=None)
         else:
             # Modo client: escribir al upstream si existe
             if self._writer_upstream is None or self._writer_upstream.is_closing():
                 return
-            await self._escribir_writer(self._writer_upstream, datos)
+            await self._write_writer(self._writer_upstream, data)
 
     # ------------------------------------------------------------------
     # BroadcastReceiver
@@ -258,13 +258,13 @@ class TcpBroadcastAdapter:
         Raises:
             OSError: (solo rol server) si el bind del puerto falla.
         """
-        if self._iniciado:
+        if self._started:
             return
 
         if self._role == "server":
             # bind() ANTES de marcar iniciado: si falla, el adapter queda intacto.
             self._server_obj = await asyncio.start_server(
-                self._manejar_conexion_cliente,
+                self._handle_client_connection,
                 host=self._host,
                 port=self._port,
             )
@@ -272,20 +272,20 @@ class TcpBroadcastAdapter:
                 "broadcast.server.started",
                 extra={"host": self._host, "port": self._port, "agent_id": self._agent_id},
             )
-            self._iniciado = True
-            self._tarea_principal = asyncio.create_task(
-                self._servir_para_siempre(), name=f"broadcast:server:{self._agent_id}"
+            self._started = True
+            self._main_task = asyncio.create_task(
+                self._serve_forever(), name=f"broadcast:server:{self._agent_id}"
             )
         else:
-            self._iniciado = True
-            self._tarea_principal = asyncio.create_task(
-                self._ejecutar_cliente(), name=f"broadcast:client:{self._agent_id}"
+            self._started = True
+            self._main_task = asyncio.create_task(
+                self._run_client(), name=f"broadcast:client:{self._agent_id}"
             )
 
-        self._tarea_principal.add_done_callback(self._reportar_muerte_tarea)
+        self._main_task.add_done_callback(self._report_task_death)
 
-    def _reportar_muerte_tarea(self, tarea: asyncio.Task) -> None:
-        """Loguea si ``_tarea_principal`` muere con excepción.
+    def _report_task_death(self, task: asyncio.Task) -> None:
+        """Loguea si ``_main_task`` muere con excepción.
 
         Sin este callback, una tarea que revienta después del arranque (el
         ``serve_forever()`` del server, el bucle de reconexión del client) se
@@ -296,9 +296,9 @@ class TcpBroadcastAdapter:
         El mensaje va con ``%`` y no solo en ``extra`` para que sea legible en
         ``journalctl`` con el formatter por default.
         """
-        if tarea.cancelled():
+        if task.cancelled():
             return
-        exc = tarea.exception()
+        exc = task.exception()
         if exc is not None:
             logger.error(
                 "Broadcast %s del agente '%s' (%s:%d) murió: %s",
@@ -314,26 +314,26 @@ class TcpBroadcastAdapter:
 
         Idempotente: si no está iniciado, no hace nada.
         """
-        if not self._iniciado:
+        if not self._started:
             return
-        self._iniciado = False
+        self._started = False
 
         # Cerrar clientes conectados ANTES de cancelar _tarea_principal.
         # serve_forever()/wait_closed() bloquean hasta que todos los handlers
         # de conexión terminen. Cerrar los writers aquí causa que reader.readline()
         # retorne EOF en _bucle_lectura, desbloqueando esos handlers de inmediato.
-        for writer in list(self._clientes):
-            await self._cerrar_writer(writer)
-        self._clientes.clear()
+        for writer in list(self._clients):
+            await self._close_writer(writer)
+        self._clients.clear()
 
         # Cancelar tarea principal
-        if self._tarea_principal and not self._tarea_principal.done():
-            self._tarea_principal.cancel()
+        if self._main_task and not self._main_task.done():
+            self._main_task.cancel()
             try:
-                await self._tarea_principal
+                await self._main_task
             except asyncio.CancelledError:
                 pass
-        self._tarea_principal = None
+        self._main_task = None
 
         # Cerrar server (modo server) — puede ya estar cerrado por serve_forever()
         if self._server_obj is not None:
@@ -343,7 +343,7 @@ class TcpBroadcastAdapter:
 
         # Cerrar conexión upstream (modo client)
         if self._writer_upstream is not None:
-            await self._cerrar_writer(self._writer_upstream)
+            await self._close_writer(self._writer_upstream)
             self._writer_upstream = None
 
         logger.info(
@@ -354,27 +354,27 @@ class TcpBroadcastAdapter:
     # Modo server — internos
     # ------------------------------------------------------------------
 
-    async def _servir_para_siempre(self) -> None:
+    async def _serve_forever(self) -> None:
         """Cuerpo principal del rol server. El socket ya está bindeado por ``start()``."""
         assert self._server_obj is not None, "start() debe haber bindeado el socket"
         async with self._server_obj:
             await self._server_obj.serve_forever()
 
-    async def _manejar_conexion_cliente(
+    async def _handle_client_connection(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         """Callback invocado por asyncio para cada nueva conexión al server."""
         peer = writer.get_extra_info("peername", default="?")
-        self._clientes.add(writer)
+        self._clients.add(writer)
         logger.info(
             "broadcast.server.client_connected",
             extra={"peer": str(peer), "agent_id": self._agent_id},
         )
         try:
-            await self._bucle_lectura(reader, writer_origen=writer)
+            await self._read_loop(reader, source_writer=writer)
         finally:
-            self._clientes.discard(writer)
-            await self._cerrar_writer(writer)
+            self._clients.discard(writer)
+            await self._close_writer(writer)
             logger.info(
                 "broadcast.server.client_disconnected",
                 extra={"peer": str(peer), "agent_id": self._agent_id},
@@ -384,7 +384,7 @@ class TcpBroadcastAdapter:
     # Modo client — internos
     # ------------------------------------------------------------------
 
-    async def _ejecutar_cliente(self) -> None:
+    async def _run_client(self) -> None:
         """Cuerpo principal del rol client con reconexión y backoff exponencial."""
         backoff = 1.0
         while True:
@@ -396,16 +396,16 @@ class TcpBroadcastAdapter:
                 reader, writer = await asyncio.open_connection(self._host, self._port)
             except (OSError, ConnectionRefusedError) as exc:
                 jitter = random.uniform(0, backoff * 0.2)
-                espera = min(backoff + jitter, self._reconnect_max_backoff)
+                wait = min(backoff + jitter, self._reconnect_max_backoff)
                 logger.info(
                     "broadcast.client.reconnecting",
                     extra={
                         "agent_id": self._agent_id,
-                        "backoff_seconds": round(espera, 2),
+                        "backoff_seconds": round(wait, 2),
                         "reason": str(exc),
                     },
                 )
-                await asyncio.sleep(espera)
+                await asyncio.sleep(wait)
                 backoff = min(backoff * 2, self._reconnect_max_backoff)
                 continue
 
@@ -417,38 +417,38 @@ class TcpBroadcastAdapter:
                 extra={"host": self._host, "port": self._port, "agent_id": self._agent_id},
             )
             try:
-                await self._bucle_lectura(reader, writer_origen=None)
+                await self._read_loop(reader, source_writer=None)
             except asyncio.CancelledError:
                 break
             finally:
                 self._writer_upstream = None
-                await self._cerrar_writer(writer)
+                await self._close_writer(writer)
 
             # Si llega aquí sin CancelledError, la conexión se cerró — reconectar
             jitter = random.uniform(0, 0.5)
-            espera = min(1.0 + jitter, self._reconnect_max_backoff)
+            wait = min(1.0 + jitter, self._reconnect_max_backoff)
             logger.info(
                 "broadcast.client.reconnecting",
                 extra={
                     "agent_id": self._agent_id,
-                    "backoff_seconds": round(espera, 2),
+                    "backoff_seconds": round(wait, 2),
                     "reason": "conexión cerrada por el server",
                 },
             )
-            await asyncio.sleep(espera)
+            await asyncio.sleep(wait)
 
     # ------------------------------------------------------------------
     # Bucle de lectura compartido (server por cliente / client upstream)
     # ------------------------------------------------------------------
 
-    async def _bucle_lectura(
+    async def _read_loop(
         self,
         reader: asyncio.StreamReader,
-        writer_origen: asyncio.StreamWriter | None,
+        source_writer: asyncio.StreamWriter | None,
     ) -> None:
         """Lee líneas JSON del reader y procesa cada mensaje recibido.
 
-        Si ``writer_origen`` no es None, el adapter está en modo server y
+        Si ``source_writer`` no es None, el adapter está en modo server y
         hace fan-out del mensaje RAW a todos los demás clientes conectados.
 
         Args:
@@ -458,26 +458,26 @@ class TcpBroadcastAdapter:
         """
         while True:
             try:
-                linea_bytes = await reader.readline()
+                line_bytes = await reader.readline()
             except (asyncio.IncompleteReadError, ConnectionResetError, OSError):
                 break
 
-            if not linea_bytes:
+            if not line_bytes:
                 # EOF — conexión cerrada limpiamente
                 break
 
-            linea = linea_bytes.decode(errors="replace").rstrip("\n")
-            if not linea:
+            line = line_bytes.decode(errors="replace").rstrip("\n")
+            if not line:
                 continue
 
-            msg = self._parsear_y_validar(linea)
+            msg = self._parse_and_validate(line)
             if msg is None:
                 continue
 
             # Fan-out en modo server: retransmitir la línea raw a los demás clientes
-            if writer_origen is not None:
-                datos_raw = linea_bytes if linea_bytes.endswith(b"\n") else linea_bytes + b"\n"
-                await self._escribir_a_todos(datos_raw, excluir=writer_origen)
+            if source_writer is not None:
+                raw_data = line_bytes if line_bytes.endswith(b"\n") else line_bytes + b"\n"
+                await self._write_to_all(raw_data, exclude=source_writer)
 
             # Anti-loop: ignorar mensajes propios (silencioso — es comportamiento esperado)
             if msg.agent_id == self._agent_id:
@@ -500,7 +500,7 @@ class TcpBroadcastAdapter:
     # Serialización / deserialización / validación
     # ------------------------------------------------------------------
 
-    def _serializar(self, msg: BroadcastMessage) -> str:
+    def _serialize(self, msg: BroadcastMessage) -> str:
         """Serializa un BroadcastMessage a JSON line sin el ``\\n`` final.
 
         Incluye el campo ``hmac`` calculado con el secreto compartido.
@@ -511,7 +511,7 @@ class TcpBroadcastAdapter:
         Returns:
             JSON string (sin newline).
         """
-        digest = _firmar(
+        digest = _sign(
             self._auth,
             msg.timestamp,
             msg.agent_id,
@@ -531,7 +531,7 @@ class TcpBroadcastAdapter:
         }
         return json.dumps(payload, ensure_ascii=False)
 
-    def _parsear_y_validar(self, linea: str) -> BroadcastMessage | None:
+    def _parse_and_validate(self, line: str) -> BroadcastMessage | None:
         """Deserializa, verifica HMAC y frescura de una línea JSON recibida.
 
         Descarta el mensaje (retorna ``None``) si:
@@ -547,23 +547,23 @@ class TcpBroadcastAdapter:
             ``BroadcastMessage`` si es válido, ``None`` si debe descartarse.
         """
         try:
-            datos = json.loads(linea)
+            data = json.loads(line)
         except json.JSONDecodeError:
             logger.warning(
                 "broadcast.message.dropped.malformed",
-                extra={"agent_id": self._agent_id, "linea": linea[:120]},
+                extra={"agent_id": self._agent_id, "linea": line[:120]},
             )
             return None
 
         # Verificar campos obligatorios
         try:
-            timestamp: float = float(datos["timestamp"])
-            agent_id: str = str(datos["agent_id"])
-            chat_id: str = str(datos["chat_id"])
-            event_type: str = str(datos["event_type"])
-            sender: str = str(datos.get("sender", ""))
-            content: str = str(datos["content"])
-            digest_recibido: str = str(datos["hmac"])
+            timestamp: float = float(data["timestamp"])
+            agent_id: str = str(data["agent_id"])
+            chat_id: str = str(data["chat_id"])
+            event_type: str = str(data["event_type"])
+            sender: str = str(data.get("sender", ""))
+            content: str = str(data["content"])
+            received_digest: str = str(data["hmac"])
         except (KeyError, TypeError, ValueError):
             logger.warning(
                 "broadcast.message.dropped.malformed",
@@ -580,8 +580,8 @@ class TcpBroadcastAdapter:
             return None
 
         # Verificar HMAC
-        if not _verificar_hmac(
-            self._auth, timestamp, agent_id, chat_id, event_type, sender, content, digest_recibido
+        if not _verify_hmac(
+            self._auth, timestamp, agent_id, chat_id, event_type, sender, content, received_digest
         ):
             logger.warning(
                 "broadcast.message.dropped.hmac_mismatch",
@@ -590,14 +590,14 @@ class TcpBroadcastAdapter:
             return None
 
         # Verificar frescura (anti-replay)
-        ahora = time.time()
-        if abs(ahora - timestamp) > _FRESHNESS_WINDOW:
+        now_ts = time.time()
+        if abs(now_ts - timestamp) > _FRESHNESS_WINDOW:
             logger.warning(
                 "broadcast.message.dropped.stale_timestamp",
                 extra={
                     "agent_id": self._agent_id,
                     "from_agent_id": agent_id,
-                    "desfase_segundos": round(ahora - timestamp, 1),
+                    "desfase_segundos": round(now_ts - timestamp, 1),
                 },
             )
             return None
@@ -615,12 +615,12 @@ class TcpBroadcastAdapter:
     # Helpers de escritura
     # ------------------------------------------------------------------
 
-    async def _escribir_a_todos(
+    async def _write_to_all(
         self,
-        datos: bytes,
-        excluir: asyncio.StreamWriter | None,
+        data: bytes,
+        exclude: asyncio.StreamWriter | None,
     ) -> None:
-        """Escribe datos a todos los clientes conectados, excepto ``excluir``.
+        """Escribe datos a todos los clientes conectados, excepto ``exclude``.
 
         Las escrituras fallidas se loggean y el cliente se elimina del conjunto.
 
@@ -628,19 +628,19 @@ class TcpBroadcastAdapter:
             datos: Bytes a enviar.
             excluir: Writer a excluir del fan-out. ``None`` para enviar a todos.
         """
-        clientes_fallidos: list[asyncio.StreamWriter] = []
-        for writer in list(self._clientes):
-            if writer is excluir:
+        failed_clients: list[asyncio.StreamWriter] = []
+        for writer in list(self._clients):
+            if writer is exclude:
                 continue
-            exito = await self._escribir_writer(writer, datos)
-            if not exito:
-                clientes_fallidos.append(writer)
+            success = await self._write_writer(writer, data)
+            if not success:
+                failed_clients.append(writer)
 
-        for writer in clientes_fallidos:
-            self._clientes.discard(writer)
-            await self._cerrar_writer(writer)
+        for writer in failed_clients:
+            self._clients.discard(writer)
+            await self._close_writer(writer)
 
-    async def _escribir_writer(self, writer: asyncio.StreamWriter, datos: bytes) -> bool:
+    async def _write_writer(self, writer: asyncio.StreamWriter, data: bytes) -> bool:
         """Escribe datos a un writer concreto.
 
         Args:
@@ -651,7 +651,7 @@ class TcpBroadcastAdapter:
             ``True`` si la escritura fue exitosa, ``False`` si falló.
         """
         try:
-            writer.write(datos)
+            writer.write(data)
             await writer.drain()
             return True
         except (ConnectionResetError, BrokenPipeError, OSError) as exc:
@@ -662,7 +662,7 @@ class TcpBroadcastAdapter:
             return False
 
     @staticmethod
-    async def _cerrar_writer(writer: asyncio.StreamWriter) -> None:
+    async def _close_writer(writer: asyncio.StreamWriter) -> None:
         """Cierra un StreamWriter ignorando errores de conexión ya cerrada.
 
         Args:

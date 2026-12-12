@@ -39,7 +39,7 @@ def _task(trigger_type: TriggerType, payload: object) -> ScheduledTask:
         (TriggerType.SHELL_EXEC, ShellExecPayload(command="echo hi")),
     ],
 )
-def test_trigger_type_coherente_con_payload_se_acepta(
+def test_trigger_type_consistent_with_payload_accepts(
     trigger_type: TriggerType, payload: object
 ) -> None:
     task = _task(trigger_type, payload)
@@ -54,14 +54,14 @@ def test_trigger_type_coherente_con_payload_se_acepta(
         (TriggerType.SHELL_EXEC, AgentSendPayload(agent_id="a", task="do it")),
     ],
 )
-def test_trigger_type_incoherente_con_payload_es_rechazado(
+def test_trigger_type_inconsistent_with_payload_is_rejected(
     trigger_type: TriggerType, payload: object
 ) -> None:
     with pytest.raises(ValidationError, match="no coincide con trigger_type"):
         _task(trigger_type, payload)
 
 
-def test_mensaje_de_error_nombra_ambos_valores() -> None:
+def test_message_error_names_both_values() -> None:
     """El error debe ser accionable: qué tipo dice el payload y qué dice la task."""
     with pytest.raises(ValidationError) as exc:
         _task(TriggerType.AGENT_SEND, ChannelSendPayload(target="telegram:1", text="hi"))

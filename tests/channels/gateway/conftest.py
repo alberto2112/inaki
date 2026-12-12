@@ -10,13 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from inaki.channels.gateway.app import create_app
-from inaki.channels.gateway.store import SqliteDispositivos
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.channels.gateway.store import SqliteDevices
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.memory.adapters.sqlite_history_store import HistoryStoreSettings, SQLiteHistoryStore
 from tests.conftest import FakeIdentityGate
 
 
-def agente_falso(
+def fake_agent(
     agent_id: str,
     history_store: object | None = None,
     *,
@@ -53,34 +53,34 @@ def agente_falso(
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> SqliteDispositivos:
-    return SqliteDispositivos(tmp_path / "gateway.db")
+def store(tmp_path: Path) -> SqliteDevices:
+    return SqliteDevices(tmp_path / "gateway.db")
 
 
 @pytest.fixture
-def historial(tmp_path: Path) -> SQLiteHistoryStore:
+def history(tmp_path: Path) -> SQLiteHistoryStore:
     """``history.db`` real: las páginas del canal se prueban contra el adapter de verdad."""
     return SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(tmp_path / "history.db")))
 
 
 @pytest.fixture
-def marta() -> UsuarioResuelto:
-    return UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
+def marta() -> ResolvedUser:
+    return ResolvedUser(user_id="marta", name="Marta", role=UserRole.OPERATOR, agents=None)
 
 
 @pytest.fixture
-def hacer_cliente(
-    store: SqliteDispositivos,
+def make_client(
+    store: SqliteDevices,
     fake_identity_gate: FakeIdentityGate,
-    historial: SQLiteHistoryStore,
+    history: SQLiteHistoryStore,
 ) -> Callable[..., TestClient]:
-    def _hacer(**kwargs: object) -> TestClient:
+    def _make(**kwargs: object) -> TestClient:
         params: dict[str, object] = {
             "store": store,
             "identity_gate": fake_identity_gate,
-            "agentes": {
-                "dev": agente_falso("dev", historial),
-                "ana": agente_falso("ana", historial),
+            "agents": {
+                "dev": fake_agent("dev", history),
+                "ana": fake_agent("ana", history),
             },
             "rate_limit_per_minute": 1000,
             "pair_limit_per_minute": 1000,
@@ -88,18 +88,18 @@ def hacer_cliente(
         params.update(kwargs)
         return TestClient(create_app(**params))  # type: ignore[arg-type]
 
-    return _hacer
+    return _make
 
 
 @pytest.fixture
-def cliente(hacer_cliente: Callable[..., TestClient]) -> TestClient:
-    return hacer_cliente()
+def client(make_client: Callable[..., TestClient]) -> TestClient:
+    return make_client()
 
 
-def vincular(
-    store: SqliteDispositivos,
+def link(
+    store: SqliteDevices,
     gate: FakeIdentityGate,
-    usuario: UsuarioResuelto,
+    user: ResolvedUser,
     device_id: str,
     token: str,
 ) -> dict[str, str]:
@@ -108,21 +108,21 @@ def vincular(
 
     from inaki.channels.gateway.auth import hash_token
 
-    asyncio.run(store.crear(device_id, f"Tel-{device_id}", hash_token(token)))
-    gate.registrar("gateway", device_id, usuario)
+    asyncio.run(store.create(device_id, f"Tel-{device_id}", hash_token(token)))
+    gate.register("gateway", device_id, user)
     return {"Authorization": f"Bearer {token}"}
 
 
-async def vincular_async(
-    store: SqliteDispositivos,
+async def link_async(
+    store: SqliteDevices,
     gate: FakeIdentityGate,
-    usuario: UsuarioResuelto,
+    user: ResolvedUser,
     device_id: str,
     token: str,
 ) -> dict[str, str]:
-    """Como ``vincular`` pero para tests ``async`` (sin ``asyncio.run``)."""
+    """Como ``link`` pero para tests ``async`` (sin ``asyncio.run``)."""
     from inaki.channels.gateway.auth import hash_token
 
-    await store.crear(device_id, f"Tel-{device_id}", hash_token(token))
-    gate.registrar("gateway", device_id, usuario)
+    await store.create(device_id, f"Tel-{device_id}", hash_token(token))
+    gate.register("gateway", device_id, user)
     return {"Authorization": f"Bearer {token}"}

@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.kernel.domain.conversation_state import ConversationState
-from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.kernel.domain.identity import ResolvedUser
 from inaki.kernel.domain.llm_response import LLMResponse
-from inaki.shared.errors import CanjesAgotadosError, TokenInvalidoError
-from inaki.channels import registrar_canales_instalados
+from inaki.shared.errors import RedemptionsExhaustedError, InvalidTokenError
+from inaki.channels import register_installed_channels
 from inaki.config import (
     AgentConfig,
     ChatHistoryConfig,
@@ -25,7 +25,7 @@ from inaki.perception.domain.face import (
 
 
 @pytest.fixture(autouse=True)
-def _home_de_instancia_aislado(tmp_path_factory, monkeypatch):
+def _isolated_instance_home(tmp_path_factory, monkeypatch):
     """Ningún test ve el home REAL de la instancia (``~/.inaki``).
 
     Todo lo que resuelve rutas de runtime (migraciones de config y de datos, defaults
@@ -51,7 +51,7 @@ def _build_providers() -> dict[str, ProviderConfig]:
 
 # Igual que el composition root: los canales instalados se registran ANTES de que
 # cualquier test construya un AgentConfig con ``channels``.
-registrar_canales_instalados()
+register_installed_channels()
 
 
 @pytest.fixture
@@ -105,46 +105,46 @@ def mock_skills() -> AsyncMock:
 
 
 class FakeIdentityGate:
-    """``IIdentityGate`` en memoria: ``registrar`` vincula una puerta a un usuario.
+    """``IIdentityGate`` en memoria: ``register`` vincula una puerta a un usuario.
 
     Sin registro devuelve ``None`` (no vinculado); ``consultas`` guarda cada ``resolver``.
-    ``registrar_token`` deja un token canjeable (de un solo uso), ``bloquear`` agota una
-    puerta y ``canjes`` guarda cada intento de ``canjear``."""
+    ``register_token`` deja un token canjeable (de un solo uso), ``block`` agota una
+    puerta y ``canjes`` guarda cada intento de ``redeem``."""
 
     def __init__(self) -> None:
-        self._puertas: dict[tuple[str, str], UsuarioResuelto] = {}
-        self._tokens: dict[str, UsuarioResuelto] = {}
-        self._bloqueadas: set[tuple[str, str]] = set()
-        self.consultas: list[tuple[str, str]] = []
-        self.canjes: list[tuple[str, str, str, str, str]] = []
+        self._gates: dict[tuple[str, str], ResolvedUser] = {}
+        self._tokens: dict[str, ResolvedUser] = {}
+        self._blocked: set[tuple[str, str]] = set()
+        self.queries: list[tuple[str, str]] = []
+        self.redemptions: list[tuple[str, str, str, str, str]] = []
 
-    def registrar(self, canal: str, id_externo: str, usuario: UsuarioResuelto) -> None:
-        self._puertas[(canal, id_externo)] = usuario
+    def register(self, channel: str, external_id: str, user: ResolvedUser) -> None:
+        self._gates[(channel, external_id)] = user
 
-    def registrar_token(self, token: str, usuario: UsuarioResuelto) -> None:
-        self._tokens[token] = usuario
+    def register_token(self, token: str, user: ResolvedUser) -> None:
+        self._tokens[token] = user
 
-    def bloquear(self, canal: str, id_externo: str) -> None:
-        self._bloqueadas.add((canal, id_externo))
+    def block(self, channel: str, external_id: str) -> None:
+        self._blocked.add((channel, external_id))
 
-    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
-        self.consultas.append((canal, id_externo))
-        return self._puertas.get((canal, id_externo))
+    async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
+        self.queries.append((channel, external_id))
+        return self._gates.get((channel, external_id))
 
-    async def esta_bloqueado(self, canal: str, id_externo: str) -> bool:
-        return (canal, id_externo) in self._bloqueadas
+    async def is_blocked(self, channel: str, external_id: str) -> bool:
+        return (channel, external_id) in self._blocked
 
-    async def canjear(
-        self, token: str, canal: str, id_externo: str, etiqueta: str, *, agent_id: str
-    ) -> UsuarioResuelto:
-        self.canjes.append((token, canal, id_externo, etiqueta, agent_id))
-        if (canal, id_externo) in self._bloqueadas:
-            raise CanjesAgotadosError("Demasiados intentos fallidos: probá más tarde.")
-        usuario = self._tokens.pop(token, None)
-        if usuario is None:
-            raise TokenInvalidoError("Token inválido o vencido.")
-        self._puertas[(canal, id_externo)] = usuario
-        return usuario
+    async def redeem(
+        self, token: str, channel: str, external_id: str, label: str, *, agent_id: str
+    ) -> ResolvedUser:
+        self.redemptions.append((token, channel, external_id, label, agent_id))
+        if (channel, external_id) in self._blocked:
+            raise RedemptionsExhaustedError("Demasiados intentos fallidos: probá más tarde.")
+        user = self._tokens.pop(token, None)
+        if user is None:
+            raise InvalidTokenError("Token inválido o vencido.")
+        self._gates[(channel, external_id)] = user
+        return user
 
 
 @pytest.fixture
@@ -157,7 +157,7 @@ def mock_history() -> AsyncMock:
     history = AsyncMock()
     history.load.return_value = []
     history.load_full.return_value = []
-    history.load_uninfused_por_identidad.return_value = []
+    history.load_uninfused_by_identity.return_value = []
     history.append.return_value = None
     history.mark_infused_ids.return_value = 0
     history.trim.return_value = None
@@ -223,9 +223,9 @@ def sample_face_detection() -> FaceDetection:
 def sample_person() -> Person:
     """Persona de ejemplo (conocida, sin categoría especial)."""
     return Person(
-        nombre="Alberto",
-        apellido="García",
-        relacion="dueño",
+        name="Alberto",
+        last_name="García",
+        relationship="dueño",
         embeddings_count=3,
     )
 
@@ -234,8 +234,8 @@ def sample_person() -> Person:
 def sample_ignored_person() -> Person:
     """Persona ignorada (registrada via skip_face). nombre=None, categoria='ignorada'."""
     return Person(
-        nombre=None,
-        categoria="ignorada",
+        name=None,
+        category="ignorada",
         embeddings_count=1,
     )
 

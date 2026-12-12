@@ -19,7 +19,7 @@ from fastapi.responses import Response
 
 from inaki.kernel.ports.channel_port import BufferingIntermediateSink
 from inaki.kernel.turn_dispatch import dispatch_inbound_turn
-from inaki.channels.rest.routers.deps import check_admin_auth, resolver_agente
+from inaki.channels.rest.routers.deps import check_admin_auth, resolve_agent
 from inaki.channels.rest.schemas import (
     ChatTurnRequest,
     ChatTurnResponse,
@@ -63,7 +63,7 @@ async def chat_turn(body: ChatTurnRequest, request: Request) -> ChatTurnResponse
         len(body.message),
     )
 
-    agent_container = resolver_agente(request, body.agent_id)
+    agent_container = resolve_agent(request, body.agent_id)
 
     # ``es_operador=True`` (D3 de config-set-efimero): este router exige la admin key
     # (``check_admin_auth``), y quien la tiene ya puede invocar cualquier tool por el
@@ -104,7 +104,7 @@ async def chat_turn(body: ChatTurnRequest, request: Request) -> ChatTurnResponse
                 ctx=ctx,
                 channel=channel,
                 chat_id=chat_id,
-                es_operador=True,
+                is_operator=True,
             ),
         )
         reply = result.reply
@@ -161,7 +161,7 @@ async def chat_task(body: TaskTurnRequest, request: Request) -> TaskTurnResponse
     t0 = time.monotonic()
     logger.info("chat_task agent=%s msg_len=%d", body.agent_id, len(body.message))
 
-    agent_container = resolver_agente(request, body.agent_id)
+    agent_container = resolve_agent(request, body.agent_id)
     sink = BufferingIntermediateSink()
 
     # Si vienen channel + chat_id (validados both-or-none por el schema), se propagan
@@ -177,7 +177,7 @@ async def chat_task(body: TaskTurnRequest, request: Request) -> TaskTurnResponse
             ephemeral=True,
             channel=channel,
             chat_id=chat_id,
-            es_operador=True,  # admin key: ver chat_turn
+            is_operator=True,  # admin key: ver chat_turn
         )
     except Exception as exc:
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -226,22 +226,22 @@ async def get_history(agent_id: str, request: Request) -> HistoryResponse:
     t0 = time.monotonic()
     logger.info("get_history agent=%s", agent_id)
 
-    agent_container = resolver_agente(request, agent_id)
-    mensajes = await agent_container.history.get_history()
+    agent_container = resolve_agent(request, agent_id)
+    messages = await agent_container.history.get_history()
 
     duration_ms = int((time.monotonic() - t0) * 1000)
     logger.info(
         "get_history done agent=%s duration_ms=%d count=%d",
         agent_id,
         duration_ms,
-        len(mensajes),
+        len(messages),
     )
 
     return HistoryResponse(
         agent_id=agent_id,
         messages=[
             HistoryMessage(role=msg.role.value, content=msg.content, timestamp=msg.timestamp)
-            for msg in mensajes
+            for msg in messages
         ],
     )
 
@@ -268,7 +268,7 @@ async def clear_history(agent_id: str, request: Request) -> Response:
     t0 = time.monotonic()
     logger.info("clear_history agent=%s", agent_id)
 
-    agent_container = resolver_agente(request, agent_id)
+    agent_container = resolve_agent(request, agent_id)
     await agent_container.history.clear_history()
 
     duration_ms = int((time.monotonic() - t0) * 1000)

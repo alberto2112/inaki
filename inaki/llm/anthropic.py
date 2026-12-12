@@ -95,19 +95,19 @@ _ANTHROPIC_VERSION = "2023-06-01"
 # El ``usage`` de la respuesta se loguea para poder verificar los hits.
 # ---------------------------------------------------------------------------
 
-_CACHE_EFIMERO = {"type": "ephemeral"}
+_EPHEMERAL_CACHE = {"type": "ephemeral"}
 
-_EFFORTS_VALIDOS = ("low", "medium", "high", "xhigh", "max")
+_VALID_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Una request con bloques tool_use/tool_result en el historial tiene que declarar
 # ``tools``. Cuando el caller no pasa tools (wrap-up del kill-switch, fallback
 # tras max_iterations, turno sin tools ruteadas con rastro de tools en el
 # historial), esos bloques se aplanan a texto.
-_TOOL_RESULT_VACIO = "(sin salida)"
+_EMPTY_TOOL_RESULT = "(sin salida)"
 
 # Placeholder cuando la ventana de historial arranca en un turno assistant: la
 # API exige que el primer mensaje sea ``user``.
-_INICIO_CONVERSACION = "(continuación de una conversación anterior)"
+_CONVERSATION_START = "(continuación de una conversación anterior)"
 
 
 def _parse_tool_arguments(raw: object) -> dict:
@@ -143,7 +143,7 @@ def _last_is_tool_result(messages: list[dict]) -> bool:
     )
 
 
-def _sanitizar_bloque(block: dict) -> dict | None:
+def _sanitize_block(block: dict) -> dict | None:
     """Reduce un bloque de la respuesta a lo que la API acepta de vuelta.
 
     Los bloques conocidos se recortan a sus campos de request (la respuesta trae
@@ -177,15 +177,15 @@ def _sanitizar_bloque(block: dict) -> dict | None:
     return block
 
 
-_BLOQUES_THINKING = ("thinking", "redacted_thinking")
+_THINKING_BLOCKS = ("thinking", "redacted_thinking")
 
 
-def _huella_prefijo(system_prompt: str, tools: list[dict]) -> str:
+def _prefix_fingerprint(system_prompt: str, tools: list[dict]) -> str:
     """Huella de la parte del prefijo que el tool loop puede cambiar a mitad de
     turno (``system`` y ``tools``), para saber si un thinking guardado sigue
     siendo reenviable."""
-    crudo = json.dumps([system_prompt, tools], ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(crudo.encode("utf-8")).hexdigest()
+    raw = json.dumps([system_prompt, tools], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class AnthropicProvider(BaseLLMProvider):
@@ -193,10 +193,10 @@ class AnthropicProvider(BaseLLMProvider):
         if not cfg.api_key:
             raise LLMError("Anthropic requiere api_key en providers.anthropic.api_key")
         effort = (cfg.reasoning_effort or "").strip().lower()
-        if effort and effort not in _EFFORTS_VALIDOS:
+        if effort and effort not in _VALID_EFFORTS:
             raise ConfigError(
                 f"llm.reasoning_effort={cfg.reasoning_effort!r} no es válido para el "
-                f"provider anthropic. Valores aceptados: {', '.join(_EFFORTS_VALIDOS)} "
+                f"provider anthropic. Valores aceptados: {', '.join(_VALID_EFFORTS)} "
                 "(o null para no mandarlo)."
             )
         self._cfg = cfg
@@ -216,7 +216,7 @@ class AnthropicProvider(BaseLLMProvider):
 
     @staticmethod
     def _build_anthropic_messages(
-        messages: list[Message], *, con_tools: bool, huella: str | None = None
+        messages: list[Message], *, with_tools: bool, cert_fingerprint: str | None = None
     ) -> list[dict]:
         """Traduce los Message del dominio a la lista ``messages`` de Anthropic.
 
@@ -231,56 +231,58 @@ class AnthropicProvider(BaseLLMProvider):
         result: list[dict] = []
         for m in messages:
             if m.role in (Role.TOOL, Role.TOOL_RESULT):
-                contenido = m.content or _TOOL_RESULT_VACIO
-                if not con_tools:
-                    texto = f"[resultado de tool {m.tool_call_id or '?'}]\n{contenido}"
-                    result.append({"role": "user", "content": [{"type": "text", "text": texto}]})
+                content = m.content or _EMPTY_TOOL_RESULT
+                if not with_tools:
+                    text = f"[resultado de tool {m.tool_call_id or '?'}]\n{content}"
+                    result.append({"role": "user", "content": [{"type": "text", "text": text}]})
                     continue
                 block = {
                     "type": "tool_result",
                     "tool_use_id": m.tool_call_id or "",
-                    "content": contenido,
+                    "content": content,
                 }
                 if _last_is_tool_result(result):
                     result[-1]["content"].append(block)
                 else:
                     result.append({"role": "user", "content": [block]})
             elif m.role == Role.ASSISTANT:
-                guardado = (m.provider_content or {}).get("content")
-                if con_tools and m.tool_calls and guardado:
+                saved = (m.provider_content or {}).get("content")
+                if with_tools and m.tool_calls and saved:
                     # Turno del tool loop en vuelo: se devuelve LITERAL (thinking
                     # firmado incluido), como exige la API.
-                    bloques = list(guardado)
-                    if (m.provider_content or {}).get("huella") != huella:
-                        bloques = [b for b in bloques if b.get("type") not in _BLOQUES_THINKING]
+                    content_blocks = list(saved)
+                    if (m.provider_content or {}).get("huella") != cert_fingerprint:
+                        content_blocks = [
+                            b for b in content_blocks if b.get("type") not in _THINKING_BLOCKS
+                        ]
                         logger.info(
                             "Anthropic: cambiaron system/tools a mitad de turno; "
                             "reenvío el assistant sin sus bloques thinking"
                         )
-                    result.append({"role": "assistant", "content": bloques})
+                    result.append({"role": "assistant", "content": content_blocks})
                     continue
                 blocks: list[dict] = []
                 if m.content.strip():
                     blocks.append({"type": "text", "text": m.content})
                 for tc in m.tool_calls or []:
                     fn = tc.get("function", {})
-                    nombre = fn.get("name", "")
-                    argumentos = _parse_tool_arguments(fn.get("arguments"))
-                    if con_tools:
+                    name = fn.get("name", "")
+                    arguments = _parse_tool_arguments(fn.get("arguments"))
+                    if with_tools:
                         blocks.append(
                             {
                                 "type": "tool_use",
                                 "id": tc.get("id", ""),
-                                "name": nombre,
-                                "input": argumentos,
+                                "name": name,
+                                "input": arguments,
                             }
                         )
                     else:
-                        texto = (
-                            f"[llamada a tool {tc.get('id', '?')}] {nombre}"
-                            f"({json.dumps(argumentos, ensure_ascii=False)})"
+                        text = (
+                            f"[llamada a tool {tc.get('id', '?')}] {name}"
+                            f"({json.dumps(arguments, ensure_ascii=False)})"
                         )
-                        blocks.append({"type": "text", "text": texto})
+                        blocks.append({"type": "text", "text": text})
                 # Un assistant sin nada que decir no aporta y un bloque de texto
                 # vacío es un 400: se omite.
                 if blocks:
@@ -293,7 +295,7 @@ class AnthropicProvider(BaseLLMProvider):
                     )
         if result and result[0]["role"] != "user":
             result.insert(
-                0, {"role": "user", "content": [{"type": "text", "text": _INICIO_CONVERSACION}]}
+                0, {"role": "user", "content": [{"type": "text", "text": _CONVERSATION_START}]}
             )
         return result
 
@@ -329,16 +331,16 @@ class AnthropicProvider(BaseLLMProvider):
         payload: dict = {
             "model": self._cfg.model,
             "max_tokens": self._cfg.max_tokens,
-            "cache_control": dict(_CACHE_EFIMERO),
+            "cache_control": dict(_EPHEMERAL_CACHE),
             "messages": self._build_anthropic_messages(
                 messages,
-                con_tools=bool(converted_tools),
-                huella=_huella_prefijo(system_prompt, converted_tools),
+                with_tools=bool(converted_tools),
+                cert_fingerprint=_prefix_fingerprint(system_prompt, converted_tools),
             ),
         }
         if system_prompt:
             payload["system"] = [
-                {"type": "text", "text": system_prompt, "cache_control": dict(_CACHE_EFIMERO)}
+                {"type": "text", "text": system_prompt, "cache_control": dict(_EPHEMERAL_CACHE)}
             ]
         if self.thinking_active:
             payload["thinking"] = {"type": "adaptive", "display": "summarized"}
@@ -352,7 +354,7 @@ class AnthropicProvider(BaseLLMProvider):
 
     @staticmethod
     def _parse_content(
-        content: list[dict], huella: str = ""
+        content: list[dict], cert_fingerprint: str = ""
     ) -> tuple[list[str], list[dict], str | None, dict | None]:
         """Parsea el array ``content`` de la respuesta a (text_blocks, tool_calls,
         thinking, provider_content).
@@ -391,8 +393,8 @@ class AnthropicProvider(BaseLLMProvider):
         provider_content: dict | None = None
         if tool_calls:
             provider_content = {
-                "content": [b for blk in content if (b := _sanitizar_bloque(blk)) is not None],
-                "huella": huella,
+                "content": [b for blk in content if (b := _sanitize_block(blk)) is not None],
+                "huella": cert_fingerprint,
             }
         return text_blocks, tool_calls, thinking, provider_content
 
@@ -473,8 +475,10 @@ class AnthropicProvider(BaseLLMProvider):
         payload = self._build_payload(messages, system_prompt, tools)
         data = await self._request(payload)
         content = data.get("content") or []
-        huella = _huella_prefijo(system_prompt, payload.get("tools", []))
-        text_blocks, tool_calls, thinking, provider_content = self._parse_content(content, huella)
+        cert_fingerprint = _prefix_fingerprint(system_prompt, payload.get("tools", []))
+        text_blocks, tool_calls, thinking, provider_content = self._parse_content(
+            content, cert_fingerprint
+        )
         self._check_stop_reason(data, text_blocks, tool_calls)
         self._log_usage(data.get("usage") or {})
         self._log_response("Anthropic", "\n".join(text_blocks), tool_calls)

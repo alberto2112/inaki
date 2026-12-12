@@ -90,7 +90,7 @@ def _make_tool(
 # ---------------------------------------------------------------------------
 
 
-async def test_descarga_y_devuelve_paths(repo, downloader, workspace):
+async def test_downloads_and_returns_paths(repo, downloader, workspace):
     repo.query_recent.return_value = [_record(file_unique_id="U1"), _record(file_unique_id="U2")]
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -106,7 +106,7 @@ async def test_descarga_y_devuelve_paths(repo, downloader, workspace):
     assert downloader.call_count == 2
 
 
-async def test_cache_hit_no_re_descarga(repo, downloader, workspace):
+async def test_cache_hit_does_not_redownload(repo, downloader, workspace):
     repo.query_recent.return_value = [_record(file_unique_id="U1")]
     # Pre-creo el archivo destino
     (workspace / "telegram").mkdir()
@@ -123,7 +123,7 @@ async def test_cache_hit_no_re_descarga(repo, downloader, workspace):
     assert (workspace / "telegram" / "U1.jpg").read_bytes() == b"viejo"
 
 
-async def test_extension_inferida_de_mime(repo, downloader, workspace):
+async def test_extension_inferred_from_mime(repo, downloader, workspace):
     repo.query_recent.return_value = [
         _record(file_unique_id="U-png", mime_type="image/png"),
         _record(file_unique_id="U-pdf", content_type="file", mime_type="application/pdf"),
@@ -134,11 +134,11 @@ async def test_extension_inferida_de_mime(repo, downloader, workspace):
     result = await tool.execute(content_type="photo")
     assert result.success is True
     payload = json.loads(result.output)
-    nombres = sorted(Path(f["path"]).name for f in payload["files"])
-    assert nombres == ["U-pdf.pdf", "U-png.png"]
+    names = sorted(Path(f["path"]).name for f in payload["files"])
+    assert names == ["U-pdf.pdf", "U-png.png"]
 
 
-async def test_extension_default_si_mime_desconocido(repo, downloader, workspace):
+async def test_default_extension_if_unknown_mime(repo, downloader, workspace):
     repo.query_recent.return_value = [_record(file_unique_id="U", mime_type=None)]
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -149,7 +149,7 @@ async def test_extension_default_si_mime_desconocido(repo, downloader, workspace
     assert Path(payload["files"][0]["path"]).suffix == ".jpg"
 
 
-async def test_devuelve_received_at_con_z(repo, downloader, workspace):
+async def test_returns_received_at_with_z(repo, downloader, workspace):
     repo.query_recent.return_value = [
         _record(
             received_at=datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc),
@@ -168,7 +168,7 @@ async def test_devuelve_received_at_con_z(repo, downloader, workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_sin_since_no_pasa_filtros_al_repo(repo, downloader, workspace):
+async def test_without_since_passes_no_filters_to_repo(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -180,7 +180,7 @@ async def test_sin_since_no_pasa_filtros_al_repo(repo, downloader, workspace):
     assert kwargs["until"] is None
 
 
-async def test_until_solo_se_ignora(repo, downloader, workspace):
+async def test_until_only_is_ignored(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -192,7 +192,7 @@ async def test_until_solo_se_ignora(repo, downloader, workspace):
     assert kwargs["until"] is None
 
 
-async def test_since_solo_aplica_until_default_ahora(repo, downloader, workspace):
+async def test_since_only_applies_until_default_now(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -205,7 +205,7 @@ async def test_since_solo_aplica_until_default_ahora(repo, downloader, workspace
     assert kwargs["until"].tzinfo == timezone.utc
 
 
-async def test_since_naive_se_interpreta_utc(repo, downloader, workspace):
+async def test_naive_since_is_interpreted_as_utc(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -216,7 +216,7 @@ async def test_since_naive_se_interpreta_utc(repo, downloader, workspace):
     assert kwargs["since"] == datetime(2026, 5, 1, 8, 0, tzinfo=timezone.utc)
 
 
-async def test_since_con_offset_se_normaliza_a_utc(repo, downloader, workspace):
+async def test_since_with_offset_is_normalized_to_utc(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -228,7 +228,7 @@ async def test_since_con_offset_se_normaliza_a_utc(repo, downloader, workspace):
     assert kwargs["since"] == datetime(2026, 5, 1, 8, 0, tzinfo=timezone.utc)
 
 
-async def test_until_menor_que_since_falla(repo, downloader, workspace):
+async def test_until_before_since_fails(repo, downloader, workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
 
@@ -241,7 +241,7 @@ async def test_until_menor_que_since_falla(repo, downloader, workspace):
     assert ">=" in result.error or "since" in result.error.lower()
 
 
-async def test_iso_invalido_falla(repo, downloader, workspace):
+async def test_invalid_iso_fails(repo, downloader, workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
 
@@ -255,34 +255,34 @@ async def test_iso_invalido_falla(repo, downloader, workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_falla_content_type_invalido(repo, downloader, workspace):
+async def test_fails_invalid_content_type(repo, downloader, workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
     result = await tool.execute(content_type="raro")
     assert result.success is False
 
 
-async def test_count_invalido(repo, downloader, workspace):
+async def test_invalid_count(repo, downloader, workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
     result = await tool.execute(content_type="photo", count=0)
     assert result.success is False
 
 
-async def test_falla_sin_channel_context(repo, downloader, workspace):
+async def test_fails_without_channel_context(repo, downloader, workspace):
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=None)
     result = await tool.execute(content_type="photo")
     assert result.success is False
 
 
-async def test_falla_canal_no_telegram(repo, downloader, workspace):
+async def test_fails_non_telegram_channel(repo, downloader, workspace):
     ctx = ChannelContext(channel_type="cli", user_id="local")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
     result = await tool.execute(content_type="photo")
     assert result.success is False
 
 
-async def test_pasa_chat_id_y_agent_id_al_repo(repo, downloader, workspace):
+async def test_passes_chat_id_and_agent_id_to_repo(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-555")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -297,7 +297,7 @@ async def test_pasa_chat_id_y_agent_id_al_repo(repo, downloader, workspace):
     assert kwargs["count"] == 3
 
 
-async def test_chat_id_explicito_tiene_prioridad_sobre_contexto(repo, downloader, workspace):
+async def test_explicit_chat_id_takes_priority_over_context(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -308,7 +308,7 @@ async def test_chat_id_explicito_tiene_prioridad_sobre_contexto(repo, downloader
     assert kwargs["chat_id"] == "-999"
 
 
-async def test_chat_id_explicito_funciona_sin_contexto(repo, downloader, workspace):
+async def test_explicit_chat_id_works_without_context(repo, downloader, workspace):
     repo.query_recent.return_value = []
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=None)
 
@@ -320,7 +320,7 @@ async def test_chat_id_explicito_funciona_sin_contexto(repo, downloader, workspa
     assert kwargs["channel"] == "telegram"
 
 
-async def test_chat_id_explicito_funciona_en_canal_no_telegram(repo, downloader, workspace):
+async def test_explicit_chat_id_works_in_non_telegram_channel(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="cli", user_id="local")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -332,7 +332,7 @@ async def test_chat_id_explicito_funciona_en_canal_no_telegram(repo, downloader,
     assert kwargs["chat_id"] == "-555"
 
 
-async def test_chat_id_vacio_cae_al_contexto(repo, downloader, workspace):
+async def test_empty_chat_id_falls_back_to_context(repo, downloader, workspace):
     repo.query_recent.return_value = []
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool = _make_tool(repo=repo, downloader=downloader, workspace=workspace, ctx=ctx)
@@ -343,7 +343,7 @@ async def test_chat_id_vacio_cae_al_contexto(repo, downloader, workspace):
     assert kwargs["chat_id"] == "-100"
 
 
-async def test_error_de_descarga_es_retryable(repo, workspace):
+async def test_download_error_is_retryable(repo, workspace):
     repo.query_recent.return_value = [_record()]
     downloader = _FakeDownloader()
     downloader.side_effect = TimeoutError("net down")

@@ -6,8 +6,8 @@ from typing import Any
 
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.scheduler.tools._context import error, ok
-from inaki.scheduler.tools._params import parsear_entero
-from inaki.scheduler.tools.operations._base import Operacion
+from inaki.scheduler.tools._params import parse_integer
+from inaki.scheduler.tools.operations._base import Operation
 from inaki.shared.errors import SchedulerError
 
 # Truncación del output/error en `logs` — protege el contexto del LLM cuando el
@@ -20,13 +20,13 @@ LOG_OUTPUT_TRUNCATION = 1000
 MAX_LOGS_LIMIT = 50
 
 
-class ListarLogs(Operacion):
+class ListLogs(Operation):
     """Sin ``task_id`` lista los últimos ``limit`` logs de todas las tareas."""
 
-    async def ejecutar(self, params: dict[str, Any]) -> ToolResult:
+    async def execute(self, params: dict[str, Any]) -> ToolResult:
         task_id: int | None = None
         if params.get("task_id") is not None:
-            parsed = parsear_entero(params, "task_id")
+            parsed = parse_integer(params, "task_id")
             if isinstance(parsed, ToolResult):
                 return parsed
             task_id = parsed
@@ -74,11 +74,11 @@ class ListarLogs(Operacion):
         return ok({"task_id": task_id, "total_returned": len(entries), "logs": entries})
 
 
-class ObtenerLog(Operacion):
+class GetLog(Operation):
     """Un log completo. "No encontrado" es dato (``found: false``), no error."""
 
-    async def ejecutar(self, params: dict[str, Any]) -> ToolResult:
-        log_id = parsear_entero(params, "log_id")
+    async def execute(self, params: dict[str, Any]) -> ToolResult:
+        log_id = parse_integer(params, "log_id")
         if isinstance(log_id, ToolResult):
             return log_id
         try:

@@ -8,36 +8,36 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from inaki.channels.telegram.bot import TelegramBot
-from inaki.channels.telegram.compuerta import Admision
+from inaki.channels.telegram.identity_gate import Admission
 from inaki.channels.telegram.ports import TelegramChannelSettings
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.shared.identity import IdentityScope
 from tests.conftest import FakeIdentityGate
 
-ANA = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
-ALBERTO = UsuarioResuelto(usuario_id="alberto", nombre="Alberto", rol=Rol.OPERATOR)
+ANA = ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST)
+ALBERTO = ResolvedUser(user_id="alberto", name="Alberto", role=UserRole.OPERATOR)
 
-ADMISION_PRIVADA = Admision(identidad=IdentityScope("user", "ana"), es_operador=False)
-ADMISION_OPERADOR = Admision(identidad=IdentityScope("user", "alberto"), es_operador=True)
-ADMISION_GRUPO = Admision(identidad=IdentityScope("telegram", "-100"), es_operador=False)
+ADMISSION_PRIVATE = Admission(identity=IdentityScope("user", "ana"), is_operator=False)
+ADMISSION_OPERATOR = Admission(identity=IdentityScope("user", "alberto"), is_operator=True)
+ADMISSION_GROUP = Admission(identity=IdentityScope("telegram", "-100"), is_operator=False)
 
 
-class GateAbierto(FakeIdentityGate):
+class OpenGate(FakeIdentityGate):
     """Todo remitente privado está vinculado (invitado, u operador si está en ``operadores``).
 
-    ``desvincular`` lo deja sin vínculo. Para los tests de handlers que no ejercen la compuerta
+    ``unlink`` lo deja sin vínculo. Para los tests de handlers que no ejercen la compuerta
     pero necesitan un remitente admitido."""
 
-    def __init__(self, *, operadores: tuple[str, ...] = (), desvinculados: tuple[str, ...] = ()):
+    def __init__(self, *, operators: tuple[str, ...] = (), unlinked: tuple[str, ...] = ()):
         super().__init__()
-        self.operadores = set(operadores)
-        self.desvinculados = set(desvinculados)
+        self.operators = set(operators)
+        self.unlinked = set(unlinked)
 
-    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
-        self.consultas.append((canal, id_externo))
-        if id_externo in self.desvinculados:
+    async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
+        self.queries.append((channel, external_id))
+        if external_id in self.unlinked:
             return None
-        return ALBERTO if id_externo in self.operadores else ANA
+        return ALBERTO if external_id in self.operators else ANA
 
 
 @pytest.fixture

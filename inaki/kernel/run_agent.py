@@ -32,14 +32,14 @@ from inaki.kernel.domain.agent_context import AgentContext
 from inaki.kernel.domain.agent_info import AgentInfoDTO
 from inaki.kernel.domain.agent_settings import RunAgentSettings
 from inaki.kernel.domain.conversation_state import ConversationState
-from inaki.kernel.domain.historial_protocolar import (
-    normalizar_grupos_protocolares,
-    ventana_por_conversacion,
+from inaki.kernel.domain.protocol_history import (
+    normalize_protocol_groups,
+    window_per_conversation,
 )
 from inaki.kernel.domain.inflight import IInflightSource
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 from inaki.kernel.ports.channel_port import IIntermediateSink
-from inaki.kernel.ports.conversation_instructions_port import IInstruccionesDeConversacion
+from inaki.kernel.ports.conversation_instructions_port import IConversationInstructions
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.history_port import IHistoryStore, ToolOutputArchive
 from inaki.kernel.ports.knowledge_port import IKnowledgeRetriever
@@ -73,17 +73,17 @@ from inaki.shared.channel_context import (
     set_current_turn_scope,
 )
 from inaki.shared.errors import ToolLoopMaxIterationsError
-from inaki.shared.identity import CANAL_USUARIO, IdentityScope
+from inaki.shared.identity import USER_CHANNEL, IdentityScope
 from inaki.shared.message import Message, Role
 from inaki.shared.skip_marker import is_skip_response
 
 logger = logging.getLogger(__name__)
 
 
-def _context_id(ctx: ChannelContext | None, identidad: IdentityScope | None) -> str | None:
+def _context_id(ctx: ChannelContext | None, identity: IdentityScope | None) -> str | None:
     """Valor de ``{{CHANNEL.CONTEXTID}}`` (C-2): el slug con identidad de usuario, si no ``ctx.context_id``."""
-    if identidad is not None and identidad.channel == CANAL_USUARIO:
-        return identidad.chat_id
+    if identity is not None and identity.channel == USER_CHANNEL:
+        return identity.chat_id
     return ctx.context_id if ctx else None
 
 
@@ -91,23 +91,23 @@ def _context_id(ctx: ChannelContext | None, identidad: IdentityScope | None) -> 
 # de la cabeza y el 60 % de la cola (el final suele traer el exit code, el JSON de
 # estado o el resumen). El marcador va en inglés: lo lee el LLM, y nombra la tool
 # y la ref con las que recuperar el output entero (ver ``tool-output-completo``).
-_TRUNCADO_PROPORCION_CABEZA = 40
-_TRUNCADO_MARCADOR = (
-    "\n…[{omitidos} of {total} chars omitted. Full output still stored: "
+_TRUNCATED_HEAD_RATIO = 40
+_TRUNCATED_MARKER = (
+    "\n…[{omitted} of {total} chars omitted. Full output still stored: "
     'call tool_output with ref="{ref}"]…\n'
 )
 # Turno inyectado (efímero): el output completo NO se guarda en ningún lado, así
 # que el marcador no puede prometer un ``tool_output`` (invariante
 # ``tool-output-completo``: "no lo tengo" no es "no pasó").
-_TRUNCADO_MARCADOR_SIN_ARCHIVO = (
-    "\n…[{omitidos} of {total} chars omitted. The full output was not kept: "
+_TRUNCATED_MARKER_WITHOUT_FILE = (
+    "\n…[{omitted} of {total} chars omitted. The full output was not kept: "
     "this conversation is not stored on the server]…\n"
 )
 
 
 @dataclass
-class TurnoInyectado:
-    """Resultado de ``execute_inyectado``: lo que el cliente guarda del turno.
+class InjectedTurn:
+    """Resultado de ``execute_injected``: lo que el cliente guarda del turno.
 
     ``mensajes_nuevos`` va en el orden en que el LLM los vio: el user del turno,
     el rastro protocolar (assistant con tool_calls y tool results recortados),
@@ -115,36 +115,36 @@ class TurnoInyectado:
     state que el cliente devuelve en el turno siguiente.
     """
 
-    respuesta: str
-    mensajes_nuevos: list[Message] = field(default_factory=list)
-    estado: ConversationState = field(default_factory=ConversationState)
+    response: str
+    new_messages: list[Message] = field(default_factory=list)
+    status: ConversationState = field(default_factory=ConversationState)
 
 
-class _FuenteDeHistoria(Protocol):
+class _HistorySource(Protocol):
     """De dónde sale y adónde va el historial de un turno (interna del kernel).
 
-    ``_HistoriaPersistida`` es ``history.db`` (el turno de siempre);
-    ``_HistoriaInyectada`` es el historial que manda el cliente y nunca toca la DB.
+    ``_PersistedHistory`` es ``history.db`` (el turno de siempre);
+    ``_InjectedHistory`` es el historial que manda el cliente y nunca toca la DB.
     """
 
-    persiste: bool
+    persists: bool
 
-    async def cargar(self) -> list[Message]: ...
+    async def load(self) -> list[Message]: ...
 
-    async def cargar_estado(self) -> ConversationState: ...
+    async def load_state(self) -> ConversationState: ...
 
-    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+    async def open_file(self, user_msg: Message | None) -> dict[str, Any]:
         """Registra el user del turno y devuelve los kwargs de drain del tool loop."""
         ...
 
-    async def registrar(self, msg: Message) -> None: ...
+    async def register(self, msg: Message) -> None: ...
 
-    async def registrar_rastro(self, msg: Message) -> None: ...
+    async def record_trace(self, msg: Message) -> None: ...
 
-    async def guardar_estado(self, estado: ConversationState) -> None: ...
+    async def save_state(self, status: ConversationState) -> None: ...
 
 
-class _HistoriaPersistida:
+class _PersistedHistory:
     """``history.db``: exactamente el comportamiento previo de ``_execute_turn``."""
 
     def __init__(
@@ -156,9 +156,9 @@ class _HistoriaPersistida:
         self._channel = channel
         self._chat_id = chat_id
         self._ephemeral = ephemeral
-        self.persiste = not ephemeral
+        self.persists = not ephemeral
 
-    async def cargar(self) -> list[Message]:
+    async def load(self) -> list[Message]:
         # Aislar historial por (channel, chat_id) salvo que merge_chats esté activo.
         # Sin filtro, el LLM recibiría mensajes de otros chats del mismo agente
         # (p. ej. privado de Telegram viendo mensajes del grupo).
@@ -168,12 +168,12 @@ class _HistoriaPersistida:
             self._agent_id, channel=self._channel, chat_id=self._chat_id
         )
 
-    async def cargar_estado(self) -> ConversationState:
+    async def load_state(self) -> ConversationState:
         return await self._history.load_state(
             self._agent_id, channel=self._channel, chat_id=self._chat_id
         )
 
-    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+    async def open_file(self, user_msg: Message | None) -> dict[str, Any]:
         """Persiste el user del turno ANTES de llamar al LLM y arma el drain.
 
         Si el provider tira (timeout, 4xx, 5xx) la pregunta del usuario queda
@@ -201,87 +201,83 @@ class _HistoriaPersistida:
             "history_cursor": history_cursor,
         }
 
-    async def registrar(self, msg: Message) -> None:
+    async def register(self, msg: Message) -> None:
         await self._history.append(
             self._agent_id, msg, channel=self._channel, chat_id=self._chat_id
         )
 
-    async def registrar_rastro(self, msg: Message) -> None:
+    async def record_trace(self, msg: Message) -> None:
         await self._uc._append_trace(
             self._agent_id, msg, channel=self._channel, chat_id=self._chat_id
         )
 
-    async def guardar_estado(self, estado: ConversationState) -> None:
+    async def save_state(self, status: ConversationState) -> None:
         await self._history.save_state(
-            self._agent_id, estado, channel=self._channel, chat_id=self._chat_id
+            self._agent_id, status, channel=self._channel, chat_id=self._chat_id
         )
 
 
-class _InflightQueRegistra:
+class _InflightThatRecords:
     """Drena la cola del canal y anota lo drenado en los mensajes nuevos del turno.
 
     Así el cliente recibe el mensaje en vuelo en la posición en que el LLM lo vio.
     """
 
-    def __init__(self, fuente: IInflightSource, nuevos: list[Message]) -> None:
-        self._fuente = fuente
-        self._nuevos = nuevos
+    def __init__(self, source: IInflightSource, new: list[Message]) -> None:
+        self._source = source
+        self._new = new
 
-    async def pendientes(self) -> list[Message]:
-        drenados = await self._fuente.pendientes()
-        self._nuevos.extend(drenados)
-        return drenados
+    async def pending(self) -> list[Message]:
+        drained = await self._source.pending()
+        self._new.extend(drained)
+        return drained
 
 
-class _HistoriaInyectada:
+class _InjectedHistory:
     """Historial que manda el cliente: se recorta, se normaliza y nunca toca history.db."""
 
-    persiste = True
+    persists = True
 
     def __init__(
         self,
         uc: RunAgentUseCase,
-        historial: Sequence[Message],
-        estado: ConversationState | None,
+        history: Sequence[Message],
+        status: ConversationState | None,
         inflight: IInflightSource | None,
     ) -> None:
         self._uc = uc
-        self._historial = historial
-        self._estado = estado or ConversationState()
+        self._history = history
+        self._state = status or ConversationState()
         self._inflight = inflight
-        self.nuevos: list[Message] = []
-        self.estado_final: ConversationState = self._estado
+        self.new: list[Message] = []
+        self.final_state: ConversationState = self._state
 
-    async def cargar(self) -> list[Message]:
+    async def load(self) -> list[Message]:
         # Misma regla que el load SQL: ventana por conversación y después
         # normalización de grupos protocolares (un grupo roto es un 400).
-        ventana = ventana_por_conversacion(
-            self._historial, self._uc._settings.historial_max_mensajes
-        )
-        return normalizar_grupos_protocolares(ventana)
+        window = window_per_conversation(self._history, self._uc._settings.history_max_messages)
+        return normalize_protocol_groups(window)
 
-    async def cargar_estado(self) -> ConversationState:
-        return self._estado
+    async def load_state(self) -> ConversationState:
+        return self._state
 
-    async def abrir(self, user_msg: Message | None) -> dict[str, Any]:
+    async def open_file(self, user_msg: Message | None) -> dict[str, Any]:
         if user_msg is not None:
-            self.nuevos.append(user_msg)
+            self.new.append(user_msg)
         inflight = (
-            _InflightQueRegistra(self._inflight, self.nuevos)
-            if self._inflight is not None
-            else None
+            _InflightThatRecords(self._inflight, self.new) if self._inflight is not None else None
         )
         return {"history_store": None, "inflight": inflight}
 
-    async def registrar(self, msg: Message) -> None:
-        self.nuevos.append(msg)
+    async def register(self, msg: Message) -> None:
+        self.new.append(msg)
 
-    async def registrar_rastro(self, msg: Message) -> None:
-        recortado = self._uc._truncate_tool_result(msg, con_archivo=False)
-        self.nuevos.append(recortado[0] if recortado is not None else msg)
+    async def record_trace(self, msg: Message) -> None:
+        trimmed = self._uc._truncate_tool_result(msg, with_file=False)
+        self.new.append(trimmed[0] if trimmed is not None else msg)
 
-    async def guardar_estado(self, estado: ConversationState) -> None:
-        self.estado_final = estado
+    async def save_state(self, status: ConversationState) -> None:
+        self.final_state = status
 
 
 @dataclass
@@ -344,7 +340,7 @@ class RunAgentUseCase:
         # Empty by default — non-breaking when delegation is disabled.
         self._extra_system_sections: list[str] = []
         # Fuentes de instrucciones por conversación, una por canal que las registre.
-        self._instrucciones_por_canal: dict[str, IInstruccionesDeConversacion] = {}
+        self._instructions_by_channel: dict[str, IConversationInstructions] = {}
 
     def set_background_queue(self, queue: IBackgroundDelegationQueue | None) -> None:
         """Inyecta la cola de background-delegation tras la construcción del use case.
@@ -373,26 +369,26 @@ class RunAgentUseCase:
         """
         self._extra_system_sections = list(sections)
 
-    def registrar_instrucciones_de_canal(
-        self, channel: str, fuente: IInstruccionesDeConversacion
+    def register_channel_instructions(
+        self, channel: str, source: IConversationInstructions
     ) -> None:
         """Registra la fuente de instrucciones por conversación de ``channel``.
 
         Solo los turnos cuyo scope es ``channel`` la consultan; registrar otra vez para
         el mismo canal reemplaza la anterior.
         """
-        self._instrucciones_por_canal[channel] = fuente
+        self._instructions_by_channel[channel] = source
 
-    async def _seccion_de_instrucciones(self, channel: str, chat_id: str) -> str:
+    async def _instructions_section(self, channel: str, chat_id: str) -> str:
         """La sección con las instrucciones de la conversación, o ``""``.
 
         Una fuente que falla no tumba el turno: se loguea y el turno sigue sin ellas.
         """
-        fuente = self._instrucciones_por_canal.get(channel)
-        if fuente is None or not chat_id:
+        source = self._instructions_by_channel.get(channel)
+        if source is None or not chat_id:
             return ""
         try:
-            texto = (await fuente.instrucciones(chat_id)).strip()
+            text = (await source.instructions(chat_id)).strip()
         except Exception as exc:  # noqa: BLE001 — la fuente es del canal, el turno sigue
             logger.warning(
                 "No se pudieron leer las instrucciones de %s:%s (%s)",
@@ -401,9 +397,9 @@ class RunAgentUseCase:
                 type(exc).__name__,
             )
             return ""
-        if not texto:
+        if not text:
             return ""
-        return "## Instructions for this conversation\n\n" + texto
+        return "## Instructions for this conversation\n\n" + text
 
     def _snapshot_sender(
         self, ctx: ChannelContext | None
@@ -422,7 +418,7 @@ class RunAgentUseCase:
         return (ctx.sender_name, ctx.username, ctx.first_name, ctx.last_name)
 
     def _read_user_context(
-        self, ctx: ChannelContext | None, identidad: IdentityScope | None = None
+        self, ctx: ChannelContext | None, identity: IdentityScope | None = None
     ) -> str:
         """Lee el contexto per-entidad (memoria caliente) para el turno actual.
 
@@ -454,8 +450,8 @@ class RunAgentUseCase:
         inbound) y sin identidad de usuario, o ningún archivo presente → ``""``.
         Mismo criterio que el digest.
         """
-        es_usuario = identidad is not None and identidad.channel == CANAL_USUARIO
-        if not self._settings.users_dir or (ctx is None and not es_usuario):
+        is_user = identity is not None and identity.channel == USER_CHANNEL
+        if not self._settings.users_dir or (ctx is None and not is_user):
             return ""
 
         instructions = ""
@@ -467,10 +463,10 @@ class RunAgentUseCase:
             except (FileNotFoundError, OSError):
                 pass
 
-        if es_usuario:
-            assert identidad is not None
-            base = Path(self._settings.users_dir) / CANAL_USUARIO
-            candidates = (identidad.chat_id,)
+        if is_user:
+            assert identity is not None
+            base = Path(self._settings.users_dir) / USER_CHANNEL
+            candidates = (identity.chat_id,)
         else:
             assert ctx is not None
             base = Path(self._settings.users_dir) / ctx.channel_type
@@ -520,10 +516,10 @@ class RunAgentUseCase:
         chat_id: str | None = None,
         ephemeral: bool = False,
         skip_marker: str | None = None,
-        es_operador: bool = False,
+        is_operator: bool = False,
         query: str | None = None,
         skip_routing: bool = False,
-        identidad: IdentityScope | None = None,
+        identity: IdentityScope | None = None,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -545,7 +541,7 @@ class RunAgentUseCase:
             ctx: ``ChannelContext`` del turno (identidad del sender + canal de
                 origen). Viaja con la llamada — NO hay estado compartido entre
                 turnos: durante el turno se publica en un ``contextvars.ContextVar``
-                que las tools leen vía ``contexto_del_turno.get_channel_context()``.
+                que las tools leen vía ``turn_context.get_channel_context()``.
                 ``None`` para paths sin conversación (scheduler triggers, tests).
             channel: scope de historial del turno (ej: ``"telegram"``, ``"cli"``).
                 ``None`` (default) deriva de ``ctx.channel_type`` (o ``""`` sin
@@ -603,14 +599,12 @@ class RunAgentUseCase:
         try:
             # Dentro del try: resolver la identidad toca history.db, y si falla el
             # contexto del canal se restaura igual.
-            identidad = await self._resolver_identidad(
-                effective_channel, effective_chat_id, identidad
-            )
+            identity = await self._resolve_identity(effective_channel, effective_chat_id, identity)
             # El scope va aparte: un turno sin remitente (``[bg-N]``, ``agent_send``)
             # tiene ctx=None pero sí conversación, y ``delegate`` la necesita para
             # devolverle el resultado (FIX bg-scope-del-turno).
             token_scope = set_current_turn_scope(
-                TurnScope(effective_channel, effective_chat_id, identidad)
+                TurnScope(effective_channel, effective_chat_id, identity)
             )
             try:
                 return await self._execute_turn(
@@ -622,46 +616,46 @@ class RunAgentUseCase:
                     chat_id=effective_chat_id,
                     ephemeral=ephemeral,
                     skip_marker=skip_marker,
-                    es_operador=es_operador,
+                    is_operator=is_operator,
                     query=query,
                     skip_routing=skip_routing,
-                    identidad=identidad,
+                    identity=identity,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
         finally:
             reset_current_channel_context(token)
 
-    async def _resolver_identidad(
-        self, channel: str, chat_id: str, identidad: IdentityScope | None
+    async def _resolve_identity(
+        self, channel: str, chat_id: str, identity: IdentityScope | None
     ) -> IdentityScope | None:
         """Guarda la identidad informada o lee la de la conversación.
 
         Con identidad explícita la persiste (upsert) como identidad de la conversación
         ``(channel, chat_id)``; sin ella devuelve la guardada o ``None`` (= la propia
-        conversación, ver ``TurnScope.clave_de_identidad``).
+        conversación, ver ``TurnScope.identity_key``).
         """
         agent_id = self._settings.agent_id
-        if identidad is not None:
-            await self._history.save_identity(agent_id, IdentityScope(channel, chat_id), identidad)
-            return identidad
+        if identity is not None:
+            await self._history.save_identity(agent_id, IdentityScope(channel, chat_id), identity)
+            return identity
         return await self._history.load_identity(agent_id, channel, chat_id)
 
-    async def execute_inyectado(
+    async def execute_injected(
         self,
         *,
-        historial: Sequence[Message],
-        estado: ConversationState | None,
+        history: Sequence[Message],
+        status: ConversationState | None,
         user_input: str,
         ctx: ChannelContext | None,
         channel: str,
         chat_id: str,
-        identidad: IdentityScope | None,
+        identity: IdentityScope | None,
         intermediate_sink: IIntermediateSink | None = None,
-        es_operador: bool = False,
+        is_operator: bool = False,
         inflight: IInflightSource | None = None,
         tracer: ITurnTracer | None = None,
-    ) -> TurnoInyectado:
+    ) -> InjectedTurn:
         """Turno con el historial que manda el cliente; nunca toca ``history.db``.
 
         Es el turno efímero del canal gateway: el historial vive en el dispositivo.
@@ -669,25 +663,25 @@ class RunAgentUseCase:
         tool loop) con otra fuente de historia:
 
         - ``historial`` entra con la ventana por conversación
-          (``historial_max_mensajes``) y normalizado (grupos protocolares sanos);
+          (``history_max_messages``) y normalizado (grupos protocolares sanos);
         - ``estado`` es el sticky state que devolvió el turno anterior;
         - ``inflight`` es la cola en memoria donde el canal deja los mensajes que
           llegan mientras el turno corre (nunca ``record_user_message``);
         - ``identidad`` es explícita y NO se guarda en ``conversation_identity``;
         - ``tracer`` permite al canal pasar uno que no registre contenido;
-        - corre ``sin_rastro``: el kernel rechaza al ejecutar lo que deja rastro fuera
+        - corre ``without_trace``: el kernel rechaza al ejecutar lo que deja rastro fuera
           de la conversación (escribir memoria, agendar, delegar en background).
 
         Devuelve la respuesta, los mensajes nuevos del turno (con los tool results
         recortados como en una persistente, sin prometer un ``tool_output``) y el
         estado sticky resultante.
         """
-        fuente = _HistoriaInyectada(self, historial, estado, inflight)
+        source = _InjectedHistory(self, history, status, inflight)
         token = set_current_channel_context(ctx)
         try:
-            token_scope = set_current_turn_scope(TurnScope(channel, chat_id, identidad))
+            token_scope = set_current_turn_scope(TurnScope(channel, chat_id, identity))
             try:
-                respuesta = await self._execute_turn(
+                response = await self._execute_turn(
                     user_input=user_input,
                     tools_override=None,
                     intermediate_sink=intermediate_sink,
@@ -696,21 +690,19 @@ class RunAgentUseCase:
                     chat_id=chat_id,
                     ephemeral=False,
                     skip_marker=None,
-                    es_operador=es_operador,
-                    identidad=identidad,
-                    fuente=fuente,
+                    is_operator=is_operator,
+                    identity=identity,
+                    source=source,
                     tracer=tracer,
                     # Nada de lo dicho deja huella: el kernel rechaza escribir
                     # memoria, agendar y delegar en background (spec S5).
-                    sin_rastro=True,
+                    without_trace=True,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
         finally:
             reset_current_channel_context(token)
-        return TurnoInyectado(
-            respuesta=respuesta, mensajes_nuevos=fuente.nuevos, estado=fuente.estado_final
-        )
+        return InjectedTurn(response=response, new_messages=source.new, status=source.final_state)
 
     async def _execute_turn(
         self,
@@ -722,13 +714,13 @@ class RunAgentUseCase:
         chat_id: str,
         ephemeral: bool,
         skip_marker: str | None,
-        es_operador: bool = False,
+        is_operator: bool = False,
         query: str | None = None,
         skip_routing: bool = False,
-        identidad: IdentityScope | None = None,
-        fuente: _FuenteDeHistoria | None = None,
+        identity: IdentityScope | None = None,
+        source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
-        sin_rastro: bool = False,
+        without_trace: bool = False,
     ) -> str:
         """Cuerpo del turno. ``channel``/``chat_id`` llegan ya normalizados por ``execute``.
 
@@ -738,17 +730,17 @@ class RunAgentUseCase:
         sticky state, debug de foto).
         """
         agent_id = self._settings.agent_id
-        if fuente is None:
-            fuente = _HistoriaPersistida(self, agent_id, channel, chat_id, ephemeral)
-        turno = (tracer or self._tracer).bind(
+        if source is None:
+            source = _PersistedHistory(self, agent_id, channel, chat_id, ephemeral)
+        turn = (tracer or self._tracer).bind(
             agent_id=agent_id, turn_id=uuid.uuid4().hex[:12], channel=channel, chat_id=chat_id
         )
-        turno.trace(
+        turn.trace(
             "turn.start",
             user_input=user_input,
             ephemeral=ephemeral,
             skip_marker=skip_marker,
-            es_operador=es_operador,
+            is_operator=is_operator,
         )
 
         # Snapshot antes del primer await para evitar carrera con flushes concurrentes
@@ -777,11 +769,11 @@ class RunAgentUseCase:
 
         # Instrucciones propias de esta conversación (si el canal dueño las aporta).
         # Van al final: son lo más específico del prompt.
-        seccion_instrucciones = await self._seccion_de_instrucciones(channel, chat_id)
-        if seccion_instrucciones:
-            extra_sections_snapshot.append(seccion_instrucciones)
+        instructions_section = await self._instructions_section(channel, chat_id)
+        if instructions_section:
+            extra_sections_snapshot.append(instructions_section)
 
-        history = await fuente.cargar()
+        history = await source.load()
 
         # Modo "history-derived": el caller ya persistió los mensajes vía
         # ``record_user_message``. La query para embedding/routing se deriva del
@@ -803,9 +795,9 @@ class RunAgentUseCase:
             # del batch entra igual al LLM como historial.
             query = query or trailing
 
-        clave = identidad or IdentityScope(channel, chat_id)
-        digest_text = self._read_digest(channel=clave.channel, chat_id=clave.chat_id)
-        prev_state = await fuente.cargar_estado()
+        key = identity or IdentityScope(channel, chat_id)
+        digest_text = self._read_digest(channel=key.channel, chat_id=key.chat_id)
+        prev_state = await source.load_state()
 
         routing = await run_semantic_routing(
             query=query,
@@ -817,7 +809,7 @@ class RunAgentUseCase:
             tools=self._tools,
             skip_routing=skip_routing,
         )
-        turno.trace(
+        turn.trace(
             "turn.routing",
             bypass=routing.routing_bypass,
             tools=[s.get("function", {}).get("name", "") for s in routing.tool_schemas],
@@ -832,7 +824,7 @@ class RunAgentUseCase:
             agent_id=agent_id,
         )
 
-        user_context = self._read_user_context(ctx, identidad)
+        user_context = self._read_user_context(ctx, identity)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             ctx
         )
@@ -845,7 +837,7 @@ class RunAgentUseCase:
             workspace_root=self._settings.workspace_root or None,
             channel=channel or None,
             chat_id=chat_id or None,
-            context_id=_context_id(ctx, identidad),
+            context_id=_context_id(ctx, identity),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,
@@ -864,14 +856,14 @@ class RunAgentUseCase:
             timestamp_channels=self._settings.timestamp_channels,
         )
 
-        turno.trace(
+        turn.trace(
             "turn.prompt",
             system_prompt=system_prompt,
             knowledge_chunks=len(knowledge_chunks),
             messages=[{"role": m.role.value, "content": m.content} for m in messages],
         )
 
-        drain_kwargs = await fuente.abrir(user_msg)
+        drain_kwargs = await source.open_file(user_msg)
 
         # incremental-persist: la persistencia del rastro del turno (narración +
         # tool calls) puede ocurrir EN CALIENTE, mensaje a mensaje, o en batch al
@@ -883,7 +875,7 @@ class RunAgentUseCase:
         # crash/restart del daemon no borra minutos de trabajo ya narrado, y
         # los mensajes in-flight del usuario quedan intercalados en su orden
         # real (la normalización de grupos del store los reubica al cargar).
-        incremental = fuente.persiste and skip_marker is None
+        incremental = source.persists and skip_marker is None
 
         # Narración en vivo (texto que acompaña tool_calls): con el flag
         # persist-tool-calls activo viaja dentro del content del assistant del
@@ -896,7 +888,7 @@ class RunAgentUseCase:
             if incremental:
 
                 async def _persist_narration(block: str) -> None:
-                    await fuente.registrar(Message(role=Role.ASSISTANT, content=block))
+                    await source.register(Message(role=Role.ASSISTANT, content=block))
 
                 loop_sink = PersistingIntermediateSink(intermediate_sink, _persist_narration)
             else:
@@ -914,7 +906,7 @@ class RunAgentUseCase:
             if incremental:
 
                 async def _persist_trace_msg(msg: Message) -> None:
-                    await fuente.registrar_rastro(msg)
+                    await source.record_trace(msg)
 
                 persist_trace = _persist_trace_msg
             else:
@@ -930,7 +922,7 @@ class RunAgentUseCase:
         # system prompt, que se arma una vez por turno — recalcularlos obligaría
         # a reconstruirlo entre iteraciones e invalidaría el prompt caching del
         # provider. Es otra feature, no un olvido.
-        async def _reroute_tools_for_drain(texto: str) -> list[dict]:
+        async def _reroute_tools_for_drain(text: str) -> list[dict]:
             if tools_override is not None:
                 # El override es autoridad del caller (scheduler), igual que en
                 # el page-in: no se lo pisamos con RAG.
@@ -938,12 +930,12 @@ class RunAgentUseCase:
             if len(self._tools.get_schemas()) <= self._settings.tools_min_tools:
                 return []  # routing inactivo: el LLM ya ve todas las tools
             if should_bypass_routing_for_short_input(
-                user_input=texto,
+                user_input=text,
                 min_words_threshold=self._settings.min_words_threshold,
                 prev_state=prev_state,
             ):
                 return []  # un "para" o un "dale" no amerita gastar un embedding
-            query_vec = await self._embedder.embed_query(texto)
+            query_vec = await self._embedder.embed_query(text)
             return await self._tools.get_schemas_relevant(
                 query_vec,
                 top_k=self._settings.tools_top_k,
@@ -985,9 +977,9 @@ class RunAgentUseCase:
                 # sin degradar la selección del LLM.
                 reroute_tools=_reroute_tools_for_drain,
                 reroute_max_extra_tools=self._settings.tools_top_k,
-                tracer=turno,
-                turno_de_operador=es_operador,
-                sin_rastro=sin_rastro,
+                tracer=turn,
+                operator_turn=is_operator,
+                without_trace=without_trace,
             )
         except ToolLoopMaxIterationsError as e:
             response = e.last_response or (
@@ -999,7 +991,7 @@ class RunAgentUseCase:
         # marcador aparece en cualquier parte de la respuesta, descartamos persistencia.
         skip_persist = is_skip_response(response, skip_marker)
 
-        if fuente.persiste and not skip_persist:
+        if source.persists and not skip_persist:
             # Persistimos los intermedios ANTES que la respuesta final: mismo
             # orden en que el usuario los recibió en el canal. Mismo guard que
             # la respuesta final (ephemeral/skip_persist) — un turno de prueba
@@ -1010,20 +1002,20 @@ class RunAgentUseCase:
                 # que persistimos ESTE trace y NO además recording_sink.messages (sería
                 # duplicar la misma narración). Los tool results se truncan al persistir.
                 for msg in tool_trace:
-                    await fuente.registrar_rastro(msg)
+                    await source.record_trace(msg)
             elif recording_sink is not None:
                 for block in recording_sink.messages:
-                    await fuente.registrar(Message(role=Role.ASSISTANT, content=block))
+                    await source.register(Message(role=Role.ASSISTANT, content=block))
             if routing.state_dirty:
-                await fuente.guardar_estado(
+                await source.save_state(
                     ConversationState(
                         sticky_skills=routing.new_sticky_skills,
                         sticky_tools=routing.new_sticky_tools,
                     )
                 )
-            await fuente.registrar(Message(role=Role.ASSISTANT, content=response))
+            await source.register(Message(role=Role.ASSISTANT, content=response))
 
-        turno.trace("turn.end", response=response, skip_persist=skip_persist)
+        turn.trace("turn.end", response=response, skip_persist=skip_persist)
         return response
 
     async def _append_trace(
@@ -1040,17 +1032,17 @@ class RunAgentUseCase:
         el contexto de turnos futuros con volcados grandes (web_search, RAG).
         ``persist_tool_result_max_chars <= 0`` desactiva la truncación.
         """
-        truncado = self._truncate_tool_result(message)
-        if truncado is None:
+        truncated = self._truncate_tool_result(message)
+        if truncated is None:
             await self._history.append(agent_id, message, channel=channel, chat_id=chat_id)
             return
-        persistido, archivo = truncado
+        persisted, file_path = truncated
         await self._history.append(
-            agent_id, persistido, channel=channel, chat_id=chat_id, full_output=archivo
+            agent_id, persisted, channel=channel, chat_id=chat_id, full_output=file_path
         )
 
     def _truncate_tool_result(
-        self, message: Message, *, con_archivo: bool = True
+        self, message: Message, *, with_file: bool = True
     ) -> tuple[Message, ToolOutputArchive] | None:
         """``(mensaje truncado, output completo)``, o ``None`` si no hay que truncar.
 
@@ -1062,12 +1054,12 @@ class RunAgentUseCase:
         if message.role != Role.TOOL or max_chars <= 0 or len(content) <= max_chars:
             return None
         ref = uuid.uuid4().hex[:12]
-        cabeza = max_chars * _TRUNCADO_PROPORCION_CABEZA // 100
-        cola = max_chars - cabeza
-        omitidos = len(content) - max_chars
-        plantilla = _TRUNCADO_MARCADOR if con_archivo else _TRUNCADO_MARCADOR_SIN_ARCHIVO
-        marcador = plantilla.format(omitidos=omitidos, total=len(content), ref=ref)
-        truncated = content[:cabeza] + marcador + (content[-cola:] if cola else "")
+        head = max_chars * _TRUNCATED_HEAD_RATIO // 100
+        tail = max_chars - head
+        omitted = len(content) - max_chars
+        template = _TRUNCATED_MARKER if with_file else _TRUNCATED_MARKER_WITHOUT_FILE
+        marker = template.format(omitted=omitted, total=len(content), ref=ref)
+        truncated = content[:head] + marker + (content[-tail:] if tail else "")
         return (
             message.model_copy(update={"content": truncated}),
             ToolOutputArchive(ref=ref, content=content),
@@ -1088,9 +1080,9 @@ class RunAgentUseCase:
         usa la identidad guardada de la conversación si la hay (solo lectura: inspect
         nunca guarda identidad).
         """
-        identidad = await self._history.load_identity(self._settings.agent_id, channel, chat_id)
-        clave = identidad or IdentityScope(channel, chat_id)
-        digest_text = self._read_digest(channel=clave.channel, chat_id=clave.chat_id)
+        identity = await self._history.load_identity(self._settings.agent_id, channel, chat_id)
+        key = identity or IdentityScope(channel, chat_id)
+        digest_text = self._read_digest(channel=key.channel, chat_id=key.chat_id)
         all_skills = await self._skills.list_all()
         all_schemas = self._tools.get_schemas()
         skills_routing_active = len(all_skills) > self._settings.skills_min_skills
@@ -1154,7 +1146,7 @@ class RunAgentUseCase:
         )
 
         inspect_ctx = current_channel_context()
-        user_context = self._read_user_context(inspect_ctx, identidad)
+        user_context = self._read_user_context(inspect_ctx, identity)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             inspect_ctx
         )
@@ -1167,7 +1159,7 @@ class RunAgentUseCase:
             workspace_root=self._settings.workspace_root or None,
             channel=channel or None,
             chat_id=chat_id or None,
-            context_id=_context_id(inspect_ctx, identidad),
+            context_id=_context_id(inspect_ctx, identity),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,

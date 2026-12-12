@@ -28,7 +28,7 @@ def ptb_bot() -> AsyncMock:
     return bot
 
 
-async def test_descarga_creando_carpetas(ptb_bot, tmp_path):
+async def test_download_creating_directories(ptb_bot, tmp_path):
     downloader = TelegramFileDownloader(get_telegram_bot=lambda: _wrap_bot(ptb_bot))
     dest = tmp_path / "sub" / "telegram" / "x.jpg"
 
@@ -40,7 +40,7 @@ async def test_descarga_creando_carpetas(ptb_bot, tmp_path):
     file_obj.download_to_drive.assert_awaited_once_with(custom_path=str(dest))
 
 
-async def test_falla_sin_bot(tmp_path):
+async def test_fails_without_bot(tmp_path):
     downloader = TelegramFileDownloader(get_telegram_bot=lambda: None)
     with pytest.raises(RuntimeError, match="bot"):
         await downloader.download(file_id="F", dest=tmp_path / "x.jpg")

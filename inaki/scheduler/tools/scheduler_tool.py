@@ -13,7 +13,7 @@ Operations:
   - log_get  : obtiene un log por ID con output/error completos (sin truncación)
 
 Esta clase es la FACHADA: el contrato ``ITool`` (nombre, descripción, schema) y
-el despacho por tabla (``operations.OPERACIONES``). Cada operación es un objeto
+el despacho por tabla (``operations.OPERATIONS``). Cada operación es un objeto
 chico en ``operations/`` con su validación; lo que ``create`` y ``update``
 comparten (schedule contra el kind efectivo, destino de ``channel_send``, alias
 ``self`` de ``agent_send``, payload contra el tipo efectivo) vive UNA vez en
@@ -33,9 +33,9 @@ from typing import TYPE_CHECKING, Any
 
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.scheduler.domain.task import USER_TASK_ID_START
-from inaki.scheduler.tools._context import Contexto, error
+from inaki.scheduler.tools._context import Context, error
 from inaki.scheduler.tools._params import ALLOWED_TRIGGER_TYPES
-from inaki.scheduler.tools.operations import OPERACIONES, Operacion
+from inaki.scheduler.tools.operations import OPERATIONS, Operation
 from inaki.scheduler.tools.operations.logs import MAX_LOGS_LIMIT
 from inaki.shared.channel_context import ChannelContext
 
@@ -116,7 +116,7 @@ class SchedulerTool(ITool):
         "properties": {
             "operation": {
                 "type": "string",
-                "enum": list(OPERACIONES),
+                "enum": list(OPERATIONS),
                 "description": "Operation to perform.",
             },
             # --- create / update fields ---
@@ -247,26 +247,26 @@ class SchedulerTool(ITool):
         self._agent_id = agent_id
         self._user_timezone = user_timezone
         self._get_channel_context = get_channel_context
-        ctx = Contexto(
+        ctx = Context(
             uc=schedule_task_uc,
             runner=manual_runner,
             agent_id=agent_id,
             user_timezone=user_timezone,
             get_channel_context=get_channel_context,
         )
-        self._operaciones: dict[str, Operacion] = {
-            nombre: clase(ctx) for nombre, clase in OPERACIONES.items()
+        self._operations: dict[str, Operation] = {
+            name: kind(ctx) for name, kind in OPERATIONS.items()
         }
 
     async def execute(self, **kwargs: Any) -> ToolResult:  # type: ignore[override]
         operation = str(kwargs.get("operation") or "").strip().lower()
-        operacion = self._operaciones.get(operation)
-        if operacion is None:
+        operation_handler = self._operations.get(operation)
+        if operation_handler is None:
             return error(
-                f"Unknown operation '{operation}'. Valid operations: {', '.join(OPERACIONES)}."
+                f"Unknown operation '{operation}'. Valid operations: {', '.join(OPERATIONS)}."
             )
         try:
-            return await operacion.ejecutar(kwargs)
+            return await operation_handler.execute(kwargs)
         except Exception as exc:  # noqa: BLE001
             logger.exception("SchedulerTool unexpected error (operation=%s)", operation)
             return error(f"Internal error: {exc}")

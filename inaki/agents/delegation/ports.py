@@ -22,7 +22,7 @@ from inaki.shared.message import Message
 
 
 @dataclass(frozen=True)
-class ResultadoPoda:
+class PruneResult:
     """Lo que devuelve ``prune``: cuántas tasks borró y los workdirs de esas filas.
 
     ``workdirs`` son pares ``(task_id, ruta absoluta)`` de las filas BORRADAS que tenían
@@ -30,11 +30,11 @@ class ResultadoPoda:
     DESPUÉS (un crash entre ambos lo levanta el barrido de arranque).
     """
 
-    borradas: int
+    deleted: int
     workdirs: list[tuple[str, str]] = field(default_factory=list)
 
 
-class TranscriptNoReanudable(Exception):
+class NonResumableTranscript(Exception):
     """El transcript persistido no sirve para reanudar la task (REQ-RES-9).
 
     Es una inconsistencia de los DATOS (hueco en ``seq``, tool call sin par, mensajes
@@ -43,9 +43,9 @@ class TranscriptNoReanudable(Exception):
     ``motivo`` dice cuál chequeo falló.
     """
 
-    def __init__(self, motivo: str) -> None:
-        super().__init__(motivo)
-        self.motivo = motivo
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class IBackgroundTaskStore(Protocol):
@@ -73,7 +73,7 @@ class IBackgroundTaskStore(Protocol):
         """
         ...
 
-    async def update(self, task_id: str, **campos: Any) -> None:
+    async def update(self, task_id: str, **fields: Any) -> None:
         """Actualiza campos de la task (``status``, ``finished_at``, ``failure``...).
 
         Idempotente: aplicar el mismo update dos veces deja el mismo estado. Un campo
@@ -93,13 +93,11 @@ class IBackgroundTaskStore(Protocol):
         """Recorder SQLite para la task: un INSERT por mensaje, en orden, sin lanzar."""
         ...
 
-    async def snapshot_completo(
-        self, task_id: str, trace: Sequence[Message], *, desde_seq: int
-    ) -> None:
+    async def full_snapshot(self, task_id: str, trace: Sequence[Message], *, from_seq: int) -> None:
         """Reescribe COMPLETOS los mensajes que el cap acotó, solo del tramo actual.
 
         Toca las filas con ``seq`` en ``(desde_seq, len(trace)]`` para las que
-        ``fue_acotado`` es verdadero (content y tool_calls enteros, ``original_chars``
+        ``was_bounded`` es verdadero (content y tool_calls enteros, ``original_chars``
         NULL); las del tramo anterior no se tocan. Antes de escribir verifica que lo
         persistido coincida con el trace (``MAX(seq) == len(trace)``). NO es
         transaccional: son UPDATEs idempotentes por fila sobre la conexión compartida, y
@@ -107,13 +105,13 @@ class IBackgroundTaskStore(Protocol):
         """
         ...
 
-    async def reabrir_transcript(self, task_id: str) -> IDelegationTranscript:
+    async def reopen_transcript(self, task_id: str) -> IDelegationTranscript:
         """Recorder con el trace precargado desde el disco y ``seq`` en el último valor.
 
         No re-inserta nada: el próximo ``record`` escribe ``seq = N + 1``. Verifica antes
         que el transcript sea reanudable (``seq`` contiguo 1..N, primer mensaje USER,
         último ASSISTANT final sin tool_calls, ningún tool call sin resultado, ninguna
-        fila con ``original_chars``) y si no lanza ``TranscriptNoReanudable``. Un fallo
+        fila con ``original_chars``) y si no lanza ``NonResumableTranscript``. Un fallo
         del store al leer lanza su propia excepción (no es una inconsistencia).
         """
         ...
@@ -138,7 +136,7 @@ class IBackgroundTaskStore(Protocol):
         """Marca esas tasks como ya avisadas. Ids no durables se ignoran."""
         ...
 
-    async def prune(self, now: datetime) -> ResultadoPoda:
+    async def prune(self, now: datetime) -> PruneResult:
         """Aplica la retención (sus mensajes caen en cascada).
 
         Devuelve cuántas tasks borró y los workdirs de las borradas, obtenidos en el
@@ -147,6 +145,6 @@ class IBackgroundTaskStore(Protocol):
         """
         ...
 
-    async def workdirs_referenciados(self) -> set[str]:
+    async def referenced_workdirs(self) -> set[str]:
         """Rutas absolutas de workdir que alguna fila referencia (para el barrido de huérfanos)."""
         ...

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from inaki.config.ports import LayerName
 from inaki.config.use_cases.intent import (
-    deep_merge_con_eliminaciones,
-    resolver_tristados,
+    deep_merge_with_deletions,
+    resolve_tristates,
 )
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ class UpdateGlobalLayerUseCase:
 
     def execute(
         self,
-        cambios: dict[str, Any],
+        changes: dict[str, Any],
         layer: LayerName = LayerName.GLOBAL,
     ) -> None:
         """
@@ -51,7 +51,7 @@ class UpdateGlobalLayerUseCase:
                 f"UpdateGlobalLayerUseCase solo acepta la capa global, recibió: {layer!r}"
             )
 
-        datos_actuales = self._repo.read_layer(layer)
-        datos_resueltos = resolver_tristados(cambios)
-        datos_nuevos = deep_merge_con_eliminaciones(datos_actuales, datos_resueltos)
-        self._repo.write_layer(layer, datos_nuevos)
+        current_data = self._repo.read_layer(layer)
+        resolved_data = resolve_tristates(changes)
+        new_data = deep_merge_with_deletions(current_data, resolved_data)
+        self._repo.write_layer(layer, new_data)

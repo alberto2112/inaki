@@ -15,7 +15,7 @@ import pytest
 import respx
 
 from inaki.embedding.base import ResolvedEmbeddingConfig
-from inaki.embedding.openai import MAX_CHARS_ENTRADA, OpenAIEmbeddingProvider
+from inaki.embedding.openai import MAX_INPUT_CHARS, OpenAIEmbeddingProvider
 from inaki.shared.errors import EmbeddingError
 
 ENDPOINT = "https://api.openai.com/v1/embeddings"
@@ -37,7 +37,7 @@ def _provider() -> OpenAIEmbeddingProvider:
     )
 
 
-def _error_contexto(codigo: str | None = "context_length_exceeded") -> httpx.Response:
+def _context_error(code: str | None = "context_length_exceeded") -> httpx.Response:
     return httpx.Response(
         400,
         json={
@@ -48,86 +48,84 @@ def _error_contexto(codigo: str | None = "context_length_exceeded") -> httpx.Res
                 ),
                 "type": "invalid_request_error",
                 "param": None,
-                "code": codigo,
+                "code": code,
             }
         },
     )
 
 
-def _enviado(route: respx.Route, indice: int) -> str:
-    return json.loads(route.calls[indice].request.content)["input"]
+def _sent(route: respx.Route, index: int) -> str:
+    return json.loads(route.calls[index].request.content)["input"]
 
 
 @respx.mock
-async def test_texto_corto_viaja_intacto() -> None:
+async def test_short_text_travels_intact() -> None:
     route = respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_OK))
 
     vec = await _provider().embed_query("hola mundo")
 
     assert vec == _VEC
-    assert _enviado(route, 0) == "hola mundo"
+    assert _sent(route, 0) == "hola mundo"
 
 
 @respx.mock
-async def test_texto_enorme_se_recorta_conservando_la_cabeza(caplog) -> None:
+async def test_huge_text_is_trimmed_keeping_head(caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="inaki.embedding.openai")
     route = respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_OK))
-    texto = "CABEZA" + "x" * 60_000 + "COLA"
+    text = "CABEZA" + "x" * 60_000 + "COLA"
 
-    await _provider().embed_query(texto)
+    await _provider().embed_query(text)
 
-    enviado = _enviado(route, 0)
-    assert len(enviado) == MAX_CHARS_ENTRADA
-    assert enviado.startswith("CABEZA")
-    assert "COLA" not in enviado
+    sent = _sent(route, 0)
+    assert len(sent) == MAX_INPUT_CHARS
+    assert sent.startswith("CABEZA")
+    assert "COLA" not in sent
     assert route.call_count == 1
 
 
 @respx.mock
-async def test_recorte_de_query_es_debug(caplog) -> None:
+async def test_query_trim_is_debug(caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="inaki.embedding.openai")
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_OK))
 
-    await _provider().embed_query("x" * (MAX_CHARS_ENTRADA + 10))
+    await _provider().embed_query("x" * (MAX_INPUT_CHARS + 10))
 
-    recortes = [r for r in caplog.records if "recort" in r.getMessage().lower()]
-    assert recortes and all(r.levelno == logging.DEBUG for r in recortes)
+    trims = [r for r in caplog.records if "recort" in r.getMessage().lower()]
+    assert trims and all(r.levelno == logging.DEBUG for r in trims)
 
 
 @respx.mock
-async def test_recorte_de_passage_es_warning_con_largos(caplog) -> None:
+async def test_passage_trim_is_warning_with_lengths(caplog) -> None:
     """Un passage se indexa: recortarlo pierde contenido guardado → WARNING."""
     caplog.set_level(logging.DEBUG, logger="inaki.embedding.openai")
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_OK))
-    largo = MAX_CHARS_ENTRADA + 1234
+    long_text = MAX_INPUT_CHARS + 1234
 
-    await _provider().embed_passage("x" * largo)
+    await _provider().embed_passage("x" * long_text)
 
-    avisos = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(avisos) == 1
-    assert str(largo) in avisos[0].getMessage()
-    assert str(MAX_CHARS_ENTRADA) in avisos[0].getMessage()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(long_text) in warnings[0].getMessage()
+    assert str(MAX_INPUT_CHARS) in warnings[0].getMessage()
 
 
 @respx.mock
-async def test_400_de_contexto_reintenta_con_la_mitad() -> None:
-    route = respx.post(ENDPOINT).mock(
-        side_effect=[_error_contexto(), httpx.Response(200, json=_OK)]
-    )
-    texto = "y" * 20_000
+async def test_400_context_retries_with_half() -> None:
+    route = respx.post(ENDPOINT).mock(side_effect=[_context_error(), httpx.Response(200, json=_OK)])
+    text = "y" * 20_000
 
-    vec = await _provider().embed_query(texto)
+    vec = await _provider().embed_query(text)
 
     assert vec == _VEC
     assert route.call_count == 2
-    assert len(_enviado(route, 1)) == 10_000
+    assert len(_sent(route, 1)) == 10_000
 
 
 @respx.mock
-async def test_400_de_contexto_se_detecta_por_el_mensaje_sin_code() -> None:
+async def test_400_context_detected_by_message_without_code() -> None:
     """Defensivo: si OpenAI no manda ``code``, el mensaje alcanza."""
     route = respx.post(ENDPOINT).mock(
-        side_effect=[_error_contexto(codigo=None), httpx.Response(200, json=_OK)]
+        side_effect=[_context_error(code=None), httpx.Response(200, json=_OK)]
     )
 
     await _provider().embed_query("y" * 100)
@@ -136,50 +134,50 @@ async def test_400_de_contexto_se_detecta_por_el_mensaje_sin_code() -> None:
 
 
 @respx.mock
-async def test_400_de_contexto_reintenta_como_maximo_dos_veces() -> None:
-    route = respx.post(ENDPOINT).mock(return_value=_error_contexto())
+async def test_400_context_retries_at_most_twice() -> None:
+    route = respx.post(ENDPOINT).mock(return_value=_context_error())
 
     with pytest.raises(EmbeddingError):
         await _provider().embed_query("y" * 20_000)
 
     assert route.call_count == 3  # original + 2 recortes a la mitad
-    assert [len(_enviado(route, i)) for i in range(3)] == [20_000, 10_000, 5_000]
+    assert [len(_sent(route, i)) for i in range(3)] == [20_000, 10_000, 5_000]
 
 
 @respx.mock
-async def test_otro_400_falla_de_inmediato_con_el_cuerpo_en_el_mensaje() -> None:
-    cuerpo = {"error": {"message": "Invalid value for 'dimensions'", "code": "bad_dims"}}
-    route = respx.post(ENDPOINT).mock(return_value=httpx.Response(400, json=cuerpo))
+async def test_other_400_fails_immediately_with_body_in_message() -> None:
+    body = {"error": {"message": "Invalid value for 'dimensions'", "code": "bad_dims"}}
+    route = respx.post(ENDPOINT).mock(return_value=httpx.Response(400, json=body))
 
     with pytest.raises(EmbeddingError) as info:
         await _provider().embed_query("hola")
 
     assert route.call_count == 1
-    mensaje = str(info.value)
-    assert "400" in mensaje
-    assert "Invalid value for 'dimensions'" in mensaje
+    message = str(info.value)
+    assert "400" in message
+    assert "Invalid value for 'dimensions'" in message
 
 
 @respx.mock
-async def test_el_cuerpo_del_error_va_truncado_y_sin_credenciales() -> None:
+async def test_error_body_is_truncated_and_without_credentials() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(401, text="Z" * 5000))
 
     with pytest.raises(EmbeddingError) as info:
         await _provider().embed_query("hola")
 
-    mensaje = str(info.value)
-    assert "Z" * 300 in mensaje
-    assert "Z" * 1000 not in mensaje
-    assert _API_KEY not in mensaje
-    assert "Bearer" not in mensaje
+    message = str(info.value)
+    assert "Z" * 300 in message
+    assert "Z" * 1000 not in message
+    assert _API_KEY not in message
+    assert "Bearer" not in message
 
 
 @respx.mock
-async def test_429_sigue_reintentando_como_antes(monkeypatch) -> None:
-    async def sin_espera(_seg: float) -> None:
+async def test_429_keeps_retrying_as_before(monkeypatch) -> None:
+    async def without_wait(_seg: float) -> None:
         return None
 
-    monkeypatch.setattr("inaki.embedding.openai.asyncio.sleep", sin_espera)
+    monkeypatch.setattr("inaki.embedding.openai.asyncio.sleep", without_wait)
     route = respx.post(ENDPOINT).mock(
         side_effect=[httpx.Response(429), httpx.Response(200, json=_OK)]
     )

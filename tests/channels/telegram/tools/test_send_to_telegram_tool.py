@@ -55,7 +55,7 @@ def _make_tool(
     return tool, ad
 
 
-def _foto(workspace: Path, name: str = "foto.jpg") -> Path:
+def _photo(workspace: Path, name: str = "foto.jpg") -> Path:
     p = workspace / name
     p.write_bytes(b"\xff\xd8\xff")
     return p
@@ -75,8 +75,8 @@ def _foto(workspace: Path, name: str = "foto.jpg") -> Path:
         ("file", OutboundKind.FILE),
     ],
 )
-async def test_envia_individual(workspace, ct, expected_kind):
-    file = _foto(workspace, f"x.{ct}")
+async def test_sends_single(workspace, ct, expected_kind):
+    file = _photo(workspace, f"x.{ct}")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
 
@@ -93,9 +93,9 @@ async def test_envia_individual(workspace, ct, expected_kind):
     assert kwargs["caption"] == "hola"
 
 
-async def test_envia_album(workspace):
-    f1 = _foto(workspace, "a.jpg")
-    f2 = _foto(workspace, "b.jpg")
+async def test_sends_album(workspace):
+    f1 = _photo(workspace, "a.jpg")
+    f2 = _photo(workspace, "b.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
 
@@ -116,11 +116,11 @@ async def test_envia_album(workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_con_persist_tool_calls_el_adapter_no_registra(workspace):
+async def test_with_persist_tool_calls_adapter_does_not_record(workspace):
     """El destino ES el chat del turno: con persist_tool_calls activo el tool
     loop ya persiste la llamada (args + result). Que el adapter agregue su fila
     duplicaría Y partiría el grupo protocolar."""
-    file = _foto(workspace)
+    file = _photo(workspace)
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx, tool_calls_persisted=True)
 
@@ -130,9 +130,9 @@ async def test_con_persist_tool_calls_el_adapter_no_registra(workspace):
     assert adapter.send.call_args.kwargs["record_history"] is False
 
 
-async def test_sin_persist_tool_calls_el_adapter_sigue_registrando(workspace):
+async def test_without_persist_tool_calls_adapter_still_records(workspace):
     """Flag apagado: nadie más deja rastro del envío → el adapter es el dueño."""
-    file = _foto(workspace)
+    file = _photo(workspace)
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx, tool_calls_persisted=False)
 
@@ -156,13 +156,13 @@ async def test_sin_persist_tool_calls_el_adapter_sigue_registrando(workspace):
         ("album", OutboundKind.ALBUM),
     ],
 )
-async def test_mapping_content_type_a_outbound_kind(workspace, ct, expected_kind):
+async def test_mapping_content_type_to_outbound_kind(workspace, ct, expected_kind):
     """Verifica el mapeo de los 5 content_type al OutboundKind correcto."""
     if ct == "album":
-        f1 = _foto(workspace, "a.jpg")
+        f1 = _photo(workspace, "a.jpg")
         filename = [f1.name]
     else:
-        f = _foto(workspace, f"x.{ct}")
+        f = _photo(workspace, f"x.{ct}")
         filename = f.name
 
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
@@ -179,7 +179,7 @@ async def test_mapping_content_type_a_outbound_kind(workspace, ct, expected_kind
 # ---------------------------------------------------------------------------
 
 
-async def test_falla_content_type_invalido(workspace):
+async def test_fails_invalid_content_type(workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="raro", filename="x.jpg")
@@ -187,8 +187,8 @@ async def test_falla_content_type_invalido(workspace):
     assert "content_type" in result.error.lower()
 
 
-async def test_falla_album_sin_lista(workspace):
-    _foto(workspace, "x.jpg")
+async def test_fails_album_without_list(workspace):
+    _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="album", filename="x.jpg")
@@ -196,7 +196,7 @@ async def test_falla_album_sin_lista(workspace):
     assert "lista" in result.error.lower()
 
 
-async def test_falla_individual_con_lista(workspace):
+async def test_fails_single_with_list(workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="photo", filename=["a.jpg", "b.jpg"])
@@ -204,22 +204,22 @@ async def test_falla_individual_con_lista(workspace):
     assert "string" in result.error.lower() or "lista" in result.error.lower()
 
 
-async def test_falla_sin_channel_context(workspace):
-    _foto(workspace, "x.jpg")
+async def test_fails_without_channel_context(workspace):
+    _photo(workspace, "x.jpg")
     tool, adapter = _make_tool(workspace, ctx=None)
     result = await tool.execute(content_type="photo", filename="x.jpg")
     assert result.success is False
 
 
-async def test_falla_canal_no_telegram(workspace):
-    _foto(workspace, "x.jpg")
+async def test_fails_non_telegram_channel(workspace):
+    _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="cli", user_id="local")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="photo", filename="x.jpg")
     assert result.success is False
 
 
-async def test_falla_archivo_inexistente(workspace):
+async def test_fails_nonexistent_file(workspace):
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="photo", filename="no-existe.jpg")
@@ -227,8 +227,8 @@ async def test_falla_archivo_inexistente(workspace):
     assert "no encontrado" in result.error.lower() or "no existe" in result.error.lower()
 
 
-async def test_album_con_un_solo_path_es_aceptado(workspace):
-    f1 = _foto(workspace, "a.jpg")
+async def test_album_with_single_path_is_accepted(workspace):
+    f1 = _photo(workspace, "a.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
     result = await tool.execute(content_type="album", filename=[f1.name])
@@ -242,8 +242,8 @@ async def test_album_con_un_solo_path_es_aceptado(workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_falla_canal_no_registrado(workspace):
-    _foto(workspace, "x.jpg")
+async def test_fails_unregistered_channel(workspace):
+    _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     # Registry vacío: ningún adapter
     registry = ChannelOutboundRegistry()
@@ -264,8 +264,8 @@ async def test_falla_canal_no_registrado(workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_transport_timeout_es_retryable(workspace):
-    _foto(workspace, "x.jpg")
+async def test_transport_timeout_is_retryable(workspace):
+    _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     adapter = _make_adapter()
     adapter.send.side_effect = TimeoutError("timeout")
@@ -275,8 +275,8 @@ async def test_transport_timeout_es_retryable(workspace):
     assert result.retryable is True
 
 
-async def test_value_error_del_adapter_no_retryable(workspace):
-    _foto(workspace, "x.jpg")
+async def test_adapter_value_error_not_retryable(workspace):
+    _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     adapter = _make_adapter()
     adapter.send.side_effect = ValueError("chat id mal")
@@ -291,7 +291,7 @@ async def test_value_error_del_adapter_no_retryable(workspace):
 # ---------------------------------------------------------------------------
 
 
-async def test_no_tiene_history_ni_agent_id(workspace):
+async def test_has_no_history_or_agent_id(workspace):
     """La tool ya no tiene _history ni _agent_id — el adapter los gestiona."""
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, _ = _make_tool(workspace, ctx=ctx)
@@ -300,9 +300,9 @@ async def test_no_tiene_history_ni_agent_id(workspace):
     assert not hasattr(tool, "_agent_id")
 
 
-async def test_adapter_send_llamado_con_sources_list(workspace):
+async def test_adapter_send_called_with_sources_list(workspace):
     """El adapter recibe sources como lista de Paths — no source individual."""
-    f = _foto(workspace, "x.jpg")
+    f = _photo(workspace, "x.jpg")
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     tool, adapter = _make_tool(workspace, ctx=ctx)
 

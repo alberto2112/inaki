@@ -13,28 +13,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from inaki.config.merge import Capa, merge_capas
+from inaki.config.merge import Layer, merge_layers
 
 if TYPE_CHECKING:
     from inaki.config.ports import IConfigRepository
 
 
 @dataclass(frozen=True)
-class OrigenCampo:
+class FieldOrigin:
     """Metadata de origen de un valor en la config mergeada."""
 
-    capa: str
+    layer: str
     """Nombre de la capa donde se definió el valor: 'global', 'agent'."""
 
 
 @dataclass(frozen=True)
-class ConfigEfectiva:
+class EffectiveConfig:
     """Resultado del merge de capas para un agente dado."""
 
-    datos: dict[str, Any]
+    data: dict[str, Any]
     """Config mergeada completa (lo que vería el runtime)."""
 
-    origenes: dict[str, OrigenCampo]
+    sources: dict[str, FieldOrigin]
     """Mapa de ruta-de-campo → origen. Ej: ``'llm.model'`` → OrigenCampo(capa='agent')``."""
 
 
@@ -54,7 +54,7 @@ class GetEffectiveConfigUseCase:
     def __init__(self, repo: "IConfigRepository") -> None:
         self._repo = repo
 
-    def execute(self, agent_id: str | None = None) -> ConfigEfectiva:
+    def execute(self, agent_id: str | None = None) -> EffectiveConfig:
         """
         Retorna la config efectiva mergeada.
 
@@ -63,17 +63,17 @@ class GetEffectiveConfigUseCase:
         """
         from inaki.config.ports import LayerName
 
-        a_leer: list[tuple[LayerName, str | None, str]] = [(LayerName.GLOBAL, None, "global")]
+        to_read: list[tuple[LayerName, str | None, str]] = [(LayerName.GLOBAL, None, "global")]
         if agent_id is not None:
-            a_leer.append((LayerName.AGENT, agent_id, "agent"))
+            to_read.append((LayerName.AGENT, agent_id, "agent"))
 
-        capas = [
-            Capa(nombre=nombre, datos=self._repo.read_layer(layer, agent_id=aid))
-            for layer, aid, nombre in a_leer
+        layers = [
+            Layer(name=name, data=self._repo.read_layer(layer, agent_id=aid))
+            for layer, aid, name in to_read
         ]
-        resultado = merge_capas(capas)
+        result = merge_layers(layers)
 
-        return ConfigEfectiva(
-            datos=resultado.datos,
-            origenes={ruta: OrigenCampo(capa=capa) for ruta, capa in resultado.procedencia.items()},
+        return EffectiveConfig(
+            data=result.data,
+            sources={path: FieldOrigin(layer=layer) for path, layer in result.provenance.items()},
         )

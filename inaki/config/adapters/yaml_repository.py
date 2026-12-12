@@ -29,15 +29,15 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from inaki.config.loader import (
-    CAMPOS_DEL_FRONTMATTER,
+    FRONTMATTER_FIELDS,
     CONFIG_FILENAME,
     MAIN_DIRNAME,
     SOUL_FILENAME,
     SUB_DIRNAME,
-    leer_soul,
-    listar_carpetas_de_agente,
+    read_soul,
+    list_agent_dirs,
 )
-from inaki.config.ports import CapaNoBorrableError, LayerName
+from inaki.config.ports import UndeletableLayerError, LayerName
 
 # ---------------------------------------------------------------------------
 # Headers de creación para archivos nuevos
@@ -142,24 +142,24 @@ class YamlRepository:
         """
         path = self._layer_path(layer, agent_id)
         if layer is LayerName.GLOBAL:
-            return self._leer_yaml(path)
+            return self._read_yaml(path)
         soul = path / SOUL_FILENAME
         if not soul.is_file():
             return {}
-        meta, cuerpo = leer_soul(soul)
+        meta, body = read_soul(soul)
         # Sobre el CommentedMap de config.yaml (y no una copia): así sus
         # comentarios sobreviven a un read → modificar → write.
-        capa = _ensure_commented_map(self._leer_yaml(path / CONFIG_FILENAME))
-        identidad = [
+        layer_data = _ensure_commented_map(self._read_yaml(path / CONFIG_FILENAME))
+        identity = [
             ("id", agent_id),
             ("name", meta.get("name") or agent_id),
             ("description", meta.get("description") or ""),
-            *((k, v) for k, v in meta.items() if k not in CAMPOS_DEL_FRONTMATTER),
-            ("system_prompt", cuerpo),
+            *((k, v) for k, v in meta.items() if k not in FRONTMATTER_FIELDS),
+            ("system_prompt", body),
         ]
-        for posicion, (clave, valor) in enumerate(identidad):
-            capa.insert(posicion, clave, valor)
-        return capa
+        for position, (key, value) in enumerate(identity):
+            layer_data.insert(position, key, value)
+        return layer_data
 
     def write_layer(self, layer: LayerName, data: dict, agent_id: str | None = None) -> None:
         """
@@ -183,43 +183,43 @@ class YamlRepository:
         """
         path = self._layer_path(layer, agent_id)
         if layer is LayerName.GLOBAL:
-            self._escribir_yaml(path, data, header=_HEADERS[layer])
+            self._write_yaml(path, data, header=_HEADERS[layer])
             return
 
-        declarado = data.get("id")
-        if declarado not in (None, "", agent_id):
+        declared = data.get("id")
+        if declared not in (None, "", agent_id):
             raise ValueError(
-                f"La capa del agente '{agent_id}' declara `id: {declarado}`: el id es el "
+                f"La capa del agente '{agent_id}' declara `id: {declared}`: el id es el "
                 f"nombre de la carpeta ({path})."
             )
-        resto = _ensure_commented_map(data)
+        rest = _ensure_commented_map(data)
         meta: dict[str, Any] = {}
-        for clave in CAMPOS_DEL_FRONTMATTER:
-            valor = resto.get(clave)
-            if valor not in (None, "") and not (clave == "name" and valor == agent_id):
+        for key in FRONTMATTER_FIELDS:
+            value = rest.get(key)
+            if value not in (None, "") and not (key == "name" and value == agent_id):
                 # ruamel carga `>`/`|` como subclases de str que `safe_dump` no sabe
                 # representar: al frontmatter va el texto plano.
-                meta[clave] = str(valor) if isinstance(valor, str) else valor
-        cuerpo = str(resto.get("system_prompt") or "").strip()
-        for clave in ("id", *CAMPOS_DEL_FRONTMATTER, "system_prompt"):
-            resto.pop(clave, None)
+                meta[key] = str(value) if isinstance(value, str) else value
+        body = str(rest.get("system_prompt") or "").strip()
+        for key in ("id", *FRONTMATTER_FIELDS, "system_prompt"):
+            rest.pop(key, None)
 
         path.mkdir(parents=True, exist_ok=True)
         soul = ""
         if meta:
             soul = "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---\n"
-        elif cuerpo.splitlines()[:1] == ["---"]:
+        elif body.splitlines()[:1] == ["---"]:
             # Sin frontmatter, un cuerpo que abre con `---` se releería como uno:
             # un frontmatter vacío lo deja inequívoco.
             soul = "---\n---\n"
-        self._escribir_atomico(path / SOUL_FILENAME, soul + cuerpo + "\n")
+        self._write_atomic(path / SOUL_FILENAME, soul + body + "\n")
         config = path / CONFIG_FILENAME
-        if resto:
-            self._escribir_yaml(config, resto, header=_HEADERS[layer])
+        if rest:
+            self._write_yaml(config, rest, header=_HEADERS[layer])
         else:
             config.unlink(missing_ok=True)
 
-    def _leer_yaml(self, path: Path) -> dict:
+    def _read_yaml(self, path: Path) -> dict:
         if not path.exists():
             return {}
         with path.open("r", encoding="utf-8") as f:
@@ -228,7 +228,7 @@ class YamlRepository:
             return {}
         return data  # type: ignore[no-any-return]
 
-    def _escribir_yaml(self, path: Path, data: dict, *, header: str) -> None:
+    def _write_yaml(self, path: Path, data: dict, *, header: str) -> None:
         cmap = _ensure_commented_map(data)
         if not path.exists():
             # Header comment solo al crear: en un fichero existente, los
@@ -236,18 +236,18 @@ class YamlRepository:
             cmap.yaml_set_start_comment(header.strip())
         buf = io.StringIO()
         self._yaml.dump(cmap, buf)
-        self._escribir_atomico(path, buf.getvalue())
+        self._write_atomic(path, buf.getvalue())
 
     @staticmethod
-    def _escribir_atomico(path: Path, contenido: str) -> None:
+    def _write_atomic(path: Path, content: str) -> None:
         """Escribe con tmp file + ``os.replace()`` y deja el fichero en ``600``."""
-        es_archivo_nuevo = not path.exists()
+        is_new_file = not path.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
         # Mismo directorio → mismo filesystem → el rename es atómico.
         fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp", prefix=".inaki-")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(contenido)
+                f.write(content)
 
             os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)  # 600
 
@@ -255,7 +255,7 @@ class YamlRepository:
 
             # El archivo puede haber existido con permisos laxos (editado a mano
             # o heredado de una instalación previa a la erradicación de secrets).
-            if not es_archivo_nuevo:
+            if not is_new_file:
                 os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
         except Exception:
@@ -273,11 +273,11 @@ class YamlRepository:
         Lista ordenada, sin carpetas ocultas (mismo criterio que el loader).
         Vacía si el directorio no existe. NO incluye los sub-agentes.
         """
-        return [p.name for p in listar_carpetas_de_agente(self._main_dir)]
+        return [p.name for p in list_agent_dirs(self._main_dir)]
 
     def list_sub_agents(self) -> list[str]:
         """Ids de los sub-agentes: las carpetas de ``agents/sub/``."""
-        return [p.name for p in listar_carpetas_de_agente(self._sub_agents_dir)]
+        return [p.name for p in list_agent_dirs(self._sub_agents_dir)]
 
     def layer_exists(self, layer: LayerName, agent_id: str | None = None) -> bool:
         """
@@ -294,7 +294,7 @@ class YamlRepository:
 
         Para un agente borra ``SOUL.md`` y ``config.yaml`` y después su carpeta.
         Si la carpeta tiene algo más (un ``ext/`` con código del operador), no
-        borra nada y levanta ``CapaNoBorrableError``: eso no se borra desde un editor de
+        borra nada y levanta ``UndeletableLayerError``: eso no se borra desde un editor de
         config.
         """
         path = self._layer_path(layer, agent_id)
@@ -305,17 +305,17 @@ class YamlRepository:
             return
         # Los ficheros ocultos (`.DS_Store`, swap de editores) son ruido del sistema,
         # no contenido del agente: se borran con él. Una carpeta oculta, no.
-        propios = {SOUL_FILENAME, CONFIG_FILENAME} | {
+        own = {SOUL_FILENAME, CONFIG_FILENAME} | {
             p.name for p in path.iterdir() if p.name.startswith(".") and p.is_file()
         }
-        ajenos = sorted(p.name for p in path.iterdir() if p.name not in propios)
-        if ajenos:
-            raise CapaNoBorrableError(
+        foreign = sorted(p.name for p in path.iterdir() if p.name not in own)
+        if foreign:
+            raise UndeletableLayerError(
                 f"No se borra el agente '{agent_id}': su carpeta {path} tiene además "
-                f"{', '.join(ajenos)}. Borrala a mano."
+                f"{', '.join(foreign)}. Borrala a mano."
             )
-        for nombre in propios:
-            (path / nombre).unlink(missing_ok=True)
+        for name in own:
+            (path / name).unlink(missing_ok=True)
         path.rmdir()
 
     def render_yaml(self, data: dict) -> str:

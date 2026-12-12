@@ -71,7 +71,7 @@ def _reset_registry(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_create_resuelve_creds_del_registry() -> None:
+def test_create_resolves_registry_creds() -> None:
     cfg = LLMConfig(provider="fake", model="m")
     providers = {"fake": ProviderConfig(api_key="K", base_url="https://x.y")}
 
@@ -84,19 +84,19 @@ def test_create_resuelve_creds_del_registry() -> None:
     assert provider.cfg.base_url == "https://x.y"
 
 
-def test_create_sin_entry_en_registry_y_provider_exige_creds_falla() -> None:
+def test_create_without_registry_entry_and_provider_requires_creds_fails() -> None:
     """Provider con ``REQUIRES_CREDENTIALS=True`` y sin entrada en el registry → ConfigError."""
     cfg = LLMConfig(provider="fake", model="m")
 
     with pytest.raises(ConfigError) as exc_info:
         LLMProviderFactory.create(cfg, providers={})
 
-    mensaje = str(exc_info.value)
-    assert "fake" in mensaje
-    assert "credenciales" in mensaje.lower() or "providers.fake" in mensaje
+    message = str(exc_info.value)
+    assert "fake" in message
+    assert "credenciales" in message.lower() or "providers.fake" in message
 
 
-def test_create_sin_entry_en_registry_para_provider_local_es_ok() -> None:
+def test_create_without_registry_entry_for_local_provider_is_ok() -> None:
     """Provider con ``REQUIRES_CREDENTIALS=False`` arranca sin entry en providers."""
     cfg = LLMConfig(provider="fake-local", model="m")
 
@@ -106,21 +106,21 @@ def test_create_sin_entry_en_registry_para_provider_local_es_ok() -> None:
     assert provider.cfg.api_key is None
 
 
-def test_create_provider_desconocido_falla() -> None:
-    """Es un error del operador (``ConfigError``): así ``borde_de_config`` lo
+def test_create_unknown_provider_fails() -> None:
+    """Es un error del operador (``ConfigError``): así ``config_boundary`` lo
     imprime como mensaje accionable en vez de un traceback."""
     cfg = LLMConfig(provider="no-existe", model="m")
 
     with pytest.raises(ConfigError) as exc_info:
         LLMProviderFactory.create(cfg, providers={})
 
-    mensaje = str(exc_info.value)
-    assert "no-existe" in mensaje
-    assert "Disponibles" in mensaje
-    assert "fake" in mensaje
+    message = str(exc_info.value)
+    assert "no-existe" in message
+    assert "Disponibles" in message
+    assert "fake" in message
 
 
-def test_create_resuelve_type_override_desde_provider_config() -> None:
+def test_create_resolves_type_override_from_provider_config() -> None:
     """Una entry con ``type`` explícito permite múltiples claves del mismo adapter."""
     cfg = LLMConfig(provider="fake-work", model="m")
     providers = {"fake-work": ProviderConfig(type="fake", api_key="K2")}
@@ -133,7 +133,7 @@ def test_create_resuelve_type_override_desde_provider_config() -> None:
     assert provider.cfg.provider == "fake-work"
 
 
-def test_create_entry_sin_api_key_y_provider_exige_creds_falla() -> None:
+def test_create_entry_without_api_key_and_provider_requires_creds_fails() -> None:
     """La entrada existe pero sin ``api_key`` → ``ConfigError`` que nombra la
     entrada, no un error del adapter: así lo ataja el borde de config."""
     cfg = LLMConfig(provider="fake-work", model="m")
@@ -146,7 +146,7 @@ def test_create_entry_sin_api_key_y_provider_exige_creds_falla() -> None:
     assert "api_key" in str(exc_info.value)
 
 
-def test_create_entry_sin_api_key_para_provider_local_es_ok() -> None:
+def test_create_entry_without_api_key_for_local_provider_is_ok() -> None:
     """Un adapter local (``REQUIRES_CREDENTIALS=False``) acepta una entrada que
     solo aporta ``base_url``."""
     cfg = LLMConfig(provider="fake-local", model="m")
@@ -163,111 +163,111 @@ def test_create_entry_sin_api_key_para_provider_local_es_ok() -> None:
 # ---------------------------------------------------------------------------
 
 
-class _ProviderQueCuentaConstrucciones(_FakeProvider):
-    """Fake que cuenta cuántas veces se lo instancia: ``verificar`` no debe construir."""
+class _ProviderCountingConstructions(_FakeProvider):
+    """Fake que cuenta cuántas veces se lo instancia: ``verify`` no debe construir."""
 
-    construcciones = 0
+    constructions = 0
 
     def __init__(self, cfg: ResolvedLLMConfig) -> None:
-        type(self).construcciones += 1
+        type(self).constructions += 1
         super().__init__(cfg)
 
 
 @pytest.fixture
-def _contador(monkeypatch: pytest.MonkeyPatch) -> type[_ProviderQueCuentaConstrucciones]:
-    _ProviderQueCuentaConstrucciones.construcciones = 0
+def _counter(monkeypatch: pytest.MonkeyPatch) -> type[_ProviderCountingConstructions]:
+    _ProviderCountingConstructions.constructions = 0
     monkeypatch.setattr(
         LLMProviderFactory,
         "_registry",
-        {"cuenta": _ProviderQueCuentaConstrucciones, "fake-local": _FakeLocalProvider},
+        {"cuenta": _ProviderCountingConstructions, "fake-local": _FakeLocalProvider},
     )
-    return _ProviderQueCuentaConstrucciones
+    return _ProviderCountingConstructions
 
 
-def test_verificar_acepta_una_config_completa_y_devuelve_el_adapter_sin_instanciarlo(
-    _contador: type[_ProviderQueCuentaConstrucciones],
+def test_verify_accepts_complete_config_and_returns_adapter_without_instantiating(
+    _counter: type[_ProviderCountingConstructions],
 ) -> None:
     cfg = LLMConfig(provider="cuenta", model="m")
 
-    adapter = LLMProviderFactory.verificar(cfg, {"cuenta": ProviderConfig(api_key="K")})
+    adapter = LLMProviderFactory.verify(cfg, {"cuenta": ProviderConfig(api_key="K")})
 
-    assert adapter is _ProviderQueCuentaConstrucciones
-    assert _contador.construcciones == 0
+    assert adapter is _ProviderCountingConstructions
+    assert _counter.constructions == 0
 
 
-def test_verificar_acepta_un_adapter_local_sin_entrada_en_providers() -> None:
+def test_verify_accepts_local_adapter_without_entry_in_providers() -> None:
     cfg = LLMConfig(provider="fake-local", model="m")
 
-    assert LLMProviderFactory.verificar(cfg, providers={}) is _FakeLocalProvider
+    assert LLMProviderFactory.verify(cfg, providers={}) is _FakeLocalProvider
 
 
-def test_verificar_provider_desconocido_es_config_error_con_los_disponibles() -> None:
+def test_verify_unknown_provider_is_config_error_with_available_ones() -> None:
     cfg = LLMConfig(provider="no-existe", model="m")
 
     with pytest.raises(ConfigError, match=r"'no-existe' no encontrado.*Disponibles.*fake"):
-        LLMProviderFactory.verificar(cfg, providers={})
+        LLMProviderFactory.verify(cfg, providers={})
 
 
-def test_verificar_sin_entrada_y_el_adapter_exige_creds_falla(
-    _contador: type[_ProviderQueCuentaConstrucciones],
+def test_verify_without_entry_and_adapter_requiring_creds_fails(
+    _counter: type[_ProviderCountingConstructions],
 ) -> None:
     cfg = LLMConfig(provider="cuenta", model="m")
 
     with pytest.raises(ConfigError, match="providers.cuenta"):
-        LLMProviderFactory.verificar(cfg, providers={})
+        LLMProviderFactory.verify(cfg, providers={})
 
-    assert _contador.construcciones == 0
+    assert _counter.constructions == 0
 
 
-def test_verificar_entrada_sin_api_key_y_el_adapter_exige_creds_falla(
-    _contador: type[_ProviderQueCuentaConstrucciones],
+def test_verify_entry_without_api_key_and_adapter_requires_creds_fails(
+    _counter: type[_ProviderCountingConstructions],
 ) -> None:
     cfg = LLMConfig(provider="cuenta-work", model="m")
     providers = {"cuenta-work": ProviderConfig(type="cuenta", base_url="https://x.y")}
 
     with pytest.raises(ConfigError, match=r"providers.cuenta-work.*api_key"):
-        LLMProviderFactory.verificar(cfg, providers)
+        LLMProviderFactory.verify(cfg, providers)
 
-    assert _contador.construcciones == 0
+    assert _counter.constructions == 0
 
 
-def test_verificar_resuelve_el_type_override_como_lo_hace_create(
-    _contador: type[_ProviderQueCuentaConstrucciones],
+def test_verify_resolves_type_override_like_create(
+    _counter: type[_ProviderCountingConstructions],
 ) -> None:
     cfg = LLMConfig(provider="cuenta-work", model="m")
     providers = {"cuenta-work": ProviderConfig(type="cuenta", api_key="K2")}
 
-    assert LLMProviderFactory.verificar(cfg, providers) is _ProviderQueCuentaConstrucciones
+    assert LLMProviderFactory.verify(cfg, providers) is _ProviderCountingConstructions
 
 
-def test_create_pasa_por_verificar_y_despues_instancia(
-    _contador: type[_ProviderQueCuentaConstrucciones], monkeypatch: pytest.MonkeyPatch
+def test_create_goes_through_verify_then_instantiates(
+    _counter: type[_ProviderCountingConstructions], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Un solo camino: lo que ``config_set`` verifica es lo que el arranque va a exigir."""
-    llamadas: list[tuple[LLMConfig, dict]] = []
-    original = LLMProviderFactory.verificar
+    calls: list[tuple[LLMConfig, dict]] = []
+    original = LLMProviderFactory.verify
 
-    def espia(llm_cfg: LLMConfig, providers: dict[str, ProviderConfig]):
-        llamadas.append((llm_cfg, providers))
+    def spy(llm_cfg: LLMConfig, providers: dict[str, ProviderConfig]):
+        calls.append((llm_cfg, providers))
         return original(llm_cfg, providers)
 
-    monkeypatch.setattr(LLMProviderFactory, "verificar", staticmethod(espia))
+    monkeypatch.setattr(LLMProviderFactory, "verify", staticmethod(spy))
     cfg = LLMConfig(provider="cuenta", model="m")
     providers = {"cuenta": ProviderConfig(api_key="K")}
 
     provider = LLMProviderFactory.create(cfg, providers)
 
-    assert llamadas == [(cfg, providers)]
-    assert isinstance(provider, _ProviderQueCuentaConstrucciones)
-    assert _contador.construcciones == 1
+    assert calls == [(cfg, providers)]
+    assert isinstance(provider, _ProviderCountingConstructions)
+    assert _counter.constructions == 1
 
 
-def test_create_con_config_invalida_falla_en_verificar_antes_de_instanciar(
-    _contador: type[_ProviderQueCuentaConstrucciones],
+def test_create_with_invalid_config_fails_in_verify_before_instantiating(
+    _counter: type[_ProviderCountingConstructions],
 ) -> None:
     cfg = LLMConfig(provider="cuenta", model="m")
 
     with pytest.raises(ConfigError, match="providers.cuenta"):
         LLMProviderFactory.create(cfg, providers={})
 
-    assert _contador.construcciones == 0
+    assert _counter.constructions == 0

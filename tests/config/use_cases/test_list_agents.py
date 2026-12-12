@@ -15,18 +15,18 @@ def repo() -> MagicMock:
     return MagicMock(spec=IConfigRepository)
 
 
-def test_lista_agentes(repo: MagicMock) -> None:
+def test_lists_agents(repo: MagicMock) -> None:
     """Devuelve la lista que retorna el repo."""
     repo.list_agents.return_value = ["dev", "general", "scheduler"]
 
     uc = ListAgentsUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    assert resultado == ["dev", "general", "scheduler"]
+    assert result == ["dev", "general", "scheduler"]
     repo.list_agents.assert_called_once()
 
 
-def test_lista_vacia(repo: MagicMock) -> None:
+def test_lists_empty(repo: MagicMock) -> None:
     """Si no hay agentes, devuelve lista vacía sin error."""
     repo.list_agents.return_value = []
 
@@ -34,19 +34,19 @@ def test_lista_vacia(repo: MagicMock) -> None:
     assert uc.execute() == []
 
 
-def test_lista_subagentes(repo: MagicMock) -> None:
+def test_lists_sub_agents(repo: MagicMock) -> None:
     """Con sub_agents=True usa list_sub_agents (no list_agents)."""
     repo.list_sub_agents.return_value = ["researcher", "summarizer"]
 
     uc = ListAgentsUseCase(repo)
-    resultado = uc.execute(sub_agents=True)
+    result = uc.execute(sub_agents=True)
 
-    assert resultado == ["researcher", "summarizer"]
+    assert result == ["researcher", "summarizer"]
     repo.list_sub_agents.assert_called_once()
     repo.list_agents.assert_not_called()
 
 
-def test_default_no_toca_subagentes(repo: MagicMock) -> None:
+def test_default_does_not_touch_sub_agents(repo: MagicMock) -> None:
     """Sin sub_agents usa list_agents y no llama a list_sub_agents."""
     repo.list_agents.return_value = ["dev"]
 

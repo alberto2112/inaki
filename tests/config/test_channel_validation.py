@@ -26,9 +26,9 @@ from inaki.config import (
     load_agent_config,
     load_global_config,
 )
-from inaki.config.channels import canales_registrados
+from inaki.config.channels import registered_channels
 from inaki.shared.errors import ConfigError
-from tests.agentes_en_disco import escribir_agente
+from tests.agents_on_disk import write_agent
 
 _BASE: dict[str, Any] = {
     "id": "dev",
@@ -41,7 +41,7 @@ _BASE: dict[str, Any] = {
 }
 
 
-def _agente(channels: dict) -> AgentConfig:
+def _agent(channels: dict) -> AgentConfig:
     return AgentConfig(**_BASE, channels=channels)
 
 
@@ -50,8 +50,8 @@ def _agente(channels: dict) -> AgentConfig:
 # ---------------------------------------------------------------------------
 
 
-def test_el_bloque_llega_tipado_y_con_los_defaults_del_schema() -> None:
-    cfg = _agente({"telegram": {"token": "TKN"}})
+def test_block_arrives_typed_with_schema_defaults() -> None:
+    cfg = _agent({"telegram": {"token": "TKN"}})
 
     tg = telegram_config(cfg)
     assert isinstance(tg, TelegramChannelConfig)
@@ -60,32 +60,32 @@ def test_el_bloque_llega_tipado_y_con_los_defaults_del_schema() -> None:
     assert tg.reactions is False
 
 
-def test_property_devuelve_none_si_el_canal_no_esta_declarado() -> None:
-    cfg = _agente({"cli": {"user": "alberto"}})
+def test_property_returns_none_if_channel_not_declared() -> None:
+    cfg = _agent({"cli": {"user": "alberto"}})
 
     assert telegram_config(cfg) is None
-    cli = cfg.canal("cli", CliChannelConfig)
+    cli = cfg.channel("cli", CliChannelConfig)
     assert isinstance(cli, CliChannelConfig)
     assert cli.user == "alberto"
 
 
-def test_bloque_vacio_o_nulo_equivale_a_todos_los_defaults() -> None:
-    assert telegram_config(_agente({"telegram": {}})).token == ""  # type: ignore[union-attr]
-    assert telegram_config(_agente({"telegram": None})).token == ""  # type: ignore[union-attr]
+def test_empty_or_null_block_equals_all_defaults() -> None:
+    assert telegram_config(_agent({"telegram": {}})).token == ""  # type: ignore[union-attr]
+    assert telegram_config(_agent({"telegram": None})).token == ""  # type: ignore[union-attr]
 
 
-def test_un_modelo_ya_construido_pasa_sin_revalidar() -> None:
+def test_already_built_model_passes_without_revalidation() -> None:
     """El builder efímero y el admin pueden pasar el modelo directo."""
-    modelo = TelegramChannelConfig(token="T")
+    model = TelegramChannelConfig(token="T")
 
-    assert telegram_config(_agente({"telegram": modelo})) is modelo
+    assert telegram_config(_agent({"telegram": model})) is model
 
 
-def test_sin_channels_no_hay_canales() -> None:
+def test_without_channels_there_are_no_channels() -> None:
     cfg = AgentConfig(**_BASE)
 
     assert cfg.channels == {}
-    assert telegram_config(cfg) is None and cfg.canal("cli", CliChannelConfig) is None
+    assert telegram_config(cfg) is None and cfg.channel("cli", CliChannelConfig) is None
 
 
 # ---------------------------------------------------------------------------
@@ -93,35 +93,35 @@ def test_sin_channels_no_hay_canales() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_canal_desconocido_es_error_y_lista_los_soportados() -> None:
+def test_unknown_channel_is_error_and_lists_supported() -> None:
     with pytest.raises(ValidationError) as exc:
-        _agente({"slack": {"token": "x"}})
+        _agent({"slack": {"token": "x"}})
 
-    mensaje = str(exc.value)
-    assert "channels.slack" in mensaje
-    assert "telegram" in mensaje and "cli" in mensaje
+    message = str(exc.value)
+    assert "channels.slack" in message
+    assert "telegram" in message and "cli" in message
 
 
-def test_bloque_broadcast_en_el_nivel_equivocado_aborta() -> None:
+def test_broadcast_block_at_wrong_level_aborts() -> None:
     """``channels.broadcast`` no es un canal: el único path válido es
     ``channels.telegram.broadcast``. Antes se descartaba y el puerto quedaba
     cerrado sin una pista (nota `broadcast-arranque-observable`)."""
     with pytest.raises(ValidationError, match="channels.broadcast"):
-        _agente({"broadcast": {"server": {"port": 6499}}})
+        _agent({"broadcast": {"server": {"port": 6499}}})
 
 
-def test_tipo_invalido_en_un_campo_del_canal() -> None:
+def test_invalid_type_in_channel_field() -> None:
     with pytest.raises(ValidationError, match="channels.telegram"):
-        _agente({"telegram": {"reactions": "puede ser"}})
+        _agent({"telegram": {"reactions": "puede ser"}})
 
 
-def test_bloque_que_no_es_un_mapa() -> None:
+def test_block_that_is_not_a_mapping() -> None:
     with pytest.raises(ValidationError, match="channels.telegram"):
-        _agente({"telegram": "token-suelto"})
+        _agent({"telegram": "token-suelto"})
 
 
 @pytest.mark.parametrize(
-    "broadcast, motivo",
+    "broadcast, reason",
     [
         ({"enabled": True, "port": 6499, "auth": "s"}, "formato viejo: port suelto"),
         ({"enabled": True, "remote": "otro:6499", "auth": "s"}, "formato viejo: remote"),
@@ -138,7 +138,7 @@ def test_bloque_que_no_es_un_mapa() -> None:
         ),
     ],
 )
-def test_topologia_de_broadcast_invalida_aborta(broadcast: dict, motivo: str) -> None:
+def test_invalid_broadcast_topology_aborts(broadcast: dict, reason: str) -> None:
     """El wiring ya no puede tragarse esto en silencio: falla al construir.
 
     Antes ``_wire_broadcast_for_agent`` revalidaba el bloque en un try/except y,
@@ -146,7 +146,7 @@ def test_topologia_de_broadcast_invalida_aborta(broadcast: dict, motivo: str) ->
     grupos con el daemon arrancando sano.
     """
     with pytest.raises(ValidationError, match="channels.telegram"):
-        _agente({"telegram": {"token": "T", "broadcast": broadcast}})
+        _agent({"telegram": {"token": "T", "broadcast": broadcast}})
 
 
 # ---------------------------------------------------------------------------
@@ -154,13 +154,13 @@ def test_topologia_de_broadcast_invalida_aborta(broadcast: dict, motivo: str) ->
 # ---------------------------------------------------------------------------
 
 
-def test_el_registry_cubre_los_canales_que_el_schema_expone() -> None:
+def test_registry_covers_channels_the_schema_exposes() -> None:
     """Si alguien agrega un canal, tiene que estar en el registry: es lo que
     validan el loader, el setup TUI y el generador de la referencia."""
-    registro = canales_registrados()
-    assert set(registro) == {"telegram", "cli", "gateway"}
-    assert registro["telegram"].modelo is TelegramChannelConfig
-    assert registro["cli"].modelo is CliChannelConfig
+    registry = registered_channels()
+    assert set(registry) == {"telegram", "cli", "gateway"}
+    assert registry["telegram"].model is TelegramChannelConfig
+    assert registry["cli"].model is CliChannelConfig
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +168,7 @@ def test_el_registry_cubre_los_canales_que_el_schema_expone() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _escribir_home(tmp_path: Path, agente_yaml: str) -> tuple[Path, Path]:
+def _write_home(tmp_path: Path, agent_yaml: str) -> tuple[Path, Path]:
     cfg_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
     cfg_dir.mkdir()
     agents_dir.mkdir()
@@ -180,27 +180,27 @@ def _escribir_home(tmp_path: Path, agente_yaml: str) -> tuple[Path, Path]:
         "chat_history: {db_filename: /tmp/h.db}\n",
         encoding="utf-8",
     )
-    escribir_agente(agents_dir, "dev", agente_yaml)
+    write_agent(agents_dir, "dev", agent_yaml)
     return cfg_dir, agents_dir
 
 
-def test_el_loader_entrega_el_canal_tipado(tmp_path: Path) -> None:
-    cfg_dir, agents_dir = _escribir_home(
+def test_loader_delivers_typed_channel(tmp_path: Path) -> None:
+    cfg_dir, agents_dir = _write_home(
         tmp_path,
         "name: Dev\ndescription: d\n"
         "channels:\n  telegram:\n    token: TKN\n    allowed_chat_ids: [-100]\n",
     )
     _, global_raw = load_global_config(cfg_dir)
 
-    agente = load_agent_config("dev", agents_dir, global_raw)
+    agent = load_agent_config("dev", agents_dir, global_raw)
 
-    assert agente is not None
-    tg = telegram_config(agente)
+    assert agent is not None
+    tg = telegram_config(agent)
     assert isinstance(tg, TelegramChannelConfig)
     assert tg.allowed_chat_ids == [-100]
 
 
-def test_el_loader_aborta_con_un_canal_invalido(tmp_path: Path) -> None:
+def test_loader_aborts_with_invalid_channel(tmp_path: Path) -> None:
     """El canal roto ABORTA el arranque nombrando su path y el fichero.
 
     La Fase 2 hizo que el error se detectara (antes ni siquiera se validaba);
@@ -208,7 +208,7 @@ def test_el_loader_aborta_con_un_canal_invalido(tmp_path: Path) -> None:
     registry con un WARNING, que en la práctica significa un bot que no
     responde sin nada que lo relacione con el daemon "sano".
     """
-    cfg_dir, agents_dir = _escribir_home(
+    cfg_dir, agents_dir = _write_home(
         tmp_path,
         "name: Dev\ndescription: d\nchannels:\n  slack:\n    token: TKN\n",
     )
@@ -217,24 +217,24 @@ def test_el_loader_aborta_con_un_canal_invalido(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as exc:
         load_agent_config("dev", agents_dir, global_raw)
 
-    mensaje = str(exc.value)
-    assert "channels.slack" in mensaje
-    assert "canal desconocido" in mensaje
-    assert "main/dev" in mensaje, "el error debe nombrar el fichero a corregir"
+    message = str(exc.value)
+    assert "channels.slack" in message
+    assert "canal desconocido" in message
+    assert "main/dev" in message, "el error debe nombrar el fichero a corregir"
 
 
-def test_los_flags_globales_no_contaminan_el_dict_de_adapters(tmp_path: Path) -> None:
+def test_global_flags_do_not_contaminate_adapters_dict(tmp_path: Path) -> None:
     """``channels.thinking_indicator`` (global) comparte clave con el dict de
     adapters del agente. Sin el filtro, el merge lo colaría y abortaría el
     arranque como canal desconocido."""
-    cfg_dir, agents_dir = _escribir_home(
+    cfg_dir, agents_dir = _write_home(
         tmp_path, "name: Dev\ndescription: d\nchannels:\n  telegram:\n    token: T\n"
     )
     with (cfg_dir / "global.yaml").open("a", encoding="utf-8") as f:
         f.write("channels:\n  thinking_indicator: true\n")
     _, global_raw = load_global_config(cfg_dir)
 
-    agente = load_agent_config("dev", agents_dir, global_raw)
+    agent = load_agent_config("dev", agents_dir, global_raw)
 
-    assert agente is not None
-    assert set(agente.channels) == {"telegram"}
+    assert agent is not None
+    assert set(agent.channels) == {"telegram"}

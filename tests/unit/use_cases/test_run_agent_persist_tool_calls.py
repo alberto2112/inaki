@@ -58,7 +58,7 @@ def _persisted(mock_history):
     return [(c.args[1].role, c.args[1]) for c in mock_history.append.call_args_list]
 
 
-async def test_persist_on_guarda_el_rastro_de_tool_calls(agent_config, mocks):
+async def test_persist_on_saves_tool_calls_trail(agent_config, mocks):
     _tool_then_final_llm(mocks[0])
     uc = _build_uc(agent_config, mocks, persist=True)
 
@@ -74,47 +74,47 @@ async def test_persist_on_guarda_el_rastro_de_tool_calls(agent_config, mocks):
     assert tool_msg.content == "/x"
 
 
-async def test_persist_on_trunca_cabeza_y_cola_y_archiva_el_completo(agent_config, mocks):
+async def test_persist_on_truncates_head_and_tail_and_archives_full(agent_config, mocks):
     """40 % cabeza + 60 % cola: el final (exit code, JSON de estado) sobrevive, y el
     output entero viaja a la misma fila con la ref que nombra el marcador."""
     _tool_then_final_llm(mocks[0])
-    completo = "H" * 50 + "M" * 30 + "T" * 20
-    uc = _build_uc(agent_config, mocks, persist=True, max_chars=20, tool_output=completo)
+    full = "H" * 50 + "M" * 30 + "T" * 20
+    uc = _build_uc(agent_config, mocks, persist=True, max_chars=20, tool_output=full)
 
     await uc.execute("guardá esto")
 
-    llamada = mocks[4].append.call_args_list[2]
-    tool_msg = llamada.args[1]
-    archivo = llamada.kwargs["full_output"]
+    call = mocks[4].append.call_args_list[2]
+    tool_msg = call.args[1]
+    file_path = call.kwargs["full_output"]
     assert tool_msg.content.startswith("H" * 8 + "\n…[80 of 100 chars omitted.")
     assert tool_msg.content.endswith("]…\n" + "T" * 12)
-    assert f'ref="{archivo.ref}"' in tool_msg.content
-    assert archivo.content == completo
+    assert f'ref="{file_path.ref}"' in tool_msg.content
+    assert file_path.content == full
 
 
-async def test_persist_on_no_archiva_un_result_corto(agent_config, mocks):
+async def test_persist_on_does_not_archive_short_result(agent_config, mocks):
     _tool_then_final_llm(mocks[0])
     uc = _build_uc(agent_config, mocks, persist=True, max_chars=20, tool_output="corto")
 
     await uc.execute("guardá esto")
 
-    llamada = mocks[4].append.call_args_list[2]
-    assert llamada.args[1].content == "corto"
-    assert "full_output" not in llamada.kwargs
+    call = mocks[4].append.call_args_list[2]
+    assert call.args[1].content == "corto"
+    assert "full_output" not in call.kwargs
 
 
-async def test_max_chars_cero_no_trunca(agent_config, mocks):
+async def test_max_chars_zero_does_not_truncate(agent_config, mocks):
     _tool_then_final_llm(mocks[0])
     uc = _build_uc(agent_config, mocks, persist=True, max_chars=0, tool_output="X" * 5000)
 
     await uc.execute("guardá esto")
 
-    llamada = mocks[4].append.call_args_list[2]
-    assert llamada.args[1].content == "X" * 5000
-    assert "full_output" not in llamada.kwargs
+    call = mocks[4].append.call_args_list[2]
+    assert call.args[1].content == "X" * 5000
+    assert "full_output" not in call.kwargs
 
 
-async def test_persist_off_es_legacy_sin_mensajes_tool(agent_config, mocks):
+async def test_persist_off_is_legacy_without_tool_messages(agent_config, mocks):
     _tool_then_final_llm(mocks[0])
     uc = _build_uc(agent_config, mocks, persist=False)
 
@@ -140,7 +140,7 @@ def _tc_response(narration="narro"):
     )
 
 
-async def test_incremental_persiste_durante_el_loop(agent_config, mocks):
+async def test_incremental_persists_during_loop(agent_config, mocks):
     """Turno conversacional (skip_marker=None) con flag ON: cuando llega la
     SEGUNDA llamada al LLM, el par assistant+tool_calls ↔ tool result YA está
     en el historial — un crash en ese punto no pierde el trabajo narrado."""
@@ -168,7 +168,7 @@ async def test_incremental_persiste_durante_el_loop(agent_config, mocks):
     assert persisted_before_second_call == [Role.USER, Role.ASSISTANT, Role.TOOL]
 
 
-async def test_turno_skip_capaz_mantiene_batch_al_final(agent_config, mocks):
+async def test_skip_capable_turn_keeps_batch_at_end(agent_config, mocks):
     """Con skip_marker seteado (turno autónomo), la persistencia del rastro se
     difiere al final del turno: en la segunda llamada al LLM solo está el user."""
     mock_llm, _, _, _, mock_history, _ = mocks
@@ -197,7 +197,7 @@ async def test_turno_skip_capaz_mantiene_batch_al_final(agent_config, mocks):
     assert roles == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT]
 
 
-async def test_turno_skip_capaz_que_skipea_no_persiste_rastro(agent_config, mocks):
+async def test_skip_capable_turn_that_skips_does_not_persist_trail(agent_config, mocks):
     """Un turno autónomo que termina en __SKIP__ no deja rastro ni respuesta
     (la semántica original de skip, intacta)."""
     mock_llm, _, _, _, mock_history, _ = mocks
@@ -210,7 +210,7 @@ async def test_turno_skip_capaz_que_skipea_no_persiste_rastro(agent_config, mock
     assert roles == [Role.USER]  # solo la durabilidad pre-loop del user
 
 
-async def test_incremental_narracion_sin_flag_persiste_cada_emit(agent_config, mocks):
+async def test_incremental_narration_without_flag_persists_each_emit(agent_config, mocks):
     """Flag persist_tool_calls OFF + turno conversacional: la narración que el
     sink entrega en vivo se persiste en caliente como assistant plano."""
     from inaki.kernel.ports.channel_port import NullIntermediateSink

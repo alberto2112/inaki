@@ -1,0 +1,310 @@
+"""Rutas ``/v1/sessions*`` y ``/v1/events`` (SSE). Todas con bearer de dispositivo."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from inaki.channels.gateway.auth import CHANNEL, Authenticated
+from inaki.channels.gateway.deletion import DeletionService
+from inaki.channels.gateway.errors import ErrorApi
+from inaki.channels.gateway.files import File, SqliteFiles
+from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.media import MediaService
+from inaki.channels.gateway.messages import message_json, references_of
+from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.service import (
+    InboxNotRenamableError,
+    SessionService,
+    SessionNotFoundError,
+    session_to_json,
+)
+from inaki.channels.gateway.sessions import Session
+from inaki.channels.gateway.uploads import read_input
+from inaki.channels.gateway.turns import TurnManager
+from inaki.kernel.ports.identity_port import IIdentityGate
+
+MAX_LIMIT = 100
+DEFAULT_LIMIT = 50
+"""Tope y default de ``GET /v1/sessions/{id}/messages``: un ``limit`` mayor se acota."""
+
+
+class CreateSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(min_length=1, max_length=100)
+
+
+class RenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    titulo: str = Field(max_length=200)
+
+    @field_validator("titulo")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("el título no puede estar vacío")
+        return value
+
+
+MAX_INSTRUCTIONS = 4000
+"""Tope de caracteres de las instrucciones de una sesión (van en cada system prompt)."""
+
+
+class InstructionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instrucciones: str = Field(max_length=MAX_INSTRUCTIONS)
+
+    @field_validator("instrucciones")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()
+
+
+class UnreadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    no_leida: bool
+
+
+class ReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int = Field(ge=0)
+
+
+def _last_event_id(header: str | None) -> tuple[int | None, bool]:
+    """``(id, invalido)``: ausente → ``(None, False)``; no numérico o negativo → resync."""
+    if header is None:
+        return None, False
+    try:
+        value = int(header.strip())
+    except ValueError:
+        return None, True
+    return (value, False) if value >= 0 else (None, True)
+
+
+def register_session_routes(
+    app: FastAPI,
+    *,
+    authenticated: Callable[[Request], Awaitable[Authenticated]],
+    identity_gate: IIdentityGate,
+    agents: Mapping[str, ReachableAgent],
+    service: SessionService,
+    turns: TurnManager,
+    hub: EventHub,
+    sse_heartbeat_seconds: float,
+    media: MediaService,
+    files: SqliteFiles,
+    max_upload_mb: int,
+    deletion: DeletionService,
+) -> None:
+    def _allowed(auth: Authenticated) -> list[str]:
+        return [a for a in agents if auth.user.allows(a)]
+
+    def _not_found() -> ErrorApi:
+        return ErrorApi(404, "sesion_no_encontrada", "La sesión no existe.")
+
+    @app.get("/v1/sessions")
+    async def list_items(auth: Authenticated = Depends(authenticated)) -> dict[str, Any]:
+        rows = await service.list_items(auth.user.user_id, _allowed(auth))
+        return {
+            "sesiones": [
+                {**session_to_json(s, n), "trabajando": turns.working(s.agent_id, s.session_id)}
+                for s, n in rows
+            ]
+        }
+
+    @app.post("/v1/sessions", status_code=201)
+    async def create(
+        body: CreateSessionRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        if body.agent_id not in agents or not auth.user.allows(body.agent_id):
+            raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
+        session = await service.create(auth.user.user_id, body.agent_id)
+        return {"sesion": session_to_json(session)}
+
+    @app.patch("/v1/sessions/{session_id}")
+    async def rename(
+        session_id: str, body: RenameRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        try:
+            session = await service.rename(auth.user.user_id, session_id, body.titulo)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        except InboxNotRenamableError:
+            raise ErrorApi(
+                409, "bandeja_no_renombrable", "La Bandeja tiene un título fijo."
+            ) from None
+        return {"sesion": session_to_json(session)}
+
+    @app.get("/v1/sessions/{session_id}/messages")
+    async def messages(
+        session_id: str,
+        before: int | None = Query(default=None, ge=1),
+        limit: int = Query(default=DEFAULT_LIMIT, ge=1),
+        auth: Authenticated = Depends(authenticated),
+    ) -> dict[str, Any]:
+        try:
+            session = await service.get(auth.user.user_id, session_id)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        agent = agents.get(session.agent_id)
+        if agent is None or not auth.user.allows(session.agent_id):
+            raise _not_found()
+        capped_limit = min(limit, MAX_LIMIT)
+        page = await agent.history_store.load_page(
+            session.agent_id, CHANNEL, session.session_id, before, capped_limit
+        )
+        # Los adjuntos de cada fila salen de la asociación guardada al escribir el mensaje
+        # (``ficheros.mensaje_id``). Los ficheros sin asociación conocida (el mensaje no se
+        # encontró en ``history.db``, o son anteriores a la columna) se reparten por ruta:
+        # el más viejo de cada ruta va al mensaje MÁS VIEJO de la página que la nombra.
+        # El contenido crudo no se toca, salvo las rutas del servidor, que salen como
+        # ``file:<file_id>`` (el del propio mensaje).
+        from_session = await files.list_by_session(auth.user.user_id, session.session_id)
+        session_refs = references_of(from_session)
+        own: dict[int, list[File]] = {}
+        for f in from_session:
+            if f.message_id is not None:
+                own.setdefault(f.message_id, []).append(f)
+        loose = [f for f in from_session if f.message_id is None]
+        for i, m in sorted(page, key=lambda par: par[0]):
+            if i in own:
+                continue
+            views: set[str] = set()
+            for f in list(loose):
+                if f.path in (m.content or "") and f.path not in views:
+                    views.add(f.path)
+                    own.setdefault(i, []).append(f)
+                    loose.remove(f)
+        return {
+            "mensajes": [
+                message_json(
+                    i,
+                    m,
+                    [f.a_json() for f in own.get(i, [])],
+                    {**session_refs, **references_of(own.get(i, []))},
+                )
+                for i, m in page
+            ],
+            # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
+            "siguiente": page[-1][0] if len(page) == capped_limit else None,
+        }
+
+    async def _turn_session(auth: Authenticated, session_id: str) -> Session:
+        """La sesión del usuario cuyo agente sigue alcanzable y permitido; si no, 404."""
+        try:
+            session = await service.get(auth.user.user_id, session_id)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        if session.agent_id not in agents or not auth.user.allows(session.agent_id):
+            raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
+        return session
+
+    @app.post("/v1/sessions/{session_id}/messages", status_code=202)
+    async def send(
+        session_id: str, request: Request, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        """Un mensaje: JSON ``{texto}`` o ``multipart/form-data`` (``texto``, ``files[]``, ``voz``)."""
+        session = await _turn_session(auth, session_id)
+        entry = await read_input(request, max_upload_mb)
+        return (await media.receive(auth.user, session, entry)).a_json()
+
+    @app.delete("/v1/sessions/{session_id}")
+    async def delete(
+        session_id: str,
+        consolidate: Literal["si", "no"] | None = Query(default=None, alias="consolidar"),
+        auth: Authenticated = Depends(authenticated),
+    ) -> dict[str, Any]:
+        """Borra la sesión y todo lo suyo; responde ``200 {session_id, consolidado}``.
+
+        Sin ``consolidar`` y con datos sin consolidar: ``409 sin_consolidar`` (+ ``pendientes``).
+        ``consolidar=si`` aprende antes de borrar; ``no`` borra sin aprender. Un turno vivo se
+        cancela y se espera (``409 turno_en_curso`` si no termina). La sesión es del usuario o
+        es 404.
+        """
+        session = await _turn_session(auth, session_id)
+        consolidated = await deletion.delete(
+            session, None if consolidate is None else consolidate == "si"
+        )
+        return {"session_id": session_id, "consolidado": consolidated}
+
+    @app.post("/v1/sessions/{session_id}/cancel")
+    async def cancel(
+        session_id: str, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        session = await _turn_session(auth, session_id)
+        return {"cancelado": await turns.cancel(session)}
+
+    @app.post("/v1/sessions/{session_id}/read")
+    async def read_mark(
+        session_id: str, body: ReadRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        try:
+            unread_items = await service.mark_read(auth.user.user_id, session_id, body.seq)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        return {"session_id": session_id, "no_leidos": unread_items}
+
+    @app.put("/v1/sessions/{session_id}/unread")
+    async def no_leida(
+        session_id: str, body: UnreadRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        try:
+            unread_items = await service.set_unread(auth.user.user_id, session_id, body.no_leida)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        return {"session_id": session_id, "no_leidos": unread_items}
+
+    @app.get("/v1/sessions/{session_id}/instructions")
+    async def view_instructions(
+        session_id: str, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        try:
+            text = await service.get_instructions(auth.user.user_id, session_id)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        return {"session_id": session_id, "instrucciones": text}
+
+    @app.put("/v1/sessions/{session_id}/instructions")
+    async def set_instructions(
+        session_id: str, body: InstructionsRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        """Fija las instrucciones de la sesión (``""`` las borra); valen desde el turno
+        siguiente."""
+        try:
+            text = await service.set_instructions(auth.user.user_id, session_id, body.instrucciones)
+        except SessionNotFoundError:
+            raise _not_found() from None
+        return {"session_id": session_id, "instrucciones": text}
+
+    @app.get("/v1/events")
+    async def events(request: Request, auth: Authenticated = Depends(authenticated)) -> Any:
+        device_id = auth.device.device_id
+
+        async def current() -> bool:
+            # ``unlink``/``revoke`` desde el CLI cortan el flujo en el siguiente latido.
+            return await identity_gate.resolver(CHANNEL, device_id) is not None
+
+        last_id, invalid = _last_event_id(request.headers.get("Last-Event-ID"))
+        stream = hub.open_stream(
+            auth.user.user_id,
+            last_id,
+            current,
+            sse_heartbeat_seconds,
+            resync=invalid,
+            device_id=device_id,
+        )
+        return StreamingResponse(
+            stream,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )

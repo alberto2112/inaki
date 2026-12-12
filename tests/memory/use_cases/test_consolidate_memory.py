@@ -11,24 +11,24 @@ from inaki.kernel.domain.agent_settings import ConsolidationSettings, MemorySett
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.shared.errors import ConsolidationError
-from inaki.kernel.ports.history_port import LotePendiente
+from inaki.kernel.ports.history_port import PendingBatch
 from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, Role
 
 
-def _lotes(*mensajes: Message) -> list[LotePendiente]:
+def _batches(*messages: Message) -> list[PendingBatch]:
     """Arma lotes pendientes agrupando por ``(channel, chat_id)`` (sin identidades guardadas)."""
-    grupos: dict[IdentityScope, list[tuple[int, Message]]] = {}
-    for n, m in enumerate(mensajes, start=1):
-        clave = IdentityScope(m.channel or "", m.chat_id or "")
-        grupos.setdefault(clave, []).append((n, m))
+    groups: dict[IdentityScope, list[tuple[int, Message]]] = {}
+    for n, m in enumerate(messages, start=1):
+        key = IdentityScope(m.channel or "", m.chat_id or "")
+        groups.setdefault(key, []).append((n, m))
     return [
-        LotePendiente(
-            identidad=clave,
-            ids=tuple(n for n, _ in filas),
-            mensajes=tuple(m for _, m in filas),
+        PendingBatch(
+            identity=key,
+            ids=tuple(n for n, _ in rows),
+            messages=tuple(m for _, m in rows),
         )
-        for clave, filas in grupos.items()
+        for key, rows in groups.items()
     ]
 
 
@@ -56,7 +56,7 @@ def use_case(mock_llm, mock_memory, mock_embedder, mock_history, memory_config):
 
 @pytest.fixture
 def messages_in_history(mock_history):
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="me gusta Python"),
         Message(role=Role.ASSISTANT, content="Anotado."),
     )
@@ -143,7 +143,7 @@ async def test_consolidation_mark_infused_failure_aborts_and_skips_trim(
 
 async def test_consolidation_is_idempotent_when_no_uninfused_messages(use_case, mock_history):
     """Ejecutar /consolidate dos veces seguidas → la segunda es no-op total."""
-    mock_history.load_uninfused_por_identidad.return_value = []
+    mock_history.load_uninfused_by_identity.return_value = []
 
     result = await use_case.execute()
 
@@ -180,7 +180,7 @@ async def test_consolidation_does_not_trim_on_store_failure(
 
 async def test_consolidation_returns_message_when_no_pending_messages(use_case, mock_history):
     """Sin mensajes uninfused → no-op idempotente."""
-    mock_history.load_uninfused_por_identidad.return_value = []
+    mock_history.load_uninfused_by_identity.return_value = []
     result = await use_case.execute()
     assert "No hay mensajes nuevos" in result
     mock_history.trim.assert_not_called()
@@ -267,7 +267,7 @@ async def test_consolidation_formats_message_with_timestamp(
     use_case, mock_llm, mock_memory, mock_history
 ):
     ts = datetime(2026, 4, 9, 15, 30, 0, tzinfo=timezone.utc)
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="prefiero café sin azúcar", timestamp=ts),
     )
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
@@ -287,7 +287,7 @@ async def test_consolidation_formats_message_with_timestamp(
 async def test_consolidation_formats_message_without_timestamp(
     use_case, mock_llm, mock_memory, mock_history
 ):
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="prefiero café sin azúcar", timestamp=None),
     )
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
@@ -362,7 +362,7 @@ async def test_consolidation_uses_sentinel_fallback_when_keep_last_is_zero(
         ),
     )
     mock_memory.get_recent.return_value = []
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="hola"),
     )
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
@@ -416,7 +416,7 @@ def _make_entry(content: str, tags: list[str], created_at: datetime) -> MemoryEn
 async def test_digest_file_written_with_correct_format(
     mock_llm, mock_memory, mock_embedder, mock_history, memory_config
 ):
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="me gusta Python"),
         Message(role=Role.ASSISTANT, content="Anotado."),
     )
@@ -510,7 +510,7 @@ async def test_parent_directory_created_for_digest(
 
     cfg = MemorySettings(digest_size=2, digest_template=str(nested_path))
     mock_memory.get_recent.return_value = []
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="hola"),
     )
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
@@ -538,7 +538,7 @@ async def test_consolidation_groups_by_channel_and_chat_id(
     use_case, mock_llm, mock_memory, mock_history
 ):
     """Mensajes de scopes distintos deben extraerse por separado (1 LLM call por scope)."""
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="hola en grupo A", channel="telegram", chat_id="-1001"),
         Message(role=Role.ASSISTANT, content="ack A", channel="telegram", chat_id="-1001"),
         Message(role=Role.USER, content="hola en grupo B", channel="telegram", chat_id="-1002"),
@@ -562,15 +562,15 @@ async def test_consolidation_groups_by_channel_and_chat_id(
 
     # mark_infused_ids se llama una vez por lote, con los ids de ese lote.
     assert mock_history.mark_infused_ids.call_count == 3
-    ids_marcados = {call.args[1] for call in mock_history.mark_infused_ids.call_args_list}
-    assert ids_marcados == {(1, 2), (3,), (4,)}
+    marked_ids = {call.args[1] for call in mock_history.mark_infused_ids.call_args_list}
+    assert marked_ids == {(1, 2), (3,), (4,)}
 
 
 async def test_consolidation_isolates_messages_per_scope_in_extractor_prompt(
     use_case, mock_llm, mock_memory, mock_history
 ):
     """Cada llamada al LLM debe ver SOLO los mensajes de su scope — no debe haber mezcla."""
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="grupo A privado", channel="telegram", chat_id="100"),
         Message(role=Role.USER, content="grupo B privado", channel="telegram", chat_id="200"),
     )
@@ -592,7 +592,7 @@ async def test_consolidation_sleeps_between_scopes_with_delay(
     mock_llm, mock_memory, mock_embedder, mock_history, memory_config
 ):
     """Con delay_seconds > 0, espera entre scopes (no antes del primero, no después del último)."""
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="A", channel="telegram", chat_id="1"),
         Message(role=Role.USER, content="B", channel="telegram", chat_id="2"),
         Message(role=Role.USER, content="C", channel="telegram", chat_id="3"),
@@ -626,7 +626,7 @@ async def test_consolidation_does_not_sleep_with_zero_delay(
     mock_llm, mock_memory, mock_embedder, mock_history, memory_config
 ):
     """delay_seconds=0 (default) → no se llama a asyncio.sleep entre scopes."""
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="A", channel="telegram", chat_id="1"),
         Message(role=Role.USER, content="B", channel="telegram", chat_id="2"),
     )
@@ -658,7 +658,7 @@ async def test_digest_written_per_scope_to_distinct_files(
         digest_template=str(tmp_path / "mem" / "digest_{channel}_{chat_id}.md"),
         consolidation=ConsolidationSettings(min_relevance_score=0.5, keep_last_messages=20),
     )
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="msg telegram", channel="telegram", chat_id="-1001"),
         Message(role=Role.USER, content="msg cli", channel="cli", chat_id=""),
     )
@@ -706,7 +706,7 @@ async def test_consolidation_aborts_when_one_scope_fails_marks_prev_scopes_no_tr
     Si el scope fallido es el 2º, el 1º ya fue marcado y no se reprocesará
     en la próxima corrida.
     """
-    mock_history.load_uninfused_por_identidad.return_value = _lotes(
+    mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="A", channel="telegram", chat_id="1"),
         Message(role=Role.USER, content="B", channel="telegram", chat_id="2"),
     )
@@ -740,18 +740,16 @@ async def test_consolidation_aborts_when_one_scope_fails_marks_prev_scopes_no_tr
 # Identidad — ISM-4 / CI-9
 # ---------------------------------------------------------------------------
 
-USUARIO = IdentityScope("user", "alberto")
+USER = IdentityScope("user", "alberto")
 
 
-async def test_recuerdos_van_al_scope_de_la_identidad(
-    use_case, mock_llm, mock_memory, mock_history
-):
+async def test_memories_go_to_identity_scope(use_case, mock_llm, mock_memory, mock_history):
     """Un lote de identidad ("user", slug) guarda sus recuerdos con ese scope."""
-    mock_history.load_uninfused_por_identidad.return_value = [
-        LotePendiente(
-            identidad=USUARIO,
+    mock_history.load_uninfused_by_identity.return_value = [
+        PendingBatch(
+            identity=USER,
             ids=(10, 11, 12),
-            mensajes=(
+            messages=(
                 Message(role=Role.USER, content="desde telegram", channel="telegram", chat_id="1"),
                 Message(role=Role.USER, content="desde la app", channel="cli", chat_id="app"),
                 Message(role=Role.TOOL, content="r", tool_call_id="c1"),
@@ -773,35 +771,35 @@ async def test_recuerdos_van_al_scope_de_la_identidad(
     mock_memory.get_recent.assert_called_with(3, agent_id="test", channel="user", chat_id="alberto")
 
 
-async def test_mensaje_concurrente_no_se_pierde(use_case, mock_llm, mock_history):
+async def test_concurrent_message_is_not_lost(use_case, mock_llm, mock_history):
     """Se marcan SOLO los ids leídos: lo que llegue durante la extracción no está en ellos."""
-    lote = LotePendiente(
-        identidad=IdentityScope("telegram", "1"),
+    batch = PendingBatch(
+        identity=IdentityScope("telegram", "1"),
         ids=(1, 2),
-        mensajes=(
+        messages=(
             Message(role=Role.USER, content="a", channel="telegram", chat_id="1"),
             Message(role=Role.ASSISTANT, content="b", channel="telegram", chat_id="1"),
         ),
     )
-    mock_history.load_uninfused_por_identidad.return_value = [lote]
+    mock_history.load_uninfused_by_identity.return_value = [batch]
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
 
     await use_case.execute()
 
     ((_, ids),) = [c.args for c in mock_history.mark_infused_ids.call_args_list]
-    assert ids == lote.ids
+    assert ids == batch.ids
 
 
-async def test_reetiquetado_durante_la_extraccion_guarda_en_la_identidad_nueva(
+async def test_relabel_during_extraction_saves_to_new_identity(
     use_case, mock_llm, mock_memory, mock_history
 ):
     """Si la conversación se vincula a un usuario mientras el LLM extrae, los
     recuerdos van a la identidad nueva y no quedan varados en el scope viejo."""
-    mock_history.load_uninfused_por_identidad.return_value = [
-        LotePendiente(
-            identidad=IdentityScope("telegram", "1"),
+    mock_history.load_uninfused_by_identity.return_value = [
+        PendingBatch(
+            identity=IdentityScope("telegram", "1"),
             ids=(1, 2),
-            mensajes=(
+            messages=(
                 Message(role=Role.USER, content="a", channel="telegram", chat_id="1"),
                 Message(role=Role.ASSISTANT, content="b", channel="telegram", chat_id="1"),
             ),
@@ -822,13 +820,13 @@ async def test_reetiquetado_durante_la_extraccion_guarda_en_la_identidad_nueva(
     mock_history.mark_infused_ids.assert_called_once_with("test", (1, 2))
 
 
-async def test_lote_de_usuario_no_relee_identidad(use_case, mock_llm, mock_history):
+async def test_user_batch_does_not_reread_identity(use_case, mock_llm, mock_history):
     """Un lote que ya es de identidad ``user`` no consulta ``conversation_identity``."""
-    mock_history.load_uninfused_por_identidad.return_value = [
-        LotePendiente(
-            identidad=IdentityScope("user", "alberto"),
+    mock_history.load_uninfused_by_identity.return_value = [
+        PendingBatch(
+            identity=IdentityScope("user", "alberto"),
             ids=(1,),
-            mensajes=(Message(role=Role.USER, content="a", channel="telegram", chat_id="1"),),
+            messages=(Message(role=Role.USER, content="a", channel="telegram", chat_id="1"),),
         )
     ]
     mock_llm.complete.return_value = LLMResponse.of_text(
@@ -845,38 +843,38 @@ async def test_lote_de_usuario_no_relee_identidad(use_case, mock_llm, mock_histo
 # ---------------------------------------------------------------------------
 
 
-async def test_consolidar_una_conversacion_filtra_y_no_trunca(
+async def test_consolidate_one_conversation_filters_and_does_not_truncate(
     use_case, mock_llm, mock_history, messages_in_history
 ):
     """El trim es global por agente y borra por antigüedad, consolidado o no: correrlo
     al consolidar UNA sesión podría borrar lo pendiente de otras conversaciones."""
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
-    conversacion = IdentityScope("gateway", "s1")
+    conversation = IdentityScope("gateway", "s1")
 
-    await use_case.execute(conversacion=conversacion)
+    await use_case.execute(conversation=conversation)
 
-    kwargs = mock_history.load_uninfused_por_identidad.await_args.kwargs
-    assert kwargs["conversacion"] == conversacion
+    kwargs = mock_history.load_uninfused_by_identity.await_args.kwargs
+    assert kwargs["conversation"] == conversation
     mock_history.mark_infused_ids.assert_awaited()
     mock_history.trim.assert_not_called()
 
 
-async def test_la_consolidacion_completa_sigue_sin_filtro_de_conversacion(
+async def test_full_consolidation_still_has_no_conversation_filter(
     use_case, mock_llm, mock_history, messages_in_history
 ):
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
     await use_case.execute()
-    assert mock_history.load_uninfused_por_identidad.await_args.kwargs["conversacion"] is None
+    assert mock_history.load_uninfused_by_identity.await_args.kwargs["conversation"] is None
     mock_history.trim.assert_called_once()
 
 
-async def test_pendientes_de_una_conversacion(use_case, mock_history):
+async def test_pending_of_one_conversation(use_case, mock_history):
     mock_history.count_uninfused.return_value = 6
-    assert await use_case.pendientes(IdentityScope("gateway", "s1")) == 6
+    assert await use_case.pending(IdentityScope("gateway", "s1")) == 6
     mock_history.count_uninfused.assert_awaited_once_with("test", IdentityScope("gateway", "s1"))
 
 
-async def test_pendientes_respeta_channels_infused(
+async def test_pending_respects_channels_infused(
     mock_llm, mock_memory, mock_embedder, mock_history, tmp_path
 ):
     """Si el canal no se consolida por config, no hay nada que "aprender": 0, y el
@@ -895,5 +893,5 @@ async def test_pendientes_respeta_channels_infused(
     )
     mock_history.count_uninfused.return_value = 6
 
-    assert await uc.pendientes(IdentityScope("gateway", "s1")) == 0
+    assert await uc.pending(IdentityScope("gateway", "s1")) == 0
     mock_history.count_uninfused.assert_not_awaited()

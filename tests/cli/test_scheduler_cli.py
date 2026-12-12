@@ -100,7 +100,7 @@ def test_reload_callback_silences_connect_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_run_cmd_success_imprime_output(tmp_path: Path) -> None:
+def test_run_cmd_success_prints_output(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 
     from inaki.cli.scheduler import scheduler_app
@@ -160,7 +160,7 @@ def test_run_cmd_task_not_found_exit_1(tmp_path: Path) -> None:
     assert "not found" in result.output
 
 
-def test_run_cmd_requiere_daemon_vivo(tmp_path: Path) -> None:
+def test_run_cmd_requires_live_daemon(tmp_path: Path) -> None:
     """Si el daemon no responde health, el comando aborta sin llamar scheduler_run."""
     from typer.testing import CliRunner
 

@@ -1,4 +1,4 @@
-"""``descargar_modelo_e5``: idempotente, atómica por fichero y con progreso inyectable."""
+"""``download_e5_model``: idempotente, atómica por fichero y con progreso inyectable."""
 
 from __future__ import annotations
 
@@ -10,15 +10,15 @@ import pytest
 import respx
 
 from inaki.embedding.download import (
-    FICHEROS_MODELO_E5,
-    descargar_modelo_e5,
-    modelo_e5_completo,
+    E5_MODEL_FILES,
+    download_e5_model,
+    e5_model_complete,
 )
 
 _BASE = "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main"
 
 
-def _mockear(router: Any, *, model: bytes = b"onnx", tok: bytes = b"{}") -> None:
+def _mock(router: Any, *, model: bytes = b"onnx", tok: bytes = b"{}") -> None:
     router.get(f"{_BASE}/onnx/model.onnx").mock(
         return_value=httpx.Response(200, content=model, headers={"content-length": str(len(model))})
     )
@@ -26,46 +26,46 @@ def _mockear(router: Any, *, model: bytes = b"onnx", tok: bytes = b"{}") -> None
 
 
 @respx.mock
-def test_descarga_los_dos_ficheros_y_no_deja_parciales(tmp_path: Path) -> None:
-    _mockear(respx, model=b"x" * 3000)
+def test_downloads_both_files_and_leaves_no_partials(tmp_path: Path) -> None:
+    _mock(respx, model=b"x" * 3000)
     dest = tmp_path / "e5-small"
-    llamadas: list[tuple[str, int, int | None]] = []
+    calls: list[tuple[str, int, int | None]] = []
 
-    bajados = descargar_modelo_e5(
-        dest, progreso=lambda n, r, t: llamadas.append((n, r, t)), client=httpx.Client()
+    downloaded = download_e5_model(
+        dest, progress=lambda n, r, t: calls.append((n, r, t)), client=httpx.Client()
     )
 
-    assert [p.name for p in bajados] == [n for n, _ in FICHEROS_MODELO_E5]
+    assert [p.name for p in downloaded] == [n for n, _ in E5_MODEL_FILES]
     assert (dest / "model.onnx").read_bytes() == b"x" * 3000
     assert (dest / "tokenizer.json").read_bytes() == b"{}"
     assert not list(dest.glob("*.part"))
-    assert modelo_e5_completo(dest)
+    assert e5_model_complete(dest)
     # El progreso informa bytes recibidos y el total que anuncia el servidor.
-    assert llamadas[0][0] == "model.onnx" and llamadas[0][2] == 3000
-    assert llamadas[-1] == ("tokenizer.json", 2, 2)
+    assert calls[0][0] == "model.onnx" and calls[0][2] == 3000
+    assert calls[-1] == ("tokenizer.json", 2, 2)
 
 
 @respx.mock
-def test_es_idempotente_sobre_ficheros_presentes(tmp_path: Path) -> None:
-    _mockear(respx)
+def test_is_idempotent_over_present_files(tmp_path: Path) -> None:
+    _mock(respx)
     dest = tmp_path / "e5-small"
     dest.mkdir()
     (dest / "model.onnx").write_bytes(b"ya estaba")
 
-    bajados = descargar_modelo_e5(dest, client=httpx.Client())
+    downloaded = download_e5_model(dest, client=httpx.Client())
 
-    assert [p.name for p in bajados] == ["tokenizer.json"]
+    assert [p.name for p in downloaded] == ["tokenizer.json"]
     assert (dest / "model.onnx").read_bytes() == b"ya estaba"
     assert respx.get(f"{_BASE}/onnx/model.onnx").call_count == 0
 
 
 @respx.mock
-def test_un_error_http_propaga_y_no_deja_el_fichero_destino(tmp_path: Path) -> None:
+def test_http_error_propagates_and_leaves_no_target_file(tmp_path: Path) -> None:
     respx.get(f"{_BASE}/onnx/model.onnx").mock(return_value=httpx.Response(503))
     dest = tmp_path / "e5-small"
 
     with pytest.raises(httpx.HTTPStatusError):
-        descargar_modelo_e5(dest, client=httpx.Client())
+        download_e5_model(dest, client=httpx.Client())
 
     assert not (dest / "model.onnx").exists()
-    assert not modelo_e5_completo(dest)
+    assert not e5_model_complete(dest)

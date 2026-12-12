@@ -12,7 +12,7 @@ import logging
 
 import httpx
 
-from inaki.perception.adapters.scene._media_type import detectar_media_type
+from inaki.perception.adapters.scene._media_type import detect_media_type
 from inaki.shared.errors import SceneDescriptionError
 
 logger = logging.getLogger(__name__)
@@ -38,14 +38,14 @@ def resolver_prompt(
     return _PROMPT_DEFAULT
 
 
-async def describir_imagen_openai_compat(
+async def describe_image_openai_compat(
     image_bytes: bytes,
     prompt: str,
-    modelo: str,
+    model: str,
     base_url: str,
     headers: dict[str, str],
-    nombre_proveedor: str,
-    parametros_salida: dict | None = None,
+    provider_name: str,
+    output_params: dict | None = None,
 ) -> str:
     """Llama a un endpoint compatible con OpenAI Chat Completions (visión multimodal).
 
@@ -65,11 +65,11 @@ async def describir_imagen_openai_compat(
     Raises:
         SceneDescriptionError: Si el formato no es soportado o el proveedor falla.
     """
-    media_type = detectar_media_type(image_bytes)
-    datos_b64 = base64.b64encode(image_bytes).decode()
+    media_type = detect_media_type(image_bytes)
+    b64_data = base64.b64encode(image_bytes).decode()
 
     payload = {
-        "model": modelo,
+        "model": model,
         "messages": [
             {
                 "role": "system",
@@ -81,36 +81,36 @@ async def describir_imagen_openai_compat(
                     {
                         "type": "image_url",
                         "image_url": {
-                            "url": f"data:{media_type};base64,{datos_b64}",
+                            "url": f"data:{media_type};base64,{b64_data}",
                         },
                     },
                 ],
             },
         ],
-        **(parametros_salida or {"max_completion_tokens": MAX_TOKENS}),
+        **(output_params or {"max_completion_tokens": MAX_TOKENS}),
     }
 
     try:
-        async with httpx.AsyncClient(timeout=60) as cliente:
-            respuesta = await cliente.post(
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(
                 base_url,
                 headers=headers,
                 json=payload,
             )
-            respuesta.raise_for_status()
-            datos = respuesta.json()
+            response.raise_for_status()
+            data = response.json()
     except httpx.HTTPStatusError as exc:
-        cuerpo = exc.response.text[:500]
+        body = exc.response.text[:500]
         raise SceneDescriptionError(
-            f"{nombre_proveedor} HTTP {exc.response.status_code}: {cuerpo}"
+            f"{provider_name} HTTP {exc.response.status_code}: {body}"
         ) from exc
     except httpx.HTTPError as exc:
-        raise SceneDescriptionError(f"Error de conexión con {nombre_proveedor}: {exc}") from exc
+        raise SceneDescriptionError(f"Error de conexión con {provider_name}: {exc}") from exc
 
     try:
-        texto = datos["choices"][0]["message"]["content"]
+        text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise SceneDescriptionError(f"Respuesta de {nombre_proveedor} inesperada: {datos}") from exc
+        raise SceneDescriptionError(f"Respuesta de {provider_name} inesperada: {data}") from exc
 
-    logger.info("%s escena descrita: %d chars", nombre_proveedor, len(texto))
-    return texto
+    logger.info("%s escena descrita: %d chars", provider_name, len(text))
+    return text

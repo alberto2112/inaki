@@ -10,7 +10,7 @@ import yaml
 from inaki.channels.telegram.config import migrate_telegram_group_fields
 
 # Caso típico: cliente broadcast (remote+auth) con política de respuesta mezclada.
-_GLOBAL_CON_MIX = """\
+_GLOBAL_WITH_MIX = """\
 channels:
   telegram:
     token: "TOKEN"  # comentario del operador
@@ -32,8 +32,8 @@ def _tg(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["channels"]["telegram"]
 
 
-def test_mueve_politica_a_groups_y_conserva_transporte(tmp_path: Path):
-    (tmp_path / "global.yaml").write_text(_GLOBAL_CON_MIX, encoding="utf-8")
+def test_moves_policy_to_groups_and_keeps_transport(tmp_path: Path):
+    (tmp_path / "global.yaml").write_text(_GLOBAL_WITH_MIX, encoding="utf-8")
 
     migrate_telegram_group_fields(tmp_path, tmp_path / "agents")
 
@@ -49,7 +49,7 @@ def test_mueve_politica_a_groups_y_conserva_transporte(tmp_path: Path):
     assert tg["broadcast"] == {"remote": {"host": "192.168.1.50:6499", "auth": "shared-secret"}}
 
 
-def test_crea_groups_si_no_existe(tmp_path: Path):
+def test_creates_groups_if_missing(tmp_path: Path):
     (tmp_path / "global.yaml").write_text(
         "channels:\n"
         "  telegram:\n"
@@ -68,7 +68,7 @@ def test_crea_groups_si_no_existe(tmp_path: Path):
     assert tg["broadcast"] == {"port": 6499, "auth": "secret"}
 
 
-def test_broadcast_sin_transporte_se_elimina(tmp_path: Path):
+def test_broadcast_without_transport_is_removed(tmp_path: Path):
     """Un broadcast que solo tenía comportamiento queda vacío → se borra el bloque
     (no debe disparar el validador port-XOR-remote)."""
     (tmp_path / "global.yaml").write_text(
@@ -83,7 +83,7 @@ def test_broadcast_sin_transporte_se_elimina(tmp_path: Path):
     assert tg["groups"] == {"behavior": "mention", "bot_username": "bot"}
 
 
-def test_groups_gana_ante_conflicto(tmp_path: Path):
+def test_groups_wins_on_conflict(tmp_path: Path):
     (tmp_path / "global.yaml").write_text(
         "channels:\n"
         "  telegram:\n"
@@ -104,7 +104,7 @@ def test_groups_gana_ante_conflicto(tmp_path: Path):
     assert "behavior" not in tg["broadcast"]
 
 
-def test_procesa_agents_yaml(tmp_path: Path):
+def test_processes_agents_yaml(tmp_path: Path):
     agents = tmp_path / "agents"
     agents.mkdir()
     (agents / "dev.yaml").write_text(
@@ -125,20 +125,20 @@ def test_procesa_agents_yaml(tmp_path: Path):
     assert tg["broadcast"] == {"remote": {"host": "h:1", "auth": "s"}}
 
 
-def test_idempotente_y_preserva_comentarios(tmp_path: Path):
+def test_idempotent_and_preserves_comments(tmp_path: Path):
     p = tmp_path / "global.yaml"
-    p.write_text(_GLOBAL_CON_MIX, encoding="utf-8")
+    p.write_text(_GLOBAL_WITH_MIX, encoding="utf-8")
 
     migrate_telegram_group_fields(tmp_path, tmp_path / "agents")
-    primera = p.read_text(encoding="utf-8")
+    first = p.read_text(encoding="utf-8")
     migrate_telegram_group_fields(tmp_path, tmp_path / "agents")
-    segunda = p.read_text(encoding="utf-8")
+    second = p.read_text(encoding="utf-8")
 
-    assert primera == segunda  # segunda corrida no toca nada
-    assert "# comentario del operador" in segunda  # ruamel preservó el comentario
+    assert first == second  # segunda corrida no toca nada
+    assert "# comentario del operador" in second  # ruamel preservó el comentario
 
 
-def test_noop_sin_broadcast(tmp_path: Path):
+def test_noop_without_broadcast(tmp_path: Path):
     p = tmp_path / "global.yaml"
     original = "channels:\n  telegram:\n    groups:\n      behavior: mention\n"
     p.write_text(original, encoding="utf-8")
@@ -148,11 +148,11 @@ def test_noop_sin_broadcast(tmp_path: Path):
     assert p.read_text(encoding="utf-8") == original
 
 
-def test_noop_si_no_existen_archivos(tmp_path: Path):
+def test_noop_if_files_do_not_exist(tmp_path: Path):
     migrate_telegram_group_fields(tmp_path, tmp_path / "agents")  # no debe explotar
 
 
-def test_layout_real_agents_sibling_de_config(tmp_path):
+def test_real_layout_agents_sibling_of_config(tmp_path):
     """Regresión del bug de path: en el layout REAL (``~/.inaki/agents/`` sibling
     de ``config/``) la migración derivaba agents como ``config_dir/"agents"`` y
     NUNCA tocaba los ficheros de agente. Con los campos viejos ignorados en
@@ -182,12 +182,12 @@ def test_layout_real_agents_sibling_de_config(tmp_path):
     assert "broadcast" not in telegram, "el bloque vacío debe eliminarse (guard port-XOR-remote)"
 
 
-def test_campos_desconocidos_no_abortan_tras_migracion(tmp_path):
+def test_unknown_fields_do_not_abort_after_migration(tmp_path):
     """``allowed_user_ids`` / ``operator_user_ids`` ya no existen en el schema (una clave
     desconocida aborta el arranque): el camino REAL de arranque (``ensure_user_config``)
     los migra y la config carga."""
     from inaki.config import ensure_user_config, load_agent_config, load_global_config
-    from tests.agentes_en_disco import escribir_agente
+    from tests.agents_on_disk import write_agent
 
     cfg_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
     cfg_dir.mkdir()
@@ -210,7 +210,7 @@ def test_campos_desconocidos_no_abortan_tras_migracion(tmp_path):
 
     # La migración trabaja sobre el layout VIEJO (un YAML por agente): el fichero ya
     # migrado se pasa a carpeta para cargarlo con el loader actual.
-    nuevo = tmp_path / "agents_nuevo"
-    escribir_agente(nuevo, "dev", (agents_dir / "dev.yaml").read_text(encoding="utf-8"))
+    new_value = tmp_path / "agents_nuevo"
+    write_agent(new_value, "dev", (agents_dir / "dev.yaml").read_text(encoding="utf-8"))
     _, global_raw = load_global_config(cfg_dir)
-    assert load_agent_config("dev", nuevo, global_raw) is not None
+    assert load_agent_config("dev", new_value, global_raw) is not None

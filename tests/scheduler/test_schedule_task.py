@@ -288,7 +288,7 @@ async def test_update_invalidating_recomputes_for_pending_task(
 # ---------------------------------------------------------------------------
 
 
-async def test_create_recurrente_con_cron_invalido_lanza(
+async def test_create_recurring_with_cron_invalid_raises(
     uc: ScheduleTaskUseCase, mock_repo: AsyncMock
 ) -> None:
     from inaki.shared.errors import InvalidScheduleError
@@ -303,7 +303,7 @@ async def test_create_recurrente_con_cron_invalido_lanza(
     mock_repo.save_task.assert_not_awaited()
 
 
-async def test_update_recurrente_con_cron_invalido_lanza(
+async def test_update_recurring_with_cron_invalid_raises(
     uc: ScheduleTaskUseCase, mock_repo: AsyncMock
 ) -> None:
     from inaki.shared.errors import InvalidScheduleError
@@ -324,7 +324,7 @@ async def test_update_recurrente_con_cron_invalido_lanza(
 # ---------------------------------------------------------------------------
 
 
-async def test_update_con_tipo_invalido_lanza_validation_error(
+async def test_update_with_type_invalid_raises_validation_error(
     uc: ScheduleTaskUseCase, mock_repo: AsyncMock
 ) -> None:
     from pydantic import ValidationError
@@ -340,7 +340,7 @@ async def test_update_con_tipo_invalido_lanza_validation_error(
 # ---------------------------------------------------------------------------
 
 
-async def test_update_task_invoca_on_mutation(
+async def test_update_task_invokes_on_mutation(
     uc: ScheduleTaskUseCase, mock_repo: AsyncMock, on_mutation: MagicMock
 ) -> None:
     """Sin esto, un update que adelanta next_run no despierta el loop hasta 60s."""

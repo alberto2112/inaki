@@ -36,7 +36,7 @@ def _make_tool(registry: ChannelOutboundRegistry) -> SendTelegramMessageTool:
 # ---------------------------------------------------------------------------
 
 
-async def test_envia_mensaje():
+async def test_sends_message():
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
 
@@ -50,7 +50,7 @@ async def test_envia_mensaje():
     )
 
 
-async def test_recorta_espacios():
+async def test_trims_whitespace():
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
 
@@ -66,7 +66,7 @@ async def test_recorta_espacios():
 # ---------------------------------------------------------------------------
 
 
-async def test_falla_sin_chat_id():
+async def test_fails_without_chat_id():
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
     result = await tool.execute(text="hola")
@@ -76,7 +76,7 @@ async def test_falla_sin_chat_id():
     adapter.send.assert_not_awaited()
 
 
-async def test_falla_sin_text():
+async def test_fails_without_text():
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
     result = await tool.execute(chat_id="123")
@@ -86,7 +86,7 @@ async def test_falla_sin_text():
     adapter.send.assert_not_awaited()
 
 
-async def test_falla_text_vacio():
+async def test_fails_empty_text():
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
     result = await tool.execute(chat_id="123", text="   ")
@@ -99,7 +99,7 @@ async def test_falla_text_vacio():
 # ---------------------------------------------------------------------------
 
 
-async def test_falla_canal_no_registrado():
+async def test_fails_unregistered_channel():
     # Registry vacío: ningún adapter registrado
     tool = _make_tool(_make_registry())
     result = await tool.execute(chat_id="123", text="hola")
@@ -113,7 +113,7 @@ async def test_falla_canal_no_registrado():
 # ---------------------------------------------------------------------------
 
 
-async def test_value_error_del_adapter_no_retryable():
+async def test_adapter_value_error_not_retryable():
     adapter = _make_adapter()
     adapter.send.side_effect = ValueError("chat id mal")
     tool = _make_tool(_make_registry(adapter))
@@ -122,7 +122,7 @@ async def test_value_error_del_adapter_no_retryable():
     assert result.retryable is False
 
 
-async def test_transport_timeout_es_retryable():
+async def test_transport_timeout_is_retryable():
     adapter = _make_adapter()
     adapter.send.side_effect = TimeoutError("timeout")
     tool = _make_tool(_make_registry(adapter))
@@ -136,7 +136,7 @@ async def test_transport_timeout_es_retryable():
 # ---------------------------------------------------------------------------
 
 
-async def test_no_llama_history_directamente():
+async def test_does_not_call_history_directly():
     """La tool ya no tiene _history. Verificamos que adapter.send es suficiente."""
     adapter = _make_adapter()
     tool = _make_tool(_make_registry(adapter))
@@ -151,7 +151,7 @@ async def test_no_llama_history_directamente():
     assert not hasattr(tool, "_agent_id")
 
 
-async def test_no_llama_send_si_falla_validacion():
+async def test_does_not_call_send_if_validation_fails():
     adapter = _make_adapter()
     adapter.send.side_effect = TimeoutError("timeout")
     tool = _make_tool(_make_registry(adapter))

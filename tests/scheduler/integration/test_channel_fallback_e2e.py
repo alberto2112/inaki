@@ -44,16 +44,16 @@ async def repo(tmp_path: Path) -> SQLiteSchedulerRepo:
     return r
 
 
-async def test_channel_send_cli_cae_en_hardcoded_file_y_persiste_metadata(
+async def test_channel_send_cli_falls_hardcoded_file_and_persists_metadata(
     tmp_path: Path,
     repo: SQLiteSchedulerRepo,
 ) -> None:
     # --- Arrange: router real con hardcoded redirigido a tmp_path ---
-    destino_hardcoded = tmp_path / "hardcoded.log"
+    hardcoded_target = tmp_path / "hardcoded.log"
     router = ChannelRouter(
         resolve_outbounds=lambda agent_id: None,  # ningún agente con canales: cli cae a cascada
         fallback=ChannelFallbackSettings(),  # sin default ni overrides
-        hardcoded_fallback=f"file://{destino_hardcoded}",
+        hardcoded_fallback=f"file://{hardcoded_target}",
     )
     dispatch = SchedulerDispatchPorts(
         channel_sender=router,
@@ -81,8 +81,8 @@ async def test_channel_send_cli_cae_en_hardcoded_file_y_persiste_metadata(
     await service._execute_task(task)
 
     # --- Assert: archivo escrito ---
-    assert destino_hardcoded.exists()
-    assert "recordatorio" in destino_hardcoded.read_text()
+    assert hardcoded_target.exists()
+    assert "recordatorio" in hardcoded_target.read_text()
 
     # --- Assert: TaskLog persistido con metadata ---
     async with aiosqlite.connect(str(tmp_path / "sched.db")) as conn:
@@ -97,5 +97,5 @@ async def test_channel_send_cli_cae_en_hardcoded_file_y_persiste_metadata(
     metadata = json.loads(rows[0]["metadata"])
     assert metadata == {
         "original_target": "cli:local",
-        "resolved_target": f"file://{destino_hardcoded}",
+        "resolved_target": f"file://{hardcoded_target}",
     }

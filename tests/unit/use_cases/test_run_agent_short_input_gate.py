@@ -149,8 +149,8 @@ async def test_short_input_inherits_sticky_skills_into_system_prompt(
 ):
     """La skill heredada del sticky previo llega al system prompt."""
     s_agenda = Skill(id="agenda", name="agenda", description="Consulta agenda")
-    s_poema = Skill(id="poema", name="poema", description="Escribe poemas")
-    mock_skills.list_all.return_value = [s_agenda, s_poema]
+    s_poem = Skill(id="poema", name="poema", description="Escribe poemas")
+    mock_skills.list_all.return_value = [s_agenda, s_poem]
     mock_tools.get_schemas.return_value = []
     mock_llm.complete.return_value = LLMResponse.of_text("ok")
     mock_history.load_state.return_value = ConversationState(sticky_skills={"agenda": 2})
@@ -395,8 +395,8 @@ async def test_inspect_short_input_with_sticky_bypasses_embedder(
 ):
     """inspect() respeta el mismo gate: input corto + sticky → no llama embedder."""
     s_agenda = Skill(id="agenda", name="agenda", description="Consulta agenda")
-    s_poema = Skill(id="poema", name="poema", description="Escribe poemas")
-    mock_skills.list_all.return_value = [s_agenda, s_poema]
+    s_poem = Skill(id="poema", name="poema", description="Escribe poemas")
+    mock_skills.list_all.return_value = [s_agenda, s_poem]
     mock_tools.get_schemas.return_value = []
     mock_history.load_state.return_value = ConversationState(sticky_skills={"agenda": 2})
 

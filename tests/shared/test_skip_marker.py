@@ -7,7 +7,7 @@ import pytest
 from inaki.shared.skip_marker import SKIP_MARKER, is_skip_response
 
 
-def test_skip_marker_constante() -> None:
+def test_skip_marker_constant() -> None:
     assert SKIP_MARKER == "__SKIP__"
 
 
@@ -21,7 +21,7 @@ def test_skip_marker_constante() -> None:
         "  __SKIP__  ",  # whitespace
     ],
 )
-def test_detecta_skip_tolerante(response: str) -> None:
+def test_detects_skip_tolerant(response: str) -> None:
     assert is_skip_response(response) is True
 
 
@@ -33,11 +33,11 @@ def test_detecta_skip_tolerante(response: str) -> None:
         "el skip no aplica acá",  # no contiene el marcador completo
     ],
 )
-def test_no_detecta_skip(response: str) -> None:
+def test_no_detects_skip(response: str) -> None:
     assert is_skip_response(response) is False
 
 
-def test_marker_none_desactiva_deteccion() -> None:
+def test_marker_none_disables_detection() -> None:
     # Un caller con skip_marker=None nunca suprime, aunque el texto lo contenga.
     assert is_skip_response("__SKIP__", marker=None) is False
 

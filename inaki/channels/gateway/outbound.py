@@ -1,9 +1,9 @@
 """``GatewayChannelOutbound``: el egress del canal gateway para UN agente.
 
 Se registra en el ``ChannelOutboundRegistry`` del agente al ensamblar (pasada 3), cuando el
-canal global todavía no existe: por eso recibe un ``get_entrega`` de enlace tardío que
+canal global todavía no existe: por eso recibe un ``get_delivery`` de enlace tardío que
 resuelve la entrega real recién al enviar. Es un adaptador fino: el destino, la sesión y el
-historial los decide ``EntregaProactiva``.
+historial los decide ``ProactiveDelivery``.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from inaki.channels.gateway.entrega import EntregaProactiva
+from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
@@ -24,11 +24,11 @@ class GatewayChannelOutbound(IChannelOutbound):
 
     def __init__(
         self,
-        get_entrega: Callable[[], EntregaProactiva | None],
+        get_delivery: Callable[[], ProactiveDelivery | None],
         history: IHistoryStore,
         agent_id: str,
     ) -> None:
-        self._get_entrega = get_entrega
+        self._get_delivery = get_delivery
         self._history = history
         self._agent_id = agent_id
 
@@ -50,13 +50,13 @@ class GatewayChannelOutbound(IChannelOutbound):
                 f"El canal 'gateway' no soporta kind={kind.value!r}. "
                 f"Kinds soportados: {[k.value for k in self.capabilities()]}"
             )
-        self._validar(kind, text, sources)
-        entrega = self._get_entrega()
-        if entrega is None:
+        self._validate(kind, text, sources)
+        delivery = self._get_delivery()
+        if delivery is None:
             raise RuntimeError(
                 "El canal gateway no está disponible (no se construyó en este proceso)."
             )
-        await entrega.entregar(
+        await delivery.deliver(
             agent_id=self._agent_id,
             history=self._history,
             chat_id=chat_id,
@@ -68,19 +68,19 @@ class GatewayChannelOutbound(IChannelOutbound):
         )
 
     @staticmethod
-    def _validar(kind: OutboundKind, text: str | None, sources: list[Path] | None) -> None:
+    def _validate(kind: OutboundKind, text: str | None, sources: list[Path] | None) -> None:
         """Las precondiciones de ``IChannelOutbound.send``, antes de tocar nada."""
         if kind is OutboundKind.TEXT:
             if not text or not text.strip():
                 raise ValueError("el texto del mensaje no puede ser vacío para kind=TEXT")
             return
-        fuentes = sources or []
-        if not fuentes:
+        source_list = sources or []
+        if not source_list:
             raise ValueError(f"kind={kind.value!r} requiere al menos 1 source")
-        if kind is not OutboundKind.ALBUM and len(fuentes) != 1:
+        if kind is not OutboundKind.ALBUM and len(source_list) != 1:
             raise ValueError(
-                f"kind={kind.value!r} requiere exactamente 1 source; se recibieron {len(fuentes)}"
+                f"kind={kind.value!r} requiere exactamente 1 source; se recibieron {len(source_list)}"
             )
-        for fuente in fuentes:
-            if not fuente.is_file():
-                raise FileNotFoundError(f"El fichero no existe: {fuente}")
+        for source in source_list:
+            if not source.is_file():
+                raise FileNotFoundError(f"El fichero no existe: {source}")

@@ -5,31 +5,31 @@ from __future__ import annotations
 import hashlib
 import re
 
-from inaki.identity.domain.token import generar_token, hashear_token
-from inaki.shared.identity import parece_token
+from inaki.identity.domain.token import generate_token, hash_token
+from inaki.shared.identity import looks_like_token
 
 
-def test_formato() -> None:
+def test_format() -> None:
     for _ in range(50):
-        token = generar_token()
-        texto = token.mostrar()
-        assert re.fullmatch(r"[A-Z2-7]{4}-[A-Z2-7]{4}", texto)
-        assert parece_token(texto)
-        assert token.sha256 == hashear_token(texto)
+        token = generate_token()
+        text = token.display()
+        assert re.fullmatch(r"[A-Z2-7]{4}-[A-Z2-7]{4}", text)
+        assert looks_like_token(text)
+        assert token.sha256 == hash_token(text)
 
 
-def test_hash_normalizado() -> None:
-    esperado = hashlib.sha256(b"K7QM-2XPA").hexdigest()
-    assert hashear_token("K7QM-2XPA") == esperado
-    assert hashear_token("k7qm2xpa") == esperado
-    assert hashear_token("  k7qm-2xpa \n") == esperado
-    assert hashear_token("K7QM-2XPB") != esperado
+def test_normalized_hash() -> None:
+    expected = hashlib.sha256(b"K7QM-2XPA").hexdigest()
+    assert hash_token("K7QM-2XPA") == expected
+    assert hash_token("k7qm2xpa") == expected
+    assert hash_token("  k7qm-2xpa \n") == expected
+    assert hash_token("K7QM-2XPB") != expected
 
 
-def test_no_se_loguea_en_repr() -> None:
-    token = generar_token()
-    texto = token.mostrar()
-    plano = texto.replace("-", "")
-    for volcado in (repr(token), str(token), f"{token}", f"{token!r}", "%s" % (token,)):
-        assert texto not in volcado
-        assert plano not in volcado
+def test_not_logged_in_repr() -> None:
+    token = generate_token()
+    text = token.display()
+    flat = text.replace("-", "")
+    for dump in (repr(token), str(token), f"{token}", f"{token!r}", "%s" % (token,)):
+        assert text not in dump
+        assert flat not in dump

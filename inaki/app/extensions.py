@@ -13,19 +13,19 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from inaki.config import AgentConfig, GlobalConfig
-from inaki.extensions import descubrir_extensiones
-from inaki.extensions.loader import extensiones_en
+from inaki.extensions import discover_extensions
+from inaki.extensions.loader import extensions_in
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.knowledge_port import IKnowledgeSource
 from inaki.kernel.ports.tool_config_port import IToolConfigStore
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
 from inaki.shared.errors import ConfigError
-from inaki.tools.registry import ToolRegistry, instanciar_tool
+from inaki.tools.registry import ToolRegistry, instantiate_tool
 
 logger = logging.getLogger(__name__)
 
 
-def registrar_extensiones(
+def register_extensions(
     ext_dirs: Sequence[str],
     *,
     tools: ToolRegistry,
@@ -44,14 +44,14 @@ def registrar_extensiones(
     ``WARNING``: los builtins ganan. Lo mismo una que el registry rechaza por una
     declaración de privilegio incoherente (``unlocked_operations``).
     """
-    for ext in descubrir_extensiones(ext_dirs):
+    for ext in discover_extensions(ext_dirs):
         for tool_cls in ext.tools:
             try:
-                tool = instanciar_tool(tool_cls, config_store=config_store)
+                tool = instantiate_tool(tool_cls, config_store=config_store)
             except Exception as exc:
                 logger.warning(
                     "Extensión '%s': falló al instanciar %r (%s) — skipping tool",
-                    ext.nombre,
+                    ext.name,
                     tool_cls,
                     exc,
                 )
@@ -59,7 +59,7 @@ def registrar_extensiones(
             if tool.name in tools:
                 logger.warning(
                     "Extensión '%s': tool '%s' ya registrada — skipping (colisión)",
-                    ext.nombre,
+                    ext.name,
                     tool.name,
                 )
                 continue
@@ -70,33 +70,33 @@ def registrar_extensiones(
                 # falla cerrado — una tool que no existe no se ejecuta — y el daemon arranca.
                 logger.warning(
                     "Extensión '%s': tool '%s' rechazada al registrar (%s) — skipping tool",
-                    ext.nombre,
+                    ext.name,
                     tool.name,
                     exc,
                 )
                 continue
-            logger.info("Extensión '%s': tool '%s' registrada", ext.nombre, tool.name)
+            logger.info("Extensión '%s': tool '%s' registrada", ext.name, tool.name)
         for skill_path in ext.skills:
             skills.add_file(skill_path)
-            logger.info("Extensión '%s': skill '%s' añadida", ext.nombre, skill_path.name)
+            logger.info("Extensión '%s': skill '%s' añadida", ext.name, skill_path.name)
         for factory in ext.knowledge_sources:
             try:
-                fuente = factory(agent_cfg, global_cfg, embedder)
+                source = factory(agent_cfg, global_cfg, embedder)
             except Exception as exc:
                 logger.warning(
                     "Extensión '%s': factory de knowledge source falló (%s) — skipping",
-                    ext.nombre,
+                    ext.name,
                     exc,
                 )
                 continue
-            knowledge_sources.append(fuente)
+            knowledge_sources.append(source)
             logger.info(
-                "Extensión '%s': knowledge source '%s' registrada", ext.nombre, fuente.source_id
+                "Extensión '%s': knowledge source '%s' registrada", ext.name, source.source_id
             )
 
 
-def verificar_ext_privados(
-    ext_dirs_compartidos: Iterable[str], privados: Mapping[str, Path]
+def verify_private_exts(
+    shared_ext_dirs: Iterable[str], privates: Mapping[str, Path]
 ) -> dict[str, Path]:
     """Valida los ``ext/`` privados (agente → carpeta) y los devuelve tal cual.
 
@@ -106,20 +106,20 @@ def verificar_ext_privados(
     otro sin aviso. Un choque en el que interviene una privada aborta con
     ``ConfigError`` nombrando las dos carpetas.
     """
-    vistos: dict[str, Path] = {}
-    for ext_dir in ext_dirs_compartidos:
-        for nombre, carpeta in extensiones_en(Path(ext_dir).expanduser().resolve()).items():
-            vistos.setdefault(nombre, carpeta)
-    choques: list[str] = []
-    for privado in privados.values():
-        for nombre, carpeta in extensiones_en(privado).items():
-            if nombre in vistos:
-                choques.append(f"  '{nombre}': {vistos[nombre]} y {carpeta}")
+    seen: dict[str, Path] = {}
+    for ext_dir in shared_ext_dirs:
+        for name, directory in extensions_in(Path(ext_dir).expanduser().resolve()).items():
+            seen.setdefault(name, directory)
+    conflicts: list[str] = []
+    for private in privates.values():
+        for name, directory in extensions_in(private).items():
+            if name in seen:
+                conflicts.append(f"  '{name}': {seen[name]} y {directory}")
             else:
-                vistos[nombre] = carpeta
-    if choques:
+                seen[name] = directory
+    if conflicts:
         raise ConfigError(
             "Extensiones con el mismo nombre (se importan todas como `ext.<nombre>` y una "
-            "pisaría a la otra):\n" + "\n".join(choques) + "\nRenombrá una de cada par."
+            "pisaría a la otra):\n" + "\n".join(conflicts) + "\nRenombrá una de cada par."
         )
-    return dict(privados)
+    return dict(privates)

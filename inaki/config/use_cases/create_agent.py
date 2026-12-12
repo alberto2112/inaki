@@ -1,7 +1,7 @@
 """
 CreateAgentUseCase — crea un nuevo agente desde una plantilla mínima.
 
-Valida que el id sea único. Si ya existe, lanza ``AgentYaExisteError``
+Valida que el id sea único. Si ya existe, lanza ``AgentAlreadyExistsError``
 sin modificar ningún archivo.
 
 Crea la carpeta del agente (``SOUL.md`` + ``config.yaml``) con los valores del template.
@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from inaki.config.ports import LayerName
-from inaki.shared.errors import AgentYaExisteError
+from inaki.shared.errors import AgentAlreadyExistsError
 
 if TYPE_CHECKING:
     from inaki.config.ports import IConfigRepository
@@ -40,8 +40,8 @@ class CreateAgentUseCase:
     def execute(
         self,
         agent_id: str,
-        nombre: str,
-        descripcion: str = "",
+        name: str,
+        description: str = "",
         system_prompt: str = "",
         template_extra: dict[str, Any] | None = None,
         layer: LayerName = LayerName.AGENT,
@@ -68,16 +68,16 @@ class CreateAgentUseCase:
             )
 
         if self._repo.layer_exists(layer, agent_id=agent_id):
-            raise AgentYaExisteError(agent_id)
+            raise AgentAlreadyExistsError(agent_id)
 
-        datos: dict[str, Any] = {
+        data: dict[str, Any] = {
             **_TEMPLATE_BASE,
             "id": agent_id,
-            "name": nombre,
-            "description": descripcion,
+            "name": name,
+            "description": description,
             "system_prompt": system_prompt or _TEMPLATE_BASE["system_prompt"],
         }
         if template_extra:
-            datos.update(template_extra)
+            data.update(template_extra)
 
-        self._repo.write_layer(layer, datos, agent_id=agent_id)
+        self._repo.write_layer(layer, data, agent_id=agent_id)

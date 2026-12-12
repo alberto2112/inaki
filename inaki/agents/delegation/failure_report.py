@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
-from inaki.agents.delegation.workdirs import ruta_relativa
+from inaki.agents.delegation.workdirs import relative_path
 from inaki.kernel.domain.background_task import (
     BackgroundTask,
     DelegationFailure,
@@ -33,98 +33,98 @@ _LAST_STEP_TEXT_MAX = 200
 _PROMPT_PREVIEW_MAX = 80
 _ELLIPSIS = "…"
 
-_EFECTO_DESCONOCIDO = "outcome unknown, it may have had side effects"
+_UNKNOWN_EFFECT = "outcome unknown, it may have had side effects"
 
 
-class ToolsSinPar(NamedTuple):
+class ToolsWithoutPair(NamedTuple):
     """Tool calls del transcript sin su resultado.
 
-    ``en_vuelo`` es la primera sin resultado: el loop ejecuta las tools de un batch
+    ``in_flight`` es la primera sin resultado: el loop ejecuta las tools de un batch
     en secuencia, así que fue la que se estaba ejecutando cuando el hijo se cortó
-    (su efecto es desconocido). ``no_iniciadas`` son las que le seguían en el batch:
+    (su efecto es desconocido). ``not_started`` son las que le seguían en el batch:
     de esas SÍ se sabe que no corrieron.
     """
 
-    en_vuelo: InFlightToolCall | None
-    no_iniciadas: list[str]
+    in_flight: InFlightToolCall | None
+    not_started: list[str]
 
 
-def _preview(texto: str, maximo: int) -> str:
+def _preview(text: str, maximum: int) -> str:
     """Recorta a ``maximo`` caracteres (elipsis incluida)."""
-    if len(texto) <= maximo:
-        return texto
-    return texto[: maximo - 1] + _ELLIPSIS
+    if len(text) <= maximum:
+        return text
+    return text[: maximum - 1] + _ELLIPSIS
 
 
-def _nombre_de(tool_call: dict) -> str:
+def _name_of(tool_call: dict) -> str:
     return tool_call.get("function", {}).get("name", "") or "?"
 
 
 def _args_preview(tool_call: dict) -> str:
     args = tool_call.get("function", {}).get("arguments", "")
-    texto = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
-    return _preview(texto, _ARGS_PREVIEW_MAX)
+    text = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+    return _preview(text, _ARGS_PREVIEW_MAX)
 
 
-def tool_calls_sin_par(trace: list[Message]) -> ToolsSinPar:
+def unpaired_tool_calls(trace: list[Message]) -> ToolsWithoutPair:
     """Separa las tool calls sin resultado en "en vuelo" y "no iniciadas".
 
     Opera sobre el transcript CRUDO (REQ-BGP-2): el pareo ``tool_call_id`` es la
     evidencia, no se normaliza ni se descartan grupos incompletos.
     """
-    con_resultado = {m.tool_call_id for m in trace if m.role is Role.TOOL and m.tool_call_id}
-    sin_par = [
+    with_result = {m.tool_call_id for m in trace if m.role is Role.TOOL and m.tool_call_id}
+    unpaired = [
         tc
         for m in trace
         if m.role is Role.ASSISTANT and m.tool_calls
         for tc in m.tool_calls
-        if tc.get("id", "") not in con_resultado
+        if tc.get("id", "") not in with_result
     ]
-    if not sin_par:
-        return ToolsSinPar(en_vuelo=None, no_iniciadas=[])
-    primera = sin_par[0]
-    return ToolsSinPar(
-        en_vuelo=InFlightToolCall(
-            tool_call_id=primera.get("id", ""),
-            name=_nombre_de(primera),
-            arguments_preview=_args_preview(primera),
+    if not unpaired:
+        return ToolsWithoutPair(in_flight=None, not_started=[])
+    first = unpaired[0]
+    return ToolsWithoutPair(
+        in_flight=InFlightToolCall(
+            tool_call_id=first.get("id", ""),
+            name=_name_of(first),
+            arguments_preview=_args_preview(first),
         ),
-        no_iniciadas=[_nombre_de(tc) for tc in sin_par[1:]],
+        not_started=[_name_of(tc) for tc in unpaired[1:]],
     )
 
 
-def ultimo_paso(trace: list[Message]) -> str:
+def last_step_of(trace: list[Message]) -> str:
     """Describe en una frase qué fue lo último que hizo el hijo."""
     if not trace:
         return "no LLM response yet"
-    ultimo = trace[-1]
-    if ultimo.role is Role.ASSISTANT and ultimo.tool_calls:
-        return "called " + ", ".join(_nombre_de(tc) for tc in ultimo.tool_calls)
-    if ultimo.role is Role.TOOL:
-        return f"received the result of {_tool_de_resultado(trace, ultimo)}"
-    if ultimo.role is Role.ASSISTANT and ultimo.content.strip():
-        return f"said: «{_preview(ultimo.content, _LAST_STEP_TEXT_MAX)}»"
+    last = trace[-1]
+    if last.role is Role.ASSISTANT and last.tool_calls:
+        return "called " + ", ".join(_name_of(tc) for tc in last.tool_calls)
+    if last.role is Role.TOOL:
+        return f"received the result of {_tool_of_result(trace, last)}"
+    if last.role is Role.ASSISTANT and last.content.strip():
+        return f"said: «{_preview(last.content, _LAST_STEP_TEXT_MAX)}»"
     return "no LLM response yet"
 
 
-def _tool_de_resultado(trace: list[Message], resultado: Message) -> str:
+def _tool_of_result(trace: list[Message], result: Message) -> str:
     """Nombre de la tool a la que responde ``resultado`` (``a tool`` si no se halla)."""
     for m in trace:
         if m.role is Role.ASSISTANT and m.tool_calls:
             for tc in m.tool_calls:
-                if tc.get("id", "") == resultado.tool_call_id:
-                    return _nombre_de(tc)
+                if tc.get("id", "") == result.tool_call_id:
+                    return _name_of(tc)
     return "a tool"
 
 
-def _detalle_de(exc: BaseException) -> str:
+def _detail_of(exc: BaseException) -> str:
     """``Type: msg`` o ``Type (no message)`` — nunca vacío."""
-    tipo = type(exc).__name__
-    mensaje = str(exc).strip()
-    return f"{tipo}: {mensaje}" if mensaje else f"{tipo} (no message)"
+    kind = type(exc).__name__
+    message = str(exc).strip()
+    return f"{kind}: {message}" if message else f"{kind} (no message)"
 
 
-def clasificar_fallo(
+def classify_failure(
     exc: BaseException, trace: list[Message], task: BackgroundTask, elapsed: float
 ) -> DelegationFailure:
     """Clasifica el fallo del hijo en ``timeout`` / ``max_iterations`` / ``exception``.
@@ -133,38 +133,38 @@ def clasificar_fallo(
     Las iteraciones usadas se cuentan por respuestas del LLM en el ``trace`` (un
     timeout no trae ese dato); en ``max_iterations`` es el tope por definición.
     """
-    sin_par = tool_calls_sin_par(trace)
-    iteraciones = sum(1 for m in trace if m.role is Role.ASSISTANT)
-    last_step = ultimo_paso(trace)
+    unpaired = unpaired_tool_calls(trace)
+    iterations = sum(1 for m in trace if m.role is Role.ASSISTANT)
+    last_step = last_step_of(trace)
 
     kind: DelegationFailureKind
     if isinstance(exc, ToolLoopMaxIterationsError):
         kind = "max_iterations"
-        iteraciones = task.max_iterations
-        detalle = (
+        iterations = task.max_iterations
+        detail = (
             f"ToolLoopMaxIterationsError: reached the limit of {task.max_iterations} iterations"
         )
         if exc.last_response.strip():
             last_step = f"said: «{_preview(exc.last_response, _LAST_STEP_TEXT_MAX)}»"
     elif isinstance(exc, TimeoutError):
         kind = "timeout"
-        detalle = _detalle_de(exc)
+        detail = _detail_of(exc)
     else:
         kind = "exception"
-        detalle = _detalle_de(exc)
+        detail = _detail_of(exc)
 
     return DelegationFailure(
         kind=kind,
-        detail=detalle,
-        iterations_used=iteraciones,
+        detail=detail,
+        iterations_used=iterations,
         elapsed_seconds=int(elapsed),
         last_step=last_step,
-        in_flight_tool=sin_par.en_vuelo,
-        not_started_tools=sin_par.no_iniciadas,
+        in_flight_tool=unpaired.in_flight,
+        not_started_tools=unpaired.not_started,
     )
 
 
-def fallo_unknown_target(target_agent_id: str) -> DelegationFailure:
+def unknown_target_failure(target_agent_id: str) -> DelegationFailure:
     """Fallo de una delegación cuyo destino no es un sub-agente conocido.
 
     El hijo nunca arrancó: no hay transcript ni tool en vuelo.
@@ -174,105 +174,105 @@ def fallo_unknown_target(target_agent_id: str) -> DelegationFailure:
     )
 
 
-_TITULARES = {
+_HEADLINES = {
     "exception": "the child agent stopped with an error.",
     "interrupted": "the daemon stopped while the child was working (reload or shutdown).",
 }
 
 
-def _titular(task: BackgroundTask, falla: DelegationFailure) -> str:
-    if falla.kind == "timeout":
+def _headline(task: BackgroundTask, failure: DelegationFailure) -> str:
+    if failure.kind == "timeout":
         return f"the child agent ran out of time ({task.timeout_seconds}s) before finishing."
-    if falla.kind == "max_iterations":
+    if failure.kind == "max_iterations":
         return f"the child agent used all {task.max_iterations} iterations without a final answer."
-    if falla.kind == "unknown_target":
+    if failure.kind == "unknown_target":
         return f"'{task.target_agent_id}' is not a known sub-agent."
-    return _TITULARES[falla.kind]
+    return _HEADLINES[failure.kind]
 
 
-def render_fallo(task: BackgroundTask, falla: DelegationFailure) -> str:
+def render_failure(task: BackgroundTask, failure: DelegationFailure) -> str:
     """Mensaje ``[bg-N] failed (...)`` que recibe el padre. Las líneas sin dato se omiten."""
-    cabecera = f"[{task.id}] failed ({falla.kind}): {_titular(task, falla)}"
-    if falla.kind == "unknown_target":
+    header = f"[{task.id}] failed ({failure.kind}): {_headline(task, failure)}"
+    if failure.kind == "unknown_target":
         # Nunca corrió: no hay presupuesto gastado ni transcript que inspeccionar.
-        return cabecera
+        return header
 
-    lineas = [
-        cabecera,
+    lines = [
+        header,
         f"- agent: {task.target_agent_id}",
         f"- budget: {task.timeout_seconds}s / {task.max_iterations} iterations"
-        f" — used {falla.elapsed_seconds}s / {falla.iterations_used} iterations",
+        f" — used {failure.elapsed_seconds}s / {failure.iterations_used} iterations",
     ]
-    if falla.last_step:
-        lineas.append(f"- last step: {falla.last_step}")
-    if falla.in_flight_tool is not None:
-        tool = falla.in_flight_tool
-        lineas.append(
+    if failure.last_step:
+        lines.append(f"- last step: {failure.last_step}")
+    if failure.in_flight_tool is not None:
+        tool = failure.in_flight_tool
+        lines.append(
             f"- tool call in flight: {tool.name}({tool.arguments_preview})"
-            f" — {_EFECTO_DESCONOCIDO}. Verify before retrying."
+            f" — {_UNKNOWN_EFFECT}. Verify before retrying."
         )
-    if falla.not_started_tools:
-        lineas.append(f"- not started: {', '.join(falla.not_started_tools)}")
-    if falla.kind in ("exception", "interrupted"):
+    if failure.not_started_tools:
+        lines.append(f"- not started: {', '.join(failure.not_started_tools)}")
+    if failure.kind in ("exception", "interrupted"):
         # En timeout/max_iterations el titular ya lo explica; el detalle sería ruido.
-        lineas.append(f"- error: {falla.detail}")
+        lines.append(f"- error: {failure.detail}")
     if task.workdir is not None:
         # Lo que el hijo alcanzó a producir sigue ahí: el padre puede rescatarlo (REQ-BGW-10).
-        lineas.append(
-            f"- workdir: {ruta_relativa(task.workdir)} — partial outputs may be there; "
+        lines.append(
+            f"- workdir: {relative_path(task.workdir)} — partial outputs may be there; "
             "inspect lists its contents."
         )
-    lineas.append(
+    lines.append(
         f"Inspect the full transcript with background_tasks(action=inspect, task_id={task.id})."
     )
-    return "\n".join(lineas)
+    return "\n".join(lines)
 
 
-def _prompt_entre_comillas(task: BackgroundTask) -> str:
+def _quoted_prompt(task: BackgroundTask) -> str:
     return f'"{_preview(task.prompt, _PROMPT_PREVIEW_MAX)}"'
 
 
-def _cuanto_corrio(task: BackgroundTask) -> str:
+def _how_long_ran(task: BackgroundTask) -> str:
     if task.run_started_at is None:
         return "never started (it was queued)"
     if task.finished_at is None:
         return "was running when it was cut off"
-    segundos = int((task.finished_at - task.run_started_at).total_seconds())
-    tramo = f"was running for {segundos}s"
+    seconds = int((task.finished_at - task.run_started_at).total_seconds())
+    segment = f"was running for {seconds}s"
     if task.iterations_used is not None:
         plural = "" if task.iterations_used == 1 else "s"
-        tramo += f", {task.iterations_used} iteration{plural}"
-    return tramo
+        segment += f", {task.iterations_used} iteration{plural}"
+    return segment
 
 
-def _linea_interrumpida(task: BackgroundTask) -> str:
-    partes = [
+def _interrupted_line(task: BackgroundTask) -> str:
+    parts = [
         f"- {task.id} → {task.target_agent_id}",
-        _cuanto_corrio(task),
-        _prompt_entre_comillas(task),
+        _how_long_ran(task),
+        _quoted_prompt(task),
     ]
-    falla = task.failure
-    if falla is not None and falla.last_step:
-        partes.append(f"last step: {falla.last_step}")
-    if falla is not None and falla.in_flight_tool is not None:
-        partes.append(f"tool call in flight: {falla.in_flight_tool.name} — {_EFECTO_DESCONOCIDO}")
-    partes.extend(_sufijo_workdir(task))
-    return " | ".join(partes)
+    failure = task.failure
+    if failure is not None and failure.last_step:
+        parts.append(f"last step: {failure.last_step}")
+    if failure is not None and failure.in_flight_tool is not None:
+        parts.append(f"tool call in flight: {failure.in_flight_tool.name} — {_UNKNOWN_EFFECT}")
+    parts.extend(_workdir_suffix(task))
+    return " | ".join(parts)
 
 
-def _sufijo_workdir(task: BackgroundTask) -> list[str]:
+def _workdir_suffix(task: BackgroundTask) -> list[str]:
     """Pieza ``workdir: dwss/<n>/`` de la línea de una task, o nada si no tiene."""
-    return [f"workdir: {ruta_relativa(task.workdir)}"] if task.workdir is not None else []
+    return [f"workdir: {relative_path(task.workdir)}"] if task.workdir is not None else []
 
 
-def _linea_entrega_barrida(task: BackgroundTask) -> str:
+def _swept_delivery_line(task: BackgroundTask) -> str:
     return " | ".join(
         [
             f"- {task.id} → {task.target_agent_id}",
             "finished, but its delivery was interrupted (it may or may not have reached you)",
-            _prompt_entre_comillas(task),
+            _quoted_prompt(task),
             f"retrieve its result with background_tasks(action=cancel, task_id={task.id})",
-            *_sufijo_workdir(task),
+            *_workdir_suffix(task),
         ]
     )
 
@@ -281,40 +281,40 @@ def _ids(tasks: list[BackgroundTask]) -> str:
     return ", ".join(t.id for t in tasks)
 
 
-def render_aviso_interrupcion(
-    interrumpidas: list[BackgroundTask], entregas_barridas: list[BackgroundTask]
+def render_interruption_warning(
+    interrupted: list[BackgroundTask], swept_deliveries: list[BackgroundTask]
 ) -> str:
     """Aviso ÚNICO que se le manda al padre tras un restart (REQ-BGD-11).
 
-    ``interrumpidas`` son las que el restart cortó a medias; ``entregas_barridas`` las
+    ``interrumpidas`` son las que el restart cortó a medias; ``swept_deliveries`` las
     que habían terminado pero cuya entrega quedó a medias (``delivering`` →
     ``delivery_failed``): su resultado está guardado y se recupera con ``cancel``. Van
     en un bloque aparte porque no son lo mismo: ahí no se perdió trabajo, se perdió
     la certeza de que llegó.
     """
-    if not interrumpidas and not entregas_barridas:
+    if not interrupted and not swept_deliveries:
         raise ValueError("render_aviso_interrupcion: no hay nada que avisar")
 
-    bloques: list[str] = []
-    if interrumpidas:
-        bloques.append(
-            f"[{_ids(interrumpidas)}] interrupted: the daemon restarted or reloaded while "
+    blocks: list[str] = []
+    if interrupted:
+        blocks.append(
+            f"[{_ids(interrupted)}] interrupted: the daemon restarted or reloaded while "
             "these background delegations were in progress. They will NOT deliver a result "
-            "on their own.\n" + "\n".join(_linea_interrumpida(t) for t in interrumpidas)
+            "on their own.\n" + "\n".join(_interrupted_line(t) for t in interrupted)
         )
-    if entregas_barridas:
-        bloques.append(
-            f"[{_ids(entregas_barridas)}] finished, result not delivered: the daemon stopped "
+    if swept_deliveries:
+        blocks.append(
+            f"[{_ids(swept_deliveries)}] finished, result not delivered: the daemon stopped "
             "while handing their result over.\n"
-            + "\n".join(_linea_entrega_barrida(t) for t in entregas_barridas)
+            + "\n".join(_swept_delivery_line(t) for t in swept_deliveries)
         )
 
-    cierre = (
+    closing = (
         "Inspect any of them with background_tasks(action=inspect, task_id=...). "
         "Tell the user what was lost."
     )
-    if interrumpidas:
-        cierre += (
+    if interrupted:
+        closing += (
             " Relaunch only if it is still needed and safe: a relaunch repeats any side effects."
         )
-    return "\n".join(bloques) + "\n" + cierre
+    return "\n".join(blocks) + "\n" + closing

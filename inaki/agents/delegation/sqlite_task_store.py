@@ -17,10 +17,10 @@ Decisiones de diseño (ver ``bg-delegation-transcript``):
   ``foreign_keys=ON`` es por conexión y obligatorio para el CASCADE. Como esa conexión la
   comparten los recorders de TODAS las tasks en curso, una vez que la cola arrancó NO se
   abren transacciones explícitas: se colarían los INSERT de otras tasks y un ROLLBACK los
-  borraría en silencio (por eso ``snapshot_completo`` es de UPDATEs idempotentes por fila).
+  borraría en silencio (por eso ``full_snapshot`` es de UPDATEs idempotentes por fila).
 - "Tabla recién creada" se detecta por la AUSENCIA de ``bg_tasks`` en ``sqlite_master`` y no
   por ``COUNT(*)=0``: tras podar todo la tabla queda vacía y re-sembrar volvería los ids atrás.
-- Cada mensaje se acota a ``MENSAJE_CAP_CHARS`` (cabeza 40 % / cola 60 % con marcador): la
+- Cada mensaje se acota a ``MESSAGE_CAP_CHARS`` (cabeza 40 % / cola 60 % con marcador): la
   cola es donde viven los tracebacks y el final de un output. El resultado final de la task
   (``bg_tasks.result``) NUNCA se recorta, y el output completo no se guarda fuera de su fila.
 - Retención en TASKS, no en filas: dos cotas simultáneas (edad y rango por caller). Las
@@ -45,8 +45,8 @@ from typing import Any
 
 import aiosqlite
 
-from inaki.agents.delegation.failure_report import tool_calls_sin_par
-from inaki.agents.delegation.ports import ResultadoPoda, TranscriptNoReanudable
+from inaki.agents.delegation.failure_report import unpaired_tool_calls
+from inaki.agents.delegation.ports import PruneResult, NonResumableTranscript
 from inaki.kernel.domain.background_task import (
     BackgroundTask,
     DelegationFailure,
@@ -58,15 +58,15 @@ from inaki.shared.message import Message, Role
 logger = logging.getLogger(__name__)
 
 # Tope de caracteres por mensaje persistido: cabeza 40 % + cola 60 % (el marcador va aparte).
-MENSAJE_CAP_CHARS = 12450
-_CABEZA_CHARS = MENSAJE_CAP_CHARS * 40 // 100  # 4980
-_COLA_CHARS = MENSAJE_CAP_CHARS - _CABEZA_CHARS  # 7470
+MESSAGE_CAP_CHARS = 12450
+_HEAD_CHARS = MESSAGE_CAP_CHARS * 40 // 100  # 4980
+_TAIL_CHARS = MESSAGE_CAP_CHARS - _HEAD_CHARS  # 7470
 
 # Retención de tasks TERMINADAS por caller: se poda lo más viejo que RETENCION_DIAS O lo que
 # quede fuera de las últimas RETENCION_ULTIMAS. Constantes del código, sin config (decisión
 # de diseño: a la escala de una Pi doméstica un knob más es peso muerto).
-RETENCION_DIAS = 14
-RETENCION_ULTIMAS = 20
+RETENTION_DAYS = 14
+RETENTION_LAST = 20
 
 # El primer id de una DB nueva es bg-1000: distingue a simple vista un id durable de los
 # ``bg-m{N}`` en memoria y deja los ids chicos libres.
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS bg_task_messages (
 # Campos que ``update`` acepta: nombre del dominio → columna(s). Cualquier otro es un error.
 # ``workdir`` e ``input_files`` NO están: se fijan al crear y son inmutables (un ``update``
 # que los toque es un ``ValueError``, no un descarte silencioso).
-_CAMPOS_ACTUALIZABLES = frozenset(
+_UPDATABLE_FIELDS = frozenset(
     {
         "status",
         "run_started_at",
@@ -140,7 +140,7 @@ _CAMPOS_ACTUALIZABLES = frozenset(
     }
 )
 
-_COLUMNAS_TASK = (
+_TASK_COLUMNS = (
     "id, caller_agent_id, target_agent_id, prompt, system_prompt, channel, chat_id, "
     "max_iterations, timeout_seconds, status, created_at, run_started_at, finished_at, "
     "iterations_used, result, result_status, result_parse_error, failure_json, "
@@ -183,15 +183,15 @@ RETURNING id, workdir
 # ---------------------------------------------------------------------------
 
 
-def _iso(valor: datetime) -> str:
+def _iso(value: datetime) -> str:
     """ISO-8601 UTC de ancho fijo (microsegundos): las comparaciones de texto ordenan bien."""
-    if valor.tzinfo is None:
-        valor = valor.replace(tzinfo=timezone.utc)
-    return valor.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
-def _fecha(texto: str | None) -> datetime | None:
-    return datetime.fromisoformat(texto) if texto else None
+def _date(text: str | None) -> datetime | None:
+    return datetime.fromisoformat(text) if text else None
 
 
 def _rowid(task_id: str) -> int | None:
@@ -200,43 +200,43 @@ def _rowid(task_id: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _contenido_excede(texto: str) -> bool:
+def _content_exceeds(text: str) -> bool:
     """``True`` si el texto pasa el cap por mensaje (el escritor lo va a acotar)."""
-    return len(texto) > MENSAJE_CAP_CHARS
+    return len(text) > MESSAGE_CAP_CHARS
 
 
-def _tool_calls_exceden(tool_calls: list[dict] | None) -> bool:
+def _tool_calls_exceed(tool_calls: list[dict] | None) -> bool:
     """``True`` si el JSON de ``tool_calls`` pasa el cap por mensaje."""
     if not tool_calls:
         return False
-    return len(json.dumps(tool_calls, ensure_ascii=False)) > MENSAJE_CAP_CHARS
+    return len(json.dumps(tool_calls, ensure_ascii=False)) > MESSAGE_CAP_CHARS
 
 
-def fue_acotado(mensaje: Message) -> bool:
+def was_bounded(message: Message) -> bool:
     """``True`` si el escritor del recorder acotó ``mensaje`` al persistirlo.
 
-    Es el MISMO predicado que usan ``_acotar`` y ``_acotar_tool_calls``: el snapshot de una
+    Es el MISMO predicado que usan ``_bound`` y ``_bound_tool_calls``: el snapshot de una
     pausa reescribe exactamente lo que el escritor recortó, ni más ni menos. Mirar solo
     ``content`` no alcanza — un ``write_file`` enorme con ``content`` corto también se acota
     (en ``tool_calls``) y no deja ``original_chars``.
     """
-    return _contenido_excede(mensaje.content) or _tool_calls_exceden(mensaje.tool_calls)
+    return _content_exceeds(message.content) or _tool_calls_exceed(message.tool_calls)
 
 
-def _acotar(texto: str) -> tuple[str, int | None]:
+def _bound(text: str) -> tuple[str, int | None]:
     """Aplica el cap por mensaje. Devuelve ``(texto, original_chars | None)``.
 
-    Hasta ``MENSAJE_CAP_CHARS`` se guarda íntegro (``original_chars`` = None). Más allá,
+    Hasta ``MESSAGE_CAP_CHARS`` se guarda íntegro (``original_chars`` = None). Más allá,
     cabeza 40 % + marcador con la cantidad omitida + cola 60 %.
     """
-    if not _contenido_excede(texto):
-        return texto, None
-    omitidos = len(texto) - _CABEZA_CHARS - _COLA_CHARS
-    marcador = f"\n[… {omitidos} characters omitted …]\n"
-    return texto[:_CABEZA_CHARS] + marcador + texto[-_COLA_CHARS:], len(texto)
+    if not _content_exceeds(text):
+        return text, None
+    omitted = len(text) - _HEAD_CHARS - _TAIL_CHARS
+    marker = f"\n[… {omitted} characters omitted …]\n"
+    return text[:_HEAD_CHARS] + marker + text[-_TAIL_CHARS:], len(text)
 
 
-def _acotar_tool_calls(tool_calls: list[dict] | None) -> str | None:
+def _bound_tool_calls(tool_calls: list[dict] | None) -> str | None:
     """Serializa ``tool_calls`` a JSON; si excede el cap, acota cada ``arguments``.
 
     ``arguments`` es un string JSON dentro del JSON: acotarlo como TEXTO mantiene el
@@ -245,27 +245,27 @@ def _acotar_tool_calls(tool_calls: list[dict] | None) -> str | None:
     """
     if not tool_calls:
         return None
-    if not _tool_calls_exceden(tool_calls):
+    if not _tool_calls_exceed(tool_calls):
         return json.dumps(tool_calls, ensure_ascii=False)
-    copia = copy.deepcopy(tool_calls)
-    for tc in copia:
-        funcion = tc.get("function")
-        if not isinstance(funcion, dict) or "arguments" not in funcion:
+    copied = copy.deepcopy(tool_calls)
+    for tc in copied:
+        function_name = tc.get("function")
+        if not isinstance(function_name, dict) or "arguments" not in function_name:
             continue
-        args = funcion["arguments"]
-        texto = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
-        funcion["arguments"] = _acotar(texto)[0]
-    return json.dumps(copia, ensure_ascii=False)
+        args = function_name["arguments"]
+        text = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+        function_name["arguments"] = _bound(text)[0]
+    return json.dumps(copied, ensure_ascii=False)
 
 
-def _lista_de_insumos(crudo: str | None, rowid: int) -> list[str]:
+def _inputs_list(raw: str | None, rowid: int) -> list[str]:
     """Decodifica la columna ``input_files`` (JSON de basenames); ilegible → lista vacía."""
     try:
-        valor = json.loads(crudo or "[]")
+        value = json.loads(raw or "[]")
     except ValueError:
-        valor = None
-    if isinstance(valor, list) and all(isinstance(v, str) for v in valor):
-        return valor
+        value = None
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return value
     # Una fila ilegible no debe tumbar la lectura de todas las demás.
     logger.warning(
         "background-delegation bg-%s: input_files ilegible; se muestra sin insumos", rowid
@@ -273,71 +273,71 @@ def _lista_de_insumos(crudo: str | None, rowid: int) -> list[str]:
     return []
 
 
-def _fila_a_task(fila: aiosqlite.Row) -> BackgroundTask:
-    falla = None
-    if fila["failure_json"]:
+def _row_to_task(row: aiosqlite.Row) -> BackgroundTask:
+    failure = None
+    if row["failure_json"]:
         try:
-            falla = DelegationFailure.model_validate_json(fila["failure_json"])
+            failure = DelegationFailure.model_validate_json(row["failure_json"])
         except ValueError:
             # Una fila ilegible no debe tumbar la lectura de todas las demás.
             logger.warning(
                 "background-delegation bg-%s: failure_json ilegible; se muestra sin fallo "
                 "clasificado",
-                fila["id"],
+                row["id"],
             )
     return BackgroundTask(
-        id=f"bg-{fila['id']}",
-        caller_agent_id=fila["caller_agent_id"],
-        target_agent_id=fila["target_agent_id"],
-        prompt=fila["prompt"],
-        system_prompt=fila["system_prompt"],
-        channel=fila["channel"],
-        chat_id=fila["chat_id"],
-        max_iterations=fila["max_iterations"],
-        timeout_seconds=fila["timeout_seconds"],
-        started_at=datetime.fromisoformat(fila["created_at"]),
-        status=fila["status"],
-        result=fila["result"],
-        error=fila["delivery_error"],
-        run_started_at=_fecha(fila["run_started_at"]),
-        finished_at=_fecha(fila["finished_at"]),
-        iterations_used=fila["iterations_used"],
-        result_status=fila["result_status"],
-        result_parse_error=bool(fila["result_parse_error"]),
-        failure=falla,
-        notified=bool(fila["notified"]),
-        workdir=fila["workdir"],
-        input_files=_lista_de_insumos(fila["input_files"], fila["id"]),
-        transcript_incomplete=bool(fila["transcript_incomplete"]),
+        id=f"bg-{row['id']}",
+        caller_agent_id=row["caller_agent_id"],
+        target_agent_id=row["target_agent_id"],
+        prompt=row["prompt"],
+        system_prompt=row["system_prompt"],
+        channel=row["channel"],
+        chat_id=row["chat_id"],
+        max_iterations=row["max_iterations"],
+        timeout_seconds=row["timeout_seconds"],
+        started_at=datetime.fromisoformat(row["created_at"]),
+        status=row["status"],
+        result=row["result"],
+        error=row["delivery_error"],
+        run_started_at=_date(row["run_started_at"]),
+        finished_at=_date(row["finished_at"]),
+        iterations_used=row["iterations_used"],
+        result_status=row["result_status"],
+        result_parse_error=bool(row["result_parse_error"]),
+        failure=failure,
+        notified=bool(row["notified"]),
+        workdir=row["workdir"],
+        input_files=_inputs_list(row["input_files"], row["id"]),
+        transcript_incomplete=bool(row["transcript_incomplete"]),
     )
 
 
-def _asignaciones(campos: dict[str, Any]) -> dict[str, Any]:
+def _assignments(fields: dict[str, Any]) -> dict[str, Any]:
     """Traduce campos del dominio a ``{columna: valor SQL}``."""
-    columnas: dict[str, Any] = {}
-    for campo, valor in campos.items():
-        if campo == "failure":
-            columnas["failure_kind"] = valor.kind if valor is not None else None
-            columnas["failure_json"] = valor.model_dump_json() if valor is not None else None
-        elif campo == "error":
-            columnas["delivery_error"] = valor
-        elif campo in ("run_started_at", "finished_at"):
-            columnas[campo] = _iso(valor) if valor is not None else None
-        elif campo in ("result_parse_error", "notified", "transcript_incomplete"):
-            columnas[campo] = int(bool(valor))
+    columns: dict[str, Any] = {}
+    for field, value in fields.items():
+        if field == "failure":
+            columns["failure_kind"] = value.kind if value is not None else None
+            columns["failure_json"] = value.model_dump_json() if value is not None else None
+        elif field == "error":
+            columns["delivery_error"] = value
+        elif field in ("run_started_at", "finished_at"):
+            columns[field] = _iso(value) if value is not None else None
+        elif field in ("result_parse_error", "notified", "transcript_incomplete"):
+            columns[field] = int(bool(value))
         else:
-            columnas[campo] = valor
-    return columnas
+            columns[field] = value
+    return columns
 
 
-def _verificar_reanudable(filas: Sequence[aiosqlite.Row]) -> list[Message]:
-    """Reconstruye el trace de ``filas`` o lanza ``TranscriptNoReanudable`` (REQ-RES-9).
+def _verify_resumable(rows: Sequence[aiosqlite.Row]) -> list[Message]:
+    """Reconstruye el trace de ``filas`` o lanza ``NonResumableTranscript`` (REQ-RES-9).
 
     Un historial a medias no se reanuda: el provider lo rechazaría con 400 (tool call sin
     par) o el hijo seguiría sobre contenido recortado sin saberlo.
     """
-    if not filas:
-        raise TranscriptNoReanudable("el transcript está vacío")
+    if not rows:
+        raise NonResumableTranscript("el transcript está vacío")
     try:
         trace = [
             Message(
@@ -346,22 +346,22 @@ def _verificar_reanudable(filas: Sequence[aiosqlite.Row]) -> list[Message]:
                 tool_calls=json.loads(f["tool_calls"]) if f["tool_calls"] else None,
                 tool_call_id=f["tool_call_id"],
             )
-            for f in filas
+            for f in rows
         ]
     except ValueError as exc:
-        raise TranscriptNoReanudable(f"hay una fila ilegible ({exc})") from exc
-    if [f["seq"] for f in filas] != list(range(1, len(filas) + 1)):
-        raise TranscriptNoReanudable("los seq no son contiguos de 1 a N (falta alguna fila)")
+        raise NonResumableTranscript(f"hay una fila ilegible ({exc})") from exc
+    if [f["seq"] for f in rows] != list(range(1, len(rows) + 1)):
+        raise NonResumableTranscript("los seq no son contiguos de 1 a N (falta alguna fila)")
     if trace[0].role is not Role.USER:
-        raise TranscriptNoReanudable("el primer mensaje no es del user")
-    if any(f["original_chars"] is not None for f in filas):
-        raise TranscriptNoReanudable("hay mensajes acotados (el snapshot no los completó)")
+        raise NonResumableTranscript("el primer mensaje no es del user")
+    if any(f["original_chars"] is not None for f in rows):
+        raise NonResumableTranscript("hay mensajes acotados (el snapshot no los completó)")
     if trace[-1].role is not Role.ASSISTANT or trace[-1].tool_calls:
-        raise TranscriptNoReanudable("el último mensaje no es un assistant final sin tool_calls")
-    sin_par = tool_calls_sin_par(trace)
-    if sin_par.en_vuelo is not None:
-        raise TranscriptNoReanudable(
-            f"el tool call {sin_par.en_vuelo.tool_call_id} ({sin_par.en_vuelo.name}) "
+        raise NonResumableTranscript("el último mensaje no es un assistant final sin tool_calls")
+    unpaired = unpaired_tool_calls(trace)
+    if unpaired.in_flight is not None:
+        raise NonResumableTranscript(
+            f"el tool call {unpaired.in_flight.tool_call_id} ({unpaired.in_flight.name}) "
             "no tiene resultado"
         )
     return trace
@@ -398,29 +398,29 @@ class SqliteDelegationTranscript:
         # último valor: el próximo ``record`` escribe ``seq + 1``, sin re-INSERT.
         self._trace: list[Message] = trace if trace is not None else []
         self._seq = seq
-        self._roto = False
+        self._broken = False
 
     @property
     def trace(self) -> list[Message]:
         return self._trace
 
     @property
-    def incompleto(self) -> bool:
+    def incomplete(self) -> bool:
         """``True`` si alguna escritura falló: el transcript durable está cortado."""
-        return self._roto
+        return self._broken
 
     async def record(self, message: Message) -> None:
-        if self._roto:
+        if self._broken:
             logger.debug("%s: transcript ya no se persiste; se omite el paso", self._task_id)
             return
         self._seq += 1
-        escritura = asyncio.ensure_future(self._escribir(self._seq, message))
-        self._store._registrar_pendiente(escritura)
-        await asyncio.shield(escritura)
+        write = asyncio.ensure_future(self._write(self._seq, message))
+        self._store._register_pending(write)
+        await asyncio.shield(write)
 
-    async def _escribir(self, seq: int, message: Message) -> None:
+    async def _write(self, seq: int, message: Message) -> None:
         try:
-            contenido, original = _acotar(message.content)
+            content, original = _bound(message.content)
             db = self._store._conn()
             await db.execute(
                 "INSERT INTO bg_task_messages "
@@ -430,15 +430,15 @@ class SqliteDelegationTranscript:
                     self._rowid,
                     seq,
                     message.role.value,
-                    contenido,
-                    _acotar_tool_calls(message.tool_calls),
+                    content,
+                    _bound_tool_calls(message.tool_calls),
                     message.tool_call_id,
                     original,
                     _iso(datetime.now(timezone.utc)),
                 ),
             )
         except Exception as exc:  # noqa: BLE001 — el contrato es no lanzar jamás
-            self._roto = True
+            self._broken = True
             logger.error(
                 "background task transcript/durable state unavailable: %s dejó de persistir "
                 "su transcript en el paso %d (%s: %s); inspect lo mostrará solo hasta el "
@@ -463,7 +463,7 @@ class SQLiteBackgroundTaskStore:
         self._path = Path(db_path)
         self._db: aiosqlite.Connection | None = None
         # Escrituras del recorder en vuelo: ``close`` las espera antes de cerrar.
-        self._pendientes: set[asyncio.Future[None]] = set()
+        self._pending: set[asyncio.Future[None]] = set()
 
     # -- ciclo de vida -------------------------------------------------------
 
@@ -487,8 +487,8 @@ class SQLiteBackgroundTaskStore:
     async def close(self) -> None:
         if self._db is None:
             return
-        if self._pendientes:
-            await asyncio.gather(*self._pendientes, return_exceptions=True)
+        if self._pending:
+            await asyncio.gather(*self._pending, return_exceptions=True)
         db, self._db = self._db, None
         await db.close()
 
@@ -504,12 +504,12 @@ class SQLiteBackgroundTaskStore:
             async with db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bg_tasks'"
             ) as cur:
-                nueva = await cur.fetchone() is None
+                new = await cur.fetchone() is None
             await db.execute(_SCHEMA_TASKS)
-            for indice in _SCHEMA_INDICES:
-                await db.execute(indice)
+            for index in _SCHEMA_INDICES:
+                await db.execute(index)
             await db.execute(_SCHEMA_MESSAGES)
-            if nueva:
+            if new:
                 await db.execute(
                     "INSERT INTO sqlite_sequence (name, seq) VALUES ('bg_tasks', ?)",
                     (_PRIMER_ID - 1,),
@@ -525,9 +525,9 @@ class SQLiteBackgroundTaskStore:
             raise RuntimeError("SQLiteBackgroundTaskStore: el store no está abierto (falta open())")
         return self._db
 
-    def _registrar_pendiente(self, escritura: asyncio.Future[None]) -> None:
-        self._pendientes.add(escritura)
-        escritura.add_done_callback(self._pendientes.discard)
+    def _register_pending(self, write: asyncio.Future[None]) -> None:
+        self._pending.add(write)
+        write.add_done_callback(self._pending.discard)
 
     # -- escritura ------------------------------------------------------------
 
@@ -554,22 +554,20 @@ class SQLiteBackgroundTaskStore:
         )
         return f"bg-{cur.lastrowid}"
 
-    async def update(self, task_id: str, **campos: Any) -> None:
-        desconocidos = set(campos) - _CAMPOS_ACTUALIZABLES
-        if desconocidos:
-            raise ValueError(
-                f"update de {task_id}: campo(s) no actualizable(s): {sorted(desconocidos)}"
-            )
+    async def update(self, task_id: str, **fields: Any) -> None:
+        unknown = set(fields) - _UPDATABLE_FIELDS
+        if unknown:
+            raise ValueError(f"update de {task_id}: campo(s) no actualizable(s): {sorted(unknown)}")
         rowid = _rowid(task_id)
         if rowid is None:
             raise ValueError(f"update: {task_id!r} no es un id durable")
-        if not campos:
+        if not fields:
             return
-        columnas = _asignaciones(campos)
-        sets = ", ".join(f"{col} = ?" for col in columnas)
+        columns = _assignments(fields)
+        sets = ", ".join(f"{col} = ?" for col in columns)
         await self._conn().execute(
             f"UPDATE bg_tasks SET {sets} WHERE id = ?",  # noqa: S608 — columnas de lista blanca
-            (*columnas.values(), rowid),
+            (*columns.values(), rowid),
         )
 
     async def save_outcome(self, task: BackgroundTask) -> None:
@@ -590,7 +588,7 @@ class SQLiteBackgroundTaskStore:
             raise ValueError(f"transcript: {task_id!r} no es un id durable")
         return SqliteDelegationTranscript(self, task_id, rowid)
 
-    async def reabrir_transcript(self, task_id: str) -> IDelegationTranscript:
+    async def reopen_transcript(self, task_id: str) -> IDelegationTranscript:
         rowid = _rowid(task_id)
         if rowid is None:
             raise ValueError(f"reabrir_transcript: {task_id!r} no es un id durable")
@@ -599,13 +597,11 @@ class SQLiteBackgroundTaskStore:
             "FROM bg_task_messages WHERE task_id = ? ORDER BY seq",
             (rowid,),
         ) as cur:
-            filas = list(await cur.fetchall())
-        trace = _verificar_reanudable(filas)
+            rows = list(await cur.fetchall())
+        trace = _verify_resumable(rows)
         return SqliteDelegationTranscript(self, task_id, rowid, trace=trace, seq=len(trace))
 
-    async def snapshot_completo(
-        self, task_id: str, trace: Sequence[Message], *, desde_seq: int
-    ) -> None:
+    async def full_snapshot(self, task_id: str, trace: Sequence[Message], *, from_seq: int) -> None:
         rowid = _rowid(task_id)
         if rowid is None:
             raise ValueError(f"snapshot_completo: {task_id!r} no es un id durable")
@@ -613,27 +609,27 @@ class SQLiteBackgroundTaskStore:
         async with db.execute(
             "SELECT COALESCE(MAX(seq), 0) FROM bg_task_messages WHERE task_id = ?", (rowid,)
         ) as cur:
-            persistidos = (await cur.fetchone())[0]  # type: ignore[index]
-        if persistidos != len(trace):
+            persisted = (await cur.fetchone())[0]  # type: ignore[index]
+        if persisted != len(trace):
             raise ValueError(
                 f"snapshot_completo {task_id}: el trace en memoria tiene {len(trace)} mensajes "
-                f"y el disco {persistidos}; no se reescribe nada sobre un transcript desalineado"
+                f"y el disco {persisted}; no se reescribe nada sobre un transcript desalineado"
             )
         # Sin BEGIN/COMMIT a propósito: la conexión es compartida y está en autocommit, y una
         # transacción abierta se tragaría los INSERT de los recorders de OTRAS tasks (un
         # ROLLBACK los borraría en silencio). Cada UPDATE es idempotente por sí solo; un fallo
         # a mitad deja filas ya completas (inocuo) y el caller lo trata como "no reanudable".
-        for seq in range(desde_seq + 1, len(trace) + 1):
-            mensaje = trace[seq - 1]
-            if not fue_acotado(mensaje):
+        for seq in range(from_seq + 1, len(trace) + 1):
+            message = trace[seq - 1]
+            if not was_bounded(message):
                 continue
             await db.execute(
                 "UPDATE bg_task_messages SET content = ?, tool_calls = ?, original_chars = NULL "
                 "WHERE task_id = ? AND seq = ?",
                 (
-                    mensaje.content,
-                    json.dumps(mensaje.tool_calls, ensure_ascii=False)
-                    if mensaje.tool_calls
+                    message.content,
+                    json.dumps(message.tool_calls, ensure_ascii=False)
+                    if message.tool_calls
                     else None,
                     rowid,
                     seq,
@@ -644,25 +640,25 @@ class SQLiteBackgroundTaskStore:
         rowids = [r for r in (_rowid(t) for t in task_ids) if r is not None]
         if not rowids:
             return
-        marcas = ", ".join("?" for _ in rowids)
+        marks = ", ".join("?" for _ in rowids)
         await self._conn().execute(
-            f"UPDATE bg_tasks SET notified = 1 WHERE id IN ({marcas})",  # noqa: S608
+            f"UPDATE bg_tasks SET notified = 1 WHERE id IN ({marks})",  # noqa: S608
             rowids,
         )
 
-    async def prune(self, now: datetime) -> ResultadoPoda:
-        corte = _iso(now - timedelta(days=RETENCION_DIAS))
+    async def prune(self, now: datetime) -> PruneResult:
+        cut = _iso(now - timedelta(days=RETENTION_DAYS))
         async with self._conn().execute(
-            _SQL_PRUNE, {"ultimas": RETENCION_ULTIMAS, "corte": corte}
+            _SQL_PRUNE, {"ultimas": RETENTION_LAST, "corte": cut}
         ) as cur:
             # Hay que consumir todo el RETURNING: el DELETE no termina hasta entonces.
-            filas = sorted(await cur.fetchall(), key=lambda f: f["id"])
-        return ResultadoPoda(
-            borradas=len(filas),
-            workdirs=[(f"bg-{f['id']}", f["workdir"]) for f in filas if f["workdir"]],
+            rows = sorted(await cur.fetchall(), key=lambda f: f["id"])
+        return PruneResult(
+            deleted=len(rows),
+            workdirs=[(f"bg-{f['id']}", f["workdir"]) for f in rows if f["workdir"]],
         )
 
-    async def workdirs_referenciados(self) -> set[str]:
+    async def referenced_workdirs(self) -> set[str]:
         async with self._conn().execute(
             "SELECT workdir FROM bg_tasks WHERE workdir IS NOT NULL"
         ) as cur:
@@ -675,29 +671,29 @@ class SQLiteBackgroundTaskStore:
         if rowid is None:
             return None
         async with self._conn().execute(
-            f"SELECT {_COLUMNAS_TASK} FROM bg_tasks WHERE id = ? AND caller_agent_id = ?",  # noqa: S608
+            f"SELECT {_TASK_COLUMNS} FROM bg_tasks WHERE id = ? AND caller_agent_id = ?",  # noqa: S608
             (rowid, caller_agent_id),
         ) as cur:
-            fila = await cur.fetchone()
-        return _fila_a_task(fila) if fila is not None else None
+            row = await cur.fetchone()
+        return _row_to_task(row) if row is not None else None
 
     async def list_by_status(self, statuses: Sequence[str]) -> list[BackgroundTask]:
         if not statuses:
             return []
-        marcas = ", ".join("?" for _ in statuses)
+        marks = ", ".join("?" for _ in statuses)
         async with self._conn().execute(
-            f"SELECT {_COLUMNAS_TASK} FROM bg_tasks "  # noqa: S608
-            f"WHERE status IN ({marcas}) ORDER BY id",
+            f"SELECT {_TASK_COLUMNS} FROM bg_tasks "  # noqa: S608
+            f"WHERE status IN ({marks}) ORDER BY id",
             tuple(statuses),
         ) as cur:
-            return [_fila_a_task(f) for f in await cur.fetchall()]
+            return [_row_to_task(f) for f in await cur.fetchall()]
 
     async def pending_notices(self) -> list[BackgroundTask]:
         async with self._conn().execute(
-            f"SELECT {_COLUMNAS_TASK} FROM bg_tasks "  # noqa: S608
+            f"SELECT {_TASK_COLUMNS} FROM bg_tasks "  # noqa: S608
             "WHERE status = 'interrupted' AND notified = 0 ORDER BY id"
         ) as cur:
-            return [_fila_a_task(f) for f in await cur.fetchall()]
+            return [_row_to_task(f) for f in await cur.fetchall()]
 
     async def messages(self, task_id: str, *, last_n: int) -> tuple[list[TranscriptEntry], int]:
         rowid = _rowid(task_id)
@@ -715,8 +711,8 @@ class SQLiteBackgroundTaskStore:
             "FROM bg_task_messages WHERE task_id = ? ORDER BY seq DESC LIMIT ?",
             (rowid, last_n),
         ) as cur:
-            filas = list(await cur.fetchall())
-        pasos = [
+            rows = list(await cur.fetchall())
+        steps = [
             TranscriptEntry(
                 seq=f["seq"],
                 role=Role(f["role"]),
@@ -726,6 +722,6 @@ class SQLiteBackgroundTaskStore:
                 original_chars=f["original_chars"],
                 created_at=datetime.fromisoformat(f["created_at"]),
             )
-            for f in reversed(filas)
+            for f in reversed(rows)
         ]
-        return pasos, total
+        return steps, total

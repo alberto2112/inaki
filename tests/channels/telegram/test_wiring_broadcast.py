@@ -51,20 +51,20 @@ def _agent_config(telegram: dict) -> AgentConfig:
     )
 
 
-def test_topologia_valida_wirea_el_adapter_server():
-    recursos = build_broadcast(
+def test_valid_topology_wires_adapter_server():
+    resources = build_broadcast(
         _agent_config(
             {"token": "t", "broadcast": {"auth": "s" * 16, "server": {"port": 6499}}},
         ),
     )
 
-    assert recursos is not None
-    adapter = recursos.broadcast
+    assert resources is not None
+    adapter = resources.broadcast
     assert adapter is not None
     assert adapter._role == "server"
     assert adapter._host == "0.0.0.0"  # el server escucha en toda la LAN
     assert adapter._port == 6499
-    assert recursos.egress is not None
+    assert resources.egress is not None
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_topologia_valida_wirea_el_adapter_server():
         pytest.param({"auth": "s" * 16, "server": {"port": 80}}, id="puerto-privilegiado"),
     ],
 )
-def test_topologia_invalida_aborta_la_construccion_del_agent_config(broadcast_raw):
+def test_invalid_topology_aborts_agent_config_construction(broadcast_raw):
     """Config que no valida ⇒ no hay ``AgentConfig``, así que no hay arranque.
 
     Antes este mismo bloque producía un ``AgentConfig`` sano y el fallo aparecía
@@ -89,14 +89,14 @@ def test_topologia_invalida_aborta_la_construccion_del_agent_config(broadcast_ra
     with pytest.raises(ValidationError) as exc_info:
         _agent_config({"token": "t", "broadcast": broadcast_raw})
 
-    mensaje = str(exc_info.value)
-    assert "channels.telegram" in mensaje, (
+    message = str(exc_info.value)
+    assert "channels.telegram" in message, (
         "el error debe nombrar el path del canal para que el operador sepa qué "
-        f"bloque revisar; dijo: {mensaje!r}"
+        f"bloque revisar; dijo: {message!r}"
     )
 
 
-def test_topologia_invalida_no_llega_al_wiring_ni_con_grupos_autonomous():
+def test_invalid_topology_does_not_reach_wiring_even_with_autonomous_groups():
     """El bloque roto se lleva el transporte Y el rate limiter — por eso aborta antes.
 
     Los dos recursos salen del MISMO parseo, así que un bloque inválido dejaba a
@@ -116,13 +116,13 @@ def test_topologia_invalida_no_llega_al_wiring_ni_con_grupos_autonomous():
     assert "channels.telegram" in str(exc_info.value)
 
 
-def test_grupos_autonomous_validos_si_wirean_el_rate_limiter():
+def test_valid_autonomous_groups_do_wire_rate_limiter():
     """Control positivo: con la config sana el rate limiter de grupos se wirea.
 
     Cierra la pinza del test anterior — la garantía es "o wirea, o no arranca";
     nunca "arranca a medias".
     """
-    recursos = build_broadcast(
+    resources = build_broadcast(
         _agent_config(
             {
                 "token": "t",
@@ -132,7 +132,7 @@ def test_grupos_autonomous_validos_si_wirean_el_rate_limiter():
         ),
     )
 
-    assert recursos is not None
-    politica = recursos.rate_limit
-    assert politica.enabled, "un agente autonomous necesita la política de rate limit"
-    assert politica.window_seconds == 45
+    assert resources is not None
+    policy = resources.rate_limit
+    assert policy.enabled, "un agente autonomous necesita la política de rate limit"
+    assert policy.window_seconds == 45

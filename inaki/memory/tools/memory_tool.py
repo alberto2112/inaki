@@ -27,8 +27,8 @@ Operaciones:
     se crea una entry nueva. Nunca en silencio: la salida siempre dice si
     creó o fusionó, y con qué id. Regenera el digest del scope al final.
 
-Scope del turno: ``get_identidad()`` (callable inyectado por el composition
-root, ver ``_ContextoDelTurno.get_identidad``). Con identidad del turno
+Scope del turno: ``get_identity()`` (callable inyectado por el composition
+root, ver ``_TurnContext.get_identity``). Con identidad del turno
 (``("user", slug)`` para un usuario vinculado) es esa: la MISMA clave con la
 que el turno lee el digest, así que lo que la tool escribe es lo que el turno
 siguiente lee (CI-10) y coincide con el scope de la consolidación nocturna.
@@ -73,7 +73,7 @@ _DEDUP_TOP_K = 5
 
 # Operaciones siempre disponibles (gestionan datos existentes; inofensivas
 # con la DB vacía). `create` se agrega al enum/schema solo si capture.enabled.
-_OPERACIONES_BASE = ("search", "list", "update", "delete")
+_BASE_OPERATIONS = ("search", "list", "update", "delete")
 
 
 def _format_entry_summary(
@@ -124,44 +124,44 @@ class MemoryTool(ITool):
         memory: IMemoryRepository,
         embedder: IEmbeddingProvider,
         agent_id: str,
-        get_identidad: Callable[[], IdentityScope | None],
+        get_identity: Callable[[], IdentityScope | None],
         digest: DigestWriter,
         capture: CaptureSettings,
     ) -> None:
         self._memory = memory
         self._embedder = embedder
         self._agent_id = agent_id
-        self._get_identidad = get_identidad
+        self._get_identity = get_identity
         self._digest = digest
         self._capture = capture
 
-        operaciones = list(_OPERACIONES_BASE)
+        operations = list(_BASE_OPERATIONS)
         if capture.enabled:
-            operaciones.append("create")
-        self._operaciones_validas = tuple(operaciones)
+            operations.append("create")
+        self._valid_operations = tuple(operations)
         # Escribir memoria deja rastro fuera de la conversación: en un turno efímero
         # el kernel lo rechaza (la lectura sigue libre). Solo se nombran operaciones
         # del enum: sin `capture`, `create` no existe.
         self.operation_param = "operation"
         self.trace_operations = frozenset(
-            op for op in ("create", "update", "delete") if op in self._operaciones_validas
+            op for op in ("create", "update", "delete") if op in self._valid_operations
         )
 
         self.description = _build_description(capture.enabled)
-        self.parameters_schema = _build_parameters_schema(self._operaciones_validas)
+        self.parameters_schema = _build_parameters_schema(self._valid_operations)
 
     # -- scope del turno ----------------------------------------------------
 
     def _scope_actual(self) -> tuple[str | None, str | None]:
-        """Resuelve ``(channel, chat_id)`` del scope que da ``get_identidad()``.
+        """Resuelve ``(channel, chat_id)`` del scope que da ``get_identity()``.
 
         ``None`` (sin identidad ni contexto: scheduler, ``[bg-N]``, tests) →
         ``(None, None)``, el recuerdo "global".
         """
-        identidad = self._get_identidad()
-        if identidad is None:
+        identity = self._get_identity()
+        if identity is None:
             return None, None
-        return identidad.channel, identidad.chat_id
+        return identity.channel, identity.chat_id
 
     # -- despacho -------------------------------------------------------
 
@@ -178,10 +178,10 @@ class MemoryTool(ITool):
                 "in the agent config to enable live memory capture."
             )
 
-        if operation not in self._operaciones_validas:
+        if operation not in self._valid_operations:
             return self._fail(
                 f"Unknown operation '{operation}'. Valid operations: "
-                f"{', '.join(self._operaciones_validas)}."
+                f"{', '.join(self._valid_operations)}."
             )
 
         try:
@@ -512,13 +512,13 @@ def _build_description(capture_enabled: bool) -> str:
     return base
 
 
-def _build_parameters_schema(operaciones_validas: tuple[str, ...]) -> dict:
+def _build_parameters_schema(valid_operations: tuple[str, ...]) -> dict:
     return {
         "type": "object",
         "properties": {
             "operation": {
                 "type": "string",
-                "enum": list(operaciones_validas),
+                "enum": list(valid_operations),
                 "description": "Operation to perform.",
             },
             "query": {

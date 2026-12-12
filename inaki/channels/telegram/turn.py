@@ -21,9 +21,9 @@ from telegram.ext import Application
 
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.port import BroadcastReceiver
-from inaki.channels.telegram.compuerta import Admision
+from inaki.channels.telegram.identity_gate import Admission
 from inaki.channels.telegram.message_mapper import (
-    _TIPOS_GRUPO,
+    _GROUP_TYPES,
     _safe_optional_str,
     compose_sender_identity,
     send_html_or_plain,
@@ -78,7 +78,7 @@ class TurnRunner:
         self,
         update: Update,
         user_input: str | None,
-        admision: Admision,
+        admission: Admission,
         chat_type: str = "private",
         extra_sections: list[str] | None = None,
     ) -> None:
@@ -87,7 +87,7 @@ class TurnRunner:
         Args:
             update: Update de Telegram.
             admision: Veredicto de la compuerta de identidad: con quién se etiqueta el turno y
-                si el remitente es operador. Sale de ``CompuertaTelegram.admitir``.
+                si el remitente es operador. Sale de ``TelegramGate.admit``.
             user_input: Texto ya formateado para el LLM (con prefijo de usuario si es grupo).
                 Si es ``None``, ``run_agent.execute`` deriva la query del trailing batch
                 ``role=user`` del historial (modo history-derived). Usado por el handler
@@ -102,21 +102,21 @@ class TurnRunner:
         if chat is None or user is None or message is None:
             return
         chat_id = chat.id
-        es_grupo = chat_type in _TIPOS_GRUPO
+        is_group = chat_type in _GROUP_TYPES
         # Veredicto de privilegio (privado ∧ vinculado ∧ rol operador): la compuerta
         # DECIDE, el kernel hace cumplir. Entra por ``execute()`` (no por
         # ``ChannelContext``) para que un hijo delegado no lo herede.
-        es_operador = admision.es_operador
-        secciones: list[str] = list(extra_sections or [])
+        is_operator = admission.is_operator
+        sections: list[str] = list(extra_sections or [])
 
         # Inyectar contexto de broadcast si hay receiver y es un grupo.
-        if es_grupo and self._receiver is not None:
+        if is_group and self._receiver is not None:
             rendered = self._receiver.render(str(chat_id))
             if rendered:
-                secciones.insert(0, rendered)
+                sections.insert(0, rendered)
 
         # Inyectar secciones adicionales en el use case ANTES de execute().
-        self._ports.run_agent.set_extra_system_sections([s for s in secciones if s])
+        self._ports.run_agent.set_extra_system_sections([s for s in sections if s])
 
         # Identidad del remitente — hay UN único humano emisor que disparó este
         # ``execute()`` (privado; los grupos van por el buffer), así que
@@ -149,7 +149,7 @@ class TurnRunner:
         # los otros bots del grupo no verían la respuesta. Alineado con run_group.
         live_sink: IIntermediateSink | None = (
             OutboundIntermediateSink(self._ports.channel_outbound, str(chat_id))
-            if not es_grupo and self._ports.channel_outbound is not None
+            if not is_group and self._ports.channel_outbound is not None
             else None
         )
         # In-flight-message-injection: para chats PRIVADOS, si ya hay un turno
@@ -160,22 +160,22 @@ class TurnRunner:
         # aplica (SCN-IFI-13/14 del spec).
         agent_id = self._ports.run_agent.get_agent_info().id
         scope = (agent_id, "telegram", str(chat_id))
-        skip_marker_value = SKIP_MARKER if (self._behavior == "autonomous" and es_grupo) else None
+        skip_marker_value = SKIP_MARKER if (self._behavior == "autonomous" and is_group) else None
 
         # Si es grupo o si user_input is None (modo history-derived: foto enriquecida)
         # → saltar el branch in-flight y caer en el flow legacy.
-        use_inflight_routing = not es_grupo and user_input is not None
+        use_inflight_routing = not is_group and user_input is not None
 
         # El scope (channel, chat_id) se deriva de turn_ctx dentro de execute —
         # una sola fuente de verdad, sin estado compartido entre turnos.
-        async def _ejecutar_turno() -> str:
+        async def _execute_turn() -> str:
             return await self._ports.run_agent.execute(
                 user_input,
                 intermediate_sink=live_sink,
                 ctx=turn_ctx,
                 skip_marker=skip_marker_value,
-                es_operador=es_operador,
-                identidad=admision.identidad,
+                is_operator=is_operator,
+                identity=admission.identity,
             )
 
         try:
@@ -186,7 +186,7 @@ class TurnRunner:
                     history=self._ports.history,
                     scope=scope,
                     message=user_input,
-                    execute=_ejecutar_turno,
+                    execute=_execute_turn,
                 )
                 if not result.executed:
                     # Scope ocupado por otro turno: el helper ya persistió el
@@ -196,13 +196,13 @@ class TurnRunner:
                 response = result.reply
             else:
                 # Flow legacy (grupo o history-derived): sin slot, turno directo.
-                response = await _ejecutar_turno()
+                response = await _execute_turn()
 
             # Marcador __SKIP__ — solo aplica en modo autónomo en grupos. Detección
             # TOLERANTE: puede aparecer en cualquier parte de la respuesta (los LLMs
             # suelen agregar pre/post-amble). Cualquier ocurrencia suprime el envío
             # y el broadcast; el use case aplica la misma regla para no persistir.
-            if self._behavior == "autonomous" and es_grupo and is_skip_response(response):
+            if self._behavior == "autonomous" and is_group and is_skip_response(response):
                 logger.debug(
                     "autonomous_skip detectado (agent=%s, chat_id=%s)", self._agent_id, chat_id
                 )
@@ -213,7 +213,7 @@ class TurnRunner:
             )
 
             # Emitir broadcast DESPUÉS del reply, solo para grupos, fire-and-forget.
-            if es_grupo:
+            if is_group:
                 asyncio.ensure_future(
                     self._egress.emit(
                         event_type="assistant_response", chat_id=str(chat_id), content=response
@@ -250,7 +250,7 @@ class TurnRunner:
         chat_type: str,
         last_sender: dict[str, str | None],
         *,
-        consulta: str | None = None,
+        query: str | None = None,
     ) -> bool:
         """Flush de un grupo: construye la respuesta desde el historial y la envía.
 
@@ -270,17 +270,17 @@ class TurnRunner:
         es el trailing batch entero.
         """
         chat_id_int = int(chat_id_str)
-        secciones: list[str] = []
+        sections: list[str] = []
 
         if self._receiver is not None:
             rendered = self._receiver.render(chat_id_str)
             if rendered:
-                secciones.append(rendered)
+                sections.append(rendered)
 
         if self._behavior == "autonomous":
-            secciones.append(_AUTONOMOUS_SECTION)
+            sections.append(_AUTONOMOUS_SECTION)
 
-        self._ports.run_agent.set_extra_system_sections([s for s in secciones if s])
+        self._ports.run_agent.set_extra_system_sections([s for s in sections if s])
         turn_ctx = ChannelContext(
             channel_type="telegram",
             user_id=self._agent_id,
@@ -295,7 +295,7 @@ class TurnRunner:
             response = await self._ports.run_agent.execute(
                 ctx=turn_ctx,
                 skip_marker=SKIP_MARKER if self._behavior == "autonomous" else None,
-                query=consulta,
+                query=query,
             )
 
             if not response:

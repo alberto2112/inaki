@@ -27,12 +27,12 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from inaki.channels.rest.routers.deps import check_admin_auth
-from inaki.config.introspection import CampoDelSchema
+from inaki.config.introspection import SchemaField
 from inaki.config.ports import LayerName
-from inaki.config.use_cases.apply_changes import ConfigInvalidaError
-from inaki.config.use_cases.manage_agents import EntidadEnUsoError
+from inaki.config.use_cases.apply_changes import InvalidConfigError
+from inaki.config.use_cases.manage_agents import EntityInUseError
 from inaki.config.wiring import ConfigWeb
-from inaki.shared.errors import AgentNotFoundError, AgentYaExisteError
+from inaki.shared.errors import AgentNotFoundError, AgentAlreadyExistsError
 
 router = APIRouter(prefix="/admin/config", tags=["config"])
 
@@ -44,7 +44,7 @@ def _web(request: Request) -> ConfigWeb:
     return web
 
 
-class NuevoAgenteRequest(BaseModel):
+class NewAgentRequest(BaseModel):
     agent_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_-]+$")
     name: str = Field(min_length=1)
     description: str = ""
@@ -58,171 +58,167 @@ class ProviderRequest(BaseModel):
     api_key: str | None = Field(default=None, description="write-only; vacío = no tocar")
 
 
-def _422_config_invalida(exc: ConfigInvalidaError) -> HTTPException:
+def _422_invalid_config(exc: InvalidConfigError) -> HTTPException:
     # La capa ya volvió a su snapshot (o el fichero nuevo se borró): el mensaje es
     # el del loader, accionable.
     return HTTPException(status_code=422, detail={"error": "config_invalida", "mensaje": str(exc)})
 
 
-class CambiosRequest(BaseModel):
+class ChangesRequest(BaseModel):
     layer: str = Field(description="global | agent | sub_agent")
     agent_id: str | None = None
     cambios: dict[str, Any] = Field(default_factory=dict, description="path punteado → valor")
     heredar: list[str] = Field(default_factory=list, description="paths que vuelven a heredar")
 
 
-def _metadata_por_path(schema: list[CampoDelSchema]) -> dict[str, CampoDelSchema]:
+def _metadata_by_path(schema: list[SchemaField]) -> dict[str, SchemaField]:
     return {c.path: c for c in schema}
 
 
-def _buscar_metadata(path: str, exactos: dict[str, CampoDelSchema]) -> CampoDelSchema | None:
+def _find_metadata(path: str, exact: dict[str, SchemaField]) -> SchemaField | None:
     """Match exacto o con comodín por segmento (``providers.*.api_key``)."""
-    if path in exactos:
-        return exactos[path]
-    segmentos = path.split(".")
-    for candidato in exactos.values():
-        if "*" not in candidato.path:
+    if path in exact:
+        return exact[path]
+    segments = path.split(".")
+    for candidate in exact.values():
+        if "*" not in candidate.path:
             continue
-        partes = candidato.path.split(".")
-        if len(partes) == len(segmentos) and all(
-            p == "*" or p == s for p, s in zip(partes, segmentos)
-        ):
-            return candidato
+        parts = candidate.path.split(".")
+        if len(parts) == len(segments) and all(p == "*" or p == s for p, s in zip(parts, segments)):
+            return candidate
     return None
 
 
-def _vista(web: ConfigWeb, agent_id: str | None) -> dict[str, Any]:
-    vista = web.show.execute(agent_id)
-    exactos = _metadata_por_path(web.schema)
-    campos = []
-    for c in vista.campos:
-        meta = _buscar_metadata(c.path, exactos)
-        campos.append(
+def _view(web: ConfigWeb, agent_id: str | None) -> dict[str, Any]:
+    view = web.show.execute(agent_id)
+    exact = _metadata_by_path(web.schema)
+    fields = []
+    for c in view.fields:
+        meta = _find_metadata(c.path, exact)
+        fields.append(
             {
                 "path": c.path,
-                "valor": c.valor,
-                "origen": c.origen,
-                "secreto": c.es_secreto,
-                "configurado": c.configurado,
-                "tipo": meta.tipo if meta else None,
+                "valor": c.value,
+                "origen": c.source,
+                "secreto": c.is_secret,
+                "configurado": c.configured,
+                "tipo": meta.kind if meta else None,
                 "doc": meta.doc if meta else "",
                 "default": meta.default if meta else None,
             }
         )
-    return {"agent": agent_id, "campos": campos}
+    return {"agent": agent_id, "campos": fields}
 
 
 @router.get("/agents", dependencies=[Depends(check_admin_auth)])
-async def listar_agentes(request: Request) -> dict[str, Any]:
-    regulares, subs = _web(request).agentes()
-    return {"agents": regulares, "sub_agents": subs, "daemon": _web(request).daemon}
+async def list_agents(request: Request) -> dict[str, Any]:
+    regular, subs = _web(request).agents()
+    return {"agents": regular, "sub_agents": subs, "daemon": _web(request).daemon}
 
 
 @router.get("/effective", dependencies=[Depends(check_admin_auth)])
-async def config_efectiva(request: Request, agent: str | None = None) -> dict[str, Any]:
+async def effective_config(request: Request, agent: str | None = None) -> dict[str, Any]:
     try:
-        return _vista(_web(request), agent)
+        return _view(_web(request), agent)
     except AgentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.put("/layer", dependencies=[Depends(check_admin_auth)])
-async def editar_capa(body: CambiosRequest, request: Request) -> dict[str, Any]:
+async def edit_layer(body: ChangesRequest, request: Request) -> dict[str, Any]:
     web = _web(request)
     try:
-        capa = LayerName(body.layer)
+        layer = LayerName(body.layer)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"layer inválida: {body.layer!r}") from exc
     try:
-        resultado = web.apply.execute(
-            capa=capa, cambios=body.cambios, heredar=body.heredar, agent_id=body.agent_id
+        result = web.apply.execute(
+            layer=layer, changes=body.cambios, inherit=body.heredar, agent_id=body.agent_id
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except ConfigInvalidaError as exc:
-        raise _422_config_invalida(exc) from exc
-    vista = _vista(web, body.agent_id if capa is not LayerName.GLOBAL else None)
-    return {"cambiados": resultado.cambiados, "heredados": resultado.heredados, **vista}
+    except InvalidConfigError as exc:
+        raise _422_invalid_config(exc) from exc
+    view = _view(web, body.agent_id if layer is not LayerName.GLOBAL else None)
+    return {"cambiados": result.changed, "heredados": result.inherited_fields, **view}
 
 
-def _agentes(web: ConfigWeb) -> dict[str, Any]:
-    regulares, subs = web.agentes()
-    return {"agents": regulares, "sub_agents": subs}
+def _agents(web: ConfigWeb) -> dict[str, Any]:
+    regular, subs = web.agents()
+    return {"agents": regular, "sub_agents": subs}
 
 
 @router.post("/agents", status_code=201, dependencies=[Depends(check_admin_auth)])
-async def crear_agente(body: NuevoAgenteRequest, request: Request) -> dict[str, Any]:
+async def create_agent(body: NewAgentRequest, request: Request) -> dict[str, Any]:
     web = _web(request)
     try:
-        web.manage_agents.crear(
+        web.manage_agents.create(
             body.agent_id,
             body.name,
-            descripcion=body.description,
+            description=body.description,
             system_prompt=body.system_prompt,
-            sub_agente=body.sub_agent,
+            sub_agent=body.sub_agent,
         )
-    except AgentYaExisteError as exc:
+    except AgentAlreadyExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ConfigInvalidaError as exc:
-        raise _422_config_invalida(exc) from exc
-    return {"creado": body.agent_id, **_agentes(web)}
+    except InvalidConfigError as exc:
+        raise _422_invalid_config(exc) from exc
+    return {"creado": body.agent_id, **_agents(web)}
 
 
 @router.delete("/agents/{agent_id}", dependencies=[Depends(check_admin_auth)])
-async def borrar_agente(agent_id: str, request: Request, sub_agent: bool = False) -> dict[str, Any]:
+async def delete_agent(agent_id: str, request: Request, sub_agent: bool = False) -> dict[str, Any]:
     web = _web(request)
     try:
-        web.manage_agents.borrar(agent_id, sub_agente=sub_agent)
+        web.manage_agents.delete(agent_id, sub_agent=sub_agent)
     except AgentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except EntidadEnUsoError as exc:
+    except EntityInUseError as exc:
         raise HTTPException(
             status_code=422, detail={"error": "en_uso", "mensaje": str(exc)}
         ) from exc
-    except ConfigInvalidaError as exc:
-        raise _422_config_invalida(exc) from exc
-    return {"borrado": agent_id, **_agentes(web)}
+    except InvalidConfigError as exc:
+        raise _422_invalid_config(exc) from exc
+    return {"borrado": agent_id, **_agents(web)}
 
 
 def _providers(web: ConfigWeb) -> dict[str, Any]:
     return {
         "providers": [
-            {"key": p.key, "type": p.type, "base_url": p.base_url, "tiene_api_key": p.tiene_api_key}
-            for p in web.manage_providers.listar()
+            {"key": p.key, "type": p.type, "base_url": p.base_url, "tiene_api_key": p.has_api_key}
+            for p in web.manage_providers.list_items()
         ]
     }
 
 
 @router.get("/providers", dependencies=[Depends(check_admin_auth)])
-async def listar_providers(request: Request) -> dict[str, Any]:
+async def list_providers(request: Request) -> dict[str, Any]:
     return _providers(_web(request))
 
 
 @router.put("/providers/{key}", dependencies=[Depends(check_admin_auth)])
-async def guardar_provider(key: str, body: ProviderRequest, request: Request) -> dict[str, Any]:
+async def save_provider(key: str, body: ProviderRequest, request: Request) -> dict[str, Any]:
     web = _web(request)
     try:
-        web.manage_providers.guardar(
-            key, type=body.type, base_url=body.base_url, api_key=body.api_key
-        )
+        web.manage_providers.save(key, type=body.type, base_url=body.base_url, api_key=body.api_key)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except ConfigInvalidaError as exc:
-        raise _422_config_invalida(exc) from exc
+    except InvalidConfigError as exc:
+        raise _422_invalid_config(exc) from exc
     return {"guardado": key, **_providers(web)}
 
 
 @router.delete("/providers/{key}", dependencies=[Depends(check_admin_auth)])
-async def borrar_provider(key: str, request: Request) -> dict[str, Any]:
+async def delete_provider(key: str, request: Request) -> dict[str, Any]:
     web = _web(request)
     try:
-        web.manage_providers.borrar(key)
-    except EntidadEnUsoError as exc:
+        web.manage_providers.delete(key)
+    except EntityInUseError as exc:
         raise HTTPException(
             status_code=422, detail={"error": "en_uso", "mensaje": str(exc)}
         ) from exc
-    except ConfigInvalidaError as exc:
-        raise _422_config_invalida(exc) from exc
+    except InvalidConfigError as exc:
+        raise _422_invalid_config(exc) from exc
     return {"borrado": key, **_providers(web)}
 
 

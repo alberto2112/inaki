@@ -15,7 +15,7 @@ def _write_skill_yaml(path: Path, name: str) -> Path:
     return skill_file
 
 
-async def test_min_score_filtra_skills_por_debajo_del_umbral(tmp_path: Path):
+async def test_min_score_filters_skills_below_threshold(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [1.0]
 
@@ -39,13 +39,13 @@ async def test_min_score_filtra_skills_por_debajo_del_umbral(tmp_path: Path):
     ):
         result = await repo.retrieve([1.0], top_k=10, min_score=0.4)
 
-    nombres = {s.name for s in result}
-    assert "alta" in nombres
-    assert "media" in nombres
-    assert "baja" not in nombres
+    names = {s.name for s in result}
+    assert "alta" in names
+    assert "media" in names
+    assert "baja" not in names
 
 
-async def test_min_score_cero_no_filtra(tmp_path: Path):
+async def test_min_score_zero_no_filters(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [1.0]
 
@@ -63,7 +63,7 @@ async def test_min_score_cero_no_filtra(tmp_path: Path):
     assert len(result) == 2
 
 
-async def test_min_score_combina_con_top_k(tmp_path: Path):
+async def test_min_score_combines_with_top_k(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [1.0]
 
@@ -82,7 +82,7 @@ async def test_min_score_combina_con_top_k(tmp_path: Path):
     assert len(result) == 1
 
 
-async def test_min_score_alto_devuelve_vacio(tmp_path: Path):
+async def test_min_score_high_returns_empty(tmp_path: Path):
     embedder = AsyncMock()
     embedder.embed_passage.return_value = [1.0]
 

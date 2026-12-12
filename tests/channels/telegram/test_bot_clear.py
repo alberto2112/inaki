@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.channels.telegram.ports import TelegramChannelSettings
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def mock_container() -> MagicMock:
     """Mock de AgentContainer con run_agent que expone clear_history()."""
     container = MagicMock()
     container.history.clear_history = AsyncMock(return_value=None)
-    container.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    container.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return container
 
 
@@ -48,7 +48,7 @@ def bot(agent_cfg, mock_container):
         return TelegramBot(settings=agent_cfg, ports=mock_container)
 
 
-async def test_cmd_clear_llama_clear_history_api_publica(bot, mock_container) -> None:
+async def test_cmd_clear_calls_public_clear_history_api(bot, mock_container) -> None:
     """_cmd_clear llama history.clear_history() — la API pública, no el atributo privado."""
     # Preparar update y context
     update = MagicMock()
@@ -63,7 +63,7 @@ async def test_cmd_clear_llama_clear_history_api_publica(bot, mock_container) ->
     update.message.reply_text.assert_awaited_once_with("Historial de este chat limpiado.")
 
 
-async def test_cmd_clear_no_accede_a_historial_privado(bot, mock_container) -> None:
+async def test_cmd_clear_does_not_access_private_history(bot, mock_container) -> None:
     """_cmd_clear NO llama _history.clear() directamente — solo la API pública."""
     update = MagicMock()
     update.effective_user.id = 12345
@@ -76,7 +76,7 @@ async def test_cmd_clear_no_accede_a_historial_privado(bot, mock_container) -> N
     assert not mock_container.run_agent._history.clear.called
 
 
-async def test_cmd_clear_maneja_excepcion(bot, mock_container) -> None:
+async def test_cmd_clear_handles_exception(bot, mock_container) -> None:
     """_cmd_clear captura excepciones y envía mensaje de error."""
     mock_container.history.clear_history.side_effect = RuntimeError("DB fallida")
     update = MagicMock()

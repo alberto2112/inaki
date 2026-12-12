@@ -20,88 +20,88 @@ import pytest
 from inaki.app.reloader import DaemonReloader
 
 
-def _container_falso(nombre: str) -> MagicMock:
-    container = MagicMock(name=nombre)
+def _fake_container(name: str) -> MagicMock:
+    container = MagicMock(name=name)
     container.reloader = DaemonReloader()
     container.startup = AsyncMock()
     container.shutdown = AsyncMock()
     return container
 
 
-async def _canal_eterno() -> None:
+async def _eternal_channel() -> None:
     await asyncio.get_running_loop().create_future()
 
 
-async def test_reload_rebootstrappea_y_sigterm_apaga(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_reload_rebootstraps_and_sigterm_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     from inaki.app import runner as daemon_runner
 
-    inicial = _container_falso("inicial")
-    recargado = _container_falso("recargado")
+    initial = _fake_container("inicial")
+    reloaded = _fake_container("recargado")
     registry = MagicMock()
-    bootstrap_fn = MagicMock(return_value=(recargado, registry))
+    bootstrap_fn = MagicMock(return_value=(reloaded, registry))
 
-    def _tareas_falsas(app_container, _registry):
-        tarea = asyncio.create_task(_canal_eterno(), name=f"canal:{app_container._mock_name}")
-        return [tarea], []
+    def _fake_tasks(app_container, _registry):
+        task = asyncio.create_task(_eternal_channel(), name=f"canal:{app_container._mock_name}")
+        return [task], []
 
-    monkeypatch.setattr(daemon_runner, "_build_channel_tasks", _tareas_falsas)
+    monkeypatch.setattr(daemon_runner, "_build_channel_tasks", _fake_tasks)
 
-    async def _operador() -> None:
+    async def _operator() -> None:
         # Espera a que la primera iteración esté arriba, pide reload, espera a
         # que la segunda arranque y entonces manda SIGTERM.
-        while inicial.startup.await_count == 0:
+        while initial.startup.await_count == 0:
             await asyncio.sleep(0.01)
-        inicial.reloader.request_reload()
-        while recargado.startup.await_count == 0:
+        initial.reloader.request_reload()
+        while reloaded.startup.await_count == 0:
             await asyncio.sleep(0.01)
         os.kill(os.getpid(), signal.SIGTERM)
 
-    operador = asyncio.create_task(_operador())
+    operator = asyncio.create_task(_operator())
     await asyncio.wait_for(
-        daemon_runner.run_daemon(bootstrap_fn, initial=(inicial, registry)), timeout=5
+        daemon_runner.run_daemon(bootstrap_fn, initial=(initial, registry)), timeout=5
     )
-    await operador
+    await operator
 
     bootstrap_fn.assert_called_once()
-    inicial.startup.assert_awaited_once()
-    inicial.shutdown.assert_awaited_once()
-    recargado.startup.assert_awaited_once()
-    recargado.shutdown.assert_awaited_once()
+    initial.startup.assert_awaited_once()
+    initial.shutdown.assert_awaited_once()
+    reloaded.startup.assert_awaited_once()
+    reloaded.shutdown.assert_awaited_once()
 
 
-async def test_reload_con_bootstrap_roto_sale_con_exit_distinto_de_cero(
+async def test_reload_with_broken_bootstrap_exits_nonzero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Un reload cuyo ensamblado falla NO puede terminar con exit 0.
 
     La unidad systemd usa ``Restart=on-failure``: con exit 0 el daemon queda
     muerto en silencio después de un ``/reload``. El caso real: una config que
-    pasa el loader pero que ``ensamblar`` rechaza (``llm.provider`` apuntando a
+    pasa el loader pero que ``assemble`` rechaza (``llm.provider`` apuntando a
     un adapter inexistente).
     """
     from inaki.app import runner as daemon_runner
 
-    inicial = _container_falso("inicial")
+    initial = _fake_container("inicial")
     registry = MagicMock()
     bootstrap_fn = MagicMock(side_effect=ValueError("Proveedor LLM 'nope' no encontrado"))
 
-    def _tareas_falsas(app_container, _registry):
-        tarea = asyncio.create_task(_canal_eterno(), name=f"canal:{app_container._mock_name}")
-        return [tarea], []
+    def _fake_tasks(app_container, _registry):
+        task = asyncio.create_task(_eternal_channel(), name=f"canal:{app_container._mock_name}")
+        return [task], []
 
-    monkeypatch.setattr(daemon_runner, "_build_channel_tasks", _tareas_falsas)
+    monkeypatch.setattr(daemon_runner, "_build_channel_tasks", _fake_tasks)
 
-    async def _operador() -> None:
-        while inicial.startup.await_count == 0:
+    async def _operator() -> None:
+        while initial.startup.await_count == 0:
             await asyncio.sleep(0.01)
-        inicial.reloader.request_reload()
+        initial.reloader.request_reload()
 
-    operador = asyncio.create_task(_operador())
-    with pytest.raises(SystemExit) as salida:
+    operator = asyncio.create_task(_operator())
+    with pytest.raises(SystemExit) as output:
         await asyncio.wait_for(
-            daemon_runner.run_daemon(bootstrap_fn, initial=(inicial, registry)), timeout=5
+            daemon_runner.run_daemon(bootstrap_fn, initial=(initial, registry)), timeout=5
         )
-    await operador
+    await operator
 
-    assert salida.value.code not in (0, None)
-    inicial.shutdown.assert_awaited_once()
+    assert output.value.code not in (0, None)
+    initial.shutdown.assert_awaited_once()

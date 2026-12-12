@@ -27,20 +27,20 @@ def _mk_photo_size(*, bytes_result: bytes, file_size: int | None):
     return ps
 
 
-async def test_mensaje_sin_foto_retorna_none() -> None:
+async def test_message_without_photo_returns_none() -> None:
     msg = _mk_message(photos=[])
     result = await extract_photo_payload(msg)
     assert result is None
 
 
-async def test_mensaje_foto_none_retorna_none() -> None:
+async def test_message_photo_none_returns_none() -> None:
     msg = MagicMock()
     msg.photo = None
     result = await extract_photo_payload(msg)
     assert result is None
 
 
-async def test_foto_unica_retorna_bytes_jpeg() -> None:
+async def test_single_photo_returns_jpeg_bytes() -> None:
     ps = _mk_photo_size(bytes_result=b"jpeg-bytes", file_size=4321)
     msg = _mk_message(photos=[ps])
 
@@ -53,7 +53,7 @@ async def test_foto_unica_retorna_bytes_jpeg() -> None:
     assert size == 4321
 
 
-async def test_selecciona_ultima_foto_mayor_resolucion() -> None:
+async def test_selects_last_highest_resolution_photo() -> None:
     """Telegram envía varias resoluciones ordenadas de menor a mayor. Debe elegir la última."""
     small = _mk_photo_size(bytes_result=b"small", file_size=100)
     large = _mk_photo_size(bytes_result=b"large-hd", file_size=90000)
@@ -65,7 +65,7 @@ async def test_selecciona_ultima_foto_mayor_resolucion() -> None:
     assert data == b"large-hd"
 
 
-async def test_retorna_bytes_no_bytearray() -> None:
+async def test_returns_bytes_not_bytearray() -> None:
     ps = _mk_photo_size(bytes_result=b"\xff\xd8\xff", file_size=3)
     msg = _mk_message(photos=[ps])
 
@@ -75,7 +75,7 @@ async def test_retorna_bytes_no_bytearray() -> None:
     assert isinstance(data, bytes)
 
 
-async def test_file_size_none_se_normaliza_a_cero() -> None:
+async def test_file_size_none_is_normalized_to_zero() -> None:
     ps = _mk_photo_size(bytes_result=b"x", file_size=None)
     msg = _mk_message(photos=[ps])
 

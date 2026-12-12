@@ -47,7 +47,7 @@ def _asst_msg(content: str) -> Message:
 # ---------------------------------------------------------------------------
 
 
-async def test_indices_existen(tmp_path):
+async def test_indexes_exist(tmp_path):
     """Los tres índices requeridos deben aparecer en sqlite_master."""
     import aiosqlite
 
@@ -60,13 +60,13 @@ async def test_indices_existen(tmp_path):
             "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'history'"
         )
 
-    nombres_indices = {row[0] for row in rows}
-    assert "idx_history_agent_channel" in nombres_indices
-    assert "idx_history_uninfused" in nombres_indices
-    assert "idx_history_channel_chat" in nombres_indices
+    index_names = {row[0] for row in rows}
+    assert "idx_history_agent_channel" in index_names
+    assert "idx_history_uninfused" in index_names
+    assert "idx_history_channel_chat" in index_names
 
 
-async def test_columnas_channel_y_chat_id_existen(tmp_path):
+async def test_channel_and_chat_id_columns_exist(tmp_path):
     """Las columnas channel y chat_id deben estar presentes en PRAGMA table_info."""
     import aiosqlite
 
@@ -87,7 +87,7 @@ async def test_columnas_channel_y_chat_id_existen(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-async def test_load_filtrado_channel_y_chat_id(store):
+async def test_load_filtered_channel_and_chat_id(store):
     """load(channel=X, chat_id=Y) retorna solo mensajes con esos valores exactos."""
     await store.append("agente", _user_msg("msg telegram 123"), channel="telegram", chat_id="123")
     await store.append("agente", _user_msg("msg telegram 456"), channel="telegram", chat_id="456")
@@ -98,7 +98,7 @@ async def test_load_filtrado_channel_y_chat_id(store):
     assert msgs[0].content == "msg telegram 123"
 
 
-async def test_load_filtrado_solo_channel(store):
+async def test_load_filtered_only_channel(store):
     """load(channel=X) sin chat_id retorna todos los mensajes de ese canal."""
     await store.append("agente", _user_msg("tg chat A"), channel="telegram", chat_id="A")
     await store.append("agente", _user_msg("tg chat B"), channel="telegram", chat_id="B")
@@ -106,12 +106,12 @@ async def test_load_filtrado_solo_channel(store):
 
     msgs = await store.load("agente", channel="telegram")
     assert len(msgs) == 2
-    contenidos = {m.content for m in msgs}
-    assert "tg chat A" in contenidos
-    assert "tg chat B" in contenidos
+    contents = {m.content for m in msgs}
+    assert "tg chat A" in contents
+    assert "tg chat B" in contents
 
 
-async def test_load_sin_filtros_retorna_todos(store):
+async def test_load_without_filters_returns_all(store):
     """load() sin filtros retorna todos los mensajes del agente."""
     await store.append("agente", _user_msg("msg 1"), channel="telegram", chat_id="123")
     await store.append("agente", _user_msg("msg 2"), channel="cli", chat_id="")
@@ -121,7 +121,7 @@ async def test_load_sin_filtros_retorna_todos(store):
     assert len(msgs) == 3
 
 
-async def test_load_channel_chat_id_no_hay_mensajes_retorna_lista_vacia(store):
+async def test_load_channel_chat_id_no_messages_returns_empty_list(store):
     """load() con filtros que no coinciden con ningún mensaje retorna []."""
     await store.append("agente", _user_msg("en otro canal"), channel="telegram", chat_id="111")
 
@@ -134,7 +134,7 @@ async def test_load_channel_chat_id_no_hay_mensajes_retorna_lista_vacia(store):
 # ---------------------------------------------------------------------------
 
 
-async def test_separacion_entre_agents(store):
+async def test_separation_between_agents(store):
     """Mensajes de distintos agents no se mezclan."""
     await store.append("agente_1", _user_msg("de agente 1"), channel="telegram", chat_id="c")
     await store.append("agente_2", _user_msg("de agente 2"), channel="telegram", chat_id="c")
@@ -153,33 +153,33 @@ async def test_separacion_entre_agents(store):
 # ---------------------------------------------------------------------------
 
 
-async def _contenidos(store, channels=None) -> list[str]:
-    lotes = await store.load_uninfused_por_identidad("agente", channels=channels)
-    return [m.content for lote in lotes for m in lote.mensajes]
+async def _contents(store, channels=None) -> list[str]:
+    batches = await store.load_uninfused_by_identity("agente", channels=channels)
+    return [m.content for batch in batches for m in batch.messages]
 
 
-async def test_load_uninfused_con_channels(store):
+async def test_load_uninfused_with_channels(store):
     """Con channels=['telegram'] retorna solo mensajes de ese canal."""
     await store.append("agente", _user_msg("tg msg"), channel="telegram", chat_id="1")
     await store.append("agente", _user_msg("cli msg"), channel="cli", chat_id="")
 
-    assert await _contenidos(store, channels=["telegram"]) == ["tg msg"]
+    assert await _contents(store, channels=["telegram"]) == ["tg msg"]
 
 
-async def test_load_uninfused_sin_channels_retorna_todos(store):
+async def test_load_uninfused_without_channels_returns_all(store):
     """Sin channels retorna todos los mensajes no infused del agente."""
     await store.append("agente", _user_msg("tg msg"), channel="telegram", chat_id="1")
     await store.append("agente", _user_msg("cli msg"), channel="cli", chat_id="")
 
-    assert len(await _contenidos(store)) == 2
+    assert len(await _contents(store)) == 2
 
 
-async def test_load_uninfused_excluye_infused(store):
+async def test_load_uninfused_excludes_infused(store):
     """No retorna mensajes ya marcados como infused."""
-    id_viejo = await store.append(
+    old_id = await store.append(
         "agente", _user_msg("para infusar"), channel="telegram", chat_id="1"
     )
-    await store.mark_infused_ids("agente", [id_viejo])
+    await store.mark_infused_ids("agente", [old_id])
     await store.append("agente", _user_msg("nuevo"), channel="telegram", chat_id="1")
 
-    assert await _contenidos(store) == ["nuevo"]
+    assert await _contents(store) == ["nuevo"]

@@ -17,51 +17,51 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from inaki.channels.gateway.auth import (
-    CANAL,
-    Autenticado,
-    Autenticador,
-    NoAutenticadoError,
-    generar_device_id,
-    generar_token_dispositivo,
+    CHANNEL,
+    Authenticated,
+    Authenticator,
+    UnauthenticatedError,
+    generate_device_id,
+    generate_device_token,
     hash_token,
 )
-from inaki.channels.gateway.adjuntos_efimeros import AlmacenEfimero
-from inaki.channels.gateway.borrado import ESPERA_TURNO_SEGUNDOS, ServicioBorrado
-from inaki.channels.gateway.dispositivos import CentralDeDispositivos
-from inaki.channels.gateway.efimeros import GestorEfimeros
-from inaki.channels.gateway.errores import ErrorApi
-from inaki.channels.gateway.ficheros import AlmacenFicheros, SqliteFicheros
-from inaki.channels.gateway.hub import HubEventos
-from inaki.channels.gateway.media import ServicioMedia
-from inaki.channels.gateway.ports import AgenteAlcanzable
-from inaki.channels.gateway.ratelimit import LimitadorPorIp
-from inaki.channels.gateway.rutas_dispositivo import registrar_rutas_dispositivo
-from inaki.channels.gateway.rutas_efimeras import registrar_rutas_efimeras
-from inaki.channels.gateway.rutas_ficheros import registrar_rutas_ficheros
-from inaki.channels.gateway.rutas_sesiones import registrar_rutas_sesiones
-from inaki.channels.gateway.servicio import ServicioSesiones
-from inaki.channels.gateway.sesiones import SqliteSesiones
-from inaki.channels.gateway.store import SqliteDispositivos
-from inaki.channels.gateway.turnos import GestorTurnos
-from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.channels.gateway.ephemeral_attachments import EphemeralStore
+from inaki.channels.gateway.deletion import TURN_WAIT_SECONDS, DeletionService
+from inaki.channels.gateway.devices import DeviceHub
+from inaki.channels.gateway.ephemerals import EphemeralManager
+from inaki.channels.gateway.errors import ErrorApi
+from inaki.channels.gateway.files import FileStore, SqliteFiles
+from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.media import MediaService
+from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.rate_limit import IpLimiter
+from inaki.channels.gateway.device_routes import register_device_routes
+from inaki.channels.gateway.ephemeral_routes import register_ephemeral_routes
+from inaki.channels.gateway.file_routes import register_file_routes
+from inaki.channels.gateway.session_routes import register_session_routes
+from inaki.channels.gateway.service import SessionService
+from inaki.channels.gateway.sessions import SqliteSessions
+from inaki.channels.gateway.store import SqliteDevices
+from inaki.channels.gateway.turns import TurnManager
+from inaki.kernel.domain.identity import ResolvedUser
 from inaki.kernel.ports.identity_port import IIdentityGate
-from inaki.shared.errors import CanjesAgotadosError, TokenInvalidoError
+from inaki.shared.errors import RedemptionsExhaustedError, InvalidTokenError
 
 logger = logging.getLogger(__name__)
 
-PAIR_LIMIT_POR_MINUTO = 10
-PAIR_FALLIDOS_POR_IP = 5
+PAIR_LIMIT_PER_MINUTE = 10
+PAIR_FAILURES_PER_IP = 5
 """Canjes fallidos por IP y por hora. La identidad acota los fallos POR PUERTA, pero acá
 cada intento estrena un ``device_id``: sin este tope su contador nunca subiría."""
-PAIR_FALLIDOS_GLOBAL = 30
+PAIR_FAILURES_GLOBAL = 30
 """Canjes fallidos por hora en TOTAL: frena a quien rota de IP. Emparejar es raro; un
 ataque deja el emparejamiento en pausa una hora, no expone tokens."""
 """Tope fijo de ``/v1/pair`` por IP: encima del límite de canjes fallidos de la identidad."""
 
 
-def _error(status: int, error: str, detalle: str, **headers: str) -> JSONResponse:
+def _error(status: int, error: str, detail: str, **headers: str) -> JSONResponse:
     return JSONResponse(
-        {"error": error, "detalle": detalle}, status_code=status, headers=headers or None
+        {"error": error, "detalle": detail}, status_code=status, headers=headers or None
     )
 
 
@@ -72,114 +72,110 @@ class PairRequest(BaseModel):
     nombre_dispositivo: str = Field(min_length=1, max_length=100)
 
 
-_TODOS = "*"
+_ALL = "*"
 """Clave del contador global de canjes fallidos."""
 
 
-def ip_del_cliente(request: Request, *, confiar_cf: bool = True) -> str:
+def client_ip(request: Request, *, trust_cf: bool = True) -> str:
     """``CF-Connecting-IP`` si viene y se confía en ella (cloudflared local), si no el socket.
 
     Con el listener en una interfaz pública la cabecera la pone cualquiera:
     ``confiar_cf=False`` la ignora.
     """
-    cf = request.headers.get("CF-Connecting-IP") if confiar_cf else None
+    cf = request.headers.get("CF-Connecting-IP") if trust_cf else None
     if cf and cf.strip():
         return cf.strip()
     return request.client.host if request.client else "desconocida"
 
 
-def _usuario_json(usuario: UsuarioResuelto) -> dict[str, str]:
-    return {"id": usuario.usuario_id, "nombre": usuario.nombre, "rol": usuario.rol.value}
+def _user_json(user: ResolvedUser) -> dict[str, str]:
+    return {"id": user.user_id, "nombre": user.name, "rol": user.role.value}
 
 
-def _agentes_json(
-    usuario: UsuarioResuelto, agentes: Mapping[str, AgenteAlcanzable]
-) -> list[dict[str, str]]:
+def _agents_json(user: ResolvedUser, agents: Mapping[str, ReachableAgent]) -> list[dict[str, str]]:
     """Agentes que declaran el canal Y el usuario tiene permitidos, ordenados por id."""
-    resultado = []
-    for agent_id in sorted(agentes):
-        if not usuario.permite(agent_id):
+    result = []
+    for agent_id in sorted(agents):
+        if not user.allows(agent_id):
             continue
-        cfg = agentes[agent_id].agent_config
-        resultado.append({"id": cfg.id, "nombre": cfg.name, "descripcion": cfg.description})
-    return resultado
+        cfg = agents[agent_id].agent_config
+        result.append({"id": cfg.id, "nombre": cfg.name, "descripcion": cfg.description})
+    return result
 
 
 def create_app(
     *,
-    store: SqliteDispositivos,
+    store: SqliteDevices,
     identity_gate: IIdentityGate,
-    agentes: Mapping[str, AgenteAlcanzable],
+    agents: Mapping[str, ReachableAgent],
     rate_limit_per_minute: int,
-    pair_limit_per_minute: int = PAIR_LIMIT_POR_MINUTO,
-    pair_fallidos_por_ip: int = PAIR_FALLIDOS_POR_IP,
-    pair_fallidos_global: int = PAIR_FALLIDOS_GLOBAL,
-    sesiones: SqliteSesiones | None = None,
-    hub: HubEventos | None = None,
-    servicio: ServicioSesiones | None = None,
-    turnos: GestorTurnos | None = None,
-    efimeros: GestorEfimeros | None = None,
-    dispositivos: CentralDeDispositivos | None = None,
+    pair_limit_per_minute: int = PAIR_LIMIT_PER_MINUTE,
+    pair_failures_per_ip: int = PAIR_FAILURES_PER_IP,
+    pair_failures_global: int = PAIR_FAILURES_GLOBAL,
+    sessions: SqliteSessions | None = None,
+    hub: EventHub | None = None,
+    service: SessionService | None = None,
+    turns: TurnManager | None = None,
+    ephemerals: EphemeralManager | None = None,
+    devices: DeviceHub | None = None,
     sse_heartbeat_seconds: float = 20,
-    almacen: AlmacenFicheros | None = None,
+    file_store: FileStore | None = None,
     max_upload_mb: int = 50,
-    espera_borrado: float = ESPERA_TURNO_SEGUNDOS,
-    confiar_cf_connecting_ip: bool = True,
+    delete_wait: float = TURN_WAIT_SECONDS,
+    trust_cf_connecting_ip: bool = True,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.gateway``."""
-    if not agentes:
+    if not agents:
         raise ValueError("El canal gateway necesita al menos un agente que declare el canal.")
 
     app = FastAPI(title="Inaki Gateway", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
     # Por defecto comparten ``gateway.db`` con los dispositivos; el canal inyecta los suyos
     # para poder parar el hub y su purga en ``stop()``.
-    sesiones = sesiones or SqliteSesiones(store.ruta)
-    hub = hub or HubEventos(sesiones, retencion_horas=72)
-    servicio = servicio or ServicioSesiones(sesiones, hub)
-    almacen = almacen or AlmacenFicheros(SqliteFicheros(store.ruta))
-    turnos = turnos or GestorTurnos(
-        sesiones=sesiones, hub=hub, agentes=agentes, ficheros=almacen.ficheros
+    sessions = sessions or SqliteSessions(store.path)
+    hub = hub or EventHub(sessions, retention_hours=72)
+    service = service or SessionService(sessions, hub)
+    file_store = file_store or FileStore(SqliteFiles(store.path))
+    turns = turns or TurnManager(sessions=sessions, hub=hub, agents=agents, files=file_store.files)
+    ephemerals = ephemerals or EphemeralManager(
+        agents=agents, file_store=EphemeralStore(), sse_heartbeat_seconds=sse_heartbeat_seconds
     )
-    efimeros = efimeros or GestorEfimeros(
-        agentes=agentes, almacen=AlmacenEfimero(), sse_heartbeat_seconds=sse_heartbeat_seconds
-    )
-    app.state.efimeros = efimeros
-    dispositivos = dispositivos or CentralDeDispositivos(hub)
-    app.state.dispositivos = dispositivos
-    app.state.sesiones = sesiones
-    app.state.almacen = almacen
-    app.state.ficheros = almacen.ficheros
+    app.state.ephemerals = ephemerals
+    devices = devices or DeviceHub(hub)
+    app.state.devices = devices
+    app.state.sessions = sessions
+    app.state.file_store = file_store
+    app.state.files = file_store.files
     app.state.hub = hub
-    app.state.turnos = turnos
-    autenticador = Autenticador(store, identity_gate)
-    limite_global = LimitadorPorIp(rate_limit_per_minute)
-    limite_pair = LimitadorPorIp(pair_limit_per_minute)
-    fallos_por_ip = LimitadorPorIp(pair_fallidos_por_ip, ventana=3600.0)
-    fallos_global = LimitadorPorIp(pair_fallidos_global, ventana=3600.0)
-    # ``canjear`` exige un ``agent_id``, y solo lo usa para elegir qué agente entrega el
+    app.state.turns = turns
+    authenticator = Authenticator(store, identity_gate)
+    global_limit = IpLimiter(rate_limit_per_minute)
+    pair_limit = IpLimiter(pair_limit_per_minute)
+    failures_per_ip = IpLimiter(pair_failures_per_ip, window=3600.0)
+    global_failures = IpLimiter(pair_failures_global, window=3600.0)
+    # ``redeem`` exige un ``agent_id``, y solo lo usa para elegir qué agente entrega el
     # aviso "nueva puerta vinculada" a las otras puertas del usuario. Cualquiera de los
     # que declaran el canal sirve: tomamos el primero por orden para que sea determinista.
-    agente_de_aviso = sorted(agentes)[0]
+    warning_agent = sorted(agents)[0]
 
     @app.middleware("http")
     async def _rate_limit(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        ip = ip_del_cliente(request, confiar_cf=confiar_cf_connecting_ip)
-        if not limite_global.permitir(ip):
+        ip = client_ip(request, trust_cf=trust_cf_connecting_ip)
+        if not global_limit.allow(ip):
             return _error(
                 429,
                 "limite_excedido",
                 "Demasiadas peticiones: reintentá en unos segundos.",
-                **{"Retry-After": str(limite_global.segundos_para_reintentar(ip))},
+                **{"Retry-After": str(global_limit.seconds_to_retry(ip))},
             )
-        if request.url.path == "/v1/pair" and not limite_pair.permitir(ip):
+        if request.url.path == "/v1/pair" and not pair_limit.allow(ip):
             return _error(
                 429,
                 "limite_excedido",
                 "Demasiados intentos de emparejar: reintentá en unos minutos.",
-                **{"Retry-After": str(limite_pair.segundos_para_reintentar(ip))},
+                **{"Retry-After": str(pair_limit.seconds_to_retry(ip))},
             )
         return await call_next(request)
 
@@ -187,11 +183,11 @@ def create_app(
     async def _h_error_api(_: Request, exc: ErrorApi) -> JSONResponse:
         # La forma estable ``{error, detalle}`` más los campos extra del error (``pendientes``).
         return JSONResponse(
-            {"error": exc.error, "detalle": exc.detalle, **exc.extra}, status_code=exc.status
+            {"error": exc.error, "detalle": exc.detail, **exc.extra}, status_code=exc.status
         )
 
-    @app.exception_handler(NoAutenticadoError)
-    async def _h_no_autenticado(_: Request, exc: NoAutenticadoError) -> JSONResponse:
+    @app.exception_handler(UnauthenticatedError)
+    async def _h_unauthenticated(_: Request, exc: UnauthenticatedError) -> JSONResponse:
         return _error(
             401, "no_autenticado", str(exc), **{"WWW-Authenticate": "Bearer"}
         )  # mensaje propio, escrito arriba: nunca el de una excepción ajena
@@ -205,106 +201,106 @@ def create_app(
         return _error(exc.status_code, "error_http", "La petición no se pudo atender.")
 
     @app.exception_handler(RequestValidationError)
-    async def _h_validacion(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def _h_validation(_: Request, exc: RequestValidationError) -> JSONResponse:
         # Solo campo y motivo: el ``input`` echado podría ser un token.
-        campos = "; ".join(
+        fields = "; ".join(
             f"{'.'.join(str(p) for p in e['loc'] if p != 'body')}: {e['msg']}" for e in exc.errors()
         )
-        return _error(422, "solicitud_invalida", campos or "El cuerpo de la petición no es válido.")
+        return _error(422, "solicitud_invalida", fields or "El cuerpo de la petición no es válido.")
 
     @app.exception_handler(Exception)
-    async def _h_inesperado(_: Request, exc: Exception) -> JSONResponse:
+    async def _h_unexpected(_: Request, exc: Exception) -> JSONResponse:
         # El texto de la excepción no sale: solo su clase, al log del operador.
         logger.error("Error inesperado en el canal gateway: %s", type(exc).__name__, exc_info=exc)
         return _error(500, "error_interno", "Error interno del servidor.")
 
-    async def autenticado(request: Request) -> Autenticado:
-        return await autenticador.autenticar(request.headers.get("Authorization"))
+    async def authenticated(request: Request) -> Authenticated:
+        return await authenticator.authenticate(request.headers.get("Authorization"))
 
     @app.post("/v1/pair")
-    async def pair(cuerpo: PairRequest, request: Request) -> dict[str, Any]:
-        ip = ip_del_cliente(request, confiar_cf=confiar_cf_connecting_ip)
+    async def pair(body: PairRequest, request: Request) -> dict[str, Any]:
+        ip = client_ip(request, trust_cf=trust_cf_connecting_ip)
         # Reservar el fallo ANTES del await (como la identidad): una ráfaga concurrente
         # no supera el tope mientras espera. Si el canje no fue un fallo, se libera.
-        marca_ip = fallos_por_ip.reservar(ip)
-        marca_global = fallos_global.reservar(_TODOS) if marca_ip is not None else None
-        if marca_ip is None or marca_global is None:
-            if marca_ip is not None:
-                fallos_por_ip.liberar(ip, marca_ip)
+        ip_mark = failures_per_ip.reserve(ip)
+        global_mark = global_failures.reserve(_ALL) if ip_mark is not None else None
+        if ip_mark is None or global_mark is None:
+            if ip_mark is not None:
+                failures_per_ip.release(ip, ip_mark)
             raise ErrorApi(429, "canjes_agotados", "Demasiados intentos fallidos: probá más tarde.")
 
-        def _no_fue_fallo() -> None:
-            fallos_por_ip.liberar(ip, marca_ip)
-            fallos_global.liberar(_TODOS, marca_global)
+        def _was_not_failure() -> None:
+            failures_per_ip.release(ip, ip_mark)
+            global_failures.release(_ALL, global_mark)
 
-        device_id = generar_device_id()
-        token_dispositivo = generar_token_dispositivo()
+        device_id = generate_device_id()
+        device_token = generate_device_token()
         # La fila se crea ANTES de canjear: si el canje falla se borra, y si el canje
         # sale bien nunca queda un vínculo sin su cerradura.
-        await store.crear(device_id, cuerpo.nombre_dispositivo, hash_token(token_dispositivo))
+        await store.create(device_id, body.nombre_dispositivo, hash_token(device_token))
         try:
-            usuario = await identity_gate.canjear(
-                cuerpo.token_registro,
-                CANAL,
+            user = await identity_gate.redeem(
+                body.token_registro,
+                CHANNEL,
                 device_id,
-                cuerpo.nombre_dispositivo,
-                agent_id=agente_de_aviso,
+                body.nombre_dispositivo,
+                agent_id=warning_agent,
             )
-        except TokenInvalidoError:
-            await store.borrar(device_id)
+        except InvalidTokenError:
+            await store.delete(device_id)
             raise ErrorApi(
                 401, "token_invalido", "El token de registro no existe, venció o ya se usó."
             ) from None
-        except CanjesAgotadosError:
-            _no_fue_fallo()  # ya lo contó la identidad
-            await store.borrar(device_id)
+        except RedemptionsExhaustedError:
+            _was_not_failure()  # ya lo contó la identidad
+            await store.delete(device_id)
             raise ErrorApi(
                 429, "canjes_agotados", "Demasiados intentos fallidos: probá más tarde."
             ) from None
         except BaseException:
-            _no_fue_fallo()  # un fallo del almacén no se le cobra al cliente
-            await store.borrar(device_id)
+            _was_not_failure()  # un fallo del almacén no se le cobra al cliente
+            await store.delete(device_id)
             raise
-        _no_fue_fallo()
-        logger.info("Dispositivo emparejado: %s (usuario %s)", device_id, usuario.usuario_id)
+        _was_not_failure()
+        logger.info("Dispositivo emparejado: %s (usuario %s)", device_id, user.user_id)
         return {
-            "token_dispositivo": token_dispositivo,
+            "token_dispositivo": device_token,
             "device_id": device_id,
-            "usuario": _usuario_json(usuario),
-            "agentes": _agentes_json(usuario, agentes),
+            "usuario": _user_json(user),
+            "agentes": _agents_json(user, agents),
         }
 
     @app.get("/v1/me")
-    async def me(auth: Autenticado = Depends(autenticado)) -> dict[str, Any]:
+    async def me(auth: Authenticated = Depends(authenticated)) -> dict[str, Any]:
         return {
-            "usuario": _usuario_json(auth.usuario),
-            "agentes": _agentes_json(auth.usuario, agentes),
+            "usuario": _user_json(auth.user),
+            "agentes": _agents_json(auth.user, agents),
         }
 
-    registrar_rutas_sesiones(
+    register_session_routes(
         app,
-        autenticado=autenticado,
+        authenticated=authenticated,
         identity_gate=identity_gate,
-        agentes=agentes,
-        servicio=servicio,
-        turnos=turnos,
+        agents=agents,
+        service=service,
+        turns=turns,
         hub=hub,
         sse_heartbeat_seconds=sse_heartbeat_seconds,
-        media=ServicioMedia(agentes=agentes, almacen=almacen, turnos=turnos),
-        ficheros=almacen.ficheros,
+        media=MediaService(agents=agents, file_store=file_store, turns=turns),
+        files=file_store.files,
         max_upload_mb=max_upload_mb,
-        borrado=ServicioBorrado(
-            sesiones=sesiones,
-            ficheros=almacen.ficheros,
+        deletion=DeletionService(
+            sessions=sessions,
+            files=file_store.files,
             hub=hub,
-            turnos=turnos,
-            agentes=agentes,
-            espera_turno=espera_borrado,
+            turns=turns,
+            agents=agents,
+            turn_wait=delete_wait,
         ),
     )
-    registrar_rutas_ficheros(app, autenticado=autenticado, ficheros=almacen.ficheros)
-    registrar_rutas_efimeras(
-        app, autenticado=autenticado, efimeros=efimeros, max_upload_mb=max_upload_mb
+    register_file_routes(app, authenticated=authenticated, files=file_store.files)
+    register_ephemeral_routes(
+        app, authenticated=authenticated, ephemerals=ephemerals, max_upload_mb=max_upload_mb
     )
-    registrar_rutas_dispositivo(app, autenticado=autenticado, central=dispositivos)
+    register_device_routes(app, authenticated=authenticated, central=devices)
     return app

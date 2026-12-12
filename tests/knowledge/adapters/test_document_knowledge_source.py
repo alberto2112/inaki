@@ -22,8 +22,8 @@ def _make_vec(val: float, dim: int = 384) -> list[float]:
     vec = [0.0] * dim
     vec[0] = val
     # normalizar
-    norma = (sum(x**2 for x in vec)) ** 0.5 or 1.0
-    return [x / norma for x in vec]
+    norm = (sum(x**2 for x in vec)) ** 0.5 or 1.0
+    return [x / norm for x in vec]
 
 
 def _make_embedder(vector: list[float]) -> MagicMock:
@@ -34,7 +34,7 @@ def _make_embedder(vector: list[float]) -> MagicMock:
 
 
 class TestDocumentKnowledgeSourceIndex:
-    async def test_index_archivos_nuevos(self, tmp_path: Path) -> None:
+    async def test_index_new_files(self, tmp_path: Path) -> None:
         """Los archivos nuevos deben ser indexados y generar chunks."""
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
@@ -67,7 +67,7 @@ class TestDocumentKnowledgeSourceIndex:
         # El embedder debe haber sido llamado al menos una vez
         assert embedder.embed_query.call_count >= 1
 
-    async def test_index_incremental_sin_cambios(self, tmp_path: Path) -> None:
+    async def test_incremental_index_without_changes(self, tmp_path: Path) -> None:
         """Segunda llamada a index() con mtime sin cambio → cero re-embeddings."""
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
@@ -106,7 +106,7 @@ class TestDocumentKnowledgeSourceIndex:
         # No se llamó al embedder de nuevo
         assert embedder.embed_query.call_count == call_count_1
 
-    async def test_index_reindexado_al_cambiar_mtime(self, tmp_path: Path) -> None:
+    async def test_index_reindexed_on_mtime_change(self, tmp_path: Path) -> None:
         """Si el mtime cambia, el archivo debe re-indexarse."""
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
@@ -147,7 +147,7 @@ class TestDocumentKnowledgeSourceIndex:
         # Nuevas llamadas al embedder
         assert embedder.embed_query.call_count > calls_1
 
-    async def test_index_carpeta_inexistente(self, tmp_path: Path) -> None:
+    async def test_index_missing_dir(self, tmp_path: Path) -> None:
         """Si la carpeta no existe, index() retorna stats vacías sin explotar."""
         db_dir = tmp_path / "knowledge"
         db_dir.mkdir(parents=True, exist_ok=True)
@@ -170,7 +170,7 @@ class TestDocumentKnowledgeSourceIndex:
 
 
 class TestDocumentKnowledgeSourceSearch:
-    async def test_search_en_db_vacia(self, tmp_path: Path) -> None:
+    async def test_search_in_empty_db(self, tmp_path: Path) -> None:
         """search() en una DB sin chunks retorna lista vacía."""
         db_dir = tmp_path / "knowledge"
         db_dir.mkdir(parents=True, exist_ok=True)
@@ -187,8 +187,8 @@ class TestDocumentKnowledgeSourceSearch:
         )
         source._db_path = str(db_dir / "empty-src.db")
 
-        resultados = await source.search(vec, top_k=5, min_score=0.0)
-        assert resultados == []
+        results = await source.search(vec, top_k=5, min_score=0.0)
+        assert results == []
 
     async def test_search_round_trip(self, tmp_path: Path) -> None:
         """Tras indexar, search() debe retornar chunks con score."""
@@ -216,15 +216,15 @@ class TestDocumentKnowledgeSourceSearch:
         source._db_path = str(db_dir / "rt-src.db")
 
         await source.index()
-        resultados = await source.search(vec, top_k=5, min_score=0.0)
+        results = await source.search(vec, top_k=5, min_score=0.0)
 
-        assert len(resultados) > 0
-        assert all(r.source_id == "rt-src" for r in resultados)
-        assert all(isinstance(r.content, str) for r in resultados)
+        assert len(results) > 0
+        assert all(r.source_id == "rt-src" for r in results)
+        assert all(isinstance(r.content, str) for r in results)
         # Score entre -1 y 1 (coseno de vectores normalizados ≈ 1 para vectores idénticos)
-        assert all(-1.0 <= r.score <= 1.0 for r in resultados)
+        assert all(-1.0 <= r.score <= 1.0 for r in results)
 
-    async def test_search_min_score_filtra(self, tmp_path: Path) -> None:
+    async def test_search_min_score_filters(self, tmp_path: Path) -> None:
         """min_score alto debe filtrar todos los resultados cuando el score es bajo."""
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
@@ -237,14 +237,14 @@ class TestDocumentKnowledgeSourceSearch:
         vec_index = _make_vec(1.0)
         vec_query = _make_vec(-1.0)
 
-        embedder_index = MagicMock()
-        embedder_index.embed_query = AsyncMock(return_value=vec_index)
+        index_embedder = MagicMock()
+        index_embedder.embed_query = AsyncMock(return_value=vec_index)
 
         source = DocumentKnowledgeSource(
             source_id="filter-src",
             description="Filter test",
             path=str(docs_dir),
-            embedder=embedder_index,
+            embedder=index_embedder,
             db_dir=str(db_dir),
             glob="**/*.md",
             chunk_size=10,
@@ -253,11 +253,11 @@ class TestDocumentKnowledgeSourceSearch:
         source._db_path = str(db_dir / "filter-src.db")
 
         await source.index()
-        resultados = await source.search(vec_query, top_k=5, min_score=0.9)
+        results = await source.search(vec_query, top_k=5, min_score=0.9)
         # Con vectores opuestos, el score ≈ -1 → todos filtrados con min_score=0.9
-        assert resultados == []
+        assert results == []
 
-    async def test_get_stats_devuelve_estadisticas(self, tmp_path: Path) -> None:
+    async def test_get_stats_returns_stats(self, tmp_path: Path) -> None:
         """get_stats() retorna conteos correctos después de indexar."""
         docs_dir = tmp_path / "docs"
         docs_dir.mkdir()
@@ -289,8 +289,8 @@ class TestDocumentKnowledgeSourceSearch:
         assert stats["archivos_indexados"] == 2
         # stats value es int | str | float | None per signature — el test
         # sabe que chunks_totales es int. cast inline para satisfacer mypy.
-        chunks_totales = stats["chunks_totales"]
-        assert isinstance(chunks_totales, int) and chunks_totales > 0
+        total_chunks = stats["chunks_totales"]
+        assert isinstance(total_chunks, int) and total_chunks > 0
 
 
 def _make_source(tmp_path: Path, embedder, *, glob: str = "**/*.md") -> DocumentKnowledgeSource:
@@ -315,15 +315,15 @@ def _make_source(tmp_path: Path, embedder, *, glob: str = "**/*.md") -> Document
 
 
 class TestDocumentKnowledgeSourceIngest:
-    async def test_ingest_file_indexa_y_es_buscable(self, tmp_path: Path) -> None:
+    async def test_ingest_file_indexes_and_is_searchable(self, tmp_path: Path) -> None:
         """ingest_file copia el archivo a la fuente, lo indexa y queda buscable."""
         vec = _make_vec(1.0)
         source = _make_source(tmp_path, _make_embedder(vec))
 
-        externo = tmp_path / "externo.md"
-        externo.write_text("# Doc\n" + "contenido relevante " * 20)
+        external = tmp_path / "externo.md"
+        external.write_text("# Doc\n" + "contenido relevante " * 20)
 
-        result = await source.ingest_file(externo)
+        result = await source.ingest_file(external)
 
         assert result["source_id"] if "source_id" in result else True  # use case añade source_id
         assert int(result["chunks_nuevos"]) > 0
@@ -333,21 +333,21 @@ class TestDocumentKnowledgeSourceIngest:
         chunks = await source.search(vec, top_k=5, min_score=0.0)
         assert any("contenido relevante" in c.content for c in chunks)
 
-    async def test_ingest_ignora_el_glob(self, tmp_path: Path) -> None:
+    async def test_ingest_ignores_glob(self, tmp_path: Path) -> None:
         """Un .txt entra aunque el glob de la fuente sea **/*.md (modelo inbox)."""
         vec = _make_vec(1.0)
         source = _make_source(tmp_path, _make_embedder(vec), glob="**/*.md")
 
-        externo = tmp_path / "nota.txt"
-        externo.write_text("apuntes sueltos " * 20)
+        external = tmp_path / "nota.txt"
+        external.write_text("apuntes sueltos " * 20)
 
-        result = await source.ingest_file(externo)
+        result = await source.ingest_file(external)
         assert int(result["chunks_nuevos"]) > 0
 
         files = await source.list_files()
         assert any(str(f["file_path"]).endswith("nota.txt") for f in files)
 
-    async def test_ingest_archivo_inexistente(self, tmp_path: Path) -> None:
+    async def test_ingest_missing_file(self, tmp_path: Path) -> None:
         """ingest_file de un path inexistente → FileNotFoundError."""
         import pytest
 
@@ -355,21 +355,21 @@ class TestDocumentKnowledgeSourceIngest:
         with pytest.raises(FileNotFoundError):
             await source.ingest_file(tmp_path / "no_existe.md")
 
-    async def test_list_files_vacio(self, tmp_path: Path) -> None:
+    async def test_list_files_empty(self, tmp_path: Path) -> None:
         """list_files sobre un índice vacío devuelve lista vacía."""
         source = _make_source(tmp_path, _make_embedder(_make_vec(1.0)))
         assert await source.list_files() == []
 
-    async def test_delete_file_por_nombre(self, tmp_path: Path) -> None:
+    async def test_delete_file_by_name(self, tmp_path: Path) -> None:
         """delete_file por nombre borra los chunks y deja el índice limpio."""
         vec = _make_vec(1.0)
         source = _make_source(tmp_path, _make_embedder(vec))
-        externo = tmp_path / "borrable.md"
-        externo.write_text("para borrar " * 20)
-        await source.ingest_file(externo)
+        external = tmp_path / "borrable.md"
+        external.write_text("para borrar " * 20)
+        await source.ingest_file(external)
 
-        borrados = await source.delete_file("borrable.md")
-        assert borrados > 0
+        deleted_items = await source.delete_file("borrable.md")
+        assert deleted_items > 0
         assert await source.list_files() == []
         # archivo físico SIGUE existiendo (index-only por defecto)
         assert (tmp_path / "docs" / "borrable.md").exists()
@@ -378,15 +378,15 @@ class TestDocumentKnowledgeSourceIngest:
         """delete_file con remove_physical borra también el archivo de la carpeta."""
         vec = _make_vec(1.0)
         source = _make_source(tmp_path, _make_embedder(vec))
-        externo = tmp_path / "fisico.md"
-        externo.write_text("borrame entero " * 20)
-        await source.ingest_file(externo)
+        external = tmp_path / "fisico.md"
+        external.write_text("borrame entero " * 20)
+        await source.ingest_file(external)
 
-        borrados = await source.delete_file("fisico.md", remove_physical=True)
-        assert borrados > 0
+        deleted_items = await source.delete_file("fisico.md", remove_physical=True)
+        assert deleted_items > 0
         assert not (tmp_path / "docs" / "fisico.md").exists()
 
-    async def test_delete_file_inexistente_devuelve_cero(self, tmp_path: Path) -> None:
+    async def test_delete_missing_file_returns_zero(self, tmp_path: Path) -> None:
         """delete_file de un archivo no indexado devuelve 0 (no explota)."""
         source = _make_source(tmp_path, _make_embedder(_make_vec(1.0)))
         assert await source.delete_file("fantasma.md") == 0

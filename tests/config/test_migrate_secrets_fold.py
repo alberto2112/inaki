@@ -53,7 +53,7 @@ def home(tmp_path: Path) -> tuple[Path, Path]:
     return config_dir, agents_dir
 
 
-def test_pliega_el_global_y_borra_el_secrets(home: tuple[Path, Path]) -> None:
+def test_folds_global_and_deletes_secrets(home: tuple[Path, Path]) -> None:
     config_dir, agents_dir = home
     (config_dir / "global.yaml").write_text(_GLOBAL, encoding="utf-8")
     (config_dir / "global.secrets.yaml").write_text(_GLOBAL_SECRETS, encoding="utf-8")
@@ -71,18 +71,18 @@ def test_pliega_el_global_y_borra_el_secrets(home: tuple[Path, Path]) -> None:
     assert not (config_dir / "global.secrets.yaml").exists()
 
 
-def test_preserva_los_comentarios_de_la_capa_principal(home: tuple[Path, Path]) -> None:
+def test_preserves_main_layer_comments(home: tuple[Path, Path]) -> None:
     config_dir, agents_dir = home
     (config_dir / "global.yaml").write_text(_GLOBAL, encoding="utf-8")
     (config_dir / "global.secrets.yaml").write_text(_GLOBAL_SECRETS, encoding="utf-8")
 
     migrate_secrets_into_main_layers(config_dir, agents_dir)
 
-    contenido = (config_dir / "global.yaml").read_text(encoding="utf-8")
-    assert "# comentario del operador que debe sobrevivir" in contenido
+    content = (config_dir / "global.yaml").read_text(encoding="utf-8")
+    assert "# comentario del operador que debe sobrevivir" in content
 
 
-def test_el_secrets_pisa_a_la_capa_principal(home: tuple[Path, Path]) -> None:
+def test_secrets_overrides_main_layer(home: tuple[Path, Path]) -> None:
     """Mismo orden de precedencia que el merge que se elimina: secrets gana."""
     config_dir, agents_dir = home
     (config_dir / "global.yaml").write_text("llm:\n  model: viejo\n", encoding="utf-8")
@@ -93,7 +93,7 @@ def test_el_secrets_pisa_a_la_capa_principal(home: tuple[Path, Path]) -> None:
     assert _read(config_dir / "global.yaml")["llm"]["model"] == "nuevo"
 
 
-def test_la_capa_principal_queda_0600(home: tuple[Path, Path]) -> None:
+def test_main_layer_ends_up_0600(home: tuple[Path, Path]) -> None:
     config_dir, agents_dir = home
     global_yaml = config_dir / "global.yaml"
     global_yaml.write_text(_GLOBAL, encoding="utf-8")
@@ -105,7 +105,7 @@ def test_la_capa_principal_queda_0600(home: tuple[Path, Path]) -> None:
     assert stat.S_IMODE(global_yaml.stat().st_mode) == 0o600
 
 
-def test_pliega_agentes_y_subagentes(home: tuple[Path, Path]) -> None:
+def test_folds_agents_and_sub_agents(home: tuple[Path, Path]) -> None:
     config_dir, agents_dir = home
     sub_dir = agents_dir / "sub-agents"
     sub_dir.mkdir()
@@ -131,33 +131,33 @@ def test_pliega_agentes_y_subagentes(home: tuple[Path, Path]) -> None:
     assert not (sub_dir / "researcher.secrets.yaml").exists()
 
 
-def test_idempotente_sin_secrets_no_toca_nada(home: tuple[Path, Path]) -> None:
+def test_idempotent_without_secrets_touches_nothing(home: tuple[Path, Path]) -> None:
     config_dir, agents_dir = home
     global_yaml = config_dir / "global.yaml"
     global_yaml.write_text(_GLOBAL, encoding="utf-8")
-    antes = global_yaml.read_text(encoding="utf-8")
+    before = global_yaml.read_text(encoding="utf-8")
 
     migrate_secrets_into_main_layers(config_dir, agents_dir)
     migrate_secrets_into_main_layers(config_dir, agents_dir)
 
-    assert global_yaml.read_text(encoding="utf-8") == antes
+    assert global_yaml.read_text(encoding="utf-8") == before
 
 
-def test_secrets_vacio_se_borra_sin_reescribir_la_principal(home: tuple[Path, Path]) -> None:
+def test_empty_secrets_is_deleted_without_rewriting_main(home: tuple[Path, Path]) -> None:
     """Un secrets con solo comentarios no aporta datos: se borra y la principal queda intacta."""
     config_dir, agents_dir = home
     global_yaml = config_dir / "global.yaml"
     global_yaml.write_text(_GLOBAL, encoding="utf-8")
-    antes = global_yaml.read_text(encoding="utf-8")
+    before = global_yaml.read_text(encoding="utf-8")
     (config_dir / "global.secrets.yaml").write_text("# solo un header\n", encoding="utf-8")
 
     migrate_secrets_into_main_layers(config_dir, agents_dir)
 
     assert not (config_dir / "global.secrets.yaml").exists()
-    assert global_yaml.read_text(encoding="utf-8") == antes
+    assert global_yaml.read_text(encoding="utf-8") == before
 
 
-def test_secrets_sin_capa_principal_crea_el_fichero(home: tuple[Path, Path]) -> None:
+def test_secrets_without_main_layer_creates_file(home: tuple[Path, Path]) -> None:
     """Un secrets huérfano no se pierde: su contenido funda la capa principal."""
     config_dir, agents_dir = home
     (config_dir / "global.secrets.yaml").write_text(_GLOBAL_SECRETS, encoding="utf-8")
@@ -169,7 +169,7 @@ def test_secrets_sin_capa_principal_crea_el_fichero(home: tuple[Path, Path]) -> 
     assert not (config_dir / "global.secrets.yaml").exists()
 
 
-def test_descarta_tool_config_ya_migrado(home: tuple[Path, Path]) -> None:
+def test_discards_already_migrated_tool_config(home: tuple[Path, Path]) -> None:
     """Si `tool_config.yaml` ya existe, el bloque residual del secrets no ensucia el global."""
     config_dir, agents_dir = home
     (config_dir / "global.yaml").write_text(_GLOBAL, encoding="utf-8")
@@ -186,7 +186,7 @@ def test_descarta_tool_config_ya_migrado(home: tuple[Path, Path]) -> None:
     assert doc["providers"]["groq"]["api_key"] == "gsk"
 
 
-def test_tool_config_no_migrado_queda_en_el_secrets_no_en_global(
+def test_unmigrated_tool_config_stays_in_secrets_not_global(
     home: tuple[Path, Path], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Si `tool_config.yaml` no existe, su migración falló al escribir.
@@ -214,7 +214,7 @@ def test_tool_config_no_migrado_queda_en_el_secrets_no_en_global(
     assert "tool_config" in caplog.text
 
 
-def test_no_borra_el_secrets_si_falla_la_escritura(
+def test_does_not_delete_secrets_if_write_fails(
     home: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Regla del repo: escribir lo nuevo ANTES de borrar lo viejo. Si falla, nada se pierde."""
@@ -226,12 +226,12 @@ def test_no_borra_el_secrets_si_falla_la_escritura(
 
     open_real = Path.open
 
-    def open_falla(self: Path, *args: Any, **kwargs: Any) -> Any:
+    def open_fails(self: Path, *args: Any, **kwargs: Any) -> Any:
         if self == global_yaml and args and args[0] == "w":
             raise OSError("disco lleno")
         return open_real(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", open_falla)
+    monkeypatch.setattr(Path, "open", open_fails)
 
     migrate_secrets_into_main_layers(config_dir, agents_dir)
 
@@ -239,7 +239,7 @@ def test_no_borra_el_secrets_si_falla_la_escritura(
     assert _read(secrets)["providers"]["groq"]["api_key"] == "gsk-secreta"
 
 
-def test_secrets_huerfano_de_agente_no_funda_un_agente(
+def test_orphan_agent_secrets_does_not_create_an_agent(
     home: tuple[Path, Path], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Un secrets sin su YAML principal es el resto de un agente borrado.

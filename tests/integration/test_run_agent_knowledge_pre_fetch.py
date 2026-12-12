@@ -24,32 +24,32 @@ from inaki.memory.adapters.sqlite_memory_repo import SQLiteMemoryRepository
 from inaki.app.settings import build_run_agent_settings
 
 
-def _vec_normalizado(n: int = 384, value: float = 1.0) -> list[float]:
+def _normalized_vec(n: int = 384, value: float = 1.0) -> list[float]:
     """Vector unitario simple de dimensión n."""
-    norma = math.sqrt(n * value**2)
-    return [value / norma] * n
+    norm = math.sqrt(n * value**2)
+    return [value / norm] * n
 
 
 @pytest.fixture
 def db_memory(tmp_path: Path) -> SQLiteMemoryRepository:
     """Repositorio de memoria real con SQLite en disco temporal."""
-    embedder_mock = MagicMock()
-    embedder_mock.embed_query = AsyncMock(return_value=_vec_normalizado())
-    return SQLiteMemoryRepository(str(tmp_path / "mem.db"), embedder_mock)
+    mock_embedder = MagicMock()
+    mock_embedder.embed_query = AsyncMock(return_value=_normalized_vec())
+    return SQLiteMemoryRepository(str(tmp_path / "mem.db"), mock_embedder)
 
 
 @pytest.fixture
-def mock_embedder_unitario() -> MagicMock:
+def unit_mock_embedder() -> MagicMock:
     """Embedder que devuelve un vector unitario fijo."""
     embedder = MagicMock()
-    embedder.embed_query = AsyncMock(return_value=_vec_normalizado())
+    embedder.embed_query = AsyncMock(return_value=_normalized_vec())
     return embedder
 
 
 @pytest.fixture
 def knowledge_orchestrator(db_memory: SQLiteMemoryRepository) -> KnowledgeOrchestrator:
-    fuente = SqliteMemoryKnowledgeSource(memory=db_memory)
-    return KnowledgeOrchestrator(sources=[fuente], max_total_chunks=10)
+    source = SqliteMemoryKnowledgeSource(memory=db_memory)
+    return KnowledgeOrchestrator(sources=[source], max_total_chunks=10)
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def use_case(
     agent_config,
     mock_llm,
     db_memory: SQLiteMemoryRepository,
-    mock_embedder_unitario,
+    unit_mock_embedder,
     mock_skills,
     mock_history,
     mock_tools,
@@ -66,7 +66,7 @@ def use_case(
     return RunAgentUseCase(
         llm=mock_llm,
         memory=db_memory,
-        embedder=mock_embedder_unitario,
+        embedder=unit_mock_embedder,
         skills=mock_skills,
         history=mock_history,
         tools=mock_tools,
@@ -78,7 +78,7 @@ def use_case(
 class TestPreFetchPopulatesKnowledgeChunks:
     """El pre-fetch de knowledge popula AgentContext.knowledge_chunks."""
 
-    async def test_pre_fetch_con_memoria_vacia_no_falla(
+    async def test_pre_fetch_with_empty_memory_does_not_fail(
         self,
         use_case: RunAgentUseCase,
         mock_llm,
@@ -86,10 +86,10 @@ class TestPreFetchPopulatesKnowledgeChunks:
         """Con memoria vacía el use case ejecuta sin error."""
         mock_llm.complete.return_value = LLMResponse.of_text("Respuesta sin contexto")
 
-        respuesta = await use_case.execute("¿Qué recuerdas de mí?")
-        assert respuesta == "Respuesta sin contexto"
+        response = await use_case.execute("¿Qué recuerdas de mí?")
+        assert response == "Respuesta sin contexto"
 
-    async def test_pre_fetch_con_memorias_almacenadas(
+    async def test_pre_fetch_with_stored_memories(
         self,
         db_memory: SQLiteMemoryRepository,
         use_case: RunAgentUseCase,
@@ -97,14 +97,14 @@ class TestPreFetchPopulatesKnowledgeChunks:
     ) -> None:
         """Memorias almacenadas en SQLite real son recuperadas y pasan al sistema."""
         # Almacenar una memoria relevante en la DB real
-        entrada = MemoryEntry(
+        entry = MemoryEntry(
             content="El usuario se llama Martín y vive en Buenos Aires.",
-            embedding=_vec_normalizado(),
+            embedding=_normalized_vec(),
             relevance=0.9,
             tags=["perfil"],
             agent_id="test",
         )
-        await db_memory.store(entrada)
+        await db_memory.store(entry)
 
         mock_llm.complete.return_value = LLMResponse.of_text("Hola Martín")
 
@@ -126,23 +126,23 @@ class TestPreFetchPopulatesKnowledgeChunks:
         assert "## Relevant Knowledge" in system_prompt
         assert "Martín" in system_prompt
 
-    async def test_pre_fetch_score_en_rango_valido(
+    async def test_pre_fetch_score_in_valid_range(
         self,
         db_memory: SQLiteMemoryRepository,
         knowledge_orchestrator: KnowledgeOrchestrator,
-        mock_embedder_unitario,
+        unit_mock_embedder,
     ) -> None:
         """Los scores del pre-fetch deben estar en [-1, 1]."""
-        entrada = MemoryEntry(
+        entry = MemoryEntry(
             content="Contenido de prueba",
-            embedding=_vec_normalizado(),
+            embedding=_normalized_vec(),
             relevance=0.5,
             tags=[],
             agent_id="test",
         )
-        await db_memory.store(entrada)
+        await db_memory.store(entry)
 
-        query_vec = _vec_normalizado()
+        query_vec = _normalized_vec()
         chunks = await knowledge_orchestrator.retrieve_all(
             query_vec=query_vec,
             top_k=5,
@@ -153,21 +153,21 @@ class TestPreFetchPopulatesKnowledgeChunks:
         for chunk in chunks:
             assert -1.0 <= chunk.score <= 1.0
 
-    async def test_sin_orquestador_execute_funciona_normal(
+    async def test_without_orchestrator_execute_works_normally(
         self,
         agent_config,
         mock_llm,
         mock_memory,
-        mock_embedder_unitario,
+        unit_mock_embedder,
         mock_skills,
         mock_history,
         mock_tools,
     ) -> None:
         """Con knowledge_orchestrator=None el use case funciona sin error."""
-        use_case_sin_knowledge = RunAgentUseCase(
+        use_case_without_knowledge = RunAgentUseCase(
             llm=mock_llm,
             memory=mock_memory,
-            embedder=mock_embedder_unitario,
+            embedder=unit_mock_embedder,
             skills=mock_skills,
             history=mock_history,
             tools=mock_tools,
@@ -176,18 +176,18 @@ class TestPreFetchPopulatesKnowledgeChunks:
         )
         mock_llm.complete.return_value = LLMResponse.of_text("OK sin knowledge")
 
-        respuesta = await use_case_sin_knowledge.execute("hola")
-        assert respuesta == "OK sin knowledge"
+        response = await use_case_without_knowledge.execute("hola")
+        assert response == "OK sin knowledge"
 
 
 class TestPreFetchBypassOnShortInput:
     """El pre-fetch se saltea con short-input bypass."""
 
-    async def test_bypass_activo_no_llama_orchestrator(
+    async def test_active_bypass_does_not_call_orchestrator(
         self,
         mock_llm,
         db_memory,
-        mock_embedder_unitario,
+        unit_mock_embedder,
         mock_skills,
         mock_history,
         mock_tools,
@@ -228,7 +228,7 @@ class TestPreFetchBypassOnShortInput:
         use_case_bypass = RunAgentUseCase(
             llm=mock_llm,
             memory=db_memory,
-            embedder=mock_embedder_unitario,
+            embedder=unit_mock_embedder,
             skills=mock_skills,
             history=mock_history,
             tools=mock_tools,

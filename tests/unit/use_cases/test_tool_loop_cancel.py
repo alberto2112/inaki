@@ -39,7 +39,7 @@ async def _busy_registry_with_cancel() -> InMemoryScopeRegistryAdapter:
     return registry
 
 
-async def test_cancel_en_checkpoint_a_corta_antes_del_llm_y_hace_wrapup():
+async def test_cancel_at_checkpoint_a_cuts_before_llm_and_does_wrapup():
     """Con el flag ya seteado, el loop NO gasta una llamada de trabajo: va
     directo al wrap-up (una única llamada SIN tools)."""
     registry = await _busy_registry_with_cancel()
@@ -65,7 +65,7 @@ async def test_cancel_en_checkpoint_a_corta_antes_del_llm_y_hace_wrapup():
     assert llm.complete.await_args.kwargs["tools"] is None
 
 
-async def test_cancel_mid_batch_sintetiza_resultados_y_preserva_pairing():
+async def test_cancel_mid_batch_synthesizes_results_and_preserves_pairing():
     """Un /stop a mitad de un batch de 3 tools: la primera se ejecuta, las
     siguientes reciben el resultado sintético — cada tool_call_id queda
     emparejado (sin esto el provider tira 400 en el wrap-up)."""
@@ -118,7 +118,7 @@ async def test_cancel_mid_batch_sintetiza_resultados_y_preserva_pairing():
     assert "Resumen" in result
 
 
-async def test_wrapup_fallido_devuelve_cierre_fijo():
+async def test_failed_wrapup_returns_fixed_closing():
     """Si el provider falla en la llamada de cierre, el turno termina igual
     (que es lo que el usuario pidió) con un texto fijo."""
     registry = await _busy_registry_with_cancel()
@@ -142,7 +142,7 @@ async def test_wrapup_fallido_devuelve_cierre_fijo():
     assert "detenida" in result
 
 
-async def test_sin_registry_el_loop_es_legacy():
+async def test_without_registry_loop_is_legacy():
     """Sin scope_registry (one-shot, tests viejos) no hay kill-switch: el loop
     corre exactamente como antes."""
     llm = AsyncMock()
@@ -164,7 +164,7 @@ async def test_sin_registry_el_loop_es_legacy():
     assert result == "respuesta normal"
 
 
-async def test_cancel_sin_scope_es_inerte():
+async def test_cancel_without_scope_is_inert():
     """Registry presente pero sin scope (defensa): no hay chequeo posible."""
     registry = InMemoryScopeRegistryAdapter()
     llm = AsyncMock()

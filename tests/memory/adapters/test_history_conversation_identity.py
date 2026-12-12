@@ -36,18 +36,18 @@ async def test_save_y_load(store):
     assert await store.load_identity("ag", "telegram", "123") == IdentityScope("user", "alberto")
 
 
-async def test_load_sin_identidad_guardada_devuelve_none(store):
+async def test_load_without_saved_identity_returns_none(store):
     assert await store.load_identity("ag", "telegram", "123") is None
 
 
-async def test_aislamiento_por_agente_y_conversacion(store):
+async def test_isolation_per_agent_and_conversation(store):
     await store.save_identity("ag", CONV, IdentityScope("user", "alberto"))
 
     assert await store.load_identity("otro", "telegram", "123") is None
     assert await store.load_identity("ag", "telegram", "999") is None
 
 
-async def test_upsert_pisa(store, db_path):
+async def test_upsert_overwrites(store, db_path):
     await store.save_identity("ag", CONV, IdentityScope("user", "alberto"))
     await store.save_identity("ag", CONV, IdentityScope("telegram", "123"))
 
@@ -57,7 +57,7 @@ async def test_upsert_pisa(store, db_path):
     assert n == 1
 
 
-async def test_clear_no_borra_identidad(store):
+async def test_clear_does_not_delete_identity(store):
     await store.append("ag", Message(role=Role.USER, content="hola"), "telegram", "123")
     await store.save_identity("ag", CONV, IdentityScope("user", "alberto"))
 
@@ -67,7 +67,7 @@ async def test_clear_no_borra_identidad(store):
     assert await store.load_identity("ag", "telegram", "123") == IdentityScope("user", "alberto")
 
 
-async def test_schema_idempotente_sobre_db_vieja(db_path):
+async def test_schema_idempotent_on_old_db(db_path):
     # DB preexistente: solo `history`, sin conversation_identity.
     with sqlite3.connect(db_path) as c:
         c.execute(

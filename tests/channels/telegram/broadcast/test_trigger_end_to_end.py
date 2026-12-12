@@ -32,7 +32,7 @@ TICK = 0.05
 
 
 @pytest.fixture(autouse=True)
-def _sin_delay(monkeypatch):
+def _without_delay(monkeypatch):
     """Elimina el delay 7-21s del flush de grupo para que los tests sean inmediatos.
 
     El flush task arranca apenas se programa porque el ``asyncio.sleep(0)`` no
@@ -62,10 +62,10 @@ def _agent_cfg(agent_id: str, bot_username: str) -> MagicMock:
     return cfg
 
 
-def _container(respuesta: str) -> MagicMock:
+def _container(response: str) -> MagicMock:
     c = MagicMock()
     c.history.record_user_message = AsyncMock()
-    c.run_agent.execute = AsyncMock(return_value=respuesta)
+    c.run_agent.execute = AsyncMock(return_value=response)
     c.run_agent.set_extra_system_sections = MagicMock()
     return c
 
@@ -153,7 +153,7 @@ async def par_bots():
     await adapter_a.stop()
 
 
-async def test_broadcast_trigger_dispara_pipeline_del_otro_bot(par_bots):
+async def test_broadcast_trigger_fires_other_bot_pipeline(par_bots):
     """A emite un broadcast → B persiste en historial, flushea, responde y re-emite."""
     bot_a, bot_b, adapter_a, adapter_b = par_bots
 
@@ -195,7 +195,7 @@ async def test_broadcast_trigger_dispara_pipeline_del_otro_bot(par_bots):
     bot_a._app.bot.send_message.assert_not_awaited()
 
 
-async def test_broadcast_sin_mencion_igualmente_dispara(par_bots):
+async def test_broadcast_without_mention_still_fires(par_bots):
     """Cualquier broadcast (aun sin mencionar a B) dispara el flush — LLM decide vía __SKIP__."""
     bot_a, bot_b, adapter_a, adapter_b = par_bots
 
@@ -218,7 +218,7 @@ async def test_broadcast_sin_mencion_igualmente_dispara(par_bots):
     bot_a._app.bot.send_message.assert_not_awaited()
 
 
-async def test_broadcast_skip_no_envia(par_bots):
+async def test_broadcast_skip_does_not_send(par_bots):
     """B responde '__SKIP__' → ni send_message ni re-emit, pero sí persiste y ejecuta."""
     bot_a, bot_b, adapter_a, adapter_b = par_bots
 

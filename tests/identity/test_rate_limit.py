@@ -1,4 +1,4 @@
-"""Tests del ``LimitadorDeCanjes`` — IG-5, CI-7 (reloj controlado con freezegun)."""
+"""Tests del ``RedemptionLimiter`` — IG-5, CI-7 (reloj controlado con freezegun)."""
 
 from __future__ import annotations
 
@@ -6,56 +6,56 @@ from datetime import timedelta
 
 from freezegun import freeze_time
 
-from inaki.identity.rate_limit import LimitadorDeCanjes
+from inaki.identity.rate_limit import RedemptionLimiter
 
-PUERTA = ("telegram", "123")
-
-
-def _fallar(limitador: LimitadorDeCanjes, veces: int, puerta: tuple[str, str] = PUERTA) -> None:
-    for _ in range(veces):
-        limitador.registrar_fallo(*puerta)
+DOOR = ("telegram", "123")
 
 
-def test_sexto_intento_bloqueado() -> None:
-    limitador = LimitadorDeCanjes(maximo_fallidos=5)
-
-    _fallar(limitador, 4)
-    assert limitador.esta_bloqueado(*PUERTA) is False  # el 5º intento aún se valida
-    _fallar(limitador, 1)
-
-    assert limitador.esta_bloqueado(*PUERTA) is True  # el 6º ya no se valida
+def _fail(limiter: RedemptionLimiter, times: int, door: tuple[str, str] = DOOR) -> None:
+    for _ in range(times):
+        limiter.record_failure(*door)
 
 
-def test_canje_correcto_no_cuenta() -> None:
-    limitador = LimitadorDeCanjes(maximo_fallidos=5)
+def test_sixth_attempt_blocked() -> None:
+    limiter = RedemptionLimiter(max_failed=5)
 
-    _fallar(limitador, 4)
-    # Un canje correcto no llama a ``registrar_fallo``: no suma.
-    assert limitador.esta_bloqueado(*PUERTA) is False
-    _fallar(limitador, 1)
-    assert limitador.esta_bloqueado(*PUERTA) is True
+    _fail(limiter, 4)
+    assert limiter.is_blocked(*DOOR) is False  # el 5º intento aún se valida
+    _fail(limiter, 1)
 
-
-def test_ventana_expira() -> None:
-    with freeze_time("2026-11-01 12:00:00") as reloj:
-        limitador = LimitadorDeCanjes(maximo_fallidos=5)
-        _fallar(limitador, 5)
-        assert limitador.esta_bloqueado(*PUERTA) is True
-
-        reloj.tick(timedelta(minutes=59))
-        assert limitador.esta_bloqueado(*PUERTA) is True
-
-        reloj.tick(timedelta(minutes=2))
-        assert limitador.esta_bloqueado(*PUERTA) is False
+    assert limiter.is_blocked(*DOOR) is True  # el 6º ya no se valida
 
 
-def test_global_entre_bots() -> None:
+def test_correct_redemption_does_not_count() -> None:
+    limiter = RedemptionLimiter(max_failed=5)
+
+    _fail(limiter, 4)
+    # Un canje correcto no llama a ``record_failure``: no suma.
+    assert limiter.is_blocked(*DOOR) is False
+    _fail(limiter, 1)
+    assert limiter.is_blocked(*DOOR) is True
+
+
+def test_window_expires() -> None:
+    with freeze_time("2026-11-01 12:00:00") as clock:
+        limiter = RedemptionLimiter(max_failed=5)
+        _fail(limiter, 5)
+        assert limiter.is_blocked(*DOOR) is True
+
+        clock.tick(timedelta(minutes=59))
+        assert limiter.is_blocked(*DOOR) is True
+
+        clock.tick(timedelta(minutes=2))
+        assert limiter.is_blocked(*DOOR) is False
+
+
+def test_global_between_bots() -> None:
     # Un único limitador por proceso: da igual por qué bot (agente) entre el intento.
-    limitador = LimitadorDeCanjes(maximo_fallidos=5)
+    limiter = RedemptionLimiter(max_failed=5)
 
-    _fallar(limitador, 3)  # bot A
-    _fallar(limitador, 2)  # bot B
+    _fail(limiter, 3)  # bot A
+    _fail(limiter, 2)  # bot B
 
-    assert limitador.esta_bloqueado(*PUERTA) is True
-    assert limitador.esta_bloqueado("telegram", "otra") is False
-    assert limitador.esta_bloqueado("gateway", "123") is False
+    assert limiter.is_blocked(*DOOR) is True
+    assert limiter.is_blocked("telegram", "otra") is False
+    assert limiter.is_blocked("gateway", "123") is False

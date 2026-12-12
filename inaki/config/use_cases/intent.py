@@ -6,9 +6,9 @@ ya entiende:
 
 | Intención de la UI | Primitivo del motor |
 |---|---|
-| ``INHERIT`` — "que lo herede de la capa previa" | ``SENTINEL_ELIMINAR`` (saca la clave) |
+| ``INHERIT`` — "que lo herede de la capa previa" | ``SENTINEL_DELETE`` (saca la clave) |
 | ``OVERRIDE_NULL`` — "quiero un null explícito" | ``None`` |
-| ``OVERRIDE_VALOR`` — "quiero este valor" | el valor |
+| ``OVERRIDE_VALUE`` — "quiero este valor" | el valor |
 
 El tri-estado existe porque en un YAML "ausente" y "null" NO son lo mismo:
 ausente hereda, null pisa con nada. La UI necesita poder pedir las dos cosas —
@@ -20,63 +20,63 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from inaki.config.merge import SENTINEL_ELIMINAR, deep_merge
+from inaki.config.merge import SENTINEL_DELETE, deep_merge
 
 __all__ = [
-    "SENTINEL_ELIMINAR",
-    "CampoTriestado",
-    "TristadoValor",
-    "deep_merge_con_eliminaciones",
-    "resolver_tristados",
+    "SENTINEL_DELETE",
+    "TristateField",
+    "TristateValue",
+    "deep_merge_with_deletions",
+    "resolve_tristates",
 ]
 
 
-class TristadoValor(str, Enum):
+class TristateValue(str, Enum):
     """
     Tri-estado para campos que distinguen ausente vs null vs valor explícito.
 
     Aplica a ``memories.llm.*`` en la config de agentes y, de forma general, a
     cualquier borrado de clave por path:
     - ``INHERIT`` → campo ausente del YAML (hereda de la capa previa).
-    - ``OVERRIDE_VALOR`` → campo presente con valor explícito.
+    - ``OVERRIDE_VALUE`` → campo presente con valor explícito.
     - ``OVERRIDE_NULL`` → campo presente con valor ``null``.
     """
 
     INHERIT = "inherit"
-    OVERRIDE_VALOR = "valor"
+    OVERRIDE_VALUE = "valor"
     OVERRIDE_NULL = "null"
 
 
-class CampoTriestado:
+class TristateField:
     """Envuelve un valor con su modo tri-estado."""
 
-    def __init__(self, modo: TristadoValor, valor: Any = None) -> None:
-        self.modo = modo
-        self.valor = valor
+    def __init__(self, mode: TristateValue, value: Any = None) -> None:
+        self.mode = mode
+        self.value = value
 
 
-def resolver_tristados(cambios: dict[str, Any]) -> dict[str, Any]:
+def resolve_tristates(changes: dict[str, Any]) -> dict[str, Any]:
     """
-    Recorre ``cambios`` y reemplaza ``CampoTriestado`` por su valor efectivo
-    o por ``SENTINEL_ELIMINAR`` si el modo es INHERIT.
+    Recorre ``cambios`` y reemplaza ``TristateField`` por su valor efectivo
+    o por ``SENTINEL_DELETE`` si el modo es INHERIT.
     """
-    resultado: dict[str, Any] = {}
-    for k, v in cambios.items():
-        if isinstance(v, CampoTriestado):
-            if v.modo == TristadoValor.INHERIT:
-                resultado[k] = SENTINEL_ELIMINAR
-            elif v.modo == TristadoValor.OVERRIDE_NULL:
-                resultado[k] = None
+    result: dict[str, Any] = {}
+    for k, v in changes.items():
+        if isinstance(v, TristateField):
+            if v.mode == TristateValue.INHERIT:
+                result[k] = SENTINEL_DELETE
+            elif v.mode == TristateValue.OVERRIDE_NULL:
+                result[k] = None
             else:
-                resultado[k] = v.valor
+                result[k] = v.value
         elif isinstance(v, dict):
-            resultado[k] = resolver_tristados(v)
+            result[k] = resolve_tristates(v)
         else:
-            resultado[k] = v
-    return resultado
+            result[k] = v
+    return result
 
 
 # El carril de edición usa exactamente el mismo merge que el de carga: el
 # sentinel de borrado ya es parte de la semántica del motor, no un añadido de
 # esta capa. El alias conserva el nombre histórico de los use cases.
-deep_merge_con_eliminaciones = deep_merge
+deep_merge_with_deletions = deep_merge

@@ -142,8 +142,8 @@ class IMemoryRepository(Protocol):
     async def relabel_scope(
         self,
         agent_id: str,
-        origen: IdentityScope,
-        destino: IdentityScope,
+        source: IdentityScope,
+        target: IdentityScope,
     ) -> int:
         """Reetiqueta los recuerdos del scope ``origen`` al scope ``destino``.
 

@@ -45,7 +45,7 @@ _CONTENT_TYPE_MAP: dict[str, OutboundKind] = {
     "album": OutboundKind.ALBUM,
 }
 
-_TIPOS_VALIDOS = tuple(_CONTENT_TYPE_MAP.keys())
+_VALID_TYPES = tuple(_CONTENT_TYPE_MAP.keys())
 
 
 class SendToTelegramTool(ITool):
@@ -73,7 +73,7 @@ class SendToTelegramTool(ITool):
         "properties": {
             "content_type": {
                 "type": "string",
-                "enum": list(_TIPOS_VALIDOS),
+                "enum": list(_VALID_TYPES),
                 "description": (
                     "'photo' | 'audio' | 'video' | 'file' | 'album'. "
                     "Use 'album' to send several photos grouped together."
@@ -116,7 +116,7 @@ class SendToTelegramTool(ITool):
         content_type = str(kwargs.get("content_type") or "").strip().lower()
         if content_type not in _CONTENT_TYPE_MAP:
             return self._fail(
-                f"content_type inválido: {content_type!r}. Válidos: {sorted(_TIPOS_VALIDOS)}",
+                f"content_type inválido: {content_type!r}. Válidos: {sorted(_VALID_TYPES)}",
                 retryable=False,
             )
 
@@ -204,13 +204,13 @@ class SendToTelegramTool(ITool):
                 raise ValueError("'filename' es requerido y no puede ser vacío.")
             paths_str = [single]
 
-        resueltos: list[Path] = []
+        resolved_paths: list[Path] = []
         for raw in paths_str:
             resolved = resolve_path(raw, self._workspace, self._containment)
             if not resolved.exists():
                 raise FileNotFoundError(f"archivo no encontrado: {resolved}")
-            resueltos.append(resolved)
-        return resueltos
+            resolved_paths.append(resolved)
+        return resolved_paths
 
     def _fail(self, message: str, *, retryable: bool) -> ToolResult:
         return ToolResult(

@@ -1,6 +1,6 @@
 """Las pasadas de cruce del ensamblador sobre un borrador, sin ensamblar el proceso.
 
-``_Borrador`` es privado del ensamblador; estos tests lo construyen con fakes
+``_Draft`` es privado del ensamblador; estos tests lo construyen con fakes
 para probar cada ``_wire_*`` aislada: qué registra, con qué config, y qué
 anota en el borrador para el runtime.
 """
@@ -15,12 +15,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 from inaki.agents.delegation.delegate_tool import DelegateTool
 from inaki.app.assembly import (
-    _Borrador,
-    _Registros,
+    _Draft,
+    _Registries,
     _wire_delegation,
     _wire_scheduler,
     _wire_telegram_tools,
-    contexto_del_turno,
+    turn_context,
 )
 from inaki.channels.telegram.files.downloader import TelegramFileDownloader
 from inaki.config import AgentConfig, AgentDelegationConfig
@@ -40,10 +40,10 @@ from inaki.shared.channel_context import (
 )
 from inaki.shared.identity import IdentityScope
 from inaki.tools.registry import ToolRegistry
-from tests.app.conftest import FakeEmbedder, RegistryFalso, agent_cfg, global_cfg
+from tests.app.conftest import FakeEmbedder, FakeRegistry, agent_cfg, global_cfg
 
 
-def borrador(cfg: AgentConfig, *, tools: tuple[str, ...] = ("dummy_tool",)) -> _Borrador:
+def draft(cfg: AgentConfig, *, tools: tuple[str, ...] = ("dummy_tool",)) -> _Draft:
     """Un agente en construcción con fakes: LLM, run_agent mockeado, tools dummy."""
     embedder = FakeEmbedder()
     llm = AsyncMock()
@@ -60,7 +60,7 @@ def borrador(cfg: AgentConfig, *, tools: tuple[str, ...] = ("dummy_tool",)) -> _
         tools=registry,
         settings=MagicMock(agent_id=cfg.id, system_prompt=cfg.system_prompt),
     )
-    return _Borrador(
+    return _Draft(
         cfg=cfg,
         llm=llm,
         embedder=embedder,
@@ -92,27 +92,27 @@ def _harness(**overrides: object) -> Any:
     return SimpleNamespace(**base)
 
 
-def _seccion(b: _Borrador) -> str | None:
-    llamada = cast(MagicMock, b.run_agent).set_extra_system_sections
-    return llamada.call_args[0][0][0] if llamada.called else None
+def _section(b: _Draft) -> str | None:
+    call = cast(MagicMock, b.run_agent).set_extra_system_sections
+    return call.call_args[0][0][0] if call.called else None
 
 
 # --- delegación ------------------------------------------------------------
 
 
-def test_delegacion_deshabilitada_no_registra_delegate_ni_seccion() -> None:
-    b = borrador(agent_cfg("worker"))
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("sub")])
+def test_delegation_disabled_does_not_register_delegate_nor_section() -> None:
+    b = draft(agent_cfg("worker"))
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("sub")])
 
     _wire_delegation(b, global_cfg(), registry, {"worker": b}, _harness())
 
     assert "delegate" not in b.tools._tools
-    assert _seccion(b) is None
+    assert _section(b) is None
     assert isinstance(b.run_agent_one_shot, RunAgentOneShotUseCase)
 
 
-def test_delegacion_habilitada_registra_delegate_con_los_presupuestos_del_caller() -> None:
-    b = borrador(
+def test_delegation_enabled_registers_delegate_with_budgets_caller() -> None:
+    b = draft(
         agent_cfg(
             "coordinator",
             delegation=AgentDelegationConfig(
@@ -123,7 +123,7 @@ def test_delegacion_habilitada_registra_delegate_con_los_presupuestos_del_caller
             ),
         )
     )
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("specialist")])
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("specialist")])
     harness = _harness()
 
     # El global dice otra cosa: manda el ``delegation`` del agente que delega.
@@ -140,31 +140,31 @@ def test_delegacion_habilitada_registra_delegate_con_los_presupuestos_del_caller
     )
 
 
-def test_la_allow_list_filtra_los_sub_agentes_y_vacia_permite_todos() -> None:
+def test_allow_list_filters_sub_agents_and_empty_allows_all() -> None:
     subs = [agent_cfg("b"), agent_cfg("c")]
-    filtrado = borrador(agent_cfg("p", delegation_enabled=True, allowed_targets=["b"]))
-    abierto = borrador(agent_cfg("q", delegation_enabled=True))
-    registry: Any = RegistryFalso([filtrado.cfg, abierto.cfg], subs)
+    filtered = draft(agent_cfg("p", delegation_enabled=True, allowed_targets=["b"]))
+    open_one = draft(agent_cfg("q", delegation_enabled=True))
+    registry: Any = FakeRegistry([filtered.cfg, open_one.cfg], subs)
 
-    _wire_delegation(filtrado, global_cfg(), registry, {}, _harness())
-    _wire_delegation(abierto, global_cfg(), registry, {}, _harness())
+    _wire_delegation(filtered, global_cfg(), registry, {}, _harness())
+    _wire_delegation(open_one, global_cfg(), registry, {}, _harness())
 
-    assert cast(DelegateTool, filtrado.tools._tools["delegate"])._allowed_targets == ["b"]
-    assert cast(DelegateTool, abierto.tools._tools["delegate"])._allowed_targets == ["b", "c"]
+    assert cast(DelegateTool, filtered.tools._tools["delegate"])._allowed_targets == ["b"]
+    assert cast(DelegateTool, open_one.tools._tools["delegate"])._allowed_targets == ["b", "c"]
 
 
-def test_sin_sub_agentes_elegibles_no_hay_delegate() -> None:
-    b = borrador(agent_cfg("p", delegation_enabled=True, allowed_targets=["ghost"]))
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("b")])
+def test_without_eligible_sub_agents_no_delegate() -> None:
+    b = draft(agent_cfg("p", delegation_enabled=True, allowed_targets=["ghost"]))
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("b")])
 
     _wire_delegation(b, global_cfg(), registry, {}, _harness())
 
     assert "delegate" not in b.tools._tools
 
 
-def test_build_child_resuelve_contra_el_caller_y_desconocido_da_none() -> None:
-    b = borrador(agent_cfg("late-a", delegation_enabled=True))
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("late-b")])
+def test_build_child_resolves_against_caller_and_unknown_gives_none() -> None:
+    b = draft(agent_cfg("late-a", delegation_enabled=True))
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("late-b")])
 
     _wire_delegation(b, global_cfg(), registry, {}, _harness())
 
@@ -176,57 +176,57 @@ def test_build_child_resuelve_contra_el_caller_y_desconocido_da_none() -> None:
     assert tool._build_child("ghost") is None
 
 
-def test_la_seccion_de_descubrimiento_sale_del_delta_crudo_del_registry() -> None:
-    b = borrador(agent_cfg("parent", delegation_enabled=True))
+def test_section_discovery_exits_delta_raw_registry() -> None:
+    b = draft(agent_cfg("parent", delegation_enabled=True))
     raw = {
         "id": "deep_research",
         "name": "Deep Research Agent",
         "description": "Autonomous sub-agent\nfor in-depth research.",
         "tools": {"allowed": ["web_search", "write_file"]},
     }
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("deep_research")], raw={"deep_research": raw})
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("deep_research")], raw={"deep_research": raw})
 
     _wire_delegation(b, global_cfg(), registry, {}, _harness())
 
-    seccion = _seccion(b)
-    assert seccion is not None
-    assert "Deep Research Agent" in seccion
-    assert "Autonomous sub-agent for in-depth research." in seccion
-    assert "web_search, write_file (subset of this agent's toolkit)" in seccion
+    section = _section(b)
+    assert section is not None
+    assert "Deep Research Agent" in section
+    assert "Autonomous sub-agent for in-depth research." in section
+    assert "web_search, write_file (subset of this agent's toolkit)" in section
 
 
-def test_sin_delta_crudo_la_seccion_cae_al_agente_construido_y_saltea_desconocidos() -> None:
-    b = borrador(agent_cfg("parent", delegation_enabled=True))
-    target = borrador(
+def test_without_delta_raw_section_falls_back_agent_built_and_skips_unknown() -> None:
+    b = draft(agent_cfg("parent", delegation_enabled=True))
+    target = draft(
         agent_cfg("agent-b").model_copy(update={"description": "Specialist B."}),
         tools=("web_search", "fetch_url"),
     )
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("agent-b"), agent_cfg("ghost")], raw={})
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("agent-b"), agent_cfg("ghost")], raw={})
 
     _wire_delegation(b, global_cfg(), registry, {"agent-b": target}, _harness())
 
-    seccion = _seccion(b)
-    assert seccion is not None
-    assert "agent-b" in seccion and "Specialist B." in seccion
-    assert "web_search" in seccion and "fetch_url" in seccion
-    assert "ghost" not in seccion
+    section = _section(b)
+    assert section is not None
+    assert "agent-b" in section and "Specialist B." in section
+    assert "web_search" in section and "fetch_url" in section
+    assert "ghost" not in section
 
 
-def test_todos_los_targets_desconocidos_no_deja_seccion() -> None:
-    b = borrador(agent_cfg("parent", delegation_enabled=True))
-    registry: Any = RegistryFalso([b.cfg], [agent_cfg("ghost")], raw={})
+def test_all_targets_unknown_does_not_leave_section() -> None:
+    b = draft(agent_cfg("parent", delegation_enabled=True))
+    registry: Any = FakeRegistry([b.cfg], [agent_cfg("ghost")], raw={})
 
     _wire_delegation(b, global_cfg(), registry, {}, _harness())
 
     assert "delegate" in b.tools._tools
-    assert _seccion(b) is None
+    assert _section(b) is None
 
 
 # --- scheduler y contexto del turno ------------------------------------------
 
 
-def test_wire_scheduler_registra_la_tool_con_la_config_del_agente() -> None:
-    b = borrador(agent_cfg("my-agent"))
+def test_wire_scheduler_registers_tool_with_config_agent() -> None:
+    b = draft(agent_cfg("my-agent"))
     harness = _harness()
     cfg = global_cfg()
     cfg.user.timezone = "Europe/Madrid"
@@ -240,58 +240,58 @@ def test_wire_scheduler_registra_la_tool_con_la_config_del_agente() -> None:
     assert b.scheduler == (harness.scheduler, "Europe/Madrid")
 
 
-def test_la_tool_del_scheduler_lee_el_contexto_del_turno_en_curso() -> None:
-    b = borrador(agent_cfg("a"))
+def test_tool_scheduler_reads_context_turn_in_progress() -> None:
+    b = draft(agent_cfg("a"))
     _wire_scheduler(b, global_cfg(), _harness())
-    leer = cast(SchedulerTool, b.tools._tools["scheduler"])._get_channel_context
+    read = cast(SchedulerTool, b.tools._tools["scheduler"])._get_channel_context
 
-    assert leer() is None
+    assert read() is None
     ctx = ChannelContext(channel_type="telegram", user_id="42")
     token = set_current_channel_context(ctx)
     try:
-        assert leer() is ctx
+        assert read() is ctx
     finally:
         reset_current_channel_context(token)
-    assert leer() is None
+    assert read() is None
 
 
-async def test_dos_turnos_concurrentes_ven_cada_uno_su_contexto() -> None:
+async def test_two_turns_concurrent_see_each_one_its_context() -> None:
     """Regresión de la race con cross-user leak: el contexto es un ContextVar por task."""
-    vistos: dict[str, ChannelContext | None] = {}
+    seen: dict[str, ChannelContext | None] = {}
 
-    async def turno(user_id: str) -> None:
+    async def turn(user_id: str) -> None:
         token = set_current_channel_context(
             ChannelContext(channel_type="telegram", user_id=user_id)
         )
         try:
             await asyncio.sleep(0)
-            vistos[user_id] = contexto_del_turno.get_channel_context()
+            seen[user_id] = turn_context.get_channel_context()
         finally:
             reset_current_channel_context(token)
 
-    await asyncio.gather(turno("1"), turno("2"))
+    await asyncio.gather(turn("1"), turn("2"))
 
-    assert vistos["1"] is not None and vistos["1"].user_id == "1"
-    assert vistos["2"] is not None and vistos["2"].user_id == "2"
+    assert seen["1"] is not None and seen["1"].user_id == "1"
+    assert seen["2"] is not None and seen["2"].user_id == "2"
 
 
 # --- telegram ----------------------------------------------------------------
 
 
-def test_sin_token_no_hay_outbound_ni_tools_de_telegram() -> None:
-    b = borrador(agent_cfg("a"))
+def test_without_token_no_outbound_nor_telegram_tools() -> None:
+    b = draft(agent_cfg("a"))
 
-    _wire_telegram_tools(b, global_cfg(), _harness(), _Registros())
+    _wire_telegram_tools(b, global_cfg(), _harness(), _Registries())
 
     assert b.outbounds.list_channels() == []
     assert not any(n.startswith(("send_to_telegram", "download_from")) for n in b.tools._tools)
 
 
-def test_con_token_hay_outbound_y_las_tres_tools_resuelven_el_bot_tarde() -> None:
-    b = borrador(agent_cfg("a", channels={"telegram": {"token": "T"}}))
-    registros = _Registros()
+def test_with_token_has_outbound_and_three_tools_resolve_bot_late() -> None:
+    b = draft(agent_cfg("a", channels={"telegram": {"token": "T"}}))
+    registries = _Registries()
 
-    _wire_telegram_tools(b, global_cfg(), _harness(telegram_file_repo=MagicMock()), registros)
+    _wire_telegram_tools(b, global_cfg(), _harness(telegram_file_repo=MagicMock()), registries)
 
     assert b.outbounds.list_channels() == ["telegram"]
     assert {"send_to_telegram", "send_telegram_message", "download_from_telegram"} <= set(
@@ -299,37 +299,37 @@ def test_con_token_hay_outbound_y_las_tres_tools_resuelven_el_bot_tarde() -> Non
     )
     assert b.telegram_file_downloader is not None
     bot = MagicMock()
-    registros.bots["a"] = bot
+    registries.bots["a"] = bot
     assert cast(TelegramFileDownloader, b.telegram_file_downloader)._get_telegram_bot() is bot
 
 
 # --- get_identidad: scope de la tool memory (judgment-day PR1, W2) ------------
 
 
-def _identidad_con(ctx: ChannelContext | None, scope: TurnScope | None) -> IdentityScope | None:
+def _identity_with(ctx: ChannelContext | None, scope: TurnScope | None) -> IdentityScope | None:
     token_ctx = set_current_channel_context(ctx)
     token_scope = set_current_turn_scope(scope)
     try:
-        return contexto_del_turno.get_identidad()
+        return turn_context.get_identity()
     finally:
         reset_current_turn_scope(token_scope)
         reset_current_channel_context(token_ctx)
 
 
-def test_get_identidad_con_identidad_del_turno_la_devuelve() -> None:
+def test_get_identity_with_identity_turn_returns() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="7", chat_id="42")
-    identidad = IdentityScope("user", "alberto")
+    identity = IdentityScope("user", "alberto")
 
-    assert _identidad_con(ctx, TurnScope("telegram", "42", identidad)) == identidad
+    assert _identity_with(ctx, TurnScope("telegram", "42", identity)) == identity
 
 
-def test_get_identidad_sin_identidad_y_con_ctx_es_la_conversacion_del_ctx() -> None:
+def test_get_identity_without_identity_and_with_ctx_is_conversation_ctx() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="7", chat_id="42")
 
-    assert _identidad_con(ctx, TurnScope("telegram", "42")) == IdentityScope("telegram", "42")
+    assert _identity_with(ctx, TurnScope("telegram", "42")) == IdentityScope("telegram", "42")
 
 
-def test_get_identidad_sin_identidad_ni_ctx_es_global() -> None:
+def test_get_identity_without_identity_nor_ctx_is_global() -> None:
     """Scheduler / ``[bg-N]`` sin identidad: ``None`` = recuerdo global (como antes)."""
-    assert _identidad_con(None, TurnScope("", "")) is None
-    assert _identidad_con(None, TurnScope("telegram", "42")) is None
+    assert _identity_with(None, TurnScope("", "")) is None
+    assert _identity_with(None, TurnScope("telegram", "42")) is None

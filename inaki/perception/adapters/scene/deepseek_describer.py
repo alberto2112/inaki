@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from inaki.perception.adapters.scene._openai_compat import (
     MAX_TOKENS,
-    describir_imagen_openai_compat,
+    describe_image_openai_compat,
     resolver_prompt,
 )
 from inaki.perception.ports.scene import ISceneDescriberPort
@@ -42,7 +42,7 @@ class DeepSeekSceneDescriberAdapter(ISceneDescriberPort):
         prompt_template: str | None = None,
     ) -> None:
         self._api_key = api_key
-        self._modelo = model
+        self._model = model
         self._prompt_template = prompt_template
         self._headers = {
             "Authorization": f"Bearer {api_key}",
@@ -66,14 +66,14 @@ class DeepSeekSceneDescriberAdapter(ISceneDescriberPort):
         Raises:
             SceneDescriptionError: Si DeepSeek falla, timeout o error HTTP.
         """
-        texto_prompt = resolver_prompt(prompt, self._prompt_template)
+        prompt_text = resolver_prompt(prompt, self._prompt_template)
 
-        return await describir_imagen_openai_compat(
+        return await describe_image_openai_compat(
             image_bytes=image_bytes,
-            prompt=texto_prompt,
-            modelo=self._modelo,
+            prompt=prompt_text,
+            model=self._model,
             base_url=_ENDPOINT,
             headers=self._headers,
-            nombre_proveedor="DeepSeek",
-            parametros_salida={"max_tokens": MAX_TOKENS, "thinking": {"type": "disabled"}},
+            provider_name="DeepSeek",
+            output_params={"max_tokens": MAX_TOKENS, "thinking": {"type": "disabled"}},
         )

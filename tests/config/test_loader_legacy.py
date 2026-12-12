@@ -9,7 +9,7 @@ import yaml
 
 from inaki.config import load_agent_config, load_global_config
 from inaki.shared.errors import ConfigError
-from tests.agentes_en_disco import escribir_agente
+from tests.agents_on_disk import write_agent
 
 
 def _write(path: Path, data: dict) -> None:
@@ -72,7 +72,7 @@ def test_global_legacy_memory_llm_base_url(tmp_path: Path) -> None:
     assert "memories.llm.base_url" in str(exc_info.value)
 
 
-def test_global_shape_nuevo_carga_ok(tmp_path: Path) -> None:
+def test_new_global_shape_loads_ok(tmp_path: Path) -> None:
     """Happy path — el shape nuevo se carga limpio."""
     _write(tmp_path / "global.yaml", _valid_global())
 
@@ -87,7 +87,7 @@ def test_agent_legacy_llm_api_key(tmp_path: Path) -> None:
     _, global_raw = load_global_config(tmp_path)
 
     agent_dir = tmp_path / "agents"
-    escribir_agente(
+    write_agent(
         agent_dir,
         "a",
         {

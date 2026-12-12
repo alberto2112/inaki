@@ -10,8 +10,8 @@ import yaml
 
 from inaki.config.adapters.yaml_repository import YamlRepository
 from inaki.config.ports import LayerName
-from inaki.config.use_cases.apply_changes import ApplyConfigChangesUseCase, ConfigInvalidaError
-from tests.agentes_en_disco import escribir_agente
+from inaki.config.use_cases.apply_changes import ApplyConfigChangesUseCase, InvalidConfigError
+from tests.agents_on_disk import write_agent
 
 
 @pytest.fixture
@@ -21,7 +21,7 @@ def repo(tmp_path: Path) -> YamlRepository:
     (tmp_path / "config" / "global.yaml").write_text(
         "llm:\n  provider: openrouter\n  model: base\n  temperature: 0.7\n"
     )
-    escribir_agente(
+    write_agent(
         tmp_path / "agents",
         "dev",
         "id: dev\nname: Dev\nllm:\n  model: override\n  temperature: 0.2\n",
@@ -29,51 +29,49 @@ def repo(tmp_path: Path) -> YamlRepository:
     return YamlRepository(config_dir=tmp_path / "config", agents_dir=tmp_path / "agents")
 
 
-def _leer(tmp_path: Path, rel: str) -> dict:
+def _read(tmp_path: Path, rel: str) -> dict:
     return yaml.safe_load((tmp_path / rel).read_text())
 
 
-def test_aplica_cambios_anidados_en_la_capa_global(tmp_path: Path, repo: YamlRepository) -> None:
-    uc = ApplyConfigChangesUseCase(repo, validar=MagicMock())
+def test_applies_nested_changes_in_global_layer(tmp_path: Path, repo: YamlRepository) -> None:
+    uc = ApplyConfigChangesUseCase(repo, validate=MagicMock())
 
-    r = uc.execute(capa=LayerName.GLOBAL, cambios={"llm.model": "nuevo", "app.debug": True})
+    r = uc.execute(layer=LayerName.GLOBAL, changes={"llm.model": "nuevo", "app.debug": True})
 
-    g = _leer(tmp_path, "config/global.yaml")
+    g = _read(tmp_path, "config/global.yaml")
     assert g["llm"] == {"provider": "openrouter", "model": "nuevo", "temperature": 0.7}
     assert g["app"] == {"debug": True}
-    assert r.cambiados == ["app.debug", "llm.model"] and r.heredados == []
+    assert r.changed == ["app.debug", "llm.model"] and r.inherited_fields == []
 
 
-def test_heredar_borra_la_clave_de_la_capa_de_agente(tmp_path: Path, repo: YamlRepository) -> None:
-    uc = ApplyConfigChangesUseCase(repo, validar=MagicMock())
+def test_inherit_deletes_key_from_agent_layer(tmp_path: Path, repo: YamlRepository) -> None:
+    uc = ApplyConfigChangesUseCase(repo, validate=MagicMock())
 
-    uc.execute(capa=LayerName.AGENT, agent_id="dev", cambios={}, heredar=["llm.temperature"])
+    uc.execute(layer=LayerName.AGENT, agent_id="dev", changes={}, inherit=["llm.temperature"])
 
-    a = _leer(tmp_path, "agents/main/dev/config.yaml")
+    a = _read(tmp_path, "agents/main/dev/config.yaml")
     assert a["llm"] == {"model": "override"}, "temperature vuelve a heredar de global"
 
 
-def test_si_el_validador_rechaza_la_capa_queda_como_estaba(
-    tmp_path: Path, repo: YamlRepository
-) -> None:
-    antes = (tmp_path / "config" / "global.yaml").read_text()
-    validar = MagicMock(
+def test_if_validator_rejects_layer_stays_as_it_was(tmp_path: Path, repo: YamlRepository) -> None:
+    before = (tmp_path / "config" / "global.yaml").read_text()
+    validate = MagicMock(
         side_effect=ValueError("llm.modle: clave desconocida. ¿Quisiste decir model?")
     )
-    uc = ApplyConfigChangesUseCase(repo, validar=validar)
+    uc = ApplyConfigChangesUseCase(repo, validate=validate)
 
-    with pytest.raises(ConfigInvalidaError, match="clave desconocida"):
-        uc.execute(capa=LayerName.GLOBAL, cambios={"llm.modle": "x"})
+    with pytest.raises(InvalidConfigError, match="clave desconocida"):
+        uc.execute(layer=LayerName.GLOBAL, changes={"llm.modle": "x"})
 
-    validar.assert_called_once()
+    validate.assert_called_once()
     assert yaml.safe_load((tmp_path / "config" / "global.yaml").read_text()) == yaml.safe_load(
-        antes
+        before
     )
 
 
-def test_capa_de_agente_sin_id_o_sin_cambios_es_error_de_uso(repo: YamlRepository) -> None:
-    uc = ApplyConfigChangesUseCase(repo, validar=MagicMock())
+def test_agent_layer_without_id_or_without_changes_is_usage_error(repo: YamlRepository) -> None:
+    uc = ApplyConfigChangesUseCase(repo, validate=MagicMock())
     with pytest.raises(ValueError, match="requiere agent_id"):
-        uc.execute(capa=LayerName.AGENT, cambios={"llm.model": "x"})
+        uc.execute(layer=LayerName.AGENT, changes={"llm.model": "x"})
     with pytest.raises(ValueError, match="Nada que aplicar"):
-        uc.execute(capa=LayerName.GLOBAL, cambios={})
+        uc.execute(layer=LayerName.GLOBAL, changes={})

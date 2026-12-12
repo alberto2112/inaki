@@ -77,7 +77,7 @@ def _build_bot(agent_cfg, *, emitter=None):
 
 
 @pytest.mark.asyncio
-async def test_emit_assistant_response_con_flag_true_emite():
+async def test_emit_assistant_response_with_flag_true_emits():
     """Con emit.assistant_response=true, _emit_event emite al adapter."""
     cfg = _mk_agent_cfg(emit_assistant_response=True)
     emitter = MagicMock()
@@ -101,7 +101,7 @@ async def test_emit_assistant_response_con_flag_true_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_assistant_response_con_flag_false_no_emite():
+async def test_emit_assistant_response_with_flag_false_does_not_emit():
     """Con emit.assistant_response=false, _emit_event NO llama al adapter."""
     cfg = _mk_agent_cfg(emit_assistant_response=False)
     emitter = MagicMock()
@@ -124,7 +124,7 @@ async def test_emit_assistant_response_con_flag_false_no_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_user_input_voice_con_flag_true_emite_con_sender():
+async def test_emit_user_input_voice_with_flag_true_emits_with_sender():
     """Con flag voice=true, emite con event_type='user_input_voice' y sender humano."""
     cfg = _mk_agent_cfg(emit_user_input_voice=True)
     emitter = MagicMock()
@@ -146,7 +146,7 @@ async def test_emit_user_input_voice_con_flag_true_emite_con_sender():
 
 
 @pytest.mark.asyncio
-async def test_emit_user_input_voice_con_flag_false_no_emite():
+async def test_emit_user_input_voice_with_flag_false_does_not_emit():
     """Con flag voice=false, _emit_event NO emite el evento voice."""
     cfg = _mk_agent_cfg(emit_user_input_voice=False)
     emitter = MagicMock()
@@ -169,7 +169,7 @@ async def test_emit_user_input_voice_con_flag_false_no_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_user_input_photo_con_flag_true_emite():
+async def test_emit_user_input_photo_with_flag_true_emits():
     """Con flag photo=true, emite con event_type='user_input_photo'."""
     cfg = _mk_agent_cfg(emit_user_input_photo=True)
     emitter = MagicMock()
@@ -191,7 +191,7 @@ async def test_emit_user_input_photo_con_flag_true_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_user_input_photo_con_flag_false_no_emite():
+async def test_emit_user_input_photo_with_flag_false_does_not_emit():
     """Con flag photo=false, _emit_event NO emite el evento photo."""
     cfg = _mk_agent_cfg(emit_user_input_photo=False)
     emitter = MagicMock()
@@ -214,7 +214,7 @@ async def test_emit_user_input_photo_con_flag_false_no_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_content_vacio_post_strip_no_emite():
+async def test_emit_empty_content_post_strip_does_not_emit():
     """Si content es vacío o solo whitespace, _emit_event NO emite (silencioso)."""
     cfg = _mk_agent_cfg(emit_assistant_response=True)
     emitter = MagicMock()
@@ -232,7 +232,7 @@ async def test_emit_content_vacio_post_strip_no_emite():
 
 
 @pytest.mark.asyncio
-async def test_emit_sin_emitter_no_falla():
+async def test_emit_without_emitter_does_not_fail():
     """Si broadcast_emitter es None, _emit_event no falla (early return)."""
     cfg = _mk_agent_cfg(emit_assistant_response=True)
     bot = _build_bot(cfg, emitter=None)

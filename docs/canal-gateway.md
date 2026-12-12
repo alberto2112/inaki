@@ -25,13 +25,13 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
 ## Tiers
 
 - **Global**: el listener HTTP, el hub SSE, `gateway.db` y el gestor de turnos se construyen
-  UNA vez (`_CANALES_GLOBALES` en `inaki/app/assembly.py`, pasada 5), con los agentes que
+  UNA vez (`_GLOBAL_CHANNELS` en `inaki/app/assembly.py`, pasada 5), con los agentes que
   declaran el canal. Su config está en `GlobalConfig.listeners.gateway`.
 - **Por agente**: `channels.gateway` (`add_llm_timestamp`). Su sola presencia
   hace al agente alcanzable desde la app (aparece en `GET /v1/me` de los usuarios que lo
   tienen permitido). El outbound de cada agente se registra en la pasada 3.
 - Un agente sin el bloque no existe para la app; un usuario solo ve los agentes que
-  `UsuarioResuelto.permite`.
+  `ResolvedUser.permite`.
 
 ## Seguridad
 
@@ -76,7 +76,7 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
 2. En la app, el usuario escribe a mano la dirección del servidor (`https://`) y escanea el QR
    o pega el token. Con el token pelado, la app muestra la huella y empareja solo si la
    persona confirma que coincide con la del servidor.
-3. `POST /v1/pair` canjea el token (`IIdentityGate.canjear`), crea el vínculo
+3. `POST /v1/pair` canjea el token (`IIdentityGate.redeem`), crea el vínculo
    `("gateway", device_id)` y devuelve el bearer de dispositivo.
 
 Administración (sin daemon, no hay UI de admin en la app): `inaki users add|token|links|unlink|revoke`.
@@ -169,7 +169,7 @@ message.created (usuario) · turn.started · [turn.thinking · tool.* · turn.in
 ## Entrega proactiva
 
 Lo que el agente dice por su cuenta (recordatorios, `bg-N`, `channel_send`) llega por
-`GatewayChannelOutbound` + `EntregaProactiva`. El `chat_id` del destino es:
+`GatewayChannelOutbound` + `ProactiveDelivery`. El `chat_id` del destino es:
 
 | Destino | Dónde cae |
 |---|---|
@@ -196,7 +196,7 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   respuesta del asistente) trae cada ruta de un fichero que guardó el canal como
   `file:<file_id>`, el mismo id que sirve `GET /v1/files/{file_id}` (p. ej.
   `@photo gato.jpg (image/jpeg) at file:Xy3...`; `@analysis (for file:Xy3...): ...`). Una sola
-  función (`mensajes.reescribir_rutas`) hace la reescritura en el borde; `history.db`
+  función (`mensajes.rewrite_paths`) hace la reescritura en el borde; `history.db`
   conserva la ruta real porque la necesita el agente.
 - **`adjuntos` por mensaje**: la asociación fichero→mensaje se guarda al escribir el mensaje
   (`ficheros.mensaje_id`, la fila de `history.db`). Dos subidas de los mismos bytes en una
@@ -224,17 +224,17 @@ El contexto vive en el dispositivo: la app manda el historial en cada turno y el
 guarda nada de él.
 
 - `POST /v1/ephemeral/turn`: `datos` = `{agent_id, eph_id, historial, estado, texto}`. Corre
-  `execute_inyectado` (comparte `_execute_turn` con el turno persistente) y cuenta el turno
+  `execute_injected` (comparte `_execute_turn` con el turno persistente) y cuenta el turno
   por el stream de la PROPIA petición: `turn.started · [turn.thinking · tool.* ·
   turn.intermediate]* · final` (o `turn.failed`), sin `id:` y sin pasar por el hub.
 - **Nada persiste**: ni `history.db`, ni la respuesta, ni logs con contenido. La memoria es de
-  solo lectura. El tracer es una lista de permitidos (`TracerSinContenido`): nombres de
+  solo lectura. El tracer es una lista de permitidos (`ContentlessTracer`): nombres de
   tool, contadores y banderas, nunca texto.
 - **Validación del historial** (422 explícito, el servidor no recorta en silencio):
   `historial_demasiado_grande` (más de 500 mensajes o `datos` sobre 2 MB) o
   `solicitud_invalida` (forma, rol `system`, campos `thinking`/`provider_content`, texto
   sobre 20 000). Los roles admitidos son `user`, `assistant`, `tool` y `tool_result`.
-- **Lo que deja rastro se rechaza al ejecutar** (`sin_rastro`): `memory` create/update/delete,
+- **Lo que deja rastro se rechaza al ejecutar** (`without_trace`): `memory` create/update/delete,
   `scheduler` create/update/delete/enable/disable/run y `delegate` en TODOS sus modos (un hijo
   correría con las tools del padre sin la restricción). Sigue libre, por decisión: `background_tasks(cancel)`,
   `write_file` y los envíos a otros canales.
@@ -275,7 +275,7 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
 `send_sms` y `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
 de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente que
-declara `channels.gateway`, y resuelven la `CentralDeDispositivos` del canal por enlace tardío,
+declara `channels.gateway`, y resuelven la `DeviceHub` del canal por enlace tardío,
 como el outbound. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
 fija el documento de la app; acá, lo que hace el servidor:
 
@@ -288,7 +288,7 @@ fija el documento de la app; acá, lo que hace el servidor:
    dispositivo del usuario con la tool anunciada y flujo SSE abierto que se conectó más
    recientemente; sin destino, `device_unavailable` al instante. Si hay, recibe un transitorio
    `device.tool_call` con `{call_id, tool, args, expira}` (solo sus flujos, vía
-   `HubEventos.publicar_a_dispositivo`).
+   `EventHub.publish_to_device`).
    **Otro dueño.** Las cuatro tools aceptan `owner` opcional: el nombre (sin mayúsculas ni
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
@@ -319,8 +319,8 @@ la clase de la excepción.
 
 Cada sesión persistente (y la Bandeja) puede tener instrucciones propias, que se guardan en
 `gateway.db` (`instrucciones_sesion`) y se borran con la sesión. El canal registra
-`InstruccionesDeSesion` en el `run_agent` de cada agente
-(`registrar_instrucciones_de_canal`, puerto `IInstruccionesDeConversacion`): es el kernel quien
+`SessionInstructions` en el `run_agent` de cada agente
+(`register_channel_instructions`, puerto `IConversationInstructions`): es el kernel quien
 las pide en TODO turno con scope `(gateway, session_id)`, así que también las ven un
 recordatorio o un `[bg-N]` que vuelven a la sesión. Entran al final del system prompt como
 `## Instructions for this conversation` y se suman a `users/user/{uid}.md`, sin reemplazarlo.
@@ -331,5 +331,5 @@ ningún evento: valen desde el turno siguiente. Los demás canales no registran 
 
 - Los errores se levantan como `ErrorApi(status, error, detalle, **extra)`; la app decide por
   `error`. Una clase nueva es parte del contrato con la app.
-- Todo evento nuevo declara si es durable o transitorio en `hub.py` (`publicar` lo valida).
+- Todo evento nuevo declara si es durable o transitorio en `hub.py` (`publish` lo valida).
 - Un fichero que sale al cliente pasa por `GET /v1/files`: no sirvas rutas del disco.

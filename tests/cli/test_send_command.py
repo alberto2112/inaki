@@ -78,35 +78,35 @@ def test_send_text_happy() -> None:
     assert result.exit_code == 0, result.output
     assert "enviado" in result.output
     client.send_message_via.assert_called_once()
-    _, canal, chat_id, kind = client.send_message_via.call_args[0]
-    assert canal == "telegram"
+    _, channel, chat_id, kind = client.send_message_via.call_args[0]
+    assert channel == "telegram"
     assert chat_id == "4879536"
     assert kind == "text"
     kwargs = client.send_message_via.call_args[1]
     assert kwargs["text"] == "Hola mundo"
 
 
-def test_send_photo_archivo_existente(tmp_path: Path) -> None:
+def test_send_photo_existing_file(tmp_path: Path) -> None:
     """--photo con archivo existente envía con kind=photo."""
-    foto = tmp_path / "foto.jpg"
-    foto.write_bytes(b"\xff\xd8\xff")  # bytes mínimos JPEG
+    photo = tmp_path / "foto.jpg"
+    photo.write_bytes(b"\xff\xd8\xff")  # bytes mínimos JPEG
 
-    result, client = _invoke_send(["telegram:4879536", "--photo", str(foto)])
+    result, client = _invoke_send(["telegram:4879536", "--photo", str(photo)])
 
     assert result.exit_code == 0, result.output
     _, _, _, kind = client.send_message_via.call_args[0]
     assert kind == "photo"
     kwargs = client.send_message_via.call_args[1]
-    assert str(foto) in kwargs["sources"]
+    assert str(photo) in kwargs["sources"]
 
 
-def test_send_photo_con_caption(tmp_path: Path) -> None:
+def test_send_photo_with_caption(tmp_path: Path) -> None:
     """--photo + --caption envía caption en kwargs."""
-    foto = tmp_path / "foto.jpg"
-    foto.write_bytes(b"\xff\xd8\xff")
+    photo = tmp_path / "foto.jpg"
+    photo.write_bytes(b"\xff\xd8\xff")
 
     result, client = _invoke_send(
-        ["telegram:4879536", "--photo", str(foto), "--caption", "Mirá esto"]
+        ["telegram:4879536", "--photo", str(photo), "--caption", "Mirá esto"]
     )
 
     assert result.exit_code == 0, result.output
@@ -116,10 +116,10 @@ def test_send_photo_con_caption(tmp_path: Path) -> None:
 
 def test_send_audio(tmp_path: Path) -> None:
     """--audio envía con kind=audio."""
-    pista = tmp_path / "audio.mp3"
-    pista.write_bytes(b"ID3")
+    hint = tmp_path / "audio.mp3"
+    hint.write_bytes(b"ID3")
 
-    result, client = _invoke_send(["telegram:4879536", "--audio", str(pista)])
+    result, client = _invoke_send(["telegram:4879536", "--audio", str(hint)])
 
     assert result.exit_code == 0, result.output
     _, _, _, kind = client.send_message_via.call_args[0]
@@ -150,23 +150,23 @@ def test_send_file(tmp_path: Path) -> None:
     assert kind == "file"
 
 
-def test_send_album_multiples_fotos(tmp_path: Path) -> None:
+def test_send_album_multiple_photos(tmp_path: Path) -> None:
     """--album con N fotos envía kind=album con sources de todos los paths."""
-    foto1 = tmp_path / "a.jpg"
-    foto2 = tmp_path / "b.jpg"
-    foto3 = tmp_path / "c.jpg"
-    for f in [foto1, foto2, foto3]:
+    photo1 = tmp_path / "a.jpg"
+    photo2 = tmp_path / "b.jpg"
+    photo3 = tmp_path / "c.jpg"
+    for f in [photo1, photo2, photo3]:
         f.write_bytes(b"\xff\xd8\xff")
 
     result, client = _invoke_send(
         [
             "telegram:4879536",
             "--album",
-            str(foto1),
+            str(photo1),
             "--album",
-            str(foto2),
+            str(photo2),
             "--album",
-            str(foto3),
+            str(photo3),
         ]
     )
 
@@ -177,13 +177,13 @@ def test_send_album_multiples_fotos(tmp_path: Path) -> None:
     assert len(kwargs["sources"]) == 3
 
 
-def test_send_album_con_caption(tmp_path: Path) -> None:
+def test_send_album_with_caption(tmp_path: Path) -> None:
     """--album + --caption propaga el caption."""
-    foto = tmp_path / "img.jpg"
-    foto.write_bytes(b"\xff\xd8\xff")
+    photo = tmp_path / "img.jpg"
+    photo.write_bytes(b"\xff\xd8\xff")
 
     result, client = _invoke_send(
-        ["telegram:4879536", "--album", str(foto), "--caption", "Mis fotos"]
+        ["telegram:4879536", "--album", str(photo), "--caption", "Mis fotos"]
     )
 
     assert result.exit_code == 0, result.output
@@ -196,7 +196,7 @@ def test_send_album_con_caption(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_send_chat_id_negativo() -> None:
+def test_send_negative_chat_id() -> None:
     """IDs negativos (grupos de Telegram) deben parsearse correctamente."""
     result, client = _invoke_send(["telegram:-1001234567890", "--text", "Grupo"])
 
@@ -205,13 +205,13 @@ def test_send_chat_id_negativo() -> None:
     assert chat_id == "-1001234567890"
 
 
-def test_send_canal_con_dos_puntos_en_chat_id() -> None:
+def test_send_channel_with_colon_in_chat_id() -> None:
     """El split se hace por el PRIMER ':' — chat_id puede no tener ':'."""
     result, client = _invoke_send(["telegram:4879536", "--text", "Hola"])
 
     assert result.exit_code == 0, result.output
-    _, canal, chat_id, _ = client.send_message_via.call_args[0]
-    assert canal == "telegram"
+    _, channel, chat_id, _ = client.send_message_via.call_args[0]
+    assert channel == "telegram"
     assert chat_id == "4879536"
 
 
@@ -220,21 +220,21 @@ def test_send_canal_con_dos_puntos_en_chat_id() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_send_destination_sin_dos_puntos_es_error() -> None:
+def test_send_destination_without_colon_is_error() -> None:
     """Destination sin ':' → exit 2 con mensaje claro."""
     result, _ = _invoke_send(["telegram4879536", "--text", "Hola"])
 
     assert result.exit_code == 2
 
 
-def test_send_destination_canal_vacio_es_error() -> None:
+def test_send_destination_empty_channel_is_error() -> None:
     """Destination con canal vacío ':4879536' → exit 2."""
     result, _ = _invoke_send([":4879536", "--text", "Hola"])
 
     assert result.exit_code == 2
 
 
-def test_send_destination_chat_id_vacio_es_error() -> None:
+def test_send_destination_empty_chat_id_is_error() -> None:
     """Destination con chat_id vacío 'telegram:' → exit 2."""
     result, _ = _invoke_send(["telegram:", "--text", "Hola"])
 
@@ -246,24 +246,24 @@ def test_send_destination_chat_id_vacio_es_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_send_sin_flags_de_contenido_es_error() -> None:
+def test_send_without_content_flags_is_error() -> None:
     """Sin ningún flag de contenido → exit 2."""
     result, _ = _invoke_send(["telegram:4879536"])
 
     assert result.exit_code == 2
 
 
-def test_send_text_y_photo_a_la_vez_es_error(tmp_path: Path) -> None:
+def test_send_text_and_photo_together_is_error(tmp_path: Path) -> None:
     """--text y --photo son mutuamente excluyentes → exit 2."""
-    foto = tmp_path / "foto.jpg"
-    foto.write_bytes(b"\xff\xd8\xff")
+    photo = tmp_path / "foto.jpg"
+    photo.write_bytes(b"\xff\xd8\xff")
 
-    result, _ = _invoke_send(["telegram:4879536", "--text", "Hola", "--photo", str(foto)])
+    result, _ = _invoke_send(["telegram:4879536", "--text", "Hola", "--photo", str(photo)])
 
     assert result.exit_code == 2
 
 
-def test_send_caption_con_text_es_error() -> None:
+def test_send_caption_with_text_is_error() -> None:
     """--caption no es válido con --text → exit 2."""
     result, _ = _invoke_send(["telegram:4879536", "--text", "Hola", "--caption", "pie de foto"])
 
@@ -275,7 +275,7 @@ def test_send_caption_con_text_es_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_send_photo_path_inexistente_sin_remote_es_error() -> None:
+def test_send_photo_nonexistent_path_without_remote_is_error() -> None:
     """Sin --remote, un path que no existe → exit 2 (feedback inmediato)."""
     result, _ = _invoke_send(
         ["telegram:4879536", "--photo", "/tmp/inaki_test_no_existe_abc123.jpg"]
@@ -284,7 +284,7 @@ def test_send_photo_path_inexistente_sin_remote_es_error() -> None:
     assert result.exit_code == 2
 
 
-def test_send_photo_path_inexistente_con_remote_no_rechaza() -> None:
+def test_send_photo_nonexistent_path_with_remote_does_not_reject() -> None:
     """Con --remote, path inexistente NO causa exit 2 (daemon remoto valida)."""
     # El daemon remoto fallará pero el cliente local no debe rechazar
     result, client = _invoke_send(
@@ -296,7 +296,7 @@ def test_send_photo_path_inexistente_con_remote_no_rechaza() -> None:
     assert result.exit_code != 2
 
 
-def test_send_photo_path_inexistente_con_remote_imprime_warning() -> None:
+def test_send_photo_nonexistent_path_with_remote_prints_warning() -> None:
     """Con --remote, se imprime advertencia de que los paths no se validan localmente."""
     runner = CliRunner()
     mock_client = _make_mock_client()
@@ -324,16 +324,16 @@ def test_send_photo_path_inexistente_con_remote_imprime_warning() -> None:
     assert "remoto" in result.output.lower() or "remote" in result.output.lower()
 
 
-def test_send_album_un_path_inexistente_sin_remote_es_error(tmp_path: Path) -> None:
+def test_send_album_nonexistent_path_without_remote_is_error(tmp_path: Path) -> None:
     """En album sin --remote, si algún path no existe → exit 2."""
-    foto_real = tmp_path / "real.jpg"
-    foto_real.write_bytes(b"\xff\xd8\xff")
+    real_photo = tmp_path / "real.jpg"
+    real_photo.write_bytes(b"\xff\xd8\xff")
 
     result, _ = _invoke_send(
         [
             "telegram:4879536",
             "--album",
-            str(foto_real),
+            str(real_photo),
             "--album",
             "/tmp/inaki_test_no_existe_abc123.jpg",
         ]
@@ -352,11 +352,11 @@ def test_send_agent_custom() -> None:
     result, client = _invoke_send(["telegram:4879536", "--text", "Hola", "--agent", "anacleto"])
 
     assert result.exit_code == 0, result.output
-    agente_usado = client.send_message_via.call_args[0][0]
-    assert agente_usado == "anacleto"
+    agent_used = client.send_message_via.call_args[0][0]
+    assert agent_used == "anacleto"
 
 
-def test_send_output_sin_broadcasted_no_muestra_tag() -> None:
+def test_send_output_without_broadcasted_shows_no_tag() -> None:
     """Si broadcasted=False (o ausente), el output NO incluye [broadcast]."""
     result, _ = _invoke_send(["telegram:4879536", "--text", "Hola"])
 

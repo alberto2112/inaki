@@ -23,7 +23,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
-from inaki.kernel.domain.inflight import IInflightSource, InflightDesdeHistorial
+from inaki.kernel.domain.inflight import IInflightSource, InflightFromHistory
 from inaki.kernel.ports.channel_port import (
     IIntermediateSink,
     NullIntermediateSink,
@@ -58,8 +58,8 @@ _CANCELLED_TOOL_RESULT = "NOT EXECUTED — the user cancelled the task (kill-swi
 # de operador. Va en español como el `CIRCUIT OPEN` y le habla al LLM: el "NO la
 # vuelvas a llamar" evita que insista (el rechazo es no-retryable, así que al tercer
 # intento el circuit breaker abre igual).
-_RECHAZO_PRIVILEGIO = (
-    "PRIVILEGIO — {objetivo} solo se ejecuta en un turno del operador. Este turno no "
+_PRIVILEGE_REJECTION = (
+    "PRIVILEGIO — {objective} solo se ejecuta en un turno del operador. Este turno no "
     "es de operador: NO la vuelvas a llamar. Decile al usuario que ese cambio lo "
     "tiene que pedir el operador."
 )
@@ -68,25 +68,25 @@ _RECHAZO_PRIVILEGIO = (
 # Rechazo de una operación que deja rastro (`ITool.trace_operations`) en un turno que
 # no puede dejarlo: la conversación efímera no se guarda en el servidor, así que
 # escribir memoria, agendar o delegar en background dejaría algo que no le pertenece.
-_RECHAZO_RASTRO = (
-    "SIN RASTRO — {objetivo} deja rastro fuera de esta conversación, y esta conversación "
+_TRACE_REJECTION = (
+    "SIN RASTRO — {objective} deja rastro fuera de esta conversación, y esta conversación "
     "es efímera (no se guarda en el servidor): NO la vuelvas a llamar. Decile al usuario "
     "que para eso abra una sesión persistente."
 )
 
 
-def _objetivo(tool_name: str, operacion: str | None) -> str:
+def _goal(tool_name: str, operation: str | None) -> str:
     return (
-        f"la operación '{operacion}' de la tool '{tool_name}'"
-        if operacion
+        f"la operación '{operation}' de la tool '{tool_name}'"
+        if operation
         else f"la tool '{tool_name}'"
     )
 
 
-def _rechazo_privilegio(tool_name: str, operacion: str | None) -> str:
+def _privilege_rejection(tool_name: str, operation: str | None) -> str:
     """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
     parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
-    return _RECHAZO_PRIVILEGIO.format(objetivo=_objetivo(tool_name, operacion))
+    return _PRIVILEGE_REJECTION.format(objective=_goal(tool_name, operation))
 
 
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
@@ -108,7 +108,7 @@ async def _drain_new_user_messages(inflight: IInflightSource | None) -> list[Mes
     """
     if inflight is None:
         return []
-    return await inflight.pendientes()
+    return await inflight.pending()
 
 
 async def _cancel_requested(
@@ -185,11 +185,11 @@ async def _reroute_visible_tools(
     """
     if reroute_tools is None or budget <= 0:
         return 0
-    texto = "\n".join(m.content for m in drained if m.content).strip()
-    if not texto:
+    text = "\n".join(m.content for m in drained if m.content).strip()
+    if not text:
         return 0
     try:
-        candidatos = await reroute_tools(texto)
+        candidates = await reroute_tools(text)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "[in-flight] reroute de tools falló (agent=%s): %s", agent_id, type(exc).__name__
@@ -197,29 +197,29 @@ async def _reroute_visible_tools(
         logger.debug("[in-flight] reroute de tools falló: %s", exc)
         return 0
 
-    agregadas = 0
-    for sch in candidatos:
-        nombre = sch.get("function", {}).get("name", "")
-        if not nombre or nombre in visible_names:
+    added = 0
+    for sch in candidates:
+        name = sch.get("function", {}).get("name", "")
+        if not name or name in visible_names:
             continue
-        if agregadas >= budget:
+        if added >= budget:
             logger.warning(
                 "[in-flight] reroute: presupuesto de %d tools extra agotado — "
                 "'%s' NO se agrega al set visible (agent=%s)",
                 budget,
-                nombre,
+                name,
                 agent_id,
             )
             break
         tool_schemas.append(sch)
-        visible_names.add(nombre)
-        agregadas += 1
+        visible_names.add(name)
+        added += 1
         logger.info(
             "[in-flight] reroute: tool '%s' agregada al set visible (agent=%s)",
-            nombre,
+            name,
             agent_id,
         )
-    return agregadas
+    return added
 
 
 async def run_tool_loop(
@@ -245,8 +245,8 @@ async def run_tool_loop(
     reroute_tools: Callable[[str], Awaitable[list[dict]]] | None = None,
     reroute_max_extra_tools: int = 0,
     tracer: ITurnTracer | None = None,
-    turno_de_operador: bool = False,
-    sin_rastro: bool = False,
+    operator_turn: bool = False,
+    without_trace: bool = False,
 ) -> str:
     """
     Ejecuta el loop LLM + tool-dispatch hasta obtener respuesta final o
@@ -282,7 +282,7 @@ async def run_tool_loop(
             el cursor con ``last_row_id`` del scope al arrancar (drainage sigue
             activa si hay ``history_store`` + ``scope``).
         inflight: Fuente de drain inyectable (``IInflightSource``), para un turno
-            que no persiste en history.db (efímero: ``ColaInflight``). Mismos
+            que no persiste en history.db (efímero: ``InflightQueue``). Mismos
             checkpoints A, B y C que la fuente persistida. Excluyente con
             ``history_store``: pasar las dos es ``ValueError``. Default ``None``.
         tool_trace: Acumulador opcional (feature persist-tool-calls). Si se provee
@@ -403,9 +403,9 @@ async def run_tool_loop(
         raise ValueError(
             "run_tool_loop: `inflight` y `history_store` son dos fuentes de drain; pasá una sola"
         )
-    fuente_inflight: IInflightSource | None = inflight
-    if fuente_inflight is None and history_store is not None and scope is not None:
-        fuente_inflight = await InflightDesdeHistorial.crear(history_store, scope, history_cursor)
+    inflight_source: IInflightSource | None = inflight
+    if inflight_source is None and history_store is not None and scope is not None:
+        inflight_source = await InflightFromHistory.create(history_store, scope, history_cursor)
     # Cuántas veces ya reseteamos el contador por un drain in-flight. Acotado por
     # _MAX_INFLIGHT_ITER_RESETS para que el turno no viva indefinidamente.
     inflight_resets = 0
@@ -436,7 +436,7 @@ async def run_tool_loop(
         # role=user que el inbound adapter haya persistido en history mientras
         # estábamos ejecutando tools en la iteración previa se incorpora ahora
         # a working_messages y el LLM lo ve en la próxima llamada.
-        drained = await _drain_new_user_messages(fuente_inflight)
+        drained = await _drain_new_user_messages(inflight_source)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(
@@ -493,7 +493,7 @@ async def run_tool_loop(
             # final (segundos con un provider remoto). Con este checkpoint la
             # ventana residual sí es la que CLAUDE.md declara: los pocos ms que
             # van de acá hasta `mark_idle`.
-            drained = await _drain_new_user_messages(fuente_inflight)
+            drained = await _drain_new_user_messages(inflight_source)
             if not drained:
                 return response.text
 
@@ -514,14 +514,14 @@ async def run_tool_loop(
                 budget=reroute_max_extra_tools - reroute_extra_used,
                 agent_id=agent_id,
             )
-            iteration, inflight_resets, reseteo = _account_inflight_drain(
+            iteration, inflight_resets, reset = _account_inflight_drain(
                 checkpoint="C",
                 count=len(drained),
                 iteration=iteration,
                 inflight_resets=inflight_resets,
                 agent_id=agent_id,
             )
-            if not reseteo:
+            if not reset:
                 # Tope de resets alcanzado: el contador DEBE avanzar o el turno
                 # no termina nunca si el usuario sigue escribiendo.
                 iteration += 1
@@ -628,36 +628,36 @@ async def run_tool_loop(
             # ejecución (el page-in de arriba deja llamar cualquier tool del registry
             # aunque el routing no la muestre). El resultado sintético sigue el camino
             # normal de abajo: traza, historial, circuit breaker.
-            if not turno_de_operador and tools.requires_operator(tool_name, kwargs):
-                operacion = tools.operation_of(tool_name, kwargs)
-                rechazo = _rechazo_privilegio(tool_name, operacion)
+            if not operator_turn and tools.requires_operator(tool_name, kwargs):
+                operation = tools.operation_of(tool_name, kwargs)
+                rejection = _privilege_rejection(tool_name, operation)
                 result = ToolResult(
                     tool_name=tool_name,
-                    output=rechazo,
+                    output=rejection,
                     success=False,
-                    error=rechazo,
+                    error=rejection,
                     retryable=False,
                 )
                 logger.warning(
                     "[privilegio] '%s'%s rechazada: turno sin operador (agent=%s)",
                     tool_name,
-                    f" (operación '{operacion}')" if operacion else "",
+                    f" (operación '{operation}')" if operation else "",
                     agent_id,
                 )
-            elif sin_rastro and tools.leaves_trace(tool_name, kwargs):
-                operacion = tools.operation_of(tool_name, kwargs)
-                rechazo = _RECHAZO_RASTRO.format(objetivo=_objetivo(tool_name, operacion))
+            elif without_trace and tools.leaves_trace(tool_name, kwargs):
+                operation = tools.operation_of(tool_name, kwargs)
+                rejection = _TRACE_REJECTION.format(objective=_goal(tool_name, operation))
                 result = ToolResult(
                     tool_name=tool_name,
-                    output=rechazo,
+                    output=rejection,
                     success=False,
-                    error=rechazo,
+                    error=rejection,
                     retryable=False,
                 )
                 logger.info(
                     "[sin-rastro] '%s'%s rechazada: turno efímero (agent=%s)",
                     tool_name,
-                    f" (operación '{operacion}')" if operacion else "",
+                    f" (operación '{operation}')" if operation else "",
                     agent_id,
                 )
             else:
@@ -720,7 +720,7 @@ async def run_tool_loop(
         # individuales). Eso violaría el contrato de los providers: la API de
         # OpenAI/DeepSeek requiere que todos los tool_result de un mismo
         # assistant(tool_calls) lleguen juntos antes del próximo mensaje.
-        drained = await _drain_new_user_messages(fuente_inflight)
+        drained = await _drain_new_user_messages(inflight_source)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(
@@ -731,14 +731,14 @@ async def run_tool_loop(
                 budget=reroute_max_extra_tools - reroute_extra_used,
                 agent_id=agent_id,
             )
-            iteration, inflight_resets, reseteo = _account_inflight_drain(
+            iteration, inflight_resets, reset = _account_inflight_drain(
                 checkpoint="B",
                 count=len(drained),
                 iteration=iteration,
                 inflight_resets=inflight_resets,
                 agent_id=agent_id,
             )
-            if reseteo:
+            if reset:
                 continue  # no incrementar: ya reseteamos, arrancamos iteración 1
 
         iteration += 1

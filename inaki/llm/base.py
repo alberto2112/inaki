@@ -82,10 +82,8 @@ class BaseLLMProvider(ILLMProvider):
     @classmethod
     def _log_response(cls, provider: str, content: str, tool_calls: list[dict]) -> None:
         """Loguea una respuesta del LLM: INFO sin contenido, el contenido a DEBUG."""
-        nombres = ", ".join(str(tc.get("function", {}).get("name", "?")) for tc in tool_calls)
-        logger.info(
-            "%s response: content_chars=%d, tool_calls=[%s]", provider, len(content), nombres
-        )
+        names = ", ".join(str(tc.get("function", {}).get("name", "?")) for tc in tool_calls)
+        logger.info("%s response: content_chars=%d, tool_calls=[%s]", provider, len(content), names)
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("%s", cls._format_response_log(provider, content, tool_calls))
 

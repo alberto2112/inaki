@@ -25,7 +25,7 @@ def _fresh_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(LLMProviderFactory, "_registry", {})
 
 
-def test_discovery_registra_la_clase_concreta_de_cada_modulo(_fresh_registry: None) -> None:
+def test_discovery_registers_concrete_class_of_each_module(_fresh_registry: None) -> None:
     LLMProviderFactory._load()
 
     registry = LLMProviderFactory._registry
@@ -34,7 +34,7 @@ def test_discovery_registra_la_clase_concreta_de_cada_modulo(_fresh_registry: No
     assert registry["deepseek"] is DeepSeekProvider
 
 
-def test_discovery_nunca_registra_la_base_de_familia(_fresh_registry: None) -> None:
+def test_discovery_never_registers_family_base(_fresh_registry: None) -> None:
     """El footgun: ``OpenAICompatibleProvider`` se importa en cada módulo de la
     familia y aparece en ``vars()`` antes que la clase concreta. El filtro por
     ``__module__`` garantiza que jamás se registre la base en lugar del provider."""
@@ -45,7 +45,7 @@ def test_discovery_nunca_registra_la_base_de_familia(_fresh_registry: None) -> N
     assert "openai_compatible" not in LLMProviderFactory._registry
 
 
-def test_discovery_incluye_providers_de_contrato_propio(_fresh_registry: None) -> None:
+def test_discovery_includes_providers_with_own_contract(_fresh_registry: None) -> None:
     """anthropic, ollama y openai (Responses API) NO son OpenAI-compat (cuelgan
     directo de ``BaseLLMProvider``) pero deben seguir descubriéndose igual."""
     LLMProviderFactory._load()

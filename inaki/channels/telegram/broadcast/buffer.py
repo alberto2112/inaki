@@ -108,16 +108,16 @@ class BroadcastBuffer:
         Returns:
             Sección markdown o ``None`` si no hay mensajes vigentes.
         """
-        mensajes = self.recent(chat_id)
-        if not mensajes:
+        messages = self.recent(chat_id)
+        if not messages:
             return None
 
-        lineas = ["## Contexto del grupo (otros agentes)"]
-        for m in mensajes:
-            hora = datetime.fromtimestamp(m.timestamp, tz=timezone.utc).strftime("%H:%M:%S")
-            lineas.append(_formatear_linea(m, hora))
+        lines = ["## Contexto del grupo (otros agentes)"]
+        for m in messages:
+            time = datetime.fromtimestamp(m.timestamp, tz=timezone.utc).strftime("%H:%M:%S")
+            lines.append(_format_line(m, time))
 
-        return "\n".join(lineas)
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Helpers privados
@@ -126,19 +126,19 @@ class BroadcastBuffer:
     def _prune(self, bucket: deque[BroadcastMessage]) -> None:
         """Elimina del frente del bucket los mensajes cuyo timestamp expiró."""
         now = self._now()
-        umbral = now - self._ttl
-        while bucket and bucket[0].timestamp < umbral:
+        threshold = now - self._ttl
+        while bucket and bucket[0].timestamp < threshold:
             bucket.popleft()
 
 
-def _formatear_linea(m: BroadcastMessage, hora: str) -> str:
+def _format_line(m: BroadcastMessage, time: str) -> str:
     """Formatea una línea del buffer según el ``event_type``.
 
     Pure function — facilita testing aislado y mantiene ``render()`` legible.
     """
     if m.event_type == "user_input_voice":
-        return f"- [{hora}] {m.sender} (audio): {m.content}"
+        return f"- [{time}] {m.sender} (audio): {m.content}"
     if m.event_type == "user_input_photo":
-        return f"- [{hora}] {m.sender} (foto): {m.content}"
+        return f"- [{time}] {m.sender} (foto): {m.content}"
     # assistant_response (default y backward-compat)
-    return f"- [{hora}] {m.sender or m.agent_id}: {m.content}"
+    return f"- [{time}] {m.sender or m.agent_id}: {m.content}"

@@ -14,22 +14,22 @@ from inaki.perception.use_cases.transcribe_audio import (
 from inaki.shared.errors import TranscriptionError, TranscriptionFileTooLargeError
 
 
-def _uc(texto: str | None = "hola", *, max_mb: int = 1, language: str | None = "es"):
+def _uc(text: str | None = "hola", *, max_mb: int = 1, language: str | None = "es"):
     provider = AsyncMock()
-    provider.transcribe = AsyncMock(return_value=texto)
+    provider.transcribe = AsyncMock(return_value=text)
     return TranscribeAudioUseCase(
         provider, TranscriptionSettings(language=language, max_audio_mb=max_mb)
     ), provider
 
 
-async def test_transcribe_pasa_idioma_y_devuelve_texto() -> None:
+async def test_transcribe_passes_language_and_returns_text() -> None:
     uc, provider = _uc("hola mundo")
 
     assert await uc.execute(b"audio", "audio/ogg") == "hola mundo"
     provider.transcribe.assert_awaited_once_with(b"audio", "audio/ogg", language="es")
 
 
-async def test_tamano_declarado_por_encima_del_limite_no_llama_al_provider() -> None:
+async def test_size_declared_above_limit_no_call_provider() -> None:
     uc, provider = _uc(max_mb=1)
 
     with pytest.raises(TranscriptionFileTooLargeError) as exc:
@@ -39,7 +39,7 @@ async def test_tamano_declarado_por_encima_del_limite_no_llama_al_provider() -> 
     provider.transcribe.assert_not_awaited()
 
 
-def test_check_size_permite_rechazar_antes_de_descargar() -> None:
+def test_check_size_allows_reject_before_download() -> None:
     uc, _ = _uc(max_mb=1)
 
     uc.check_size(1024 * 1024)  # justo en el límite: pasa
@@ -47,7 +47,7 @@ def test_check_size_permite_rechazar_antes_de_descargar() -> None:
         uc.check_size(1024 * 1024 + 1)
 
 
-async def test_sin_tamano_declarado_usa_el_real() -> None:
+async def test_without_size_declared_uses_real() -> None:
     uc, provider = _uc(max_mb=1)
 
     with pytest.raises(TranscriptionFileTooLargeError):
@@ -55,15 +55,15 @@ async def test_sin_tamano_declarado_usa_el_real() -> None:
     provider.transcribe.assert_not_awaited()
 
 
-@pytest.mark.parametrize("vacio", ["", "   ", None])
-async def test_transcripcion_vacia_es_error_propio(vacio) -> None:
-    uc, _ = _uc(vacio)
+@pytest.mark.parametrize("empty", ["", "   ", None])
+async def test_transcription_empty_is_error_own(empty) -> None:
+    uc, _ = _uc(empty)
 
     with pytest.raises(EmptyTranscriptionError):
         await uc.execute(b"audio", "audio/ogg")
 
 
-async def test_error_del_provider_propaga_como_transcription_error() -> None:
+async def test_error_provider_propagates_as_transcription_error() -> None:
     uc, provider = _uc()
     provider.transcribe.side_effect = TranscriptionError("formato no soportado")
 

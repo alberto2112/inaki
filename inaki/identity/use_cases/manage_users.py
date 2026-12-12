@@ -14,16 +14,21 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 
-from inaki.identity.domain.token import OrigenToken, TokenDeRegistro, TokenGenerado, generar_token
-from inaki.identity.domain.usuario import Usuario, Vinculo, validar_slug
+from inaki.identity.domain.token import (
+    TokenOrigin,
+    RegistrationToken,
+    GeneratedToken,
+    generate_token,
+)
+from inaki.identity.domain.user import User, Link, validate_slug
 from inaki.identity.ports import IIdentityStore
-from inaki.identity.rate_limit import Reloj
+from inaki.identity.rate_limit import Clock
 from inaki.identity.settings import IdentitySettings
-from inaki.kernel.domain.identity import Rol
-from inaki.shared.errors import UsuarioNoEncontradoError
+from inaki.kernel.domain.identity import UserRole
+from inaki.shared.errors import UserNotFoundError
 
 
-def normalizar_agentes(valor: str | Iterable[str] | None) -> frozenset[str] | None:
+def normalize_agents(value: str | Iterable[str] | None) -> frozenset[str] | None:
     """La regla ÚNICA de los agentes de un usuario (CLI y tool pasan lo crudo acá).
 
     ``None``, ``""``, ``"todos"``, ``["todos"]`` o una lista vacía → ``None`` = todos
@@ -32,136 +37,136 @@ def normalizar_agentes(valor: str | Iterable[str] | None) -> frozenset[str] | No
     Si quedan solo separadores o blancos (``","``, ``[" "]``) es un error de tipeo:
     ``ValueError``, ni "todos" ni "ninguno" en silencio. Cada nombre es un ``str``.
     """
-    if valor is None:
+    if value is None:
         return None
-    crudos: list[object]
-    if isinstance(valor, str):
-        if valor.strip().lower() in ("", "todos"):
+    raw: list[object]
+    if isinstance(value, str):
+        if value.strip().lower() in ("", "todos"):
             return None
-        crudos = list(valor.split(","))
+        raw = list(value.split(","))
     else:
         try:
-            crudos = list(valor)
+            raw = list(value)
         except TypeError:
             raise ValueError("Los agentes van como lista de nombres o 'a,b'.") from None
-        if not crudos or (
-            len(crudos) == 1 and isinstance(crudos[0], str) and crudos[0].strip().lower() == "todos"
+        if not raw or (
+            len(raw) == 1 and isinstance(raw[0], str) and raw[0].strip().lower() == "todos"
         ):
             return None
-    if any(not isinstance(a, str) for a in crudos):
+    if any(not isinstance(a, str) for a in raw):
         raise ValueError("Los agentes tienen que ser nombres (texto).")
-    nombres = frozenset(a.strip() for a in crudos if isinstance(a, str) and a.strip())
-    if not nombres:
+    names = frozenset(a.strip() for a in raw if isinstance(a, str) and a.strip())
+    if not names:
         raise ValueError("Lista de agentes vacía: nombrá al menos uno o usá 'todos'.")
-    return nombres
+    return names
 
 
-def _ahora_utc() -> datetime:
+def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
 class ManageUsersUseCase:
     def __init__(
-        self, *, store: IIdentityStore, settings: IdentitySettings, reloj: Reloj = _ahora_utc
+        self, *, store: IIdentityStore, settings: IdentitySettings, clock: Clock = _now_utc
     ) -> None:
         self._store = store
         self._settings = settings
-        self._reloj = reloj
+        self._clock = clock
 
     async def add(
         self,
-        usuario_id: str,
+        user_id: str,
         *,
-        nombre: str | None = None,
-        operador: bool = False,
-        agentes: str | Iterable[str] | None = None,
-    ) -> tuple[Usuario, TokenGenerado]:
+        name: str | None = None,
+        operator: bool = False,
+        agents: str | Iterable[str] | None = None,
+    ) -> tuple[User, GeneratedToken]:
         """Da de alta al usuario y emite su primer token (de invitación).
 
-        ``agentes`` sigue ``normalizar_agentes``. Lanza ``ValueError`` si el slug o los
-        agentes no son válidos y ``UsuarioYaExisteError`` si ya existe.
+        ``agentes`` sigue ``normalize_agents``. Lanza ``ValueError`` si el slug o los
+        agentes no son válidos y ``UserAlreadyExistsError`` si ya existe.
         """
-        validar_slug(usuario_id)
-        usuario = Usuario(
-            id=usuario_id,
-            nombre=nombre or usuario_id,
-            rol=Rol.OPERATOR if operador else Rol.GUEST,
-            agentes=normalizar_agentes(agentes),
-            creado_en=self._reloj(),
+        validate_slug(user_id)
+        user = User(
+            id=user_id,
+            name=name or user_id,
+            role=UserRole.OPERATOR if operator else UserRole.GUEST,
+            agents=normalize_agents(agents),
+            created_at=self._clock(),
         )
-        await self._store.crear_usuario(usuario)
-        return usuario, await self.token(usuario_id)
+        await self._store.create_user(user)
+        return user, await self.token(user_id)
 
     async def token(
-        self, usuario_id: str, *, origen: OrigenToken = OrigenToken.INVITACION
-    ) -> TokenGenerado:
+        self, user_id: str, *, source: TokenOrigin = TokenOrigin.INVITATION
+    ) -> GeneratedToken:
         """Emite un token nuevo (invalida el pendiente anterior del usuario).
 
-        Lanza ``UsuarioNoEncontradoError`` si no existe o está revocado.
+        Lanza ``UserNotFoundError`` si no existe o está revocado.
         """
-        usuario = await self.show(usuario_id)
-        if usuario.revocado_en is not None:
-            raise UsuarioNoEncontradoError(f"El usuario '{usuario_id}' está revocado.")
-        ahora = self._reloj()
-        if origen == OrigenToken.AUTOSERVICIO:
-            vida = timedelta(minutes=self._settings.token_ttl_autoservicio_minutes)
+        user = await self.show(user_id)
+        if user.revoked_at is not None:
+            raise UserNotFoundError(f"El usuario '{user_id}' está revocado.")
+        now_ts = self._clock()
+        if source == TokenOrigin.SELF_SERVICE:
+            lifetime = timedelta(minutes=self._settings.token_ttl_self_service_minutes)
         else:
-            vida = timedelta(hours=self._settings.token_ttl_invitacion_hours)
-        generado = generar_token()
-        await self._store.emitir_token(
-            TokenDeRegistro(
-                sha256=generado.sha256,
-                usuario_id=usuario_id,
-                origen=origen,
-                creado_en=ahora,
-                expira=ahora + vida,
+            lifetime = timedelta(hours=self._settings.token_ttl_invitation_hours)
+        generated = generate_token()
+        await self._store.issue_token(
+            RegistrationToken(
+                sha256=generated.sha256,
+                user_id=user_id,
+                source=source,
+                created_at=now_ts,
+                expires=now_ts + lifetime,
             )
         )
-        return generado
+        return generated
 
-    async def invalidar(self, token: TokenGenerado) -> None:
+    async def invalidate(self, token: GeneratedToken) -> None:
         """Invalida un token emitido que no se pudo entregar (nadie lo recibió)."""
-        await self._store.invalidar_token(token.sha256, self._reloj())
+        await self._store.invalidate_token(token.sha256, self._clock())
 
-    async def list(self) -> Sequence[Usuario]:
-        return await self._store.listar_usuarios()
+    async def list(self) -> Sequence[User]:
+        return await self._store.list_users()
 
-    async def show(self, usuario_id: str) -> Usuario:
-        usuario = await self._store.obtener_usuario(usuario_id)
-        if usuario is None:
-            raise UsuarioNoEncontradoError(f"No existe el usuario '{usuario_id}'.")
-        return usuario
+    async def show(self, user_id: str) -> User:
+        user = await self._store.get_user(user_id)
+        if user is None:
+            raise UserNotFoundError(f"No existe el usuario '{user_id}'.")
+        return user
 
-    async def links(self, usuario_id: str) -> Sequence[Vinculo]:
-        await self.show(usuario_id)
-        return await self._store.listar_vinculos(usuario_id)
+    async def links(self, user_id: str) -> Sequence[Link]:
+        await self.show(user_id)
+        return await self._store.list_links(user_id)
 
-    async def unlink(self, canal: str, id_externo: str) -> bool:
+    async def unlink(self, channel: str, external_id: str) -> bool:
         """Borra el vínculo. ``False`` si esa puerta no estaba vinculada."""
-        return await self._store.desvincular(canal, id_externo)
+        return await self._store.unlink(channel, external_id)
 
-    async def role(self, usuario_id: str, rol: Rol) -> None:
-        await self._store.cambiar_rol(usuario_id, rol)
+    async def role(self, user_id: str, role: UserRole) -> None:
+        await self._store.change_role(user_id, role)
 
-    async def agents(self, usuario_id: str, agentes: str | Iterable[str] | None) -> None:
-        """Regla de ``normalizar_agentes`` (``None``/``"todos"`` = todos los agentes)."""
-        await self._store.fijar_agentes(usuario_id, normalizar_agentes(agentes))
+    async def agents(self, user_id: str, agents: str | Iterable[str] | None) -> None:
+        """Regla de ``normalize_agents`` (``None``/``"todos"`` = todos los agentes)."""
+        await self._store.set_agents(user_id, normalize_agents(agents))
 
-    async def rename(self, usuario_id: str, nombre: str) -> None:
-        await self._store.renombrar_usuario(usuario_id, nombre)
+    async def rename(self, user_id: str, name: str) -> None:
+        await self._store.rename_user(user_id, name)
 
-    async def revoke(self, usuario_id: str) -> None:
+    async def revoke(self, user_id: str) -> None:
         """Revoca al usuario: deja de resolver y de ser operador, al instante."""
-        await self._store.revocar_usuario(usuario_id, self._reloj())
+        await self._store.revoke_user(user_id, self._clock())
 
-    async def remove(self, usuario_id: str) -> None:
+    async def remove(self, user_id: str) -> None:
         """Borra al usuario de ``identity.db`` (fila, tokens y vínculos) y libera su ID.
 
         No toca ``history`` ni ``memory``: lo ya reetiquetado con esta identidad queda
         con ese ``usuario_id`` y lo recupera quien se dé de alta con el mismo ID.
-        Lanza ``UsuarioNoEncontradoError`` si no existe."""
-        await self._store.borrar_usuario(usuario_id)
+        Lanza ``UserNotFoundError`` si no existe."""
+        await self._store.delete_user(user_id)
 
-    async def contar_operadores(self) -> int:
+    async def count_operators(self) -> int:
         """Operadores activos (los revocados no cuentan); el arranque avisa si es 0."""
-        return await self._store.contar_operadores_activos()
+        return await self._store.count_active_operators()

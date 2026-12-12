@@ -200,13 +200,13 @@ class SqliteKnowledgeSource(IKnowledgeSource):
                 )
                 return []
 
-        fragmentos: list[KnowledgeChunk] = []
+        fragments: list[KnowledgeChunk] = []
         for row in rows:
-            distancia = row["distance"]
-            score = 1.0 - (distancia**2) / 2.0
-            score_efectivo = max(0.0, score)
+            distance = row["distance"]
+            score = 1.0 - (distance**2) / 2.0
+            effective_score = max(0.0, score)
 
-            if score_efectivo < min_score:
+            if effective_score < min_score:
                 continue
 
             # Parsear metadata_json de manera segura
@@ -219,7 +219,7 @@ class SqliteKnowledgeSource(IKnowledgeSource):
 
             metadata["source_path"] = row["source_path"]
 
-            fragmentos.append(
+            fragments.append(
                 KnowledgeChunk(
                     source_id=self._source_id,
                     content=row["content"],
@@ -228,4 +228,4 @@ class SqliteKnowledgeSource(IKnowledgeSource):
                 )
             )
 
-        return fragmentos
+        return fragments

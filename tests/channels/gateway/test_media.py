@@ -18,83 +18,83 @@ import httpx
 import pytest
 
 from inaki.channels.gateway.app import create_app
-from inaki.channels.gateway.ficheros import nombre_seguro
-from inaki.channels.gateway.store import SqliteDispositivos
+from inaki.channels.gateway.files import safe_name
+from inaki.channels.gateway.store import SqliteDevices
 from inaki.kernel.conversation_history import ConversationHistory
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
 from inaki.shared.errors import TranscriptionError, TranscriptionFileTooLargeError
 from inaki.shared.message import Role
-from tests.channels.gateway.conftest import agente_falso, vincular_async
-from tests.channels.gateway.test_turnos import MARTA, RegistroEspia, RunAgentFalso
+from tests.channels.gateway.conftest import fake_agent, link_async
+from tests.channels.gateway.test_turns import MARTA, SpyRegistry, FakeRunAgent
 from tests.conftest import FakeIdentityGate
 
-LUIS = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
+LUIS = ResolvedUser(user_id="luis", name="Luis", role=UserRole.GUEST, agents=("dev",))
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
 OGG = b"OggS-fake-audio"
 
 
-class TranscriptorFalso:
-    def __init__(self, texto: str = "hola desde la voz", *, limite: int = 10_000_000) -> None:
-        self.texto = texto
-        self.limite = limite
+class FakeTranscriber:
+    def __init__(self, text: str = "hola desde la voz", *, limit: int = 10_000_000) -> None:
+        self.text = text
+        self.limit = limit
         self.error: BaseException | None = None
-        self.llamadas: list[tuple[bytes, str]] = []
+        self.calls: list[tuple[bytes, str]] = []
 
     def check_size(self, size_bytes: int) -> None:
-        if size_bytes > self.limite:
-            raise TranscriptionFileTooLargeError(size_bytes, self.limite)
+        if size_bytes > self.limit:
+            raise TranscriptionFileTooLargeError(size_bytes, self.limit)
 
     async def execute(
         self, audio: bytes, mime_type: str, *, declared_size: int | None = None
     ) -> str:
-        self.llamadas.append((audio, mime_type))
+        self.calls.append((audio, mime_type))
         self.check_size(declared_size or len(audio))
         if self.error is not None:
             raise self.error
-        return self.texto
+        return self.text
 
 
-class FotoFalsa:
+class FakePhoto:
     """``process_photo`` falso: anota si el slot del scope estaba tomado cuando corrió."""
 
-    def __init__(self, registro: RegistroEspia) -> None:
-        self._registro = registro
-        self.analisis = "Se ve un gato en una ventana."
+    def __init__(self, registry: SpyRegistry) -> None:
+        self._registry = registry
+        self.analysis = "Se ve un gato en una ventana."
         self.error: BaseException | None = None
-        self.saltar = False
-        self.llamadas: list[dict[str, Any]] = []
-        self.slot_tomado: list[bool] = []
+        self.skip = False
+        self.calls: list[dict[str, Any]] = []
+        self.slot_taken: list[bool] = []
 
     async def execute(self, **kw: Any) -> SimpleNamespace:
-        self.llamadas.append(kw)
+        self.calls.append(kw)
         scope = ("dev", kw["channel"], kw["chat_id"])
-        self.slot_tomado.append(scope in self._registro._busy)
+        self.slot_taken.append(scope in self._registry._busy)
         if self.error is not None:
             raise self.error
         return SimpleNamespace(
-            text_context=self.analisis, annotated_image=None, should_skip_run_agent=self.saltar
+            text_context=self.analysis, annotated_image=None, should_skip_run_agent=self.skip
         )
 
 
 @dataclass
-class Entorno:
+class Env:
     app: Any
     http: httpx.AsyncClient
-    store: SqliteDispositivos
+    store: SqliteDevices
     gate: FakeIdentityGate
-    historial: SQLiteHistoryStore
-    registro: RegistroEspia
-    run_agent: RunAgentFalso
-    transcriptor: TranscriptorFalso
-    foto: FotoFalsa
-    agente: SimpleNamespace
+    history: SQLiteHistoryStore
+    registry: SpyRegistry
+    run_agent: FakeRunAgent
+    transcriber: FakeTranscriber
+    photo: FakePhoto
+    agent: SimpleNamespace
     workspace: Path
-    eventos: list[tuple[str, dict[str, Any]]]
+    events: list[tuple[str, dict[str, Any]]]
     headers: dict[str, str]
     h_luis: dict[str, str] = field(default_factory=dict)
 
-    async def crear_sesion(self, headers: dict[str, str] | None = None) -> str:
+    async def create_session(self, headers: dict[str, str] | None = None) -> str:
         r = await self.http.post(
             "/v1/sessions", json={"agent_id": "dev"}, headers=headers or self.headers
         )
@@ -110,132 +110,132 @@ class Entorno:
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         # Siempre multipart: los campos de texto van como partes sin nombre de fichero.
-        partes: list[Any] = [(k, (None, v)) for k, v in (data or {}).items()] + list(files or [])
+        parts: list[Any] = [(k, (None, v)) for k, v in (data or {}).items()] + list(files or [])
         return await self.http.post(
             f"/v1/sessions/{sid}/messages",
-            files=partes,
+            files=parts,
             headers=headers or self.headers,
         )
 
-    async def esperar(self) -> None:
-        await self.app.state.turnos.esperar()
+    async def wait_for(self) -> None:
+        await self.app.state.turns.wait_for()
 
-    def tipos(self) -> list[str]:
-        return [t for t, _ in self.eventos]
+    def kinds(self) -> list[str]:
+        return [t for t, _ in self.events]
 
-    def payloads(self, tipo: str) -> list[dict[str, Any]]:
-        return [p for t, p in self.eventos if t == tipo]
+    def payloads(self, kind: str) -> list[dict[str, Any]]:
+        return [p for t, p in self.events if t == kind]
 
-    async def filas(self, sid: str) -> list[tuple[Role, str]]:
-        pagina = await self.historial.load_page("dev", "gateway", sid, None, 50)
-        return [(m.role, m.content) for _, m in reversed(pagina)]
+    async def rows(self, sid: str) -> list[tuple[Role, str]]:
+        page = await self.history.load_page("dev", "gateway", sid, None, 50)
+        return [(m.role, m.content) for _, m in reversed(page)]
 
-    async def fichero(self, file_id: str) -> Any:
-        fila = await self.app.state.ficheros.obtener(file_id)
-        assert fila is not None
-        return fila
+    async def file(self, file_id: str) -> Any:
+        row = await self.app.state.files.get(file_id)
+        assert row is not None
+        return row
 
 
 @pytest.fixture
-async def entorno(
-    tmp_path: Path, fake_identity_gate: FakeIdentityGate, historial: SQLiteHistoryStore
-) -> AsyncIterator[Entorno]:
-    registro = RegistroEspia()
-    run_agent = RunAgentFalso(historial=historial)
-    transcriptor = TranscriptorFalso()
-    foto = FotoFalsa(registro)
+async def env(
+    tmp_path: Path, fake_identity_gate: FakeIdentityGate, history: SQLiteHistoryStore
+) -> AsyncIterator[Env]:
+    registry = SpyRegistry()
+    run_agent = FakeRunAgent(history=history)
+    transcriber = FakeTranscriber()
+    photo = FakePhoto(registry)
     workspace = tmp_path / "ws"
-    agente = agente_falso(
+    agent = fake_agent(
         "dev",
-        historial,
+        history,
         run_agent=run_agent,
-        scope_registry=registro,
-        history=ConversationHistory(historial, "dev"),
+        scope_registry=registry,
+        history=ConversationHistory(history, "dev"),
         workspace=workspace,
-        transcribe_audio=transcriptor,
-        process_photo=foto,
+        transcribe_audio=transcriber,
+        process_photo=photo,
     )
-    store = SqliteDispositivos(tmp_path / "gateway.db")
+    store = SqliteDevices(tmp_path / "gateway.db")
     app = create_app(
         store=store,
         identity_gate=fake_identity_gate,
-        agentes={"dev": agente},  # type: ignore[dict-item]
+        agents={"dev": agent},  # type: ignore[dict-item]
         rate_limit_per_minute=10000,
         max_upload_mb=1,
     )
-    eventos: list[tuple[str, dict[str, Any]]] = []
+    events: list[tuple[str, dict[str, Any]]] = []
     hub = app.state.hub
-    original = hub.publicar
+    original = hub.publish
 
-    async def espiar(usuario_id: str, tipo: str, payload: dict[str, Any], durable: bool = False):
-        eventos.append((tipo, payload))
-        return await original(usuario_id, tipo, payload, durable)
+    async def spy_on(user_id: str, kind: str, payload: dict[str, Any], durable: bool = False):
+        events.append((kind, payload))
+        return await original(user_id, kind, payload, durable)
 
-    hub.publicar = espiar
-    headers = await vincular_async(store, fake_identity_gate, MARTA, "dev-m", "tok-marta")
-    h_luis = await vincular_async(store, fake_identity_gate, LUIS, "dev-l", "tok-luis")
+    hub.publish = spy_on
+    headers = await link_async(store, fake_identity_gate, MARTA, "dev-m", "tok-marta")
+    h_luis = await link_async(store, fake_identity_gate, LUIS, "dev-l", "tok-luis")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://gateway"
     ) as http:
-        yield Entorno(
+        yield Env(
             app,
             http,
             store,
             fake_identity_gate,
-            historial,
-            registro,
+            history,
+            registry,
             run_agent,
-            transcriptor,
-            foto,
-            agente,
+            transcriber,
+            photo,
+            agent,
             workspace,
-            eventos,
+            events,
             headers,
             h_luis,
         )
-        await app.state.turnos.drenar(1.0)
+        await app.state.turns.drain(1.0)
 
 
 # --- texto por multipart y compatibilidad JSON ---------------------------------------
 
 
-async def test_multipart_solo_texto_corre_el_turno_como_el_json(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_text_only_multipart_runs_turn_like_json(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, data={"texto": "hola"})
-    await entorno.esperar()
+    r = await env.post(sid, data={"texto": "hola"})
+    await env.wait_for()
 
     assert r.status_code == 202
     assert r.json() == {"estado": "iniciado"}
-    assert entorno.run_agent.llamadas[0]["user_input"] == "hola"
+    assert env.run_agent.calls[0]["user_input"] == "hola"
 
 
-async def test_el_json_con_texto_sigue_funcionando(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_json_with_text_still_works(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.http.post(
-        f"/v1/sessions/{sid}/messages", json={"texto": "hola json"}, headers=entorno.headers
+    r = await env.http.post(
+        f"/v1/sessions/{sid}/messages", json={"texto": "hola json"}, headers=env.headers
     )
-    await entorno.esperar()
+    await env.wait_for()
 
     assert r.status_code == 202
-    assert entorno.run_agent.llamadas[0]["user_input"] == "hola json"
+    assert env.run_agent.calls[0]["user_input"] == "hola json"
 
 
-async def test_sin_texto_ni_ficheros_ni_voz_es_422(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_without_text_files_or_voice_is_422(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, data={"texto": "   "})
+    r = await env.post(sid, data={"texto": "   "})
 
     assert r.status_code == 422
     assert r.json()["error"] == "solicitud_invalida"
-    assert entorno.run_agent.llamadas == []
+    assert env.run_agent.calls == []
 
 
-async def test_voz_junto_con_ficheros_es_422(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_voice_together_with_files_is_422(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         files=[
             ("voz", ("n.ogg", OGG, "audio/ogg")),
@@ -244,220 +244,220 @@ async def test_voz_junto_con_ficheros_es_422(entorno: Entorno) -> None:
     )
 
     assert r.status_code == 422
-    assert entorno.run_agent.llamadas == []
+    assert env.run_agent.calls == []
 
 
 # --- voz -----------------------------------------------------------------------------
 
 
-async def test_voz_transcripta_corre_el_turno_con_el_bloque_audio(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_transcribed_voice_runs_turn_with_audio_block(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
-    cuerpo = r.json()
-    assert cuerpo["estado"] == "iniciado"
-    (adj,) = cuerpo["adjuntos"]
-    fila = await entorno.fichero(adj["file_id"])
-    assert entorno.transcriptor.llamadas == [(OGG, "audio/ogg")]
-    esperado = f"@audio nota.ogg (audio/ogg) at {fila.ruta}\n@transcription: hola desde la voz"
-    assert entorno.run_agent.llamadas[0]["user_input"] == esperado
-    assert Path(fila.ruta).read_bytes() == OGG
+    body = r.json()
+    assert body["estado"] == "iniciado"
+    (attachment,) = body["adjuntos"]
+    row = await env.file(attachment["file_id"])
+    assert env.transcriber.calls == [(OGG, "audio/ogg")]
+    expected = f"@audio nota.ogg (audio/ogg) at {row.path}\n@transcription: hola desde la voz"
+    assert env.run_agent.calls[0]["user_input"] == expected
+    assert Path(row.path).read_bytes() == OGG
 
 
-async def test_voz_con_texto_lo_lleva_de_caption(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_voice_with_text_carries_it_as_caption(env: Env) -> None:
+    sid = await env.create_session()
 
-    await entorno.post(
+    await env.post(
         sid, data={"texto": "escuchá esto"}, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))]
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    assert entorno.run_agent.llamadas[0]["user_input"].endswith("@caption: escuchá esto")
+    assert env.run_agent.calls[0]["user_input"].endswith("@caption: escuchá esto")
 
 
 @pytest.mark.parametrize(
-    ("variante", "aviso"),
+    ("variant", "warning"),
     [
         ("error", "transcripcion_fallida"),
         ("grande", "audio_demasiado_grande"),
         ("deshabilitada", "voz_deshabilitada"),
     ],
 )
-async def test_voz_que_no_se_transcribe_deja_el_bloque_audio_sin_turno(
-    entorno: Entorno, variante: str, aviso: str
+async def test_voice_that_is_not_transcribed_leaves_audio_block_without_turn(
+    env: Env, variant: str, warning: str
 ) -> None:
-    if variante == "error":
-        entorno.transcriptor.error = TranscriptionError("clave-secreta-123")
-    elif variante == "grande":
-        entorno.transcriptor.limite = 3
+    if variant == "error":
+        env.transcriber.error = TranscriptionError("clave-secreta-123")
+    elif variant == "grande":
+        env.transcriber.limit = 3
     else:
-        entorno.agente.transcribe_audio = None
-    sid = await entorno.crear_sesion()
-    entorno.eventos.clear()
+        env.agent.transcribe_audio = None
+    sid = await env.create_session()
+    env.events.clear()
 
-    r = await entorno.post(sid, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
-    cuerpo = r.json()
-    assert cuerpo["estado"] == "depositado"
-    assert cuerpo["aviso"] == aviso
+    body = r.json()
+    assert body["estado"] == "depositado"
+    assert body["aviso"] == warning
     assert "clave-secreta-123" not in r.text
-    (adj,) = cuerpo["adjuntos"]
-    fila = await entorno.fichero(adj["file_id"])
+    (attachment,) = body["adjuntos"]
+    row = await env.file(attachment["file_id"])
     # Persistencia simétrica: el bloque @audio queda aunque no haya transcripción.
-    assert await entorno.filas(sid) == [(Role.USER, f"@audio nota.ogg (audio/ogg) at {fila.ruta}")]
-    assert entorno.run_agent.llamadas == []
-    assert entorno.tipos() == ["message.created"]
+    assert await env.rows(sid) == [(Role.USER, f"@audio nota.ogg (audio/ogg) at {row.path}")]
+    assert env.run_agent.calls == []
+    assert env.kinds() == ["message.created"]
 
 
 # --- fotos ---------------------------------------------------------------------------
 
 
-async def test_foto_toma_el_slot_antes_de_analizar_y_corre_el_turno_derivado_del_historial(
-    entorno: Entorno,
+async def test_photo_takes_slot_before_analyzing_and_runs_turn_derived_from_history(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
-    entorno.eventos.clear()
+    sid = await env.create_session()
+    env.events.clear()
 
-    r = await entorno.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
     assert r.json()["estado"] == "iniciado"
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    assert entorno.foto.slot_tomado == [True]
-    (llamada,) = entorno.foto.llamadas
-    assert llamada["image_bytes"] == JPEG
-    assert llamada["chat_type"] == "private"
-    assert llamada["analysis_only"] is False
-    assert llamada["channel"] == "gateway" and llamada["chat_id"] == sid
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    assert env.photo.slot_taken == [True]
+    (call,) = env.photo.calls
+    assert call["image_bytes"] == JPEG
+    assert call["chat_type"] == "private"
+    assert call["analysis_only"] is False
+    assert call["channel"] == "gateway" and call["chat_id"] == sid
     # El bloque persistido lleva el análisis (el mismo history_id, sin segunda fila).
-    filas = await entorno.filas(sid)
-    assert filas[0] == (
+    rows = await env.rows(sid)
+    assert rows[0] == (
         Role.USER,
-        f"@photo gato.jpg (image/jpeg) at {fila.ruta}\n@analysis: Se ve un gato en una ventana.",
+        f"@photo gato.jpg (image/jpeg) at {row.path}\n@analysis: Se ve un gato en una ventana.",
     )
-    assert len([f for f in filas if f[0] is Role.USER]) == 1
+    assert len([f for f in rows if f[0] is Role.USER]) == 1
     # Turno derivado del historial, no con el texto en la mano.
-    assert entorno.run_agent.llamadas[0]["user_input"] is None
-    assert entorno.tipos() == [
+    assert env.run_agent.calls[0]["user_input"] is None
+    assert env.kinds() == [
         "message.created",
         "turn.started",
         "message.created",
         "turn.finished",
     ]
-    usuario = entorno.payloads("message.created")[0]["message"]
-    assert usuario["role"] == "user" and usuario["id"] is not None
+    user = env.payloads("message.created")[0]["message"]
+    assert user["role"] == "user" and user["id"] is not None
 
 
-async def test_foto_con_caption_pide_solo_analisis_y_lo_conserva_al_final(
-    entorno: Entorno,
+async def test_photo_with_caption_requests_only_analysis_and_keeps_it_at_end(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         data={"texto": "¿qué es?"},
         files=[("files", ("gato.jpg", JPEG, "image/jpeg"))],
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    assert entorno.foto.llamadas[0]["analysis_only"] is True
-    (_, contenido) = (await entorno.filas(sid))[0]
-    assert contenido == (
-        f"@photo gato.jpg (image/jpeg) at {fila.ruta}\n"
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    assert env.photo.calls[0]["analysis_only"] is True
+    (_, content) = (await env.rows(sid))[0]
+    assert content == (
+        f"@photo gato.jpg (image/jpeg) at {row.path}\n"
         "@analysis: Se ve un gato en una ventana.\n@caption: ¿qué es?"
     )
 
 
-async def test_foto_con_el_scope_ocupado_se_persiste_y_el_analisis_va_como_delta(
-    entorno: Entorno,
+async def test_photo_with_busy_scope_is_persisted_and_analysis_goes_as_delta(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
-    assert await entorno.registro.try_mark_busy(("dev", "gateway", sid))
-    entorno.eventos.clear()
+    sid = await env.create_session()
+    assert await env.registry.try_mark_busy(("dev", "gateway", sid))
+    env.events.clear()
 
-    r = await entorno.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
     assert r.json()["estado"] == "encolado"
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
     # El análisis corre igual (el turno vivo lo necesita), pero sin tomar el slot propio.
-    assert len(entorno.foto.llamadas) == 1
-    assert not entorno.app.state.turnos.trabajando("dev", sid)
-    assert entorno.run_agent.llamadas == []
-    usuario = [c for r_, c in await entorno.filas(sid) if r_ is Role.USER]
+    assert len(env.photo.calls) == 1
+    assert not env.app.state.turns.working("dev", sid)
+    assert env.run_agent.calls == []
+    user = [c for r_, c in await env.rows(sid) if r_ is Role.USER]
     # El placeholder queda como está (el turno vivo ya lo drena) y el análisis es una fila nueva
     # que REFERENCIA la foto: nunca se repite el bloque completo.
-    assert usuario == [
-        f"@photo gato.jpg (image/jpeg) at {fila.ruta}",
-        f"@analysis (for {fila.ruta}): Se ve un gato en una ventana.",
+    assert user == [
+        f"@photo gato.jpg (image/jpeg) at {row.path}",
+        f"@analysis (for {row.path}): Se ve un gato en una ventana.",
     ]
-    assert entorno.tipos() == ["message.created", "inflight.ack"]
+    assert env.kinds() == ["message.created", "inflight.ack"]
     # El scope sigue siendo del turno que ya lo tenía.
-    assert not await entorno.registro.try_mark_busy(("dev", "gateway", sid))
+    assert not await env.registry.try_mark_busy(("dev", "gateway", sid))
 
 
-async def test_foto_sin_process_photo_persiste_el_bloque_plano_y_corre_el_turno(
-    entorno: Entorno,
+async def test_photo_without_process_photo_persists_plain_block_and_runs_turn(
+    env: Env,
 ) -> None:
-    entorno.agente.process_photo = None
-    sid = await entorno.crear_sesion()
+    env.agent.process_photo = None
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid, data={"texto": "mirá"}, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))]
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    assert entorno.run_agent.llamadas[0]["user_input"] == (
-        f"@photo gato.jpg (image/jpeg) at {fila.ruta}\n@caption: mirá"
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    assert env.run_agent.calls[0]["user_input"] == (
+        f"@photo gato.jpg (image/jpeg) at {row.path}\n@caption: mirá"
     )
-    assert entorno.foto.llamadas == []
+    assert env.photo.calls == []
 
 
-async def test_si_el_analisis_falla_el_turno_no_corre_y_se_cuenta_el_fallo(
-    entorno: Entorno,
+async def test_if_analysis_fails_turn_does_not_run_and_failure_is_counted(
+    env: Env,
 ) -> None:
-    entorno.foto.error = RuntimeError("clave-secreta-123")
-    sid = await entorno.crear_sesion()
-    entorno.eventos.clear()
+    env.photo.error = RuntimeError("clave-secreta-123")
+    sid = await env.create_session()
+    env.events.clear()
 
-    r = await entorno.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
-    assert entorno.run_agent.llamadas == []
-    assert entorno.payloads("turn.failed") == [{"session_id": sid, "error_clase": "exception"}]
-    assert "clave-secreta-123" not in str(entorno.eventos)
+    assert env.run_agent.calls == []
+    assert env.payloads("turn.failed") == [{"session_id": sid, "error_clase": "exception"}]
+    assert "clave-secreta-123" not in str(env.events)
     # El scope quedó libre: el próximo mensaje corre normalmente.
-    assert await entorno.registro.try_mark_busy(("dev", "gateway", sid))
+    assert await env.registry.try_mark_busy(("dev", "gateway", sid))
 
 
-async def test_foto_con_la_vision_apagada_deja_el_bloque_sin_turno(entorno: Entorno) -> None:
-    entorno.foto.saltar = True
-    sid = await entorno.crear_sesion()
+async def test_photo_with_vision_off_leaves_block_without_turn(env: Env) -> None:
+    env.photo.skip = True
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
+    await env.wait_for()
 
     assert r.status_code == 202
-    assert entorno.run_agent.llamadas == []
-    assert len(await entorno.filas(sid)) == 1
+    assert env.run_agent.calls == []
+    assert len(await env.rows(sid)) == 1
 
 
-async def test_album_de_fotos_persiste_un_bloque_album_y_corre_turno_derivado(
-    entorno: Entorno,
+async def test_photo_album_persists_album_block_and_runs_derived_turn(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         data={"texto": "mis fotos"},
         files=[
@@ -465,133 +465,133 @@ async def test_album_de_fotos_persiste_un_bloque_album_y_corre_turno_derivado(
             ("files", ("b.png", b"\x89PNG-fake", "image/png")),
         ],
     )
-    await entorno.esperar()
+    await env.wait_for()
 
     assert r.status_code == 202
-    a, b = [await entorno.fichero(x["file_id"]) for x in r.json()["adjuntos"]]
-    esperado = (
+    a, b = [await env.file(x["file_id"]) for x in r.json()["adjuntos"]]
+    expected = (
         "@album (2 items):\n"
-        f"@photo a.jpg (image/jpeg) at {a.ruta}\n"
-        f"@photo b.png (image/png) at {b.ruta}\n"
+        f"@photo a.jpg (image/jpeg) at {a.path}\n"
+        f"@photo b.png (image/png) at {b.path}\n"
         "@caption: mis fotos"
     )
-    assert await entorno.filas(sid) == [(Role.USER, esperado), (Role.ASSISTANT, "hola humano")]
-    assert entorno.run_agent.llamadas[0]["user_input"] is None
-    assert entorno.foto.llamadas == []  # como Telegram: los álbumes no se analizan
+    assert await env.rows(sid) == [(Role.USER, expected), (Role.ASSISTANT, "hola humano")]
+    assert env.run_agent.calls[0]["user_input"] is None
+    assert env.photo.calls == []  # como Telegram: los álbumes no se analizan
 
 
-async def test_album_con_el_scope_ocupado_solo_se_persiste(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    assert await entorno.registro.try_mark_busy(("dev", "gateway", sid))
-    entorno.eventos.clear()
+async def test_album_with_busy_scope_is_only_persisted(env: Env) -> None:
+    sid = await env.create_session()
+    assert await env.registry.try_mark_busy(("dev", "gateway", sid))
+    env.events.clear()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         files=[
             ("files", ("a.jpg", JPEG, "image/jpeg")),
             ("files[]", ("b.jpg", JPEG, "image/jpeg")),
         ],
     )
-    await entorno.esperar()
+    await env.wait_for()
 
     assert r.json()["estado"] == "encolado"
-    assert entorno.run_agent.llamadas == []
-    assert len(await entorno.filas(sid)) == 1
-    assert entorno.tipos() == ["message.created", "inflight.ack"]
+    assert env.run_agent.calls == []
+    assert len(await env.rows(sid)) == 1
+    assert env.kinds() == ["message.created", "inflight.ack"]
 
 
 # --- otros ficheros ------------------------------------------------------------------
 
 
-async def test_fichero_con_caption_corre_el_turno_con_el_bloque_file(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_file_with_caption_runs_turn_with_file_block(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         data={"texto": "resumime esto"},
         files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))],
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    assert entorno.run_agent.llamadas[0]["user_input"] == (
-        f"@file informe.pdf (application/pdf) at {fila.ruta}\n@caption: resumime esto"
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    assert env.run_agent.calls[0]["user_input"] == (
+        f"@file informe.pdf (application/pdf) at {row.path}\n@caption: resumime esto"
     )
 
 
-async def test_fichero_sin_caption_es_un_deposito_sin_turno(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_file_without_caption_is_a_deposit_without_turn(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+    await env.wait_for()
 
     assert r.json()["estado"] == "depositado"
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    assert await entorno.filas(sid) == [
-        (Role.USER, f"@file informe.pdf (application/pdf) at {fila.ruta}")
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    assert await env.rows(sid) == [
+        (Role.USER, f"@file informe.pdf (application/pdf) at {row.path}")
     ]
-    assert entorno.run_agent.llamadas == []
+    assert env.run_agent.calls == []
 
 
-async def test_un_video_es_un_bloque_video(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_video_is_a_video_block(env: Env) -> None:
+    sid = await env.create_session()
 
-    await entorno.post(
+    await env.post(
         sid, data={"texto": "mirá"}, files=[("files", ("clip.mp4", b"\x00\x00ftyp", "video/mp4"))]
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    assert entorno.run_agent.llamadas[0]["user_input"].startswith("@video clip.mp4 (video/mp4) at ")
+    assert env.run_agent.calls[0]["user_input"].startswith("@video clip.mp4 (video/mp4) at ")
 
 
 # --- almacenamiento ------------------------------------------------------------------
 
 
-async def test_el_fichero_se_guarda_por_sha256_en_el_workspace_y_en_la_tabla(
-    entorno: Entorno,
+async def test_file_is_saved_by_sha256_in_workspace_and_table(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
+    sid = await env.create_session()
 
-    r = await entorno.post(sid, files=[("files", ("informe.PDF", b"%PDF-1.4", "application/pdf"))])
-    await entorno.esperar()
+    r = await env.post(sid, files=[("files", ("informe.PDF", b"%PDF-1.4", "application/pdf"))])
+    await env.wait_for()
 
-    adj = r.json()["adjuntos"][0]
+    attachment = r.json()["adjuntos"][0]
     sha = hashlib.sha256(b"%PDF-1.4").hexdigest()
-    fila = await entorno.fichero(adj["file_id"])
-    assert fila.ruta == str((entorno.workspace / "gateway" / f"{sha}.pdf").resolve())
-    assert fila.sha256 == sha
-    assert (fila.usuario_id, fila.session_id, fila.agent_id) == ("marta", sid, "dev")
-    assert (fila.nombre, fila.mime, fila.tamano) == ("informe.PDF", "application/pdf", 8)
-    assert adj == {
-        "file_id": adj["file_id"],
+    row = await env.file(attachment["file_id"])
+    assert row.path == str((env.workspace / "gateway" / f"{sha}.pdf").resolve())
+    assert row.sha256 == sha
+    assert (row.user_id, row.session_id, row.agent_id) == ("marta", sid, "dev")
+    assert (row.name, row.mime, row.size) == ("informe.PDF", "application/pdf", 8)
+    assert attachment == {
+        "file_id": attachment["file_id"],
         "nombre": "informe.PDF",
         "mime": "application/pdf",
         "tamano": 8,
     }
-    assert len(adj["file_id"]) >= 24  # impredecible, no el sha ni un contador
+    assert len(attachment["file_id"]) >= 24  # impredecible, no el sha ni un contador
 
 
-async def test_el_nombre_del_cliente_nunca_decide_la_ruta_en_disco(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_client_name_never_decides_path_on_disk(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.post(
+    r = await env.post(
         sid,
         data={"texto": "x"},
         files=[("files", ('../../etc/pass wd"\r\n.sh', b"data", "text/plain"))],
     )
-    await entorno.esperar()
+    await env.wait_for()
 
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    ruta = Path(fila.ruta)
-    assert ruta.parent == (entorno.workspace / "gateway").resolve()
-    assert ruta.name == f"{hashlib.sha256(b'data').hexdigest()}.sh"
-    assert "/" not in fila.nombre and "\\" not in fila.nombre
-    assert '"' not in fila.nombre and "\r" not in fila.nombre and "\n" not in fila.nombre
-    assert not fila.nombre.startswith(".")
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    path = Path(row.path)
+    assert path.parent == (env.workspace / "gateway").resolve()
+    assert path.name == f"{hashlib.sha256(b'data').hexdigest()}.sh"
+    assert "/" not in row.name and "\\" not in row.name
+    assert '"' not in row.name and "\r" not in row.name and "\n" not in row.name
+    assert not row.name.startswith(".")
 
 
 @pytest.mark.parametrize(
-    ("crudo", "esperado"),
+    ("raw", "expected"),
     [
         ("informe.pdf", "informe.pdf"),
         ("../../etc/passwd", "passwd"),
@@ -605,67 +605,65 @@ async def test_el_nombre_del_cliente_nunca_decide_la_ruta_en_disco(entorno: Ento
         ("x" * 300 + ".txt", ("x" * 120)),
     ],
 )
-def test_nombre_seguro(crudo: str | None, esperado: str) -> None:
-    resultado = nombre_seguro(crudo)
-    assert resultado == esperado or (len(esperado) == 120 and resultado.startswith(esperado[:100]))
-    assert len(resultado) <= 120
+def test_safe_name(raw: str | None, expected: str) -> None:
+    result = safe_name(raw)
+    assert result == expected or (len(expected) == 120 and result.startswith(expected[:100]))
+    assert len(result) <= 120
 
 
 # --- límite de subida ----------------------------------------------------------------
 
 
-async def test_un_content_length_sobre_el_limite_se_rechaza_con_413_sin_leer_el_cuerpo(
-    entorno: Entorno,
+async def test_content_length_over_limit_is_rejected_with_413_without_reading_body(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
-    grande = b"0" * (1024 * 1024 + 10)
+    sid = await env.create_session()
+    large = b"0" * (1024 * 1024 + 10)
 
-    r = await entorno.post(
-        sid, files=[("files", ("grande.bin", grande, "application/octet-stream"))]
-    )
+    r = await env.post(sid, files=[("files", ("grande.bin", large, "application/octet-stream"))])
 
     assert r.status_code == 413
     assert r.json()["error"] == "adjunto_demasiado_grande"
-    assert not (entorno.workspace / "gateway").exists()
-    assert entorno.run_agent.llamadas == []
+    assert not (env.workspace / "gateway").exists()
+    assert env.run_agent.calls == []
 
 
-async def test_un_cliente_que_miente_o_no_declara_el_tamano_se_corta_al_leer(
-    entorno: Entorno,
+async def test_client_that_lies_or_does_not_declare_size_is_cut_on_read(
+    env: Env,
 ) -> None:
-    sid = await entorno.crear_sesion()
-    leidos = 0
-    trozo = b"\x00" * (100 * 1024)
+    sid = await env.create_session()
+    read_markers = 0
+    chunk = b"\x00" * (100 * 1024)
 
-    async def cuerpo() -> AsyncIterator[bytes]:
-        nonlocal leidos
+    async def body() -> AsyncIterator[bytes]:
+        nonlocal read_markers
         yield (
             b'--LIMITE\r\nContent-Disposition: form-data; name="files"; filename="a.bin"\r\n'
             b"Content-Type: application/octet-stream\r\n\r\n"
         )
         for _ in range(200):  # 20 MB si se leyera todo
-            leidos += 1
-            yield trozo
+            read_markers += 1
+            yield chunk
 
-    r = await entorno.http.post(
+    r = await env.http.post(
         f"/v1/sessions/{sid}/messages",
-        content=cuerpo(),
-        headers={**entorno.headers, "Content-Type": "multipart/form-data; boundary=LIMITE"},
+        content=body(),
+        headers={**env.headers, "Content-Type": "multipart/form-data; boundary=LIMITE"},
     )
 
     assert r.status_code == 413
     assert r.json()["error"] == "adjunto_demasiado_grande"
-    assert leidos < 20  # cortó cerca del megabyte, no leyó los 20 MB
-    assert entorno.run_agent.llamadas == []
+    assert read_markers < 20  # cortó cerca del megabyte, no leyó los 20 MB
+    assert env.run_agent.calls == []
 
 
-async def test_un_json_enorme_tambien_es_413(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_huge_json_is_also_413(env: Env) -> None:
+    sid = await env.create_session()
 
-    r = await entorno.http.post(
+    r = await env.http.post(
         f"/v1/sessions/{sid}/messages",
         content=b'{"texto": "' + b"a" * (2 * 1024 * 1024) + b'"}',
-        headers={**entorno.headers, "Content-Type": "application/json"},
+        headers={**env.headers, "Content-Type": "application/json"},
     )
 
     assert r.status_code == 413
@@ -674,12 +672,12 @@ async def test_un_json_enorme_tambien_es_413(entorno: Entorno) -> None:
 # --- descarga ------------------------------------------------------------------------
 
 
-async def test_el_dueno_descarga_su_fichero(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+async def test_owner_downloads_own_file(env: Env) -> None:
+    sid = await env.create_session()
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
     file_id = r.json()["adjuntos"][0]["file_id"]
 
-    d = await entorno.http.get(f"/v1/files/{file_id}", headers=entorno.headers)
+    d = await env.http.get(f"/v1/files/{file_id}", headers=env.headers)
 
     assert d.status_code == 200
     assert d.content == b"%PDF-1.4"
@@ -689,47 +687,45 @@ async def test_el_dueno_descarga_su_fichero(entorno: Entorno) -> None:
     assert d.headers["x-content-type-options"] == "nosniff"
 
 
-async def test_las_imagenes_se_sirven_inline(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    r = await entorno.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
+async def test_images_are_served_inline(env: Env) -> None:
+    sid = await env.create_session()
+    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
 
-    d = await entorno.http.get(
-        f"/v1/files/{r.json()['adjuntos'][0]['file_id']}", headers=entorno.headers
-    )
+    d = await env.http.get(f"/v1/files/{r.json()['adjuntos'][0]['file_id']}", headers=env.headers)
 
     assert d.headers["content-disposition"].startswith("inline")
 
 
-async def test_el_fichero_de_otro_usuario_o_inexistente_es_404(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+async def test_other_user_file_or_nonexistent_is_404(env: Env) -> None:
+    sid = await env.create_session()
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
     file_id = r.json()["adjuntos"][0]["file_id"]
 
-    for destino, cabecera in (
-        (file_id, entorno.h_luis),
-        ("no-existe", entorno.headers),
+    for target, header in (
+        (file_id, env.h_luis),
+        ("no-existe", env.headers),
     ):
-        d = await entorno.http.get(f"/v1/files/{destino}", headers=cabecera)
+        d = await env.http.get(f"/v1/files/{target}", headers=header)
         assert d.status_code == 404
         assert d.json()["error"] == "fichero_no_encontrado"
 
 
-async def test_la_descarga_exige_bearer(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+async def test_download_requires_bearer(env: Env) -> None:
+    sid = await env.create_session()
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
 
-    d = await entorno.http.get(f"/v1/files/{r.json()['adjuntos'][0]['file_id']}")
+    d = await env.http.get(f"/v1/files/{r.json()['adjuntos'][0]['file_id']}")
 
     assert d.status_code == 401
 
 
-async def test_si_el_fichero_ya_no_esta_en_disco_es_404(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
-    fila = await entorno.fichero(r.json()["adjuntos"][0]["file_id"])
-    Path(fila.ruta).unlink()
+async def test_if_file_is_no_longer_on_disk_is_404(env: Env) -> None:
+    sid = await env.create_session()
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    Path(row.path).unlink()
 
-    d = await entorno.http.get(f"/v1/files/{fila.file_id}", headers=entorno.headers)
+    d = await env.http.get(f"/v1/files/{row.file_id}", headers=env.headers)
 
     assert d.status_code == 404
 
@@ -737,53 +733,51 @@ async def test_si_el_fichero_ya_no_esta_en_disco_es_404(entorno: Entorno) -> Non
 # --- historial ----------------------------------------------------------------------
 
 
-async def test_el_historial_expone_los_adjuntos_de_cada_fila(entorno: Entorno) -> None:
-    sid = await entorno.crear_sesion()
+async def test_history_exposes_attachments_of_each_row(env: Env) -> None:
+    sid = await env.create_session()
     # Sin caption es un depósito: la fila queda en el historial (el run_agent falso no persiste).
-    r = await entorno.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
-    await entorno.esperar()
-    adj = r.json()["adjuntos"][0]
+    r = await env.post(sid, files=[("files", ("informe.pdf", b"%PDF-1.4", "application/pdf"))])
+    await env.wait_for()
+    attachment = r.json()["adjuntos"][0]
 
-    h = await entorno.http.get(f"/v1/sessions/{sid}/messages", headers=entorno.headers)
+    h = await env.http.get(f"/v1/sessions/{sid}/messages", headers=env.headers)
 
-    mensajes = h.json()["mensajes"]
-    con = [m for m in mensajes if m.get("adjuntos")]
-    assert [m["adjuntos"] for m in con] == [[adj]]
-    assert con[0]["role"] == "user"
-    assert "@file informe.pdf" in con[0]["content"]  # el contenido crudo sigue ahí
-    sin = [m for m in mensajes if not m.get("adjuntos")]
-    assert all("adjuntos" not in m for m in sin)
+    messages = h.json()["mensajes"]
+    with_ = [m for m in messages if m.get("adjuntos")]
+    assert [m["adjuntos"] for m in with_] == [[attachment]]
+    assert with_[0]["role"] == "user"
+    assert "@file informe.pdf" in with_[0]["content"]  # el contenido crudo sigue ahí
+    without = [m for m in messages if not m.get("adjuntos")]
+    assert all("adjuntos" not in m for m in without)
 
 
 # --- hallazgos del verificador de T13 ---------------------------------------------
 
 
-async def test_un_multipart_malformado_es_422_con_error_estable(entorno: Entorno) -> None:
+async def test_malformed_multipart_is_422_with_stable_error(env: Env) -> None:
     """``python-multipart`` lanza su propio ``MultipartParseError``, que no es el
     ``MultiPartException`` de starlette: sin capturarlo salía un 500 genérico."""
-    sid = await entorno.crear_sesion()
+    sid = await env.create_session()
 
-    r = await entorno.http.post(
+    r = await env.http.post(
         f"/v1/sessions/{sid}/messages",
         content=b"garbage-not-multipart",
-        headers={**entorno.headers, "Content-Type": "multipart/form-data; boundary=xyz"},
+        headers={**env.headers, "Content-Type": "multipart/form-data; boundary=xyz"},
     )
 
     assert r.status_code == 422
     assert r.json()["error"] == "solicitud_invalida"
 
 
-async def test_un_svg_no_se_sirve_inline(entorno: Entorno) -> None:
+async def test_svg_is_not_served_inline(env: Env) -> None:
     """Un SVG puede llevar script: si la app lo abre en un WebView, inline es XSS."""
-    sid = await entorno.crear_sesion()
+    sid = await env.create_session()
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'
-    r = await entorno.post(
+    r = await env.post(
         sid, data={"texto": "mirá"}, files=[("files", ("p.svg", svg, "image/svg+xml"))]
     )
 
-    d = await entorno.http.get(
-        f"/v1/files/{r.json()['adjuntos'][0]['file_id']}", headers=entorno.headers
-    )
+    d = await env.http.get(f"/v1/files/{r.json()['adjuntos'][0]['file_id']}", headers=env.headers)
 
     assert d.headers["content-disposition"].startswith("attachment")
     assert "sandbox" in d.headers["content-security-policy"]

@@ -7,14 +7,14 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict
 
 
-class Rol(StrEnum):
+class UserRole(StrEnum):
     """Rol de un usuario. El valor se persiste en ``identity.db``: no renombrar sin migración."""
 
     OPERATOR = "operator"
     GUEST = "guest"
 
 
-class UsuarioResuelto(BaseModel):
+class ResolvedUser(BaseModel):
     """Usuario ya resuelto desde un ``(canal, id_externo)``.
 
     ``agentes=None`` significa todos los agentes; una tupla restringe el acceso.
@@ -22,10 +22,10 @@ class UsuarioResuelto(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    usuario_id: str
-    nombre: str
-    rol: Rol
-    agentes: tuple[str, ...] | None = None
+    user_id: str
+    name: str
+    role: UserRole
+    agents: tuple[str, ...] | None = None
 
-    def permite(self, agent_id: str) -> bool:
-        return self.agentes is None or agent_id in self.agentes
+    def allows(self, agent_id: str) -> bool:
+        return self.agents is None or agent_id in self.agents

@@ -397,7 +397,7 @@ def test_channel_sender_tokens_passthrough_when_none() -> None:
     assert ctx.build_system_prompt(prompt) == prompt
 
 
-def test_channel_sender_tokens_resolucion_independiente() -> None:
+def test_channel_sender_tokens_independent_resolution() -> None:
     """Cada variable se resuelve sólo si su campo está seteado — el resto queda literal."""
     ctx = AgentContext(agent_id="test", sender_first_name="Juan")
     result = ctx.build_system_prompt(
@@ -428,7 +428,7 @@ def test_channel_sender_tokens_in_extra_sections() -> None:
     assert "Usuario actual: Juan" in result
 
 
-def test_channel_sender_no_interfiere_con_channel_name() -> None:
+def test_channel_sender_does_not_interfere_with_channel_name() -> None:
     """Regresión: {{CHANNEL.NAME}} sigue funcionando con las variantes nuevas en la regex."""
     ctx = AgentContext(
         agent_id="test",
@@ -462,14 +462,14 @@ def test_channel_contextid_passthrough_when_none() -> None:
     assert ctx.build_system_prompt("{{CHANNEL.CONTEXTID}}") == "{{CHANNEL.CONTEXTID}}"
 
 
-def test_channel_contextid_distinto_de_chatid() -> None:
+def test_channel_contextid_differs_from_chatid() -> None:
     """``{{CHANNEL.CONTEXTID}}`` y ``{{CHANNEL.CHATID}}`` son campos independientes."""
     ctx = AgentContext(agent_id="test", chat_id="42", context_id="42")
     result = ctx.build_system_prompt("chat={{CHANNEL.CHATID}} ctx={{CHANNEL.CONTEXTID}}")
     assert result == "chat=42 ctx=42"
 
 
-def test_channel_contextid_no_interfiere_con_chatid() -> None:
+def test_channel_contextid_does_not_interfere_with_chatid() -> None:
     """La regex no confunde CONTEXTID con CHATID pese al prefijo común ``CHANNEL.``."""
     ctx = AgentContext(agent_id="test", channel="telegram", chat_id="42", context_id="-100")
     result = ctx.build_system_prompt("{{CHANNEL.CHATID}} / {{CHANNEL.CONTEXTID}}")

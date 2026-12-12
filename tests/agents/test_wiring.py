@@ -16,7 +16,7 @@ def _sub(**overrides: object) -> dict:
     return raw
 
 
-def _hijo(raw: dict, *, llm: AsyncMock | None = None, tools: object | None = None):
+def _child(raw: dict, *, llm: AsyncMock | None = None, tools: object | None = None):
     return build_ephemeral_child(
         raw,
         caller_cfg=agent_cfg("coordinator"),
@@ -26,66 +26,66 @@ def _hijo(raw: dict, *, llm: AsyncMock | None = None, tools: object | None = Non
     )
 
 
-def test_hereda_la_instancia_de_llm_del_caller_sin_override() -> None:
+def test_inherits_caller_llm_instance_without_override() -> None:
     llm = AsyncMock()
-    child = _hijo(_sub(), llm=llm)
+    child = _child(_sub(), llm=llm)
     assert isinstance(child, RunAgentOneShotUseCase)
     assert child._llm is llm
 
 
-def test_con_override_de_llm_construye_una_instancia_nueva_con_los_providers_del_caller() -> None:
+def test_with_llm_override_builds_new_instance_with_caller_providers() -> None:
     sentinel = AsyncMock()
     with patch("inaki.agents.wiring.LLMProviderFactory.create", return_value=sentinel) as create:
-        child = _hijo(_sub(llm={"model": "child-model"}))
+        child = _child(_sub(llm={"model": "child-model"}))
     assert child._llm is sentinel
     llm_cfg, providers = create.call_args[0]
     assert llm_cfg.model == "child-model" and llm_cfg.provider == "openrouter"
     assert "openrouter" in providers, "el hijo hereda el registry providers del caller"
 
 
-def test_reusa_las_tools_del_caller_y_usa_el_prompt_del_sub() -> None:
+def test_reuses_caller_tools_and_uses_sub_prompt() -> None:
     tools = MagicMock()
-    child = _hijo(_sub(system_prompt="Sos un investigador."), tools=tools)
+    child = _child(_sub(system_prompt="Sos un investigador."), tools=tools)
     assert child._tools is tools
     assert child._cfg.system_prompt == "Sos un investigador."
 
 
-def test_la_allow_list_del_sub_viaja_como_frozenset_y_ausente_es_none() -> None:
-    con = _hijo(_sub(tools={"allowed": ["read_file", "web_search"]}))
-    sin = _hijo(_sub())
-    assert con._cfg.allowed_tools == frozenset({"read_file", "web_search"})
-    assert sin._cfg.allowed_tools is None
+def test_sub_allow_list_travels_as_frozenset_and_absent_is_none() -> None:
+    with_ = _child(_sub(tools={"allowed": ["read_file", "web_search"]}))
+    without = _child(_sub())
+    assert with_._cfg.allowed_tools == frozenset({"read_file", "web_search"})
+    assert without._cfg.allowed_tools is None
 
 
-def test_cada_llamada_construye_una_instancia_distinta() -> None:
-    assert _hijo(_sub()) is not _hijo(_sub())
+def test_each_call_builds_a_different_instance() -> None:
+    assert _child(_sub()) is not _child(_sub())
 
 
 # --- descubrimiento ----------------------------------------------------------
 
 
-def test_el_delta_crudo_manda_sobre_el_agente_construido() -> None:
+def test_raw_delta_takes_precedence_over_built_agent() -> None:
     target = MagicMock(name="B", description="Container-side.", tool_names=["container_tool"])
     target.name = "B"
     raw = {"id": "b", "name": "Agent B", "description": "Raw-side description."}
 
-    seccion = build_discovery_section(
-        "parent", ["b"], get_sub_agent_raw=lambda _: raw, describir_agente=lambda _: target
+    section = build_discovery_section(
+        "parent", ["b"], get_sub_agent_raw=lambda _: raw, describe_agent=lambda _: target
     )
 
-    assert "Raw-side description." in seccion
-    assert "container_tool" not in seccion
-    assert "inherits this agent's full toolkit" in seccion
+    assert "Raw-side description." in section
+    assert "container_tool" not in section
+    assert "inherits this agent's full toolkit" in section
 
 
-def test_sin_targets_o_todos_desconocidos_no_hay_seccion() -> None:
+def test_without_targets_or_all_unknown_there_is_no_section() -> None:
     assert (
-        build_discovery_section("p", [], get_sub_agent_raw=None, describir_agente=lambda _: None)
+        build_discovery_section("p", [], get_sub_agent_raw=None, describe_agent=lambda _: None)
         == ""
     )
     assert (
         build_discovery_section(
-            "p", ["ghost"], get_sub_agent_raw=lambda _: None, describir_agente=lambda _: None
+            "p", ["ghost"], get_sub_agent_raw=lambda _: None, describe_agent=lambda _: None
         )
         == ""
     )
@@ -94,31 +94,31 @@ def test_sin_targets_o_todos_desconocidos_no_hay_seccion() -> None:
 # --- prompt de descubrimiento: la pausa needs_input (REQ-BGD-13) -------------
 
 
-def _seccion_con_un_target() -> str:
+def _section_with_one_target() -> str:
     raw = {"id": "b", "name": "Agent B", "description": "Hace cosas."}
     return build_discovery_section(
-        "parent", ["b"], get_sub_agent_raw=lambda _: raw, describir_agente=lambda _: None
+        "parent", ["b"], get_sub_agent_raw=lambda _: raw, describe_agent=lambda _: None
     )
 
 
-def test_el_prompt_explica_la_pausa_y_el_resume_sin_decir_stateless() -> None:
-    seccion = _seccion_con_un_target()
+def test_prompt_explains_pause_and_resume_without_saying_stateless() -> None:
+    section = _section_with_one_target()
 
-    assert "stateless" not in seccion
-    assert "needs_input" in seccion
-    assert 'delegate(resume="bg-N", task=' in seccion
-
-
-def test_el_prompt_mantiene_no_usar_al_hijo_para_chat() -> None:
-    seccion = _seccion_con_un_target()
-
-    assert "not a chat partner" in seccion
-    assert "tight back-and-forth" in seccion
+    assert "stateless" not in section
+    assert "needs_input" in section
+    assert 'delegate(resume="bg-N", task=' in section
 
 
-def test_el_prompt_dice_que_se_pregunta_al_usuario_salvo_que_se_sepa_la_respuesta() -> None:
-    seccion = _seccion_con_un_target()
+def test_prompt_keeps_not_using_child_for_chat() -> None:
+    section = _section_with_one_target()
 
-    assert "ask the user" in seccion
-    assert "unless you already know the answer" in seccion
-    assert "never start a new delegation for a paused task" in seccion.lower()
+    assert "not a chat partner" in section
+    assert "tight back-and-forth" in section
+
+
+def test_prompt_says_to_ask_user_unless_answer_is_known() -> None:
+    section = _section_with_one_target()
+
+    assert "ask the user" in section
+    assert "unless you already know the answer" in section
+    assert "never start a new delegation for a paused task" in section.lower()

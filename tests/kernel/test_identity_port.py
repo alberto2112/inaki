@@ -2,37 +2,35 @@
 
 from __future__ import annotations
 
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
-from inaki.kernel.ports.identity_port import IIdentityGate, IReetiquetadorDeIdentidad
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
+from inaki.kernel.ports.identity_port import IIdentityGate, IIdentityRelabeler
 from inaki.shared.identity import IdentityScope
 
 
-class _SoloResolver:
-    async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
-        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
+class _ResolverOnly:
+    async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
+        return ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST)
 
 
-class _Gate(_SoloResolver):
-    async def esta_bloqueado(self, canal: str, id_externo: str) -> bool:
+class _Gate(_ResolverOnly):
+    async def is_blocked(self, channel: str, external_id: str) -> bool:
         return False
 
-    async def canjear(
-        self, token: str, canal: str, id_externo: str, etiqueta: str, *, agent_id: str
-    ) -> UsuarioResuelto:
-        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
+    async def redeem(
+        self, token: str, channel: str, external_id: str, label: str, *, agent_id: str
+    ) -> ResolvedUser:
+        return ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST)
 
 
-class _Reetiquetador:
-    async def reetiquetar(
-        self, agent_id: str, origen: IdentityScope, destino: IdentityScope
-    ) -> int:
+class _Relabeler:
+    async def relabel(self, agent_id: str, source: IdentityScope, target: IdentityScope) -> int:
         return 0
 
 
-def test_protocolos_runtime_checkable_o_fake_conforme() -> None:
+def test_protocols_runtime_checkable_or_conforming_fake() -> None:
     assert isinstance(_Gate(), IIdentityGate)
-    assert isinstance(_Reetiquetador(), IReetiquetadorDeIdentidad)
+    assert isinstance(_Relabeler(), IIdentityRelabeler)
 
 
-def test_el_gate_exige_bloqueo_y_canje_ademas_de_resolver() -> None:
-    assert not isinstance(_SoloResolver(), IIdentityGate)
+def test_gate_requires_blocking_and_redemption_besides_resolve() -> None:
+    assert not isinstance(_ResolverOnly(), IIdentityGate)

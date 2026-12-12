@@ -9,9 +9,9 @@ loader rechaza, restaura el snapshot de la capa y devuelve el mensaje
 accionable: nunca queda escrito un YAML que el daemon no pueda cargar.
 
 El use case no conoce el loader ni el schema (regla hexagonal): solo sabe que
-``validar()`` levanta cuando la config no carga.
+``validate()`` levanta cuando la config no carga.
 
-La política "escribir, validar, deshacer" vive UNA vez, en ``escritura_validada``:
+La política "escribir, validar, deshacer" vive UNA vez, en ``validated_write``:
 la comparten este use case y los que crean o borran agentes y providers
 (``manage_agents``, ``manage_providers``). Un carril de escritura sin ella es
 un carril que puede dejar en disco algo que no arranca.
@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from inaki.config.ports import LayerName
-from inaki.config.use_cases.intent import CampoTriestado, TristadoValor
+from inaki.config.use_cases.intent import TristateField, TristateValue
 from inaki.config.use_cases.update_agent_layer import UpdateAgentLayerUseCase
 from inaki.config.use_cases.update_global_layer import UpdateGlobalLayerUseCase
 
@@ -33,78 +33,78 @@ if TYPE_CHECKING:
     from inaki.config.ports import IConfigRepository
 
 
-class ConfigInvalidaError(Exception):
+class InvalidConfigError(Exception):
     """La edición se deshizo porque el loader rechazó el resultado. ``str(exc)`` es el mensaje."""
 
 
 @contextmanager
-def escritura_validada(
+def validated_write(
     repo: IConfigRepository,
-    validar: Callable[[], None],
-    capa: LayerName,
+    validate: Callable[[], None],
+    layer: LayerName,
     agent_id: str | None = None,
 ) -> Iterator[None]:
-    """Snapshot de la capa → mutación → ``validar()``; si rechaza, la capa vuelve a como estaba.
+    """Snapshot de la capa → mutación → ``validate()``; si rechaza, la capa vuelve a como estaba.
 
     Si la capa NO existía antes (crear un agente), deshacer es borrarla: no
     queda ni el fichero recién nacido. Si existía, se reescribe el snapshot.
     """
-    existia = repo.layer_exists(capa, agent_id=agent_id)
-    snapshot = repo.read_layer(capa, agent_id=agent_id) if existia else None
+    existed = repo.layer_exists(layer, agent_id=agent_id)
+    snapshot = repo.read_layer(layer, agent_id=agent_id) if existed else None
     yield
     try:
-        validar()
+        validate()
     except Exception as exc:
-        if existia:
-            repo.write_layer(capa, snapshot or {}, agent_id=agent_id)
+        if existed:
+            repo.write_layer(layer, snapshot or {}, agent_id=agent_id)
         else:
-            repo.delete_layer(capa, agent_id=agent_id)
-        raise ConfigInvalidaError(str(exc)) from exc
+            repo.delete_layer(layer, agent_id=agent_id)
+        raise InvalidConfigError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
-class ResultadoAplicar:
-    capa: LayerName
+class ApplyResult:
+    layer: LayerName
     agent_id: str | None
-    cambiados: list[str]
-    heredados: list[str]
+    changed: list[str]
+    inherited_fields: list[str]
 
 
-def _anidar(cambios: dict[str, Any], heredar: list[str]) -> dict[str, Any]:
+def _nest(changes: dict[str, Any], inherit: list[str]) -> dict[str, Any]:
     """``{"llm.model": "x"}`` + ``["llm.temperature"]`` → dict anidado con tri-estados."""
-    raiz: dict[str, Any] = {}
-    for path, valor in cambios.items():
-        _poner(raiz, path, valor)
-    for path in heredar:
-        _poner(raiz, path, CampoTriestado(TristadoValor.INHERIT))
-    return raiz
+    root: dict[str, Any] = {}
+    for path, value in changes.items():
+        _put(root, path, value)
+    for path in inherit:
+        _put(root, path, TristateField(TristateValue.INHERIT))
+    return root
 
 
-def _poner(nodo: dict[str, Any], path: str, valor: Any) -> None:
-    partes = path.split(".")
-    for parte in partes[:-1]:
-        siguiente = nodo.get(parte)
-        if not isinstance(siguiente, dict):
-            siguiente = {}
-            nodo[parte] = siguiente
-        nodo = siguiente
-    nodo[partes[-1]] = valor
+def _put(node: dict[str, Any], path: str, value: Any) -> None:
+    parts = path.split(".")
+    for part in parts[:-1]:
+        following = node.get(part)
+        if not isinstance(following, dict):
+            following = {}
+            node[part] = following
+        node = following
+    node[parts[-1]] = value
 
 
 class ApplyConfigChangesUseCase:
-    def __init__(self, repo: IConfigRepository, validar: Callable[[], None]) -> None:
+    def __init__(self, repo: IConfigRepository, validate: Callable[[], None]) -> None:
         self._repo = repo
-        self._validar = validar
+        self._validate = validate
 
     def execute(
         self,
         *,
-        capa: LayerName,
-        cambios: dict[str, Any],
-        heredar: list[str] | None = None,
+        layer: LayerName,
+        changes: dict[str, Any],
+        inherit: list[str] | None = None,
         agent_id: str | None = None,
-    ) -> ResultadoAplicar:
-        """Aplica y valida; ante rechazo del loader, restaura la capa y lanza ``ConfigInvalidaError``.
+    ) -> ApplyResult:
+        """Aplica y valida; ante rechazo del loader, restaura la capa y lanza ``InvalidConfigError``.
 
         En la capa global "heredar" significa volver al default del schema: borrar
         la clave lo consigue, así que el verbo es el mismo a propósito.
@@ -113,19 +113,22 @@ class ApplyConfigChangesUseCase:
             ValueError: capa de agente sin ``agent_id``, o nada que aplicar.
             ConfigInvalidaError: el loader rechazó el resultado (la capa quedó como estaba).
         """
-        heredar = list(heredar or [])
-        if not cambios and not heredar:
+        inherit = list(inherit or [])
+        if not changes and not inherit:
             raise ValueError("Nada que aplicar: ni cambios ni paths a heredar.")
-        if capa is not LayerName.GLOBAL and not agent_id:
-            raise ValueError(f"La capa {capa.value} requiere agent_id.")
-        anidado = _anidar(cambios, heredar)
-        with escritura_validada(self._repo, self._validar, capa, agent_id):
-            if capa is LayerName.GLOBAL:
-                UpdateGlobalLayerUseCase(self._repo).execute(anidado)
+        if layer is not LayerName.GLOBAL and not agent_id:
+            raise ValueError(f"La capa {layer.value} requiere agent_id.")
+        nested = _nest(changes, inherit)
+        with validated_write(self._repo, self._validate, layer, agent_id):
+            if layer is LayerName.GLOBAL:
+                UpdateGlobalLayerUseCase(self._repo).execute(nested)
             else:
                 assert agent_id is not None
-                UpdateAgentLayerUseCase(self._repo).execute(agent_id, anidado, layer=capa)
+                UpdateAgentLayerUseCase(self._repo).execute(agent_id, nested, layer=layer)
 
-        return ResultadoAplicar(
-            capa=capa, agent_id=agent_id, cambiados=sorted(cambios), heredados=sorted(heredar)
+        return ApplyResult(
+            layer=layer,
+            agent_id=agent_id,
+            changed=sorted(changes),
+            inherited_fields=sorted(inherit),
         )

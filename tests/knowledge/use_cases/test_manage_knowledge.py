@@ -88,46 +88,46 @@ class _FakeIndexableSource(IIndexableKnowledgeSource):
         return self.delete_return
 
 
-class TestResolucion:
-    async def test_sin_fuentes_indexables_falla(self) -> None:
+class TestResolution:
+    async def test_without_indexable_sources_fails(self) -> None:
         uc = ManageKnowledgeUseCase(sources=[_FakeReadOnlySource()])
         with pytest.raises(KnowledgeError, match="indexables configuradas"):
             await uc.reindex()
 
-    async def test_unica_fuente_resuelve_implicita(self) -> None:
+    async def test_single_source_resolves_implicitly(self) -> None:
         idx = _FakeIndexableSource("docs")
         uc = ManageKnowledgeUseCase(sources=[_FakeReadOnlySource(), idx])
         stats = await uc.reindex()  # sin source_id
         assert stats["source_id"] == "docs"
         assert idx.reindexed == 1
 
-    async def test_varias_fuentes_exige_id(self) -> None:
+    async def test_several_sources_require_id(self) -> None:
         uc = ManageKnowledgeUseCase(sources=[_FakeIndexableSource("a"), _FakeIndexableSource("b")])
         with pytest.raises(KnowledgeError, match="especificá cuál"):
             await uc.reindex()
 
-    async def test_id_inexistente_falla(self) -> None:
+    async def test_missing_id_fails(self) -> None:
         uc = ManageKnowledgeUseCase(sources=[_FakeIndexableSource("docs")])
         with pytest.raises(KnowledgeError, match="no existe"):
             await uc.reindex(source_id="nope")
 
-    def test_list_sources_solo_indexables(self) -> None:
+    def test_list_sources_only_indexable(self) -> None:
         uc = ManageKnowledgeUseCase(
             sources=[_FakeReadOnlySource("memory"), _FakeIndexableSource("docs")]
         )
-        fuentes = uc.list_sources()
-        assert [f["source_id"] for f in fuentes] == ["docs"]
+        sources = uc.list_sources()
+        assert [f["source_id"] for f in sources] == ["docs"]
 
 
-class TestOperaciones:
-    async def test_ingest_delega_y_anota_source(self, tmp_path: Path) -> None:
+class TestOperations:
+    async def test_ingest_delegates_and_annotates_source(self, tmp_path: Path) -> None:
         idx = _FakeIndexableSource("docs")
         uc = ManageKnowledgeUseCase(sources=[idx])
-        archivo = tmp_path / "x.txt"
-        result = await uc.ingest(archivo)
+        file_path = tmp_path / "x.txt"
+        result = await uc.ingest(file_path)
         assert result["source_id"] == "docs"
         assert result["chunks_nuevos"] == 7
-        assert idx.ingested == [archivo]
+        assert idx.ingested == [file_path]
 
     async def test_list_documents(self) -> None:
         uc = ManageKnowledgeUseCase(sources=[_FakeIndexableSource("docs")])
@@ -146,7 +146,7 @@ class TestOperaciones:
         assert result["chunks_borrados"] == 3
         assert idx.deleted == [("a.md", True)]
 
-    async def test_delete_sin_match_falla(self) -> None:
+    async def test_delete_without_match_fails(self) -> None:
         idx = _FakeIndexableSource("docs")
         idx.delete_return = 0
         uc = ManageKnowledgeUseCase(sources=[idx])

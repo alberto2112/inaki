@@ -35,13 +35,13 @@ def test_string_numeric_is_coerced() -> None:
 
 
 @pytest.mark.parametrize("value", [-1, -0.5, -100])
-def test_negative_es_error(value: float) -> None:
+def test_negative_is_error(value: float) -> None:
     """Antes clampeaba a 0.0 — es decir, desactivaba el throttle en silencio."""
     with pytest.raises(ValidationError, match="request_delay_seconds"):
         LLMConfig(request_delay_seconds=value)
 
 
 @pytest.mark.parametrize("value", ["abc", "", "  ", None, [], {}])
-def test_malformed_es_error(value: object) -> None:
+def test_malformed_is_error(value: object) -> None:
     with pytest.raises(ValidationError, match="request_delay_seconds"):
         LLMConfig(request_delay_seconds=value)  # type: ignore[arg-type]

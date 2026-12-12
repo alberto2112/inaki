@@ -40,51 +40,51 @@ def _make_tool(chunks: list[KnowledgeChunk] | None = None, source_ids: list[str]
 class TestBasicQuery:
     """Búsqueda básica sin filtros."""
 
-    async def test_query_basica_retorna_exito(self) -> None:
+    async def test_basic_query_returns_success(self) -> None:
         chunks = [_make_chunk(content="Inaki es un asistente")]
         tool, orchestrator, _ = _make_tool(chunks=chunks)
 
-        resultado = await tool.execute(query="asistente")
+        result = await tool.execute(query="asistente")
 
-        assert resultado.success is True
-        assert "Inaki es un asistente" in resultado.output
+        assert result.success is True
+        assert "Inaki es un asistente" in result.output
         orchestrator.retrieve_all.assert_called_once()
 
-    async def test_sin_resultados_retorna_exito_con_mensaje(self) -> None:
+    async def test_without_results_returns_success_with_message(self) -> None:
         tool, _, _ = _make_tool(chunks=[])
 
-        resultado = await tool.execute(query="algo inexistente")
+        result = await tool.execute(query="algo inexistente")
 
-        assert resultado.success is True
-        assert "No relevant results" in resultado.output
+        assert result.success is True
+        assert "No relevant results" in result.output
 
-    async def test_query_vacia_retorna_error_sin_llamar_orchestrator(self) -> None:
+    async def test_empty_query_returns_error_without_calling_orchestrator(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
-        resultado = await tool.execute(query="")
+        result = await tool.execute(query="")
 
-        assert resultado.success is False
-        assert resultado.error == "query empty"
+        assert result.success is False
+        assert result.error == "query empty"
         orchestrator.retrieve_all.assert_not_called()
 
-    async def test_query_solo_espacios_retorna_error(self) -> None:
+    async def test_whitespace_only_query_returns_error(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
-        resultado = await tool.execute(query="   ")
+        result = await tool.execute(query="   ")
 
-        assert resultado.success is False
+        assert result.success is False
         orchestrator.retrieve_all.assert_not_called()
 
-    async def test_output_incluye_source_id_y_score(self) -> None:
+    async def test_output_includes_source_id_and_score(self) -> None:
         chunks = [_make_chunk(source_id="memory", content="test", score=0.75)]
         tool, _, _ = _make_tool(chunks=chunks)
 
-        resultado = await tool.execute(query="test")
+        result = await tool.execute(query="test")
 
-        assert "memory" in resultado.output
-        assert "0.750" in resultado.output
+        assert "memory" in result.output
+        assert "0.750" in result.output
 
-    async def test_nombre_tool_es_knowledge_search(self) -> None:
+    async def test_tool_name_is_knowledge_search(self) -> None:
         tool, _, _ = _make_tool()
         assert tool.name == "knowledge_search"
 
@@ -92,56 +92,56 @@ class TestBasicQuery:
 class TestSourceFilter:
     """Filtro por source_id."""
 
-    async def test_source_conocido_filtra_correctamente(self) -> None:
+    async def test_known_source_filters_correctly(self) -> None:
         chunks = [
             _make_chunk(source_id="memory", content="memoria"),
             _make_chunk(source_id="docs", content="doc"),
         ]
         tool, _, _ = _make_tool(chunks=chunks, source_ids=["memory", "docs"])
 
-        resultado = await tool.execute(query="test", source="memory")
+        result = await tool.execute(query="test", source="memory")
 
-        assert resultado.success is True
-        assert "memoria" in resultado.output
-        assert "doc" not in resultado.output
+        assert result.success is True
+        assert "memoria" in result.output
+        assert "doc" not in result.output
 
-    async def test_source_desconocido_retorna_error_sin_excepcion(self) -> None:
+    async def test_unknown_source_returns_error_without_exception(self) -> None:
         """Source ID inexistente debe retornar ToolResult con error, nunca lanzar excepción."""
         tool, _, _ = _make_tool(source_ids=["memory"])
 
-        resultado = await tool.execute(query="test", source="fuente-inexistente")
+        result = await tool.execute(query="test", source="fuente-inexistente")
 
-        assert resultado.success is False
-        assert resultado.error is not None
-        assert "unknown source" in resultado.error
-        assert "fuente-inexistente" in resultado.output
+        assert result.success is False
+        assert result.error is not None
+        assert "unknown source" in result.error
+        assert "fuente-inexistente" in result.output
 
-    async def test_source_desconocido_lista_fuentes_disponibles(self) -> None:
+    async def test_unknown_source_lists_available_sources(self) -> None:
         tool, _, _ = _make_tool(source_ids=["memory", "docs-proyecto"])
 
-        resultado = await tool.execute(query="test", source="inexistente")
+        result = await tool.execute(query="test", source="inexistente")
 
         # Debe listar las fuentes disponibles en el mensaje de error
-        assert "memory" in resultado.output or "docs-proyecto" in resultado.output
+        assert "memory" in result.output or "docs-proyecto" in result.output
 
-    async def test_sin_source_consulta_todas_las_fuentes(self) -> None:
+    async def test_without_source_queries_all_sources(self) -> None:
         chunks = [
             _make_chunk(source_id="memory", content="memoria"),
             _make_chunk(source_id="docs", content="doc"),
         ]
         tool, orchestrator, _ = _make_tool(chunks=chunks, source_ids=["memory", "docs"])
 
-        resultado = await tool.execute(query="test")
+        result = await tool.execute(query="test")
 
         # Sin filtro → todos los chunks
-        assert "memoria" in resultado.output
-        assert "doc" in resultado.output
+        assert "memoria" in result.output
+        assert "doc" in result.output
 
 
 class TestTopK:
     """El parámetro top_k se pasa al orquestador correctamente."""
 
-    async def test_top_k_default_es_cinco(self) -> None:
+    async def test_top_k_default_is_five(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
         await tool.execute(query="test")
@@ -149,7 +149,7 @@ class TestTopK:
         call_kwargs = orchestrator.retrieve_all.call_args
         assert call_kwargs.kwargs["top_k"] == 5
 
-    async def test_top_k_personalizado(self) -> None:
+    async def test_custom_top_k(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
         await tool.execute(query="test", top_k=3)
@@ -157,7 +157,7 @@ class TestTopK:
         call_kwargs = orchestrator.retrieve_all.call_args
         assert call_kwargs.kwargs["top_k"] == 3
 
-    async def test_top_k_se_clampea_a_maximo_veinte(self) -> None:
+    async def test_top_k_is_clamped_to_maximum_twenty(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
         await tool.execute(query="test", top_k=999)
@@ -165,7 +165,7 @@ class TestTopK:
         call_kwargs = orchestrator.retrieve_all.call_args
         assert call_kwargs.kwargs["top_k"] == 20
 
-    async def test_top_k_se_clampea_a_minimo_uno(self) -> None:
+    async def test_top_k_is_clamped_to_minimum_one(self) -> None:
         tool, orchestrator, _ = _make_tool()
 
         await tool.execute(query="test", top_k=0)
@@ -177,21 +177,21 @@ class TestTopK:
 class TestErrorHandling:
     """Errores del orquestador o embedder se convierten en ToolResult con error."""
 
-    async def test_excepcion_del_embedder_retorna_error(self) -> None:
+    async def test_embedder_exception_returns_error(self) -> None:
         tool, orchestrator, embedder = _make_tool()
         embedder.embed_query = AsyncMock(side_effect=RuntimeError("embedder caído"))
 
-        resultado = await tool.execute(query="test")
+        result = await tool.execute(query="test")
 
-        assert resultado.success is False
-        assert resultado.retryable is True
-        assert "Error searching" in resultado.output
+        assert result.success is False
+        assert result.retryable is True
+        assert "Error searching" in result.output
 
-    async def test_excepcion_del_orchestrator_retorna_error(self) -> None:
+    async def test_orchestrator_exception_returns_error(self) -> None:
         tool, orchestrator, _ = _make_tool()
         orchestrator.retrieve_all = AsyncMock(side_effect=Exception("fallo de DB"))
 
-        resultado = await tool.execute(query="test")
+        result = await tool.execute(query="test")
 
-        assert resultado.success is False
-        assert resultado.retryable is True
+        assert result.success is False
+        assert result.retryable is True

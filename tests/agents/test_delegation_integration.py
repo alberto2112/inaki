@@ -1,7 +1,7 @@
 """
 Integration tests for agent-delegation: tasks 7.1, 7.2, 7.3.
 
-These tests build agents the way the assembler does (``_Borrador``, without file
+These tests build agents the way the assembler does (``_Draft``, without file
 IO: fakes for LLM and embedder, real tool registries and use cases) and run full
 end-to-end delegation scenarios through ``_wire_delegation``.
 
@@ -43,9 +43,9 @@ from inaki.config import (
     MemoriesConfig,
     ProviderConfig,
 )
-from inaki.app.assembly import _Borrador, _wire_delegation
+from inaki.app.assembly import _Draft, _wire_delegation
 from inaki.memory.wiring import MemoryJobs
-from tests.app.conftest import RegistryFalso
+from tests.app.conftest import FakeRegistry
 from inaki.app.settings import build_run_agent_settings
 
 # ===========================================================================
@@ -164,7 +164,7 @@ def _build_container(
     global_config: GlobalConfig,
     llm: AsyncMock,
     extra_tools: list[MagicMock] | None = None,
-) -> _Borrador:
+) -> _Draft:
     """Un agente EN CONSTRUCCIÓN como lo arma la pasada 1 del ensamblador, sin IO:
     fakes para LLM/embedder, registro de tools y use cases reales."""
     embedder = FakeEmbedder()
@@ -199,7 +199,7 @@ def _build_container(
             circuit_breaker_threshold=agent_config.tools.circuit_breaker_threshold,
         ),
     )
-    return _Borrador(
+    return _Draft(
         cfg=agent_config,
         llm=llm,
         embedder=embedder,
@@ -224,26 +224,26 @@ _HARNESS = SimpleNamespace(background_queue=None)
 
 
 def _wire(
-    parent: _Borrador,
+    parent: _Draft,
     global_config: GlobalConfig,
     *,
-    subs: tuple[_Borrador, ...] = (),
+    subs: tuple[_Draft, ...] = (),
     sub_ids: list[str] | None = None,
     raw: dict[str, dict] | None = None,
 ) -> None:
     """La pasada 3 del ensamblador para ``parent``: ``sub_ids`` (o los ids de ``subs``)
     son los sub-agentes del registry; ``raw`` sus deltas (sin delta → hijo irresoluble)."""
     ids = sub_ids if sub_ids is not None else [b.cfg.id for b in subs]
-    registry = RegistryFalso(
+    registry = FakeRegistry(
         [parent.cfg],
         [_make_agent_config(i, False) for i in ids],
         raw=raw if raw is not None else {},
     )
-    borradores = {parent.cfg.id: parent, **{b.cfg.id: b for b in subs}}
-    _wire_delegation(parent, global_config, registry, borradores, _HARNESS)  # type: ignore[arg-type]
+    drafts = {parent.cfg.id: parent, **{b.cfg.id: b for b in subs}}
+    _wire_delegation(parent, global_config, registry, drafts, _HARNESS)  # type: ignore[arg-type]
 
 
-def _minimal_sub_delta(child: _Borrador) -> dict:
+def _minimal_sub_delta(child: _Draft) -> dict:
     """Delta crudo mínimo de un sub-agente (lo que daría ``registry.get_sub_agent_raw``).
 
     Solo identidad + prompt → SIN bloque ``llm`` → el hijo efímero HEREDA el llm del
@@ -259,8 +259,8 @@ def _minimal_sub_delta(child: _Borrador) -> dict:
 
 
 def _wire_both(
-    parent: _Borrador,
-    child: _Borrador,
+    parent: _Draft,
+    child: _Draft,
     global_config: GlobalConfig,
     *,
     sub_delta: dict | None = None,
@@ -484,7 +484,7 @@ async def test_happy_path_end_to_end(tmp_path):
 
 
 async def _run_delegation_and_extract_result(
-    parent_container: _Borrador,
+    parent_container: _Draft,
     task: str = "do something",
 ) -> DelegationResult:
     """

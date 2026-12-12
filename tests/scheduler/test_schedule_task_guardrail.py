@@ -157,7 +157,7 @@ async def test_cli_task_skips_guardrail_even_when_count_would_exceed(
     mock_repo.save_task.assert_awaited_once()
 
 
-async def test_guardrail_limit_es_configurable(mock_repo: AsyncMock) -> None:
+async def test_guardrail_limit_is_configurable(mock_repo: AsyncMock) -> None:
     """El límite viene del constructor (config scheduler.max_tasks_per_agent)."""
     uc = ScheduleTaskUseCase(repo=mock_repo, on_mutation=MagicMock(), max_active_tasks=3)
     mock_repo.count_active_by_agent.return_value = 3

@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import asyncio
 
-from inaki.config.ports import ModoReload
-from inaki.config.runtime_overrides import OverridesDeRuntime
+from inaki.config.ports import ReloadMode
+from inaki.config.runtime_overrides import RuntimeOverrides
 
 
 class DaemonReloader:
@@ -28,31 +28,31 @@ class DaemonReloader:
       EN EL MOMENTO del pedido y devuelve una línea por cada uno descartado. Descartar
       acá hace imposible que un ``config set`` posterior sobreviva: el use case ve
       ``modo == "descartar"`` y rechaza.
-    - ``request_reload_para_aplicar()`` — solo ``config set``: el store se conserva y
+    - ``request_reload_to_apply()`` — solo ``config set``: el store se conserva y
       el bootstrap lo lee. Si ya hay un manual pendiente no lo pisa (gana el manual).
 
     ``overrides`` es opcional para que quien construye el reloader pelado (tests) no
     tenga que armar un store.
     """
 
-    def __init__(self, overrides: OverridesDeRuntime | None = None) -> None:
+    def __init__(self, overrides: RuntimeOverrides | None = None) -> None:
         self._event = asyncio.Event()
         self._overrides = overrides
-        self._modo: ModoReload | None = None
+        self._mode: ReloadMode | None = None
 
     @property
-    def modo(self) -> ModoReload | None:
-        return self._modo
+    def mode(self) -> ReloadMode | None:
+        return self._mode
 
     def request_reload(self) -> list[str]:
-        descartados = self._overrides.descartar_todo() if self._overrides is not None else []
-        self._modo = "descartar"
+        discarded = self._overrides.discard_all() if self._overrides is not None else []
+        self._mode = "descartar"
         self._event.set()
-        return descartados
+        return discarded
 
-    def request_reload_para_aplicar(self) -> None:
-        if self._modo is None:
-            self._modo = "aplicar"
+    def request_reload_to_apply(self) -> None:
+        if self._mode is None:
+            self._mode = "aplicar"
         self._event.set()
 
     async def wait_for_reload(self) -> None:

@@ -19,7 +19,7 @@ import pytest
 from inaki.scheduler.domain.manual_run_result import ManualRunResult
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.errors import TaskNotFoundError
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def mock_ports(mock_runner) -> MagicMock:
     ports = MagicMock()
     ports.schedule_task = MagicMock()
     ports.manual_task_runner = mock_runner
-    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    ports.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return ports
 
 
@@ -76,34 +76,36 @@ def _update_and_context(args: list[str], user_id: int = 12345):
     return update, context
 
 
-async def test_run_dispara_la_tarea_y_reporta_output(bot, mock_runner) -> None:
+async def test_run_fires_the_task_and_reports_output(bot, mock_runner) -> None:
     """`/scheduler run 107` llama run_task_now(107) y muestra el output."""
     update, context = _update_and_context(["run", "107"])
 
     await bot._commands.cmd_scheduler(update, context)
 
     mock_runner.run_task_now.assert_awaited_once_with(107)
-    textos = [c.args[0] for c in update.message.reply_text.call_args_list]
-    assert any("Disparando tarea 107" in t for t in textos)
-    assert any("Tarea 107 ejecutada — agenda intacta." in t for t in textos)
-    assert any("listo el informe" in t for t in textos)
+    texts = [c.args[0] for c in update.message.reply_text.call_args_list]
+    assert any("Disparando tarea 107" in t for t in texts)
+    assert any("Tarea 107 ejecutada — agenda intacta." in t for t in texts)
+    assert any("listo el informe" in t for t in texts)
 
 
-async def test_run_sin_output_no_manda_mensaje_vacio(bot, mock_runner) -> None:
+async def test_run_without_output_does_not_send_empty_message(bot, mock_runner) -> None:
     """Un trigger sin salida (channel_send) solo confirma la ejecución."""
     mock_runner.run_task_now.return_value = ManualRunResult(task_id=42, success=True, output=None)
     update, context = _update_and_context(["run", "42"])
 
     await bot._commands.cmd_scheduler(update, context)
 
-    textos = [c.args[0] for c in update.message.reply_text.call_args_list]
-    assert textos == ["Disparando tarea 42...", "Tarea 42 ejecutada — agenda intacta."]
+    texts = [c.args[0] for c in update.message.reply_text.call_args_list]
+    assert texts == ["Disparando tarea 42...", "Tarea 42 ejecutada — agenda intacta."]
 
 
-async def test_run_output_largo_se_trocea(bot, mock_runner) -> None:
+async def test_run_long_output_is_split(bot, mock_runner) -> None:
     """Un output de agent_send > 4096 chars se parte: reply_text crudo daría BadRequest."""
-    largo = "\n".join(f"linea {i} con relleno suficiente para sumar" * 3 for i in range(300))
-    mock_runner.run_task_now.return_value = ManualRunResult(task_id=7, success=True, output=largo)
+    long_text = "\n".join(f"linea {i} con relleno suficiente para sumar" * 3 for i in range(300))
+    mock_runner.run_task_now.return_value = ManualRunResult(
+        task_id=7, success=True, output=long_text
+    )
     update, context = _update_and_context(["run", "7"])
 
     await bot._commands.cmd_scheduler(update, context)
@@ -114,7 +116,7 @@ async def test_run_output_largo_se_trocea(bot, mock_runner) -> None:
     assert all(len(c) <= 4096 for c in chunks)
 
 
-async def test_run_trigger_fallido_reporta_el_error_del_trigger(bot, mock_runner) -> None:
+async def test_run_failed_trigger_reports_the_trigger_error(bot, mock_runner) -> None:
     """success=False NO es un error del comando: se reporta el fallo del trigger."""
     mock_runner.run_task_now.return_value = ManualRunResult(
         task_id=107, success=False, error="timeout del provider"
@@ -123,23 +125,23 @@ async def test_run_trigger_fallido_reporta_el_error_del_trigger(bot, mock_runner
 
     await bot._commands.cmd_scheduler(update, context)
 
-    textos = [c.args[0] for c in update.message.reply_text.call_args_list]
-    assert any("Tarea 107 falló: timeout del provider" in t for t in textos)
-    assert not any("ejecutada" in t for t in textos)
+    texts = [c.args[0] for c in update.message.reply_text.call_args_list]
+    assert any("Tarea 107 falló: timeout del provider" in t for t in texts)
+    assert not any("ejecutada" in t for t in texts)
 
 
-async def test_run_tarea_inexistente(bot, mock_runner) -> None:
+async def test_run_nonexistent_task(bot, mock_runner) -> None:
     """TaskNotFoundError la mapea el handler compartido de _cmd_scheduler."""
     mock_runner.run_task_now.side_effect = TaskNotFoundError("Task 999 not found")
     update, context = _update_and_context(["run", "999"])
 
     await bot._commands.cmd_scheduler(update, context)
 
-    textos = [c.args[0] for c in update.message.reply_text.call_args_list]
-    assert any("Tarea 999 no encontrada." in t for t in textos)
+    texts = [c.args[0] for c in update.message.reply_text.call_args_list]
+    assert any("Tarea 999 no encontrada." in t for t in texts)
 
 
-async def test_run_sin_id_muestra_uso(bot, mock_runner) -> None:
+async def test_run_without_id_shows_usage(bot, mock_runner) -> None:
     update, context = _update_and_context(["run"])
 
     await bot._commands.cmd_scheduler(update, context)
@@ -148,7 +150,7 @@ async def test_run_sin_id_muestra_uso(bot, mock_runner) -> None:
     update.message.reply_text.assert_awaited_once_with("Uso: /scheduler run <id>")
 
 
-async def test_run_id_no_numerico(bot, mock_runner) -> None:
+async def test_run_non_numeric_id(bot, mock_runner) -> None:
     update, context = _update_and_context(["run", "abc"])
 
     await bot._commands.cmd_scheduler(update, context)
@@ -157,7 +159,7 @@ async def test_run_id_no_numerico(bot, mock_runner) -> None:
     update.message.reply_text.assert_awaited_once_with("ID inválido: abc")
 
 
-async def test_run_sin_runner_avisa_no_disponible(settings, mock_ports) -> None:
+async def test_run_without_runner_warns_unavailable(settings, mock_ports) -> None:
     """Scheduler no wireado en este proceso → aviso explícito, sin explotar."""
     mock_ports.manual_task_runner = None
     bot = _build_bot(settings, mock_ports)
@@ -165,11 +167,11 @@ async def test_run_sin_runner_avisa_no_disponible(settings, mock_ports) -> None:
 
     await bot._commands.cmd_scheduler(update, context)
 
-    textos = [c.args[0] for c in update.message.reply_text.call_args_list]
-    assert any("El disparo manual no está disponible en este proceso." in t for t in textos)
+    texts = [c.args[0] for c in update.message.reply_text.call_args_list]
+    assert any("El disparo manual no está disponible en este proceso." in t for t in texts)
 
 
-async def test_run_usuario_no_autorizado_no_dispara(bot, mock_runner) -> None:
+async def test_run_unauthorized_user_does_not_fire(bot, mock_runner) -> None:
     update, context = _update_and_context(["run", "107"], user_id=99999)
 
     await bot._commands.cmd_scheduler(update, context)
@@ -178,11 +180,11 @@ async def test_run_usuario_no_autorizado_no_dispara(bot, mock_runner) -> None:
     update.message.reply_text.assert_not_called()
 
 
-async def test_subcomando_desconocido_menciona_run(bot) -> None:
+async def test_unknown_subcommand_mentions_run(bot) -> None:
     """El mensaje de ayuda del fallback lista `run` entre las opciones."""
     update, context = _update_and_context(["frobnicate"])
 
     await bot._commands.cmd_scheduler(update, context)
 
-    texto = update.message.reply_text.call_args.args[0]
-    assert "run" in texto
+    text = update.message.reply_text.call_args.args[0]
+    assert "run" in text

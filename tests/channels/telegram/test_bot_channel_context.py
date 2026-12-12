@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.ports import TelegramChannelSettings
 from inaki.shared.channel_context import ChannelContext
@@ -51,7 +51,7 @@ def _make_bot(run_agent_response: str = "ok") -> tuple[TelegramBot, MagicMock]:
 
     container = MagicMock()
 
-    container.identity_gate = GateAbierto()
+    container.identity_gate = OpenGate()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value=run_agent_response)
     container.run_agent.set_extra_system_sections = MagicMock()
@@ -76,7 +76,7 @@ def _make_bot(run_agent_response: str = "ok") -> tuple[TelegramBot, MagicMock]:
 # ---------------------------------------------------------------------------
 
 
-async def test_handle_message_pasa_ctx_a_execute():
+async def test_handle_message_passes_ctx_to_execute():
     """run_agent.execute debe recibir un ChannelContext en el kwarg ``ctx``."""
     bot, container = _make_bot()
     update = _make_update(user_id=99)
@@ -92,7 +92,7 @@ async def test_handle_message_pasa_ctx_a_execute():
     )
 
 
-async def test_handle_message_ctx_tiene_datos_correctos():
+async def test_handle_message_ctx_has_correct_data():
     """El ctx inyectado debe tener channel_type='telegram', user_id y chat_id del update."""
     bot, container = _make_bot()
     user_id = 12345
@@ -108,7 +108,7 @@ async def test_handle_message_ctx_tiene_datos_correctos():
     assert channel_ctx.chat_id == str(update.effective_chat.id)
 
 
-async def test_handle_message_no_pasa_scope_explicito():
+async def test_handle_message_does_not_pass_explicit_scope():
     """El scope (channel, chat_id) se deriva de ctx dentro de execute — el adapter
     NO debe pasarlo explícito (una sola fuente de verdad)."""
     bot, container = _make_bot()
@@ -123,7 +123,7 @@ async def test_handle_message_no_pasa_scope_explicito():
     assert "chat_id" not in kwargs, "chat_id debe derivarse de ctx, no pasarse explícito"
 
 
-async def test_handle_message_execute_falla_no_propaga():
+async def test_handle_message_execute_failure_does_not_propagate():
     """Si execute lanza, el handler responde el error al chat sin propagar la excepción."""
     bot, container = _make_bot()
     container.run_agent.execute.side_effect = RuntimeError("fallo en LLM")
@@ -138,7 +138,7 @@ async def test_handle_message_execute_falla_no_propaga():
     container.scope_registry.mark_idle.assert_awaited_once()
 
 
-async def test_handle_message_sin_input_no_llama_execute():
+async def test_handle_message_without_input_does_not_call_execute():
     """Si telegram_update_to_input devuelve None/vacío, no debe procesarse el mensaje."""
     bot, container = _make_bot()
     update = _make_update()

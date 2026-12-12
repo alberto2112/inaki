@@ -70,7 +70,7 @@ def _build_metadata_with_embedding(
 
 async def test_register_face_happy_path():
     registry = AsyncMock()
-    persona = Person(id="p-001", nombre="Alberto", embeddings_count=1)
+    persona = Person(id="p-001", name="Alberto", embeddings_count=1)
     registry.register_person.return_value = persona
 
     metadata = _build_metadata_with_embedding(face_idx=0)
@@ -90,10 +90,10 @@ async def test_register_face_happy_path():
     assert "p-001" in result.output
     registry.register_person.assert_called_once()
     call_kwargs = registry.register_person.call_args.kwargs
-    assert call_kwargs["nombre"] == "Alberto"
-    assert call_kwargs["apellido"] == "Hernández"
+    assert call_kwargs["name"] == "Alberto"
+    assert call_kwargs["last_name"] == "Hernández"
     # categoria no se pasa explícitamente → toma default None (persona normal)
-    assert call_kwargs.get("categoria") is None
+    assert call_kwargs.get("category") is None
 
 
 async def test_register_face_missing_params():
@@ -143,7 +143,7 @@ async def test_register_face_no_channel_context():
 
 async def test_add_photo_to_person_happy_path():
     registry = AsyncMock()
-    persona = Person(id="p-001", nombre="Alberto")
+    persona = Person(id="p-001", name="Alberto")
     registry.get_person.return_value = persona
     metadata = _build_metadata_with_embedding(face_idx=0)
     metadata_repo = AsyncMock()
@@ -172,12 +172,10 @@ async def test_add_photo_to_person_happy_path():
 
 async def test_update_person_metadata_happy_path():
     registry = AsyncMock()
-    persona = Person(id="p-001", nombre="Alberto")
-    persona_actualizada = Person(
-        id="p-001", nombre="Alberto", apellido="Hernández", relacion="dueño"
-    )
+    persona = Person(id="p-001", name="Alberto")
+    updated_person = Person(id="p-001", name="Alberto", last_name="Hernández", relationship="dueño")
     registry.get_person.return_value = persona
-    registry.update_person_metadata.return_value = persona_actualizada
+    registry.update_person_metadata.return_value = updated_person
 
     tool = UpdatePersonMetadataTool(face_registry=registry)
     result = await tool.execute(person_id="p-001", relacion="dueño")
@@ -201,8 +199,8 @@ async def test_update_person_metadata_no_fields():
 async def test_list_known_persons_with_persons():
     registry = AsyncMock()
     registry.list_persons.return_value = [
-        Person(id="p-001", nombre="Alberto", apellido="Hernández", relacion="dueño"),
-        Person(id="p-002", nombre="Maël", relacion="hijo"),
+        Person(id="p-001", name="Alberto", last_name="Hernández", relationship="dueño"),
+        Person(id="p-002", name="Maël", relationship="hijo"),
     ]
 
     tool = ListKnownPersonsTool(face_registry=registry)
@@ -211,7 +209,7 @@ async def test_list_known_persons_with_persons():
     assert result.success is True
     assert "Alberto" in result.output
     assert "Maël" in result.output
-    registry.list_persons.assert_called_once_with(incluir_ignoradas=False)
+    registry.list_persons.assert_called_once_with(include_ignored=False)
 
 
 async def test_list_known_persons_empty():
@@ -225,11 +223,11 @@ async def test_list_known_persons_empty():
     assert "No known persons" in result.output
 
 
-async def test_list_known_persons_incluir_ignoradas():
+async def test_list_known_persons_include_ignored():
     registry = AsyncMock()
     registry.list_persons.return_value = [
-        Person(id="p-001", nombre="Alberto"),
-        Person(id="p-bg-1", nombre=None, categoria="ignorada"),
+        Person(id="p-001", name="Alberto"),
+        Person(id="p-bg-1", name=None, category="ignorada"),
     ]
 
     tool = ListKnownPersonsTool(face_registry=registry)
@@ -237,7 +235,7 @@ async def test_list_known_persons_incluir_ignoradas():
 
     assert result.success is True
     assert "[ignorada]" in result.output
-    registry.list_persons.assert_called_once_with(incluir_ignoradas=True)
+    registry.list_persons.assert_called_once_with(include_ignored=True)
 
 
 # ======================================================================
@@ -260,10 +258,10 @@ async def test_forget_person_happy_path():
 # ======================================================================
 
 
-async def test_skip_face_persists_with_ignorada_categoria():
+async def test_skip_face_persists_with_ignored_category():
     registry = AsyncMock()
-    persona_ignorada = Person(id="p-ign-1", nombre=None, categoria="ignorada")
-    registry.register_person.return_value = persona_ignorada
+    ignored_person = Person(id="p-ign-1", name=None, category="ignorada")
+    registry.register_person.return_value = ignored_person
 
     metadata = _build_metadata_with_embedding(face_idx=2)
     metadata_repo = AsyncMock()
@@ -280,8 +278,8 @@ async def test_skip_face_persists_with_ignorada_categoria():
     assert result.success is True
     registry.register_person.assert_called_once()
     args = registry.register_person.call_args.kwargs
-    assert args["nombre"] is None
-    assert args["categoria"] == "ignorada"
+    assert args["name"] is None
+    assert args["category"] == "ignorada"
     assert args["source_face_ref"] == "42#2"
 
 
@@ -292,7 +290,7 @@ async def test_skip_face_persists_with_ignorada_categoria():
 
 async def test_merge_persons_happy_path():
     registry = AsyncMock()
-    persona_target = Person(id="p-target", nombre="Alberto", embeddings_count=5)
+    persona_target = Person(id="p-target", name="Alberto", embeddings_count=5)
     registry.merge_persons.return_value = persona_target
 
     tool = MergePersonsTool(face_registry=registry)
@@ -320,18 +318,18 @@ async def test_find_duplicate_persons_finds_pair_above_threshold():
     """Dos personas con centroides idénticos → similitud 1.0 → reportadas."""
     registry = AsyncMock()
     registry.list_persons.return_value = [
-        Person(id="p-001", nombre="Alberto"),
-        Person(id="p-002", nombre="Albert"),
-        Person(id="p-003", nombre="Carlos"),  # tercero, no duplicado
+        Person(id="p-001", name="Alberto"),
+        Person(id="p-002", name="Albert"),
+        Person(id="p-003", name="Carlos"),  # tercero, no duplicado
     ]
-    centroide_albertos = np.array([1.0] + [0.0] * 511, dtype=np.float32)
-    centroide_carlos = np.array([0.0, 1.0] + [0.0] * 510, dtype=np.float32)
-    centroides_map = {
-        "p-001": centroide_albertos,
-        "p-002": centroide_albertos,
-        "p-003": centroide_carlos,
+    centroid_albertos = np.array([1.0] + [0.0] * 511, dtype=np.float32)
+    centroid_carlos = np.array([0.0, 1.0] + [0.0] * 510, dtype=np.float32)
+    centroids_map = {
+        "p-001": centroid_albertos,
+        "p-002": centroid_albertos,
+        "p-003": centroid_carlos,
     }
-    registry.get_centroid.side_effect = lambda pid: centroides_map.get(pid)
+    registry.get_centroid.side_effect = lambda pid: centroids_map.get(pid)
 
     tool = FindDuplicatePersonsTool(face_registry=registry, default_threshold=0.70)
     result = await tool.execute()
@@ -345,7 +343,7 @@ async def test_find_duplicate_persons_finds_pair_above_threshold():
 async def test_find_duplicate_persons_no_duplicates():
     """Solo 1 persona → no hay nada que comparar."""
     registry = AsyncMock()
-    registry.list_persons.return_value = [Person(id="p-001", nombre="Alberto")]
+    registry.list_persons.return_value = [Person(id="p-001", name="Alberto")]
 
     tool = FindDuplicatePersonsTool(face_registry=registry)
     result = await tool.execute()
@@ -358,8 +356,8 @@ async def test_find_duplicate_persons_below_threshold():
     """Centroides ortogonales → similitud 0 → ningún duplicado."""
     registry = AsyncMock()
     registry.list_persons.return_value = [
-        Person(id="p-001", nombre="Alberto"),
-        Person(id="p-002", nombre="Carlos"),
+        Person(id="p-001", name="Alberto"),
+        Person(id="p-002", name="Carlos"),
     ]
     registry.get_centroid.side_effect = lambda pid: (
         np.array([1.0] + [0.0] * 511, dtype=np.float32)

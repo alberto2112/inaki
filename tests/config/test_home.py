@@ -22,7 +22,7 @@ def _reset_home_override():
     set_inaki_home(None)
 
 
-def test_default_sin_override_ni_env(monkeypatch):
+def test_default_without_override_or_env(monkeypatch):
     monkeypatch.delenv("INAKI_HOME", raising=False)
     assert get_inaki_home() == Path.home() / ".inaki"
 
@@ -32,15 +32,15 @@ def test_env_override(monkeypatch, tmp_path):
     assert get_inaki_home() == tmp_path
 
 
-def test_override_explicito_gana_sobre_env(monkeypatch, tmp_path):
-    desde_env = tmp_path / "desde_env"
-    explicito = tmp_path / "explicito"
-    monkeypatch.setenv("INAKI_HOME", str(desde_env))
-    set_inaki_home(explicito)
-    assert get_inaki_home() == explicito
+def test_explicit_override_wins_over_env(monkeypatch, tmp_path):
+    from_env = tmp_path / "desde_env"
+    explicit = tmp_path / "explicito"
+    monkeypatch.setenv("INAKI_HOME", str(from_env))
+    set_inaki_home(explicit)
+    assert get_inaki_home() == explicit
 
 
-def test_set_none_limpia_override(monkeypatch, tmp_path):
+def test_set_none_clears_override(monkeypatch, tmp_path):
     monkeypatch.delenv("INAKI_HOME", raising=False)
     set_inaki_home(tmp_path)
     assert get_inaki_home() == tmp_path
@@ -48,13 +48,13 @@ def test_set_none_limpia_override(monkeypatch, tmp_path):
     assert get_inaki_home() == Path.home() / ".inaki"
 
 
-def test_expanduser_en_override(monkeypatch):
+def test_expanduser_in_override(monkeypatch):
     monkeypatch.delenv("INAKI_HOME", raising=False)
     set_inaki_home("~/mi-home-custom")
     assert get_inaki_home() == Path.home() / "mi-home-custom"
 
 
-def test_validador_runtimepath_reancla_con_el_home(tmp_path, monkeypatch):
+def test_runtimepath_validator_reanchors_with_home(tmp_path, monkeypatch):
     """El BeforeValidator de RuntimePath ancla contra get_inaki_home() en runtime:
     un config construido FRESCO tras set_inaki_home cae bajo el nuevo home."""
     monkeypatch.delenv("INAKI_HOME", raising=False)
@@ -65,14 +65,14 @@ def test_validador_runtimepath_reancla_con_el_home(tmp_path, monkeypatch):
     assert cs.MemoriesConfig().db_filename == str(tmp_path / "data/inaki.db")
 
 
-def test_eager_defaults_con_runtimepath_usan_default_factory():
+def test_eager_defaults_with_runtimepath_use_default_factory():
     """Guard anti-regresión del 'trap de import-time': los configs con RuntimePath
     usados como default de GlobalConfig DEBEN declararse con default_factory (no
     `= XConfig()`), o `--home` no relocalizaría sus DBs si faltan del YAML."""
     from inaki.config import schema as cs
 
-    for campo in ("scheduler", "knowledge"):
-        fld = cs.GlobalConfig.model_fields[campo]
+    for field in ("scheduler", "knowledge"):
+        fld = cs.GlobalConfig.model_fields[field]
         assert fld.default_factory is not None, (
-            f"GlobalConfig.{campo} debe usar default_factory (ver trap de import-time)"
+            f"GlobalConfig.{field} debe usar default_factory (ver trap de import-time)"
         )

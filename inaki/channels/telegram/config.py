@@ -1,7 +1,7 @@
 """Config del canal Telegram: sección del schema, migraciones y validaciones propias.
 
 El módulo ``inaki.config`` NO conoce este canal: el composition root lo registra con
-``registrar()`` (modelo + migraciones + validaciones), y el loader, la introspección
+``register()`` (modelo + migraciones + validaciones), y el loader, la introspección
 y el generador de docs lo descubren por el registro. Un canal = un paquete.
 """
 
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field, model_validator
 
-from inaki.config.channels import registrar_canal
+from inaki.config.channels import register_channel
 from inaki.config.schema._base import _ConfigBaseModel
 from inaki.shared.errors import ConfigError
 
@@ -112,22 +112,22 @@ class BroadcastConfig(_ConfigBaseModel):
     Sin override usa los defaults: solo ``assistant_response`` activo."""
 
     @model_validator(mode="after")
-    def _validar_topologia(self) -> "BroadcastConfig":
+    def _validate_topology(self) -> "BroadcastConfig":
         """Valida server XOR client + auth obligatorio. Con ``enabled=False`` no
         se exige nada: el bloque puede quedar incompleto mientras está apagado."""
         if not self.enabled:
             return self
 
-        tiene_server = self.server is not None
-        tiene_client = self.client is not None
+        has_server = self.server is not None
+        has_client = self.client is not None
 
-        if tiene_server and tiene_client:
+        if has_server and has_client:
             raise ValueError(
                 "BroadcastConfig: 'server' y 'client' son mutuamente excluyentes — "
                 "un nodo no puede ser servidor y cliente simultáneamente."
             )
 
-        if not tiene_server and not tiene_client:
+        if not has_server and not has_client:
             raise ValueError(
                 "BroadcastConfig: debe definirse el bloque 'server' (esta instancia "
                 "escucha) o 'client' (esta instancia se conecta) — no pueden estar "
@@ -204,7 +204,7 @@ class TelegramGroupsConfig(_ConfigBaseModel):
     ``behavior='autonomous'`` se recomienda 300s (5min) o más."""
 
     @model_validator(mode="after")
-    def _validar_delays(self) -> "TelegramGroupsConfig":
+    def _validate_delays(self) -> "TelegramGroupsConfig":
         if (
             self.min_delay_response is not None
             and self.max_delay_response is not None
@@ -269,7 +269,7 @@ class TelegramChannelConfig(_ConfigBaseModel):
 
 def telegram_config(cfg: AgentConfig) -> TelegramChannelConfig | None:
     """Bloque ``channels.telegram`` tipado del agente, o ``None`` si no lo declara."""
-    return cfg.canal("telegram", TelegramChannelConfig)
+    return cfg.channel("telegram", TelegramChannelConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -311,12 +311,12 @@ def migrate_telegram_group_fields(config_dir: Path, agents_dir: Path) -> None:
     yaml_rt = YAML()
     yaml_rt.preserve_quotes = True
 
-    archivos = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
-    for directorio in (agents_dir, agents_dir / "sub-agents"):
-        if directorio.is_dir():
-            archivos.extend(sorted(directorio.glob("*.yaml")))
+    files = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
+    for directory in (agents_dir, agents_dir / "sub-agents"):
+        if directory.is_dir():
+            files.extend(sorted(directory.glob("*.yaml")))
 
-    for path in archivos:
+    for path in files:
         if not path.exists():
             continue
         try:
@@ -350,8 +350,8 @@ def _move_group_fields_broadcast_to_groups(doc: dict) -> bool:
     if not isinstance(broadcast, dict):
         return False
 
-    presentes = [campo for campo in _GROUP_BEHAVIOR_FIELDS if campo in broadcast]
-    if not presentes:
+    present = [field for field in _GROUP_BEHAVIOR_FIELDS if field in broadcast]
+    if not present:
         return False
 
     groups = telegram.get("groups")
@@ -359,11 +359,11 @@ def _move_group_fields_broadcast_to_groups(doc: dict) -> bool:
         groups = {}
         telegram["groups"] = groups
 
-    for campo in presentes:
-        valor = broadcast.pop(campo)
+    for field in present:
+        value = broadcast.pop(field)
         # groups gana ante conflicto: solo escribimos si no estaba ya definido ahí.
-        if campo not in groups:
-            groups[campo] = valor
+        if field not in groups:
+            groups[field] = value
 
     # Un broadcast sin transporte (port/remote) ya no es broadcast: lo eliminamos
     # para no disparar el validador port-XOR-remote con un bloque vacío.
@@ -375,7 +375,7 @@ def _move_group_fields_broadcast_to_groups(doc: dict) -> bool:
 
 # Campos de identidad que retiró el vínculo de usuarios (``inaki users``): quién habla y quién
 # es operador ya no se declara en el YAML. Son ids numéricos de Telegram, no secretos.
-_CAMPOS_IDENTIDAD = ("allowed_user_ids", "operator_user_ids")
+_IDENTITY_FIELDS = ("allowed_user_ids", "operator_user_ids")
 
 
 def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None:
@@ -396,12 +396,12 @@ def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None
     yaml_rt = YAML()
     yaml_rt.preserve_quotes = True
 
-    archivos = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
-    for directorio in (agents_dir, agents_dir / "sub-agents"):
-        if directorio.is_dir():
-            archivos.extend(sorted(directorio.glob("*.yaml")))
+    files = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
+    for directory in (agents_dir, agents_dir / "sub-agents"):
+        if directory.is_dir():
+            files.extend(sorted(directory.glob("*.yaml")))
 
-    for path in archivos:
+    for path in files:
         if not path.exists():
             continue
         try:
@@ -410,8 +410,8 @@ def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None
         except OSError as exc:
             logger.error("Migración identidad: no se pudo leer %s (%s)", path, exc)
             continue
-        quitados = _quitar_campos_identidad(doc)
-        if not quitados:
+        removed = _remove_identity_fields(doc)
+        if not removed:
             continue
         try:
             with path.open("w", encoding="utf-8") as f:
@@ -423,13 +423,13 @@ def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None
             "Migración identidad: quitados de %s %s. Ya no se leen: recreá quién habla y "
             "quién opera con `inaki users add <id> [--operator]`.",
             path,
-            ", ".join(f"{campo}={valor}" for campo, valor in quitados.items()),
+            ", ".join(f"{field}={value}" for field, value in removed.items()),
         )
 
 
-def _quitar_campos_identidad(doc: object) -> dict[str, list]:
+def _remove_identity_fields(doc: object) -> dict[str, list]:
     """Quita los campos de identidad de ``channels.telegram`` (in-place sobre un doc
-    ruamel ya cargado). Devuelve ``{campo: valor}`` de lo quitado; vacío = sin cambios."""
+    ruamel ya cargado). Devuelve ``{field: valor}`` de lo quitado; vacío = sin cambios."""
     if not isinstance(doc, dict):
         return {}
     channels = doc.get("channels")
@@ -437,20 +437,20 @@ def _quitar_campos_identidad(doc: object) -> dict[str, list]:
     if not isinstance(telegram, dict):
         return {}
     return {
-        campo: list(telegram.pop(campo))
-        if isinstance(telegram[campo], list)
-        else telegram.pop(campo)
-        for campo in _CAMPOS_IDENTIDAD
-        if campo in telegram
+        field: list(telegram.pop(field))
+        if isinstance(telegram[field], list)
+        else telegram.pop(field)
+        for field in _IDENTITY_FIELDS
+        if field in telegram
     }
 
 
 # Único path donde el wiring LEE el bloque de broadcast. Cualquier otro lugar
 # donde el operador lo escriba se descarta sin efecto.
-_BROADCAST_PATH_VALIDO = "channels.telegram.broadcast"
+_VALID_BROADCAST_PATH = "channels.telegram.broadcast"
 
 
-def avisar_broadcast_extraviado(agent_id: str, merged: dict) -> None:
+def warn_stray_broadcast(agent_id: str, merged: dict) -> None:
     """Avisa si hay un bloque ``broadcast:`` en un nivel del YAML que nadie lee.
 
     ``_wire_broadcast_for_agent`` solo mira ``channels.telegram.broadcast``.
@@ -468,21 +468,21 @@ def avisar_broadcast_extraviado(agent_id: str, merged: dict) -> None:
       lo rechaza con su path. El warning corre antes y agrega lo que el error no
       sabe: cuál es el path válido.
     """
-    extraviados = []
+    stray = []
     if isinstance(merged.get("broadcast"), dict):
-        extraviados.append("broadcast (raíz del agente)")
-    canales = merged.get("channels")
-    if isinstance(canales, dict) and isinstance(canales.get("broadcast"), dict):
-        extraviados.append("channels.broadcast")
+        stray.append("broadcast (raíz del agente)")
+    channels = merged.get("channels")
+    if isinstance(channels, dict) and isinstance(channels.get("broadcast"), dict):
+        stray.append("channels.broadcast")
 
-    if extraviados:
+    if stray:
         logger.warning(
             "Agente '%s': bloque de broadcast en un nivel que NADIE lee (%s). El único "
             "path válido es '%s' — tal como está, el transporte no se levanta y el "
             "puerto queda cerrado.",
             agent_id,
-            ", ".join(extraviados),
-            _BROADCAST_PATH_VALIDO,
+            ", ".join(stray),
+            _VALID_BROADCAST_PATH,
         )
 
 
@@ -491,7 +491,7 @@ def avisar_broadcast_extraviado(agent_id: str, merged: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-def validar_unicidad(agents: dict[str, AgentConfig]) -> None:
+def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
     """
     Rechaza configs donde varios agentes comparten la misma identidad de canal,
     o donde un mismo agente tiene dos canales con el mismo ``broadcast.server.port``.
@@ -552,12 +552,12 @@ def validar_unicidad(agents: dict[str, AgentConfig]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def registrar() -> None:
+def register() -> None:
     """Registra la sección ``channels.telegram`` con sus migraciones y validaciones."""
-    registrar_canal(
+    register_channel(
         "telegram",
         TelegramChannelConfig,
-        migraciones=(migrate_telegram_group_fields, migrate_telegram_identity_fields),
-        validar_raw=avisar_broadcast_extraviado,
-        validar_agentes=validar_unicidad,
+        migrations=(migrate_telegram_group_fields, migrate_telegram_identity_fields),
+        validate_raw=warn_stray_broadcast,
+        validate_agents=validate_uniqueness,
     )

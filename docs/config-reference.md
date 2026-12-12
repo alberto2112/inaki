@@ -303,7 +303,7 @@ Semántica ``null`` vs ausente (relevante para distinguir override de herencia):
     ``None`` → pisa al base con ``None`` (útil para, p. ej., apagar
     ``reasoning_effort`` en los jobs de memoria sin tocar el LLM del agente).
 
-Las credenciales NO viven acá — si el override cambia ``provider``, las creds se resuelven automáticamente desde el registry ``providers`` del nivel superior. Ver ``inaki.memory.wiring.resolver_llm_de_memorias``.
+Las credenciales NO viven acá — si el override cambia ``provider``, las creds se resuelven automáticamente desde el registry ``providers`` del nivel superior. Ver ``inaki.memory.wiring.resolve_memories_llm``.
 
 NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` — cada job tiene su propio sub-agente especializado (extractor vs reconciler), con prompts distintos. El sub-agente, vía el merge de 4 capas, sobreescribe esta config LLM base de forma individual en su propio fichero.
 
@@ -1054,7 +1054,7 @@ Pisa campo a campo el bloque global: ``transcription: {enabled: true}`` la encie
 
 **`channels`** — Adapters de canal del agente, indexados por su clave en ``channels:``.
 
-Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá **ya validados y coercionados a su modelo Pydantic** por ``_validar_channels``. Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para iterar o preguntar qué canales declaró el agente.
+Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá **ya validados y coercionados a su modelo Pydantic** por ``_validate_channels``. Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para iterar o preguntar qué canales declaró el agente.
 
 No se cambia en runtime con ``config set``: acá viven el token y los chats permitidos, y cambiarlos desde un chat sería escalar privilegios.
 

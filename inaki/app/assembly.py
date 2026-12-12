@@ -9,9 +9,9 @@ anterior como PARÁMETROS (no como atributos que "ya deberían estar"):
 
 0. **Estado compartido** — store del Tool Config Protocol, scope registry,
    tracer, reloader, y los registros de enlace tardío (ver abajo).
-1. **Por agente** — ``_construir_agente``: llm, embedding, memoria, historial,
+1. **Por agente** — ``_build_agent``: llm, embedding, memoria, historial,
    skills, tools builtin, knowledge, extensiones, voz, ``run_agent``, one-shot y
-   los jobs de memoria. Produce un ``_Borrador``: una dataclass PRIVADA y mutable
+   los jobs de memoria. Produce un ``_Draft``: una dataclass PRIVADA y mutable
    del ensamblador que nunca sale de este módulo.
 2. **Harness** — router de canales, dispatcher, cola background, consolidate-all,
    scheduler, singletons de fotos, repo de ficheros de Telegram, identidad
@@ -29,7 +29,7 @@ anterior como PARÁMETROS (no como atributos que "ya deberían estar"):
 
 Enlace tardío: el router, el dispatcher y las tools de Telegram necesitan
 resolver un agente o un bot EN RUNTIME, y en la pasada 2 los runtimes todavía
-no existen. Reciben un dict vacío que la pasada 5 rellena (``_Registros``):
+no existen. Reciben un dict vacío que la pasada 5 rellena (``_Registries``):
 el objeto es el mismo, el contenido llega al final. Es la única mutación que
 sobrevive al ensamblado, y está acotada a esos dos dicts.
 """
@@ -52,7 +52,7 @@ from inaki.agents.wiring import (
     build_discovery_section,
     build_ephemeral_child,
 )
-from inaki.app.extensions import registrar_extensiones, verificar_ext_privados
+from inaki.app.extensions import register_extensions, verify_private_exts
 from inaki.app.reloader import DaemonReloader
 from inaki.app.runtime import AgentRuntime, HarnessRuntime
 from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
@@ -73,10 +73,10 @@ from inaki.channels.telegram.wiring import (
     build_telegram_outbound,
     build_telegram_tools,
 )
-from inaki.config.channels import canal_registrado
+from inaki.config.channels import registered_channel
 from inaki.config import AgentConfig, AgentRegistry, GlobalConfig, migrate_tool_config_to_own_file
 from inaki.config.home import get_inaki_home
-from inaki.config.runtime_overrides import OverridesDeRuntime
+from inaki.config.runtime_overrides import RuntimeOverrides
 from inaki.config.wiring import build_config_tool
 from inaki.embedding.cache import SqliteEmbeddingCache
 from inaki.embedding.wiring import EmbeddingProviderFactory
@@ -85,7 +85,7 @@ from inaki.kernel.domain.channel_router import ChannelFallbackSettings, ChannelR
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
-from inaki.kernel.ports.identity_port import IIdentityGate, IReetiquetadorDeIdentidad
+from inaki.kernel.ports.identity_port import IIdentityGate, IIdentityRelabeler
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.memory_port import IMemoryRepository
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
@@ -94,13 +94,13 @@ from inaki.kernel.ports.turn_tracer_port import ITurnTracer, NullTurnTracer
 from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
-from inaki.identity.domain.usuario import Vinculo
-from inaki.identity.use_cases.reetiquetar import ReetiquetarVinculoUseCase
+from inaki.identity.domain.user import Link
+from inaki.identity.use_cases.relabel import RelabelLinkUseCase
 from inaki.identity.wiring import (
     Identity,
-    build_entrega,
+    build_delivery,
     build_identity,
-    build_reetiquetar_vinculo,
+    build_relabel_link,
     build_users_tool,
 )
 from inaki.knowledge.wiring import KnowledgeBundle, build_knowledge, build_knowledge_tools
@@ -109,16 +109,16 @@ from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.memory.wiring import (
     MemoryJobs,
-    SubAgenteDeMemoria,
+    MemorySubAgent,
     build_consolidate_all,
     build_digest_writer,
-    build_regenerador_digests,
+    build_digest_regenerator,
     build_history_store,
     build_memory_jobs,
     build_memory_repo,
     build_memory_tools,
-    build_reetiquetador,
-    wire_sub_agentes_de_memoria,
+    build_relabeler,
+    wire_memory_sub_agents,
 )
 from inaki.observability import JsonlTurnTracer, is_debug_enabled, startup_event
 from inaki.perception.ports.transcription import ITranscriptionProvider
@@ -147,7 +147,7 @@ from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
 from inaki.tools.registry import ToolRegistry
-from inaki.tools.wiring import build_builtin_tools, build_tool_config_store, resolver_workspace
+from inaki.tools.wiring import build_builtin_tools, build_tool_config_store, resolve_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class _Borrador:
+class _Draft:
     """Un agente EN CONSTRUCCIÓN. Mutable a propósito y privado a propósito: las
     pasadas 3 y 4 lo completan; la pasada 5 lo congela en un ``AgentRuntime``."""
 
@@ -205,40 +205,40 @@ class _Borrador:
         return list(self.tools._tools.keys())
 
 
-class _ReetiquetadorTardio:
-    """Enlace tardío del reetiquetado de vínculos (``IReetiquetadorDeVinculo``).
+class _LateRelabeler:
+    """Enlace tardío del reetiquetado de vínculos (``ILinkRelabeler``).
 
     La identidad se construye en la pasada 2, pero su reetiquetador necesita el almacén
     de esa misma identidad Y el reetiquetador de cada agente (pasada 3): el objeto es el
-    mismo, el destino llega después (``_wire_identity``), como los dicts de ``_Registros``.
+    mismo, el destino llega después (``_wire_identity``), como los dicts de ``_Registries``.
     """
 
     def __init__(self) -> None:
-        self._destino: ReetiquetarVinculoUseCase | None = None
+        self._target: RelabelLinkUseCase | None = None
 
-    def enlazar(self, destino: ReetiquetarVinculoUseCase) -> None:
-        self._destino = destino
+    def link(self, target: RelabelLinkUseCase) -> None:
+        self._target = target
 
-    async def execute(self, vinculo: Vinculo) -> bool:
-        if self._destino is None:
+    async def execute(self, link: Link) -> bool:
+        if self._target is None:
             raise RuntimeError("El reetiquetado de identidad no se enlazó (ensamblado incompleto).")
-        return await self._destino.execute(vinculo)
+        return await self._target.execute(link)
 
 
 @dataclass
-class _Registros:
+class _Registries:
     """Enlace tardío: dicts que se entregan vacíos en la pasada 2 y se rellenan al final."""
 
-    agentes: dict[str, AgentRuntime] = field(default_factory=dict)
+    agents: dict[str, AgentRuntime] = field(default_factory=dict)
     bots: dict[str, TelegramBot] = field(default_factory=dict)
-    enlaces: dict[str, object] = field(default_factory=dict)
+    links: dict[str, object] = field(default_factory=dict)
     """Enlace tardío genérico, por NOMBRE de canal: lo que un canal global (uno por
     proceso) entrega al construirse y las tools/outbounds por agente resuelven en
     runtime. Telegram sigue en ``bots`` (un bot por agente, campo de su runtime)."""
     outbounds: dict[str, ChannelOutboundRegistry] = field(default_factory=dict)
 
 
-class _ContextoDelTurno:
+class _TurnContext:
     """Lo que las tools y ``delegate`` piden del "container llamador": el
     ``ChannelContext`` y el scope de historial del turno en curso (dos
     ``ContextVar`` task-safe)."""
@@ -252,7 +252,7 @@ class _ContextoDelTurno:
         return current_turn_scope()
 
     @staticmethod
-    def get_identidad() -> IdentityScope | None:
+    def get_identity() -> IdentityScope | None:
         """Scope de la tool ``memory`` en el turno en curso.
 
         Con identidad del turno (informada por el canal o guardada para la
@@ -263,15 +263,15 @@ class _ContextoDelTurno:
         sin filtro de scope.
         """
         scope = current_turn_scope()
-        if scope is not None and scope.identidad is not None:
-            return scope.identidad
+        if scope is not None and scope.identity is not None:
+            return scope.identity
         ctx = current_channel_context()
         if ctx is None:
             return None
         return IdentityScope(ctx.channel_type, ctx.chat_id or "")
 
 
-contexto_del_turno = _ContextoDelTurno()
+turn_context = _TurnContext()
 
 
 @dataclass(frozen=True)
@@ -285,10 +285,10 @@ class _Harness:
     scheduler: SchedulerBundle
     photos: PhotosSingletons | None
     telegram_file_repo: IFileRecordRepo | None
-    # Identidad harness-global. ``identity.identificar`` es el ``IIdentityGate`` que la
+    # Identidad harness-global. ``identity.identify`` es el ``IIdentityGate`` que la
     # pasada 4 entrega a los canales (``build_telegram_bot_ports``).
     identity: Identity
-    reetiquetador_tardio: _ReetiquetadorTardio
+    late_relabeler: _LateRelabeler
 
 
 # ---------------------------------------------------------------------------
@@ -296,11 +296,11 @@ class _Harness:
 # ---------------------------------------------------------------------------
 
 
-def ensamblar(
+def assemble(
     global_config: GlobalConfig,
     registry: AgentRegistry,
     config_dir: Path | None = None,
-    overrides: OverridesDeRuntime | None = None,
+    overrides: RuntimeOverrides | None = None,
 ) -> HarnessRuntime:
     """Construye el proceso entero a partir de la config validada. Ver el módulo.
 
@@ -321,32 +321,32 @@ def ensamblar(
         else NullTurnTracer()
     )
     reloader = DaemonReloader(overrides)
-    registros = _Registros()
+    registries = _Registries()
 
     # 1. Por agente
     # Antes de construir: un choque de nombres entre extensiones aborta sin
     # haber importado nada.
-    ext_privados = verificar_ext_privados(
+    private_exts = verify_private_exts(
         global_config.app.ext_dirs,
         {
             cfg.id: ext
             for cfg in registry.list_regular()
-            if (ext := registry.ext_privado(cfg.id)) is not None
+            if (ext := registry.private_ext(cfg.id)) is not None
         },
     )
-    borradores: dict[str, _Borrador] = {}
+    drafts: dict[str, _Draft] = {}
     for agent_cfg in registry.list_all():
         try:
-            borradores[agent_cfg.id] = _construir_agente(
+            drafts[agent_cfg.id] = _build_agent(
                 agent_cfg,
                 global_config,
-                ext_privado=ext_privados.get(agent_cfg.id),
+                private_ext=private_exts.get(agent_cfg.id),
                 tool_config_store=tool_config_store,
                 scope_registry=scope_registry,
                 tracer=tracer,
                 overrides=overrides,
                 reloader=reloader,
-                con_set_de_config=not registry.is_sub_agent(agent_cfg.id),
+                with_config_set=not registry.is_sub_agent(agent_cfg.id),
             )
             logger.info("Agente '%s' construido", agent_cfg.id)
         except Exception as exc:
@@ -354,42 +354,38 @@ def ensamblar(
                 f"Agente '{agent_cfg.id}': no se pudo construir. "
                 f"El agente quedaría declarado pero inexistente. Detalle: {exc}"
             ) from exc
-    registros.outbounds.update({aid: b.outbounds for aid, b in borradores.items()})
+    registries.outbounds.update({aid: b.outbounds for aid, b in drafts.items()})
 
     # 2. Harness
-    harness = _construir_harness(global_config, registry, borradores, registros)
+    harness = _build_harness(global_config, registry, drafts, registries)
 
     # 3. Cruzar
-    for agent_id, borrador in borradores.items():
+    for agent_id, draft in drafts.items():
         if registry.is_sub_agent(agent_id):
             continue
-        _wire_delegation(borrador, global_config, registry, borradores, harness)
-        _wire_scheduler(borrador, global_config, harness)
-        _wire_broadcast(borrador)
-        _wire_photos(borrador, global_config, harness)
-        for canal in _CANALES_POR_AGENTE:
-            if canal.nombre in borrador.cfg.channels:
-                canal.cablear(borrador, global_config, harness, registros)
-    _wire_memory_sub_agents(global_config, registry, borradores)
-    reetiquetar_vinculo = _wire_identity(registry, borradores, harness)
+        _wire_delegation(draft, global_config, registry, drafts, harness)
+        _wire_scheduler(draft, global_config, harness)
+        _wire_broadcast(draft)
+        _wire_photos(draft, global_config, harness)
+        for channel_name in _PER_AGENT_CHANNELS:
+            if channel_name.name in draft.cfg.channels:
+                channel_name.wire(draft, global_config, harness, registries)
+    _wire_memory_sub_agents(global_config, registry, drafts)
+    relabel_link = _wire_identity(registry, drafts, harness)
 
     # 4. Canales
-    channels = _construir_canales(
-        registry, borradores, registros, reloader, harness.identity.identificar
-    )
+    channels = _build_channels(registry, drafts, registries, reloader, harness.identity.identify)
 
     # 5. Ensamblar
-    for agent_id, borrador in borradores.items():
-        registros.agentes[agent_id] = _congelar(borrador)
+    for agent_id, draft in drafts.items():
+        registries.agents[agent_id] = _freeze(draft)
     channels.extend(
-        _construir_canales_globales(
-            global_config, registry, registros, harness.identity.identificar
-        )
+        _build_global_channels(global_config, registry, registries, harness.identity.identify)
     )
     return HarnessRuntime(
         global_config=global_config,
         registry=registry,
-        agents=dict(registros.agentes),
+        agents=dict(registries.agents),
         channels=tuple(channels),
         scheduler=harness.scheduler,
         background_queue=harness.background_queue,  # type: ignore[arg-type]
@@ -400,12 +396,12 @@ def ensamblar(
         tool_config_store=tool_config_store,
         scope_registry=scope_registry,
         tracer=tracer,
-        telegram_bots=registros.bots,
+        telegram_bots=registries.bots,
         identity=harness.identity,
-        reetiquetar_vinculo=reetiquetar_vinculo,
-        regeneradores_digest=tuple(
-            build_regenerador_digests(b.cfg, memory=b.memory, digest=b.digest)
-            for agent_id, b in borradores.items()
+        relabel_link=relabel_link,
+        digest_regenerators=tuple(
+            build_digest_regenerator(b.cfg, memory=b.memory, digest=b.digest)
+            for agent_id, b in drafts.items()
             if not registry.is_sub_agent(agent_id)
         ),
     )
@@ -416,38 +412,38 @@ def ensamblar(
 # ---------------------------------------------------------------------------
 
 
-def verificar_construccion(global_cfg: GlobalConfig, agentes: list[AgentConfig]) -> None:
+def verify_construction(global_cfg: GlobalConfig, agents: list[AgentConfig]) -> None:
     """Etapa 2 de la validación de ``config`` (``set``): ¿se podrían construir los adapters?
 
     Para CADA agente (el mismo conjunto que construye la pasada 1) resuelve adapter y
     credenciales de su LLM, del LLM de memoria cuando es distinto y del embedding, con
-    ``verificar()`` de las factories: la primera mitad de ``create``, SIN instanciar
-    nada (``verificar`` no es construir). Lo compone el composition root porque
+    ``verify()`` de las factories: la primera mitad de ``create``, SIN instanciar
+    nada (``verify`` no es construir). Lo compone el composition root porque
     ``config`` no puede importar ``llm`` ni ``embedding``.
 
     Raises:
         ConfigError: el adapter no existe o falta una credencial.
     """
-    for cfg in agentes:
-        LLMProviderFactory.verificar(cfg.llm, cfg.providers)
-        llm_de_memoria = cfg.memories.merged_llm_config(cfg.llm)
-        if llm_de_memoria != cfg.llm:
-            LLMProviderFactory.verificar(llm_de_memoria, cfg.providers)
-        EmbeddingProviderFactory.verificar(cfg.embedding, cfg.providers)
+    for cfg in agents:
+        LLMProviderFactory.verify(cfg.llm, cfg.providers)
+        memory_llm = cfg.memories.merged_llm_config(cfg.llm)
+        if memory_llm != cfg.llm:
+            LLMProviderFactory.verify(memory_llm, cfg.providers)
+        EmbeddingProviderFactory.verify(cfg.embedding, cfg.providers)
 
 
-def _construir_agente(
+def _build_agent(
     cfg: AgentConfig,
     global_cfg: GlobalConfig,
     *,
-    ext_privado: Path | None = None,
+    private_ext: Path | None = None,
     tool_config_store: IToolConfigStore,
     scope_registry: IScopeRegistry,
     tracer: ITurnTracer,
-    overrides: OverridesDeRuntime | None = None,
+    overrides: RuntimeOverrides | None = None,
     reloader: DaemonReloader | None = None,
-    con_set_de_config: bool = False,
-) -> _Borrador:
+    with_config_set: bool = False,
+) -> _Draft:
     embedder = EmbeddingProviderFactory.create(cfg.embedding, cfg.providers)
     cache = SqliteEmbeddingCache(cfg.embedding.cache_filename)
     llm = LLMProviderFactory.create(cfg.llm, cfg.providers)
@@ -461,7 +457,7 @@ def _construir_agente(
     tools = ToolRegistry(embedder=embedder, cache=cache, dimension=cfg.embedding.dimension)
 
     # Tools built-in: cada módulo arma las suyas; acá solo se registran.
-    workspace = resolver_workspace(cfg)
+    workspace = resolve_workspace(cfg)
     knowledge = build_knowledge(global_cfg, cfg, memory=memory, embedder=embedder)
     # El outbound se crea ANTES que las tools: `config` (operación `set`) lo consulta
     # (perezosamente, al aceptar un cambio) para saber si el chat de origen puede recibir el aviso.
@@ -473,29 +469,29 @@ def _construir_agente(
             memory=memory,
             embedder=embedder,
             history=history,
-            get_identidad=contexto_del_turno.get_identidad,
+            get_identity=turn_context.get_identity,
             digest=digest,
         ),
         *build_builtin_tools(cfg, workspace=workspace, config_store=tool_config_store),
         # Solo los agentes REGULARES reciben la operación `set`: el store se aplica a
-        # `runtime_por_agente`, que no llega a los sub-agentes; una tool que aceptara un
+        # `runtime_per_agent`, que no llega a los sub-agentes; una tool que aceptara un
         # cambio para ellos lo guardaría sin que nada lo aplique. Sin `reloader`, `config`
         # se construye de solo lectura.
         build_config_tool(
             global_cfg,
             cfg,
             overrides,
-            reloader=reloader if overrides is not None and con_set_de_config else None,
-            verificar_construccion=verificar_construccion,
-            get_channel_context=contexto_del_turno.get_channel_context,
-            tiene_outbound=lambda canal: outbounds.supports(canal, OutboundKind.TEXT),
+            reloader=reloader if overrides is not None and with_config_set else None,
+            verify_construction=verify_construction,
+            get_channel_context=turn_context.get_channel_context,
+            has_outbound=lambda channel_name: outbounds.supports(channel_name, OutboundKind.TEXT),
         ),
     ):
         tools.register(tool)
     # Las compartidas primero: ante una tool con el mismo nombre gana la
-    # compartida (`registrar_extensiones` saltea la segunda con WARNING).
-    ext_dirs = [*global_cfg.app.ext_dirs, *([str(ext_privado)] if ext_privado else [])]
-    registrar_extensiones(
+    # compartida (`register_extensions` saltea la segunda con WARNING).
+    ext_dirs = [*global_cfg.app.ext_dirs, *([str(private_ext)] if private_ext else [])]
+    register_extensions(
         ext_dirs,
         tools=tools,
         skills=skills,
@@ -506,7 +502,7 @@ def _construir_agente(
         embedder=embedder,
     )
 
-    transcription = resolver_transcripcion(cfg)
+    transcription = resolve_transcription(cfg)
     transcribe_audio = (
         build_transcribe_audio(transcription, cfg.transcription)
         if transcription is not None and cfg.transcription is not None
@@ -533,7 +529,7 @@ def _construir_agente(
     jobs = build_memory_jobs(
         cfg, base_llm=llm, memory=memory, embedder=embedder, history=history, digest=digest
     )
-    return _Borrador(
+    return _Draft(
         cfg=cfg,
         llm=llm,
         embedder=embedder,
@@ -555,7 +551,7 @@ def _construir_agente(
     )
 
 
-def resolver_transcripcion(cfg: AgentConfig) -> ITranscriptionProvider | None:
+def resolve_transcription(cfg: AgentConfig) -> ITranscriptionProvider | None:
     """Si el agente transcribe lo decide su bloque ``transcription`` (o el global que
     hereda), como ``photos.enabled``: sin bloque o sin ``enabled: true`` → ``None``.
     Los canales no opinan; el que recibe audio y no tiene transcriptor deja el
@@ -570,24 +566,24 @@ def resolver_transcripcion(cfg: AgentConfig) -> ITranscriptionProvider | None:
 # ---------------------------------------------------------------------------
 
 
-def _construir_harness(
+def _build_harness(
     global_cfg: GlobalConfig,
     registry: AgentRegistry,
-    borradores: dict[str, _Borrador],
-    registros: _Registros,
+    drafts: dict[str, _Draft],
+    registries: _Registries,
 ) -> _Harness:
     scheduler_cfg = global_cfg.scheduler
 
-    def _outbounds_de(agent_id: str | None) -> ChannelOutboundRegistry | None:
-        if agent_id and agent_id in registros.outbounds:
-            return registros.outbounds[agent_id]
-        for outbounds in registros.outbounds.values():
+    def _outbounds_of(agent_id: str | None) -> ChannelOutboundRegistry | None:
+        if agent_id and agent_id in registries.outbounds:
+            return registries.outbounds[agent_id]
+        for outbounds in registries.outbounds.values():
             if outbounds.list_channels():
                 return outbounds
         return None
 
     router = ChannelRouter(
-        resolve_outbounds=_outbounds_de,
+        resolve_outbounds=_outbounds_of,
         fallback=ChannelFallbackSettings(
             default=scheduler_cfg.channel_fallback.default,
             overrides=dict(scheduler_cfg.channel_fallback.overrides),
@@ -596,10 +592,10 @@ def _construir_harness(
     )
     # UNA instancia del dispatcher entre scheduler y cola de background: comparten
     # el dict de locks por scope (REQ-BGD-6). Resuelve agentes por enlace tardío.
-    dispatcher = LLMDispatcherAdapter(registros.agentes)
+    dispatcher = LLMDispatcherAdapter(registries.agents)
 
     def _resolve_one_shot(caller_id: str, target_id: str) -> RunAgentOneShotUseCase | None:
-        caller = registros.agentes.get(caller_id)
+        caller = registries.agents.get(caller_id)
         raw = registry.get_sub_agent_raw(target_id)
         if caller is None or raw is None:
             return None
@@ -615,21 +611,21 @@ def _construir_harness(
     # (del que DELEGA): el composition root los reparte. Solo los agentes regulares delegan,
     # así que los sub-agentes no aportan raíz. Estático por ensamblado: ``/reload`` y
     # ``config set`` reensamblan.
-    regulares = {aid: b for aid, b in borradores.items() if not registry.is_sub_agent(aid)}
+    regular = {aid: b for aid, b in drafts.items() if not registry.is_sub_agent(aid)}
     background_queue = build_background_queue(
         dispatcher=dispatcher,
         one_shot_resolver=_resolve_one_shot,
         result_sender=router,
-        store=build_background_task_store(_data_db_path(borradores, "background_tasks.db")),
-        workspaces={aid: b.workspace for aid, b in regulares.items()},
-        con_workdir=[
+        store=build_background_task_store(_data_db_path(drafts, "background_tasks.db")),
+        workspaces={aid: b.workspace for aid, b in regular.items()},
+        with_workdir=[
             aid
-            for aid, b in regulares.items()
+            for aid, b in regular.items()
             if b.cfg.delegation.enabled and b.cfg.delegation.grant_workdir
         ],
     )
     consolidate_all = build_consolidate_all(
-        {aid: b.jobs.consolidate for aid, b in borradores.items() if b.jobs.consolidate},
+        {aid: b.jobs.consolidate for aid, b in drafts.items() if b.jobs.consolidate},
         delay_seconds=global_cfg.memories.consolidation.delay_seconds,
     )
     scheduler = build_scheduler(
@@ -638,9 +634,7 @@ def _construir_harness(
             channel_sender=router,
             llm_dispatcher=dispatcher,
             consolidate_all=consolidate_all,
-            reconcilers={
-                aid: b.jobs.reconcile for aid, b in borradores.items() if b.jobs.reconcile
-            },
+            reconcilers={aid: b.jobs.reconcile for aid, b in drafts.items() if b.jobs.reconcile},
         ),
     )
 
@@ -649,7 +643,7 @@ def _construir_harness(
     if photos_cfg is not None and photos_cfg.enabled:
         try:
             photos = build_photos_singletons(
-                photos_cfg, faces_db_path=_data_db_path(borradores, "faces.db")
+                photos_cfg, faces_db_path=_data_db_path(drafts, "faces.db")
             )
             logger.info("Photos singletons inicializados (vision=lazy)")
         except Exception as exc:
@@ -664,15 +658,13 @@ def _construir_harness(
     if any(
         (tg := telegram_config(cfg)) is not None and tg.token for cfg in registry.list_regular()
     ):
-        telegram_file_repo = build_telegram_file_repo(
-            _data_db_path(borradores, "telegram_files.db")
-        )
+        telegram_file_repo = build_telegram_file_repo(_data_db_path(drafts, "telegram_files.db"))
 
-    reetiquetador_tardio = _ReetiquetadorTardio()
+    late_relabeler = _LateRelabeler()
     identity = build_identity(
         global_cfg.identity,
-        reetiquetador=reetiquetador_tardio,
-        entrega=build_entrega(router),
+        relabeler=late_relabeler,
+        delivery=build_delivery(router),
     )
 
     return _Harness(
@@ -684,16 +676,16 @@ def _construir_harness(
         photos=photos,
         telegram_file_repo=telegram_file_repo,
         identity=identity,
-        reetiquetador_tardio=reetiquetador_tardio,
+        late_relabeler=late_relabeler,
     )
 
 
-def _data_db_path(borradores: dict[str, _Borrador], filename: str) -> str:
+def _data_db_path(drafts: dict[str, _Draft], filename: str) -> str:
     """Un fichero junto al ``history.db`` del primer agente (el directorio de datos)."""
-    primero = next(iter(borradores.values()), None)
-    if primero is None:
+    first = next(iter(drafts.values()), None)
+    if first is None:
         return f"~/.inaki/data/{filename}"
-    return str(Path(primero.cfg.chat_history.db_filename).parent / filename)
+    return str(Path(first.cfg.chat_history.db_filename).parent / filename)
 
 
 # ---------------------------------------------------------------------------
@@ -702,10 +694,10 @@ def _data_db_path(borradores: dict[str, _Borrador], filename: str) -> str:
 
 
 def _wire_delegation(
-    b: _Borrador,
+    b: _Draft,
     global_cfg: GlobalConfig,
     registry: AgentRegistry,
-    borradores: dict[str, _Borrador],
+    drafts: dict[str, _Draft],
     harness: _Harness,
 ) -> None:
     """Registra ``delegate``, ``background_tasks`` y la sección de descubrimiento
@@ -721,14 +713,14 @@ def _wire_delegation(
         logger.debug("Agente '%s': delegación sin sub-agentes elegibles", b.cfg.id)
         return
     try:
-        build_child = _constructor_de_hijos(b, global_cfg, registry)
+        build_child = _child_builder(b, global_cfg, registry)
         b.tools.register(
             build_delegate_tool(
                 b.cfg.delegation,
                 allowed_targets=targets,
                 build_child=build_child,
                 caller_agent_id=b.cfg.id,
-                caller=contexto_del_turno,
+                caller=turn_context,
                 queue=harness.background_queue,  # type: ignore[arg-type]
             )
         )
@@ -739,14 +731,14 @@ def _wire_delegation(
             )
         )
         b.run_agent.set_background_queue(harness.background_queue)  # type: ignore[arg-type]
-        seccion = build_discovery_section(
+        section = build_discovery_section(
             b.cfg.id,
             targets,
             get_sub_agent_raw=registry.get_sub_agent_raw,
-            describir_agente=borradores.get,
+            describe_agent=drafts.get,
         )
-        if seccion:
-            b.run_agent.set_extra_system_sections([seccion])
+        if section:
+            b.run_agent.set_extra_system_sections([section])
     except Exception as exc:
         raise ConfigError(
             f"Agente '{b.cfg.id}': falló el wiring de delegación. El agente "
@@ -755,8 +747,8 @@ def _wire_delegation(
     logger.info("Agente '%s': delegation wired (sub_agents=%s)", b.cfg.id, targets)
 
 
-def _constructor_de_hijos(
-    b: _Borrador, global_cfg: GlobalConfig, registry: AgentRegistry
+def _child_builder(
+    b: _Draft, global_cfg: GlobalConfig, registry: AgentRegistry
 ) -> Callable[[str], RunAgentOneShotUseCase | None]:
     """Un hijo efímero por delegación, resuelto contra ESTE caller. Cierra sobre
     valores (config, llm, tools, tracer), no sobre el borrador."""
@@ -777,7 +769,7 @@ def _constructor_de_hijos(
     return _build_child
 
 
-def _wire_scheduler(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -> None:
+def _wire_scheduler(b: _Draft, global_cfg: GlobalConfig, harness: _Harness) -> None:
     try:
         b.tools.register(
             build_scheduler_tool(
@@ -785,7 +777,7 @@ def _wire_scheduler(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -
                 runner=harness.scheduler.service,
                 agent_id=b.cfg.id,
                 user_timezone=global_cfg.user.timezone,
-                get_channel_context=contexto_del_turno.get_channel_context,
+                get_channel_context=turn_context.get_channel_context,
             )
         )
     except Exception as exc:
@@ -796,7 +788,7 @@ def _wire_scheduler(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -
     b.scheduler = (harness.scheduler, global_cfg.user.timezone)
 
 
-def _wire_broadcast(b: _Borrador) -> None:
+def _wire_broadcast(b: _Draft) -> None:
     """Rate limiter de grupos, egress y transporte de broadcast (nota
     ``broadcast-arranque-observable``: un fallo acá aborta, no degrada)."""
     try:
@@ -807,7 +799,7 @@ def _wire_broadcast(b: _Borrador) -> None:
         ) from exc
 
 
-def _wire_photos(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -> None:
+def _wire_photos(b: _Draft, global_cfg: GlobalConfig, harness: _Harness) -> None:
     """Fotos degradan por agente: si algo falla, ESTE agente no analiza fotos y el
     resto arranca normal. El operador lee QUÉ capacidad perdió y por qué."""
     photos_cfg = getattr(global_cfg, "photos", None)
@@ -820,11 +812,11 @@ def _wire_photos(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -> N
         )
         return
     try:
-        armado = build_photos_for_agent(
+        assembled = build_photos_for_agent(
             b.cfg,
             photos_cfg,
             harness.photos,
-            get_channel_context=contexto_del_turno.get_channel_context,
+            get_channel_context=turn_context.get_channel_context,
             tracer=b.tracer,
         )
     except Exception as exc:
@@ -835,40 +827,40 @@ def _wire_photos(b: _Borrador, global_cfg: GlobalConfig, harness: _Harness) -> N
             exc,
         )
         return
-    b.process_photo = armado.process_photo
-    for tool in armado.tools:
+    b.process_photo = assembled.process_photo
+    for tool in assembled.tools:
         b.tools.register(tool)
     logger.info(
         "Agente '%s': photos wired (scene_provider=%s, %d face tools)",
         b.cfg.id,
         (b.cfg.photos.scene if b.cfg.photos else photos_cfg.scene).provider,
-        len(armado.tools),
+        len(assembled.tools),
     )
 
 
 @dataclass(frozen=True)
-class _CanalPorAgente:
+class _PerAgentChannel:
     """Cableado de la pasada 3 de un canal que vive POR AGENTE: registra su outbound
     y sus tools en el borrador. Corre solo para los agentes que declaran el canal en
     ``channels``; la firma es la de ``_wire_telegram_tools``."""
 
-    nombre: str
-    cablear: Callable[["_Borrador", GlobalConfig, "_Harness", _Registros], None]
+    name: str
+    wire: Callable[["_Draft", GlobalConfig, "_Harness", _Registries], None]
 
 
 @dataclass(frozen=True)
-class _CanalGlobal:
+class _GlobalChannel:
     """Constructor de un canal GLOBAL (un listener por proceso, config en
     ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate)`` recibe
     el bloque del listener, SOLO los agentes regulares que declaran el canal y la
     compuerta de identidad; devuelve el ``IChannel`` que el daemon arranca."""
 
-    nombre: str
-    construir: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate], IChannel]
+    name: str
+    build: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate], IChannel]
 
 
 def _wire_telegram_tools(
-    b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
+    b: _Draft, global_cfg: GlobalConfig, harness: _Harness, registries: _Registries
 ) -> None:
     """El egress del canal y las tools que dependen del bot, para agentes con token.
     El bot se resuelve por enlace tardío: existe recién en la pasada 4."""
@@ -878,7 +870,7 @@ def _wire_telegram_tools(
     agent_id = b.cfg.id
 
     def _get_bot() -> object | None:
-        return registros.bots.get(agent_id)
+        return registries.bots.get(agent_id)
 
     try:
         b.outbounds.register(
@@ -895,12 +887,12 @@ def _wire_telegram_tools(
                 "Agente '%s': telegram_file_repo es None — tools no registradas", agent_id
             )
             return
-        armado = build_telegram_tools(
+        assembled = build_telegram_tools(
             b.cfg,
             outbounds=b.outbounds,
             get_telegram_bot=_get_bot,
             file_repo=harness.telegram_file_repo,
-            get_channel_context=contexto_del_turno.get_channel_context,
+            get_channel_context=turn_context.get_channel_context,
         )
     except Exception as exc:
         raise ConfigError(
@@ -908,8 +900,8 @@ def _wire_telegram_tools(
             f"El agente tiene canal telegram pero no podría usarlas. Detalle: {exc}"
         ) from exc
     b.telegram_file_repo = harness.telegram_file_repo
-    b.telegram_file_downloader = armado.downloader
-    for tool in armado.tools:
+    b.telegram_file_downloader = assembled.downloader
+    for tool in assembled.tools:
         b.tools.register(tool)
     logger.info(
         "Agente '%s': send_to_telegram + send_telegram_message + download_from_telegram registradas",
@@ -918,56 +910,56 @@ def _wire_telegram_tools(
 
 
 def _wire_gateway(
-    b: _Borrador, global_cfg: GlobalConfig, harness: _Harness, registros: _Registros
+    b: _Draft, global_cfg: GlobalConfig, harness: _Harness, registries: _Registries
 ) -> None:
     """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo
     (``notify``, ``get_location``, ``send_sms``, ``find_contact``). El canal global se resuelve por enlace
     tardío: existe recién en la pasada 5."""
 
-    def _canal() -> object | None:
-        return registros.enlaces.get("gateway")
+    def _channel() -> object | None:
+        return registries.links.get("gateway")
 
-    b.outbounds.register(build_gateway_outbound(_canal, history=b.history, agent_id=b.cfg.id))
+    b.outbounds.register(build_gateway_outbound(_channel, history=b.history, agent_id=b.cfg.id))
     for tool in build_gateway_device_tools(
-        _canal, contexto_del_turno.get_turn_scope, directorio=harness.identity.store
+        _channel, turn_context.get_turn_scope, directory=harness.identity.store
     ):
         b.tools.register(tool)
 
 
-_CANALES_POR_AGENTE: tuple[_CanalPorAgente, ...] = (
-    _CanalPorAgente("telegram", _wire_telegram_tools),
-    _CanalPorAgente("gateway", _wire_gateway),
+_PER_AGENT_CHANNELS: tuple[_PerAgentChannel, ...] = (
+    _PerAgentChannel("telegram", _wire_telegram_tools),
+    _PerAgentChannel("gateway", _wire_gateway),
 )
 """Canales con cableado por agente (pasada 3). Un canal nuevo agrega UNA entrada."""
 
-_CANALES_GLOBALES: tuple[_CanalGlobal, ...] = (_CanalGlobal("gateway", build_gateway_channel),)
+_GLOBAL_CHANNELS: tuple[_GlobalChannel, ...] = (_GlobalChannel("gateway", build_gateway_channel),)
 """Canales globales (pasada 5, tras congelar los agentes). Un canal nuevo agrega UNA entrada."""
 
 
 def _wire_memory_sub_agents(
-    global_cfg: GlobalConfig, registry: AgentRegistry, borradores: dict[str, _Borrador]
+    global_cfg: GlobalConfig, registry: AgentRegistry, drafts: dict[str, _Draft]
 ) -> None:
-    candidatos = {
-        aid: SubAgenteDeMemoria(one_shot=b.run_agent_one_shot, system_prompt=b.cfg.system_prompt)
-        for aid, b in borradores.items()
+    candidates = {
+        aid: MemorySubAgent(one_shot=b.run_agent_one_shot, system_prompt=b.cfg.system_prompt)
+        for aid, b in drafts.items()
     }
-    for agent_id, b in borradores.items():
+    for agent_id, b in drafts.items():
         if registry.is_sub_agent(agent_id):
             continue
-        wire_sub_agentes_de_memoria(
+        wire_memory_sub_agents(
             agent_id,
             b.jobs,
             b.cfg.memories,
-            agentes=candidatos,
-            es_sub_agente=registry.is_sub_agent,
+            agents=candidates,
+            is_sub_agent=registry.is_sub_agent,
             max_iterations=global_cfg.delegation.max_iterations_per_sub,
             timeout_seconds=global_cfg.delegation.timeout_seconds,
         )
 
 
 def _wire_identity(
-    registry: AgentRegistry, borradores: dict[str, _Borrador], harness: _Harness
-) -> ReetiquetarVinculoUseCase:
+    registry: AgentRegistry, drafts: dict[str, _Draft], harness: _Harness
+) -> RelabelLinkUseCase:
     """La tool ``users`` por agente regular y el reetiquetado de vínculos de TODOS.
 
     Solo los regulares conversan y reciben la tool; el reetiquetador de cada uno usa SU
@@ -975,12 +967,12 @@ def _wire_identity(
     consolidación. Los sub-agentes no tienen conversaciones propias: no aportan
     reetiquetador.
     """
-    reetiquetadores: dict[str, IReetiquetadorDeIdentidad] = {}
-    for agent_id, b in borradores.items():
+    relabelers: dict[str, IIdentityRelabeler] = {}
+    for agent_id, b in drafts.items():
         if registry.is_sub_agent(agent_id):
             continue
         try:
-            reetiquetadores[agent_id] = build_reetiquetador(
+            relabelers[agent_id] = build_relabeler(
                 b.cfg, memory=b.memory, history=b.history, digest=b.digest
             )
             b.tools.register(
@@ -991,11 +983,11 @@ def _wire_identity(
                 f"Agente '{agent_id}': falló el wiring de identidad. La tool `users` y el "
                 f"reetiquetado de sus conversaciones no funcionarían. Detalle: {exc}"
             ) from exc
-    reetiquetar = build_reetiquetar_vinculo(
-        harness.identity, reetiquetadores=reetiquetadores, users_dir=get_inaki_home() / "users"
+    relabel = build_relabel_link(
+        harness.identity, relabelers=relabelers, users_dir=get_inaki_home() / "users"
     )
-    harness.reetiquetador_tardio.enlazar(reetiquetar)
-    return reetiquetar
+    harness.late_relabeler.link(relabel)
+    return relabel
 
 
 # ---------------------------------------------------------------------------
@@ -1003,10 +995,10 @@ def _wire_identity(
 # ---------------------------------------------------------------------------
 
 
-def _construir_canales(
+def _build_channels(
     registry: AgentRegistry,
-    borradores: dict[str, _Borrador],
-    registros: _Registros,
+    drafts: dict[str, _Draft],
+    registries: _Registries,
     reloader: DaemonReloader,
     identity_gate: IIdentityGate,
 ) -> list[IChannel]:
@@ -1027,13 +1019,13 @@ def _construir_canales(
                 reason="channels.telegram.token no configurado",
             )
             continue
-        b = borradores.get(agent_cfg.id)
+        b = drafts.get(agent_cfg.id)
         if b is None:
             continue
         try:
             bot, channel = build_channel(
                 agent_cfg,
-                build_telegram_bot_ports(_FuenteDelBot(b), identity_gate),
+                build_telegram_bot_ports(_BotSource(b), identity_gate),
                 b.telegram,
                 reloader=reloader,
             )
@@ -1042,60 +1034,60 @@ def _construir_canales(
                 logger, "telegram_bot", status="error", agent=agent_cfg.id, reason=str(exc)
             )
             continue
-        registros.bots[agent_cfg.id] = bot
+        registries.bots[agent_cfg.id] = bot
         channels.append(channel)
     return channels
 
 
-def _construir_canales_globales(
+def _build_global_channels(
     global_config: GlobalConfig,
     registry: AgentRegistry,
-    registros: _Registros,
+    registries: _Registries,
     identity_gate: IIdentityGate,
 ) -> list[IChannel]:
     """Un ``IChannel`` por canal global, construido UNA vez por proceso. Un canal
     que ningún agente declara no se construye; uno que no se puede construir se
     reporta como ``startup.resource`` con ``status=error`` y no tumba al daemon."""
     channels: list[IChannel] = []
-    for canal in _CANALES_GLOBALES:
-        agentes = {
-            cfg.id: registros.agentes[cfg.id]
+    for channel_name in _GLOBAL_CHANNELS:
+        agents = {
+            cfg.id: registries.agents[cfg.id]
             for cfg in registry.list_regular()
-            if canal.nombre in cfg.channels and cfg.id in registros.agentes
+            if channel_name.name in cfg.channels and cfg.id in registries.agents
         }
-        if not agentes:
+        if not agents:
             startup_event(
                 logger,
-                canal.nombre,
+                channel_name.name,
                 status="skip",
-                reason=f"ningún agente declara channels.{canal.nombre}",
+                reason=f"ningún agente declara channels.{channel_name.name}",
             )
             continue
-        registrado = canal_registrado(canal.nombre)
-        if registrado is None or registrado.modelo_global is None:
+        registered = registered_channel(channel_name.name)
+        if registered is None or registered.global_model is None:
             raise ConfigError(
-                f"Canal global '{canal.nombre}': no registró un modelo_global. "
-                f"Los agentes {sorted(agentes)} lo declaran pero no habría dónde leer "
-                f"su listener (listeners.{canal.nombre})."
+                f"Canal global '{channel_name.name}': no registró un modelo_global. "
+                f"Los agentes {sorted(agents)} lo declaran pero no habría dónde leer "
+                f"su listener (listeners.{channel_name.name})."
             )
         try:
-            listener = global_config.listener(canal.nombre, registrado.modelo_global)
+            listener = global_config.listener(channel_name.name, registered.global_model)
             if listener is None:
-                listener = registrado.modelo_global()
-            channel = canal.construir(listener, agentes, identity_gate)
+                listener = registered.global_model()
+            channel = channel_name.build(listener, agents, identity_gate)
         except ValueError as exc:
-            startup_event(logger, canal.nombre, status="error", reason=str(exc))
+            startup_event(logger, channel_name.name, status="error", reason=str(exc))
             continue
-        registros.enlaces[canal.nombre] = channel
+        registries.links[channel_name.name] = channel
         channels.append(channel)
     return channels
 
 
-class _FuenteDelBot:
+class _BotSource:
     """Vista de un borrador con los nombres que ``build_telegram_bot_ports`` lee
     (los mismos del ``AgentRuntime``)."""
 
-    def __init__(self, b: _Borrador) -> None:
+    def __init__(self, b: _Draft) -> None:
         self.run_agent = b.run_agent
         self.history = b.conversation
         self.scope_registry = b.scope_registry
@@ -1116,7 +1108,7 @@ class _FuenteDelBot:
 # ---------------------------------------------------------------------------
 
 
-def _congelar(b: _Borrador) -> AgentRuntime:
+def _freeze(b: _Draft) -> AgentRuntime:
     return AgentRuntime(
         agent_config=b.cfg,
         run_agent=b.run_agent,

@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.channels.telegram.ports import TelegramChannelSettings
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
 @pytest.fixture
@@ -30,16 +30,16 @@ def mock_ports(mock_reconcile_uc) -> MagicMock:
     """Mock de TelegramBotPorts con reconcile_memory configurado."""
     ports = MagicMock()
     ports.reconcile_memory = mock_reconcile_uc
-    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    ports.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return ports
 
 
 @pytest.fixture
-def mock_ports_sin_reconcile() -> MagicMock:
+def mock_ports_without_reconcile() -> MagicMock:
     """Mock de TelegramBotPorts sin reconcile_memory (None)."""
     ports = MagicMock()
     ports.reconcile_memory = None
-    ports.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    ports.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return ports
 
 
@@ -68,7 +68,7 @@ def bot(settings, mock_ports):
 
 
 @pytest.fixture
-def bot_sin_reconcile(settings, mock_ports_sin_reconcile):
+def bot_without_reconcile(settings, mock_ports_without_reconcile):
     """TelegramBot con reconcile_memory=None."""
     from unittest.mock import patch
 
@@ -77,10 +77,10 @@ def bot_sin_reconcile(settings, mock_ports_sin_reconcile):
         mock_app_cls.builder.return_value.token.return_value.concurrent_updates.return_value.connect_timeout.return_value.read_timeout.return_value.write_timeout.return_value.pool_timeout.return_value.build.return_value = mock_app
         from inaki.channels.telegram.bot import TelegramBot
 
-        return TelegramBot(settings=settings, ports=mock_ports_sin_reconcile)
+        return TelegramBot(settings=settings, ports=mock_ports_without_reconcile)
 
 
-async def test_cmd_reconcile_ejecuta_use_case_y_muestra_resultado(bot, mock_reconcile_uc) -> None:
+async def test_cmd_reconcile_runs_use_case_and_shows_result(bot, mock_reconcile_uc) -> None:
     """_cmd_reconcile llama execute() y envía el resultado al usuario."""
     update = MagicMock()
     update.effective_user.id = 12345
@@ -95,7 +95,7 @@ async def test_cmd_reconcile_ejecuta_use_case_y_muestra_resultado(bot, mock_reco
     assert any("Reconciliación completa" in c for c in calls)
 
 
-async def test_cmd_reconcile_no_autorizado_no_hace_nada(bot, mock_reconcile_uc) -> None:
+async def test_cmd_reconcile_unauthorized_does_nothing(bot, mock_reconcile_uc) -> None:
     """_cmd_reconcile ignora la solicitud si el remitente no está vinculado."""
     update = MagicMock()
     update.effective_user.id = 99999  # no está en la lista
@@ -108,21 +108,21 @@ async def test_cmd_reconcile_no_autorizado_no_hace_nada(bot, mock_reconcile_uc) 
     update.message.reply_text.assert_not_called()
 
 
-async def test_cmd_reconcile_use_case_none_avisa_no_disponible(bot_sin_reconcile) -> None:
+async def test_cmd_reconcile_use_case_none_warns_unavailable(bot_without_reconcile) -> None:
     """_cmd_reconcile responde con mensaje de no disponible si reconcile_memory es None."""
     update = MagicMock()
     update.effective_user.id = 12345
     update.message.reply_text = AsyncMock()
     context = MagicMock()
 
-    await bot_sin_reconcile._commands.cmd_reconcile(update, context)
+    await bot_without_reconcile._commands.cmd_reconcile(update, context)
 
     update.message.reply_text.assert_awaited_once_with(
         "La reconciliación de memoria no está disponible."
     )
 
 
-async def test_cmd_reconcile_excepcion_muestra_error(bot, mock_reconcile_uc) -> None:
+async def test_cmd_reconcile_exception_shows_error(bot, mock_reconcile_uc) -> None:
     """_cmd_reconcile captura excepciones del use case y envía 'Error: ...'."""
     mock_reconcile_uc.execute.side_effect = RuntimeError("fallo en reconcile")
     update = MagicMock()

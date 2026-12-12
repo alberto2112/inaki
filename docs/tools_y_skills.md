@@ -55,7 +55,7 @@ class MiToolDeOperador(ITool):
     ...
 ```
 
-La tool solo DECLARA. El canal decide si el turno es de operador (`es_operador`, un bit
+La tool solo DECLARA. El canal decide si el turno es de operador (`is_operator`, un bit
 que pasa por `RunAgentUseCase.execute`) y `run_tool_loop` rechaza con un
 `ToolResult(success=False, retryable=False)` antes de ejecutar la tool si no lo es. Por
 eso:
@@ -75,7 +75,7 @@ eso:
   `requires_operator`, `ToolRegistry` la pisa y loguea un WARNING: el privilegio se
   pierde, y el log lo dice.
 - Una tool privilegiada que además no debe verla un hijo de delegación va en
-  `_TOOLS_EXCLUIDAS_DEL_HIJO` (`inaki/kernel/run_agent_one_shot.py`). No hace falta si el hijo
+  `_TOOLS_EXCLUDED_FROM_CHILD` (`inaki/kernel/run_agent_one_shot.py`). No hace falta si el hijo
   puede ver la tool y alcanza con que el kernel le rechace la operación protegida (el caso de
   `config`: el hijo nunca es turno de operador, así que `set` no corre, pero `get`/`list` sí).
 
@@ -312,7 +312,7 @@ system_prompt += skills as text              tool_schemas → LLM (function call
 |------|------|
 | Tool port | `inaki/kernel/ports/tool_port.py` |
 | Skill port | `inaki/kernel/ports/skill_port.py` |
-| Registry implementation | `inaki/tools/registry.py` (`ToolRegistry`, `instanciar_tool`) |
+| Registry implementation | `inaki/tools/registry.py` (`ToolRegistry`, `instantiate_tool`) |
 | Tool Config Protocol store | `inaki/tools/config_store.py` |
 | Concrete tool (reference) | `inaki/tools/builtin/web_search.py` |
 | Extension discovery | `inaki/extensions/loader.py` |

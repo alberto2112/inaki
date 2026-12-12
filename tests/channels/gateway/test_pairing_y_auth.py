@@ -12,130 +12,128 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from inaki.channels.gateway.store import SqliteDispositivos
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.channels.gateway.store import SqliteDevices
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from tests.conftest import FakeIdentityGate
 
 
-def _emparejar(cliente: TestClient, token: str = "tok-reg") -> dict:
-    r = cliente.post("/v1/pair", json={"token_registro": token, "nombre_dispositivo": "Pixel"})
+def _pair(client: TestClient, token: str = "tok-reg") -> dict:
+    r = client.post("/v1/pair", json={"token_registro": token, "nombre_dispositivo": "Pixel"})
     assert r.status_code == 200, r.text
     return r.json()
 
 
-def test_pair_ok_devuelve_token_una_vez_y_guarda_solo_el_hash(
-    cliente: TestClient,
+def test_pair_ok_returns_token_once_and_saves_only_the_hash(
+    client: TestClient,
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
+    marta: ResolvedUser,
     tmp_path: Path,
 ) -> None:
-    fake_identity_gate.registrar_token("tok-reg", marta)
+    fake_identity_gate.register_token("tok-reg", marta)
 
-    cuerpo = _emparejar(cliente)
+    body = _pair(client)
 
-    token = cuerpo["token_dispositivo"]
+    token = body["token_dispositivo"]
     assert len(token) >= 40
-    assert cuerpo["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
-    assert [a["id"] for a in cuerpo["agentes"]] == ["ana", "dev"]
-    assert cuerpo["agentes"][0] == {"id": "ana", "nombre": "Ana", "descripcion": "Agente ana"}
+    assert body["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
+    assert [a["id"] for a in body["agentes"]] == ["ana", "dev"]
+    assert body["agentes"][0] == {"id": "ana", "nombre": "Ana", "descripcion": "Agente ana"}
     # La compuerta recibió el dispositivo como puerta ("gateway", device_id).
-    (_, canal, id_externo, etiqueta, agent_id) = fake_identity_gate.canjes[0]
-    assert (canal, etiqueta) == ("gateway", "Pixel")
-    assert id_externo == cuerpo["device_id"]
+    (_, channel, external_id, label, agent_id) = fake_identity_gate.redemptions[0]
+    assert (channel, label) == ("gateway", "Pixel")
+    assert external_id == body["device_id"]
     # El agente del aviso es el primero (ordenado) que declara el canal.
     assert agent_id == "ana"
     # El token NUNCA queda en claro en la DB.
-    filas = (
-        sqlite3.connect(tmp_path / "gateway.db").execute("SELECT * FROM dispositivos").fetchall()
-    )
-    assert len(filas) == 1
-    assert token not in repr(filas)
-    assert hashlib.sha256(token.encode()).hexdigest() in filas[0]
+    rows = sqlite3.connect(tmp_path / "gateway.db").execute("SELECT * FROM dispositivos").fetchall()
+    assert len(rows) == 1
+    assert token not in repr(rows)
+    assert hashlib.sha256(token.encode()).hexdigest() in rows[0]
 
 
-def test_pair_filtra_agentes_por_permite(
-    cliente: TestClient, fake_identity_gate: FakeIdentityGate
+def test_pair_filters_agents_by_allows(
+    client: TestClient, fake_identity_gate: FakeIdentityGate
 ) -> None:
-    solo_dev = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
-    fake_identity_gate.registrar_token("t", solo_dev)
+    dev_only = ResolvedUser(user_id="luis", name="Luis", role=UserRole.GUEST, agents=("dev",))
+    fake_identity_gate.register_token("t", dev_only)
 
-    cuerpo = _emparejar(cliente, "t")
+    body = _pair(client, "t")
 
-    assert [a["id"] for a in cuerpo["agentes"]] == ["dev"]
-    assert cuerpo["usuario"]["rol"] == "guest"
+    assert [a["id"] for a in body["agentes"]] == ["dev"]
+    assert body["usuario"]["rol"] == "guest"
 
 
-def test_pair_token_invalido_es_401_y_no_deja_dispositivo(
-    cliente: TestClient, store: SqliteDispositivos, tmp_path: Path
+def test_pair_invalid_token_is_401_and_leaves_no_device(
+    client: TestClient, store: SqliteDevices, tmp_path: Path
 ) -> None:
-    r = cliente.post("/v1/pair", json={"token_registro": "no", "nombre_dispositivo": "Pixel"})
+    r = client.post("/v1/pair", json={"token_registro": "no", "nombre_dispositivo": "Pixel"})
 
     assert r.status_code == 401
     assert r.json()["error"] == "token_invalido"
     assert isinstance(r.json()["detalle"], str)
-    filas = sqlite3.connect(tmp_path / "gateway.db").execute("SELECT * FROM dispositivos")
-    assert filas.fetchall() == []
+    rows = sqlite3.connect(tmp_path / "gateway.db").execute("SELECT * FROM dispositivos")
+    assert rows.fetchall() == []
 
 
-def test_pair_canjes_agotados_es_429(
-    cliente: TestClient, fake_identity_gate: FakeIdentityGate
+def test_pair_exhausted_redemptions_is_429(
+    client: TestClient, fake_identity_gate: FakeIdentityGate
 ) -> None:
     # La compuerta falsa bloquea por puerta; el device_id es aleatorio, así que
     # la simulamos agotada para cualquier puerta.
-    async def agotada(*_: object, **__: object) -> None:
-        from inaki.shared.errors import CanjesAgotadosError
+    async def exhausted(*_: object, **__: object) -> None:
+        from inaki.shared.errors import RedemptionsExhaustedError
 
-        raise CanjesAgotadosError("Demasiados intentos fallidos")
+        raise RedemptionsExhaustedError("Demasiados intentos fallidos")
 
-    fake_identity_gate.canjear = agotada  # type: ignore[method-assign,assignment]
+    fake_identity_gate.redeem = exhausted  # type: ignore[method-assign,assignment]
 
-    r = cliente.post("/v1/pair", json={"token_registro": "x", "nombre_dispositivo": "P"})
+    r = client.post("/v1/pair", json={"token_registro": "x", "nombre_dispositivo": "P"})
 
     assert r.status_code == 429
     assert r.json()["error"] == "canjes_agotados"
 
 
-def test_pair_cuerpo_invalido_es_422_con_error_estable(cliente: TestClient) -> None:
-    r = cliente.post("/v1/pair", json={"token_registro": "x"})
+def test_pair_invalid_body_is_422_with_stable_error(client: TestClient) -> None:
+    r = client.post("/v1/pair", json={"token_registro": "x"})
 
     assert r.status_code == 422
     assert r.json()["error"] == "solicitud_invalida"
     assert "detalle" in r.json()
 
 
-def test_me_con_token_valido(
-    cliente: TestClient, fake_identity_gate: FakeIdentityGate, marta: UsuarioResuelto
+def test_me_with_valid_token(
+    client: TestClient, fake_identity_gate: FakeIdentityGate, marta: ResolvedUser
 ) -> None:
-    fake_identity_gate.registrar_token("t", marta)
-    token = _emparejar(cliente, "t")["token_dispositivo"]
+    fake_identity_gate.register_token("t", marta)
+    token = _pair(client, "t")["token_dispositivo"]
 
-    r = cliente.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
+    r = client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
 
     assert r.status_code == 200
     assert r.json()["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
     assert [a["id"] for a in r.json()["agentes"]] == ["ana", "dev"]
 
 
-def test_me_actualiza_ultimo_uso(
-    cliente: TestClient,
+def test_me_updates_last_use(
+    client: TestClient,
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
+    marta: ResolvedUser,
     tmp_path: Path,
 ) -> None:
-    fake_identity_gate.registrar_token("t", marta)
-    token = _emparejar(cliente, "t")["token_dispositivo"]
+    fake_identity_gate.register_token("t", marta)
+    token = _pair(client, "t")["token_dispositivo"]
     db = sqlite3.connect(tmp_path / "gateway.db")
-    antes = db.execute("SELECT ultimo_uso FROM dispositivos").fetchone()[0]
-    assert antes is None
+    before = db.execute("SELECT ultimo_uso FROM dispositivos").fetchone()[0]
+    assert before is None
 
-    cliente.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
+    client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
 
-    despues = (
+    after = (
         sqlite3.connect(tmp_path / "gateway.db")
         .execute("SELECT ultimo_uso FROM dispositivos")
         .fetchone()[0]
     )
-    assert despues is not None
+    assert after is not None
 
 
 @pytest.mark.parametrize(
@@ -147,98 +145,98 @@ def test_me_actualiza_ultimo_uso(
         {"Authorization": "Bearer"},
     ],
 )
-def test_me_sin_token_o_desconocido_es_401(cliente: TestClient, headers: dict[str, str]) -> None:
-    r = cliente.get("/v1/me", headers=headers)
+def test_me_without_token_or_unknown_is_401(client: TestClient, headers: dict[str, str]) -> None:
+    r = client.get("/v1/me", headers=headers)
 
     assert r.status_code == 401
     assert r.json()["error"] == "no_autenticado"
     assert isinstance(r.json()["detalle"], str)
 
 
-def test_dispositivo_desvinculado_es_401(
-    cliente: TestClient, fake_identity_gate: FakeIdentityGate, marta: UsuarioResuelto
+def test_unlinked_device_is_401(
+    client: TestClient, fake_identity_gate: FakeIdentityGate, marta: ResolvedUser
 ) -> None:
-    fake_identity_gate.registrar_token("t", marta)
-    cuerpo = _emparejar(cliente, "t")
-    token = cuerpo["token_dispositivo"]
+    fake_identity_gate.register_token("t", marta)
+    body = _pair(client, "t")
+    token = body["token_dispositivo"]
     headers = {"Authorization": f"Bearer {token}"}
-    assert cliente.get("/v1/me", headers=headers).status_code == 200
+    assert client.get("/v1/me", headers=headers).status_code == 200
 
     # `inaki users unlink gateway <id>` / `revoke`: la compuerta ya no resuelve la puerta.
-    fake_identity_gate._puertas.clear()  # noqa: SLF001
+    fake_identity_gate._gates.clear()  # noqa: SLF001
 
-    assert cliente.get("/v1/me", headers=headers).status_code == 401
+    assert client.get("/v1/me", headers=headers).status_code == 401
 
 
-def test_dispositivo_desvinculado_se_purga_y_su_token_no_revive(
-    cliente: TestClient,
+def test_unlinked_device_is_purged_and_its_token_does_not_revive(
+    client: TestClient,
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
-    store: SqliteDispositivos,
+    marta: ResolvedUser,
+    store: SqliteDevices,
 ) -> None:
-    fake_identity_gate.registrar_token("t", marta)
-    cuerpo = _emparejar(cliente, "t")
-    headers = {"Authorization": f"Bearer {cuerpo['token_dispositivo']}"}
-    device_id = cuerpo["device_id"]
-    puertas = dict(fake_identity_gate._puertas)  # noqa: SLF001
+    fake_identity_gate.register_token("t", marta)
+    body = _pair(client, "t")
+    headers = {"Authorization": f"Bearer {body['token_dispositivo']}"}
+    device_id = body["device_id"]
+    gates = dict(fake_identity_gate._gates)  # noqa: SLF001
 
     # Desvincular o revocar no tiene vuelta atrás: el primer 401 borra la fila.
-    fake_identity_gate._puertas.clear()  # noqa: SLF001
-    assert cliente.get("/v1/me", headers=headers).status_code == 401
-    assert device_id not in asyncio.run(store.listar_ids())
+    fake_identity_gate._gates.clear()  # noqa: SLF001
+    assert client.get("/v1/me", headers=headers).status_code == 401
+    assert device_id not in asyncio.run(store.list_ids())
 
     # Re-vincular a mano el mismo device_id no revive el token viejo.
-    fake_identity_gate._puertas.update(puertas)  # noqa: SLF001
-    assert cliente.get("/v1/me", headers=headers).status_code == 401
+    fake_identity_gate._gates.update(gates)  # noqa: SLF001
+    assert client.get("/v1/me", headers=headers).status_code == 401
 
 
-def test_nunca_loguea_el_token(
-    cliente: TestClient,
+def test_never_logs_the_token(
+    client: TestClient,
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
+    marta: ResolvedUser,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    fake_identity_gate.registrar_token("tok-secreto-reg", marta)
-    token = _emparejar(cliente, "tok-secreto-reg")["token_dispositivo"]
-    cliente.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
-    cliente.get("/v1/me", headers={"Authorization": "Bearer otro-secreto"})
+    fake_identity_gate.register_token("tok-secreto-reg", marta)
+    token = _pair(client, "tok-secreto-reg")["token_dispositivo"]
+    client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
+    client.get("/v1/me", headers={"Authorization": "Bearer otro-secreto"})
 
-    todo = caplog.text
-    assert "tok-secreto-reg" not in todo
-    assert token not in todo
-    assert "otro-secreto" not in todo
+    everything = caplog.text
+    assert "tok-secreto-reg" not in everything
+    assert token not in everything
+    assert "otro-secreto" not in everything
 
 
-def test_admin_no_existe(cliente: TestClient) -> None:
-    for ruta in ("/admin", "/admin/tool/invoke", "/admin/config/ui"):
-        r = cliente.get(ruta)
+def test_admin_does_not_exist(client: TestClient) -> None:
+    for path in ("/admin", "/admin/tool/invoke", "/admin/config/ui"):
+        r = client.get(path)
         assert r.status_code == 404
         assert r.json()["error"] == "no_encontrado"
 
 
-def test_error_inesperado_no_filtra_str_exc(
-    hacer_cliente: Callable[..., TestClient],
+def test_unexpected_error_does_not_leak_str_exc(
+    make_client: Callable[..., TestClient],
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
+    marta: ResolvedUser,
 ) -> None:
-    async def roto(*_: object, **__: object) -> None:
+    async def broken(*_: object, **__: object) -> None:
         raise RuntimeError("secreto-interno-xyz")
 
-    fake_identity_gate.resolver = roto  # type: ignore[method-assign,assignment]
-    cliente = hacer_cliente()
+    fake_identity_gate.resolver = broken  # type: ignore[method-assign,assignment]
+    client = make_client()
     # Un dispositivo existente para llegar al resolver.
     import asyncio
 
-    async def _sembrar() -> None:
+    async def _seed() -> None:
         from inaki.channels.gateway.auth import hash_token
 
-        await cliente.app.state.store.crear("d1", "P", hash_token("tk"))  # type: ignore[attr-defined]
+        await client.app.state.store.create("d1", "P", hash_token("tk"))  # type: ignore[attr-defined]
 
-    asyncio.run(_sembrar())
-    cliente_sin_raise = TestClient(cliente.app, raise_server_exceptions=False)
+    asyncio.run(_seed())
+    client_without_raise = TestClient(client.app, raise_server_exceptions=False)
 
-    r = cliente_sin_raise.get("/v1/me", headers={"Authorization": "Bearer tk"})
+    r = client_without_raise.get("/v1/me", headers={"Authorization": "Bearer tk"})
 
     assert r.status_code == 500
     assert r.json()["error"] == "error_interno"
@@ -253,72 +251,70 @@ def test_error_inesperado_no_filtra_str_exc(
 # y su contador nunca sube. El canal acota los fallos por IP y en total.
 
 
-def test_canjes_fallidos_por_ip_se_bloquean(
-    hacer_cliente: Callable[..., TestClient], fake_identity_gate: FakeIdentityGate
+def test_failed_redemptions_per_ip_are_blocked(
+    make_client: Callable[..., TestClient], fake_identity_gate: FakeIdentityGate
 ) -> None:
-    cliente = hacer_cliente(pair_fallidos_por_ip=3, pair_fallidos_global=100)
-    cabecera = {"CF-Connecting-IP": "203.0.113.7"}
-    cuerpo = {"token_registro": "no-existe", "nombre_dispositivo": "Pixel"}
+    client = make_client(pair_failures_per_ip=3, pair_failures_global=100)
+    header = {"CF-Connecting-IP": "203.0.113.7"}
+    body = {"token_registro": "no-existe", "nombre_dispositivo": "Pixel"}
 
-    codigos = [
-        cliente.post("/v1/pair", json=cuerpo, headers=cabecera).status_code for _ in range(4)
-    ]
+    codes = [client.post("/v1/pair", json=body, headers=header).status_code for _ in range(4)]
 
-    assert codigos == [401, 401, 401, 429]
-    assert len(fake_identity_gate.canjes) == 3  # el 4º ni llega a la identidad
-    otra_ip = cliente.post("/v1/pair", json=cuerpo, headers={"CF-Connecting-IP": "203.0.113.8"})
-    assert otra_ip.status_code == 401
+    assert codes == [401, 401, 401, 429]
+    assert len(fake_identity_gate.redemptions) == 3  # el 4º ni llega a la identidad
+    other_ip = client.post("/v1/pair", json=body, headers={"CF-Connecting-IP": "203.0.113.8"})
+    assert other_ip.status_code == 401
 
 
-def test_canjes_fallidos_en_total_frenan_a_quien_rota_de_ip(
-    hacer_cliente: Callable[..., TestClient], fake_identity_gate: FakeIdentityGate
+def test_total_failed_redemptions_stop_whoever_rotates_ip(
+    make_client: Callable[..., TestClient], fake_identity_gate: FakeIdentityGate
 ) -> None:
-    cliente = hacer_cliente(pair_fallidos_por_ip=100, pair_fallidos_global=2)
-    cuerpo = {"token_registro": "no-existe", "nombre_dispositivo": "Pixel"}
+    client = make_client(pair_failures_per_ip=100, pair_failures_global=2)
+    body = {"token_registro": "no-existe", "nombre_dispositivo": "Pixel"}
 
-    codigos = [
-        cliente.post(
-            "/v1/pair", json=cuerpo, headers={"CF-Connecting-IP": f"198.51.100.{i}"}
+    codes = [
+        client.post(
+            "/v1/pair", json=body, headers={"CF-Connecting-IP": f"198.51.100.{i}"}
         ).status_code
         for i in range(3)
     ]
 
-    assert codigos == [401, 401, 429]
-    assert cliente.post("/v1/pair", json=cuerpo).json()["error"] == "canjes_agotados"
+    assert codes == [401, 401, 429]
+    assert client.post("/v1/pair", json=body).json()["error"] == "canjes_agotados"
 
 
-def test_un_canje_exitoso_no_cuenta_como_fallo(
-    hacer_cliente: Callable[..., TestClient],
+def test_successful_redemption_does_not_count_as_failure(
+    make_client: Callable[..., TestClient],
     fake_identity_gate: FakeIdentityGate,
-    marta: UsuarioResuelto,
+    marta: ResolvedUser,
 ) -> None:
-    cliente = hacer_cliente(pair_fallidos_por_ip=1, pair_fallidos_global=1)
-    fake_identity_gate.registrar_token("t1", marta)
-    fake_identity_gate.registrar_token("t2", marta)
+    client = make_client(pair_failures_per_ip=1, pair_failures_global=1)
+    fake_identity_gate.register_token("t1", marta)
+    fake_identity_gate.register_token("t2", marta)
 
     for token in ("t1", "t2"):
-        r = cliente.post("/v1/pair", json={"token_registro": token, "nombre_dispositivo": "P"})
+        r = client.post("/v1/pair", json={"token_registro": token, "nombre_dispositivo": "P"})
         assert r.status_code == 200
 
 
-def test_un_fallo_del_almacen_responde_500_sin_dejar_dispositivo(store, tmp_path) -> None:
+def test_store_failure_responds_500_without_leaving_device(store, tmp_path) -> None:
     import sqlite3
 
     from inaki.channels.gateway.app import create_app
-    from tests.channels.gateway.conftest import agente_falso
+    from tests.channels.gateway.conftest import fake_agent
 
-    class _GateQueRevienta(FakeIdentityGate):
-        async def canjear(self, *args, **kwargs):
+    class _ExplodingGate(FakeIdentityGate):
+        async def redeem(self, *args, **kwargs):
             raise RuntimeError("detalle-interno-que-no-sale")
 
     app = create_app(
         store=store,
-        identity_gate=_GateQueRevienta(),
-        agentes={"dev": agente_falso("dev")},
+        identity_gate=_ExplodingGate(),
+        agents={"dev": fake_agent("dev")},
         rate_limit_per_minute=1000,
     )
-    cliente = TestClient(app, raise_server_exceptions=False)
-    r = cliente.post("/v1/pair", json={"token_registro": "t", "nombre_dispositivo": "P"})
+    client = TestClient(app, raise_server_exceptions=False)
+    r = client.post("/v1/pair", json={"token_registro": "t", "nombre_dispositivo": "P"})
 
     assert r.status_code == 500
     assert "detalle-interno" not in r.text

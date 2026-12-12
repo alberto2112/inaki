@@ -30,7 +30,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from inaki.channels.telegram.bot import BACK_ONLINE_NOTICE, TelegramBot
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from tests.channels.telegram.conftest import ANA
 
 # ---------------------------------------------------------------------------
@@ -45,16 +45,16 @@ def _fast_throttle():
         yield
 
 
-_AGENTE = "inaki"  # el id que ``make_bot`` le da al agente
+_AGENT = "inaki"  # el id que ``make_bot`` le da al agente
 
 
 @pytest.fixture
 def make_notice_bot(make_bot, fake_identity_gate):
     """``make(vinculados=(7, ...))`` → bot cuyo gate vincula esos ``user.id`` (resto: no vinculado)."""
 
-    def _make(vinculados: tuple[int, ...] = (7,)) -> TelegramBot:
-        for uid in vinculados:
-            fake_identity_gate.registrar("telegram", str(uid), ANA)
+    def _make(linked: tuple[int, ...] = (7,)) -> TelegramBot:
+        for uid in linked:
+            fake_identity_gate.register("telegram", str(uid), ANA)
         bot, _ports = make_bot()
         return bot
 
@@ -84,7 +84,7 @@ def _fake_app(pending: list) -> MagicMock:
     return app
 
 
-def _avisados(app: MagicMock) -> list[int]:
+def _warned(app: MagicMock) -> list[int]:
     return sorted(call.kwargs["chat_id"] for call in app.bot.send_message.await_args_list)
 
 
@@ -93,62 +93,62 @@ def _avisados(app: MagicMock) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
-async def test_un_aviso_por_chat_con_varios_mensajes(make_notice_bot):
+async def test_one_warning_per_chat_with_several_messages(make_notice_bot):
     """Tres mensajes del mismo chat → un solo aviso (deduplicado)."""
     bot = make_notice_bot()
     app = _fake_app([_upd(1, 100), _upd(2, 100), _upd(3, 100)])
 
     await bot._announce_back_online(app)
 
-    assert _avisados(app) == [100]
+    assert _warned(app) == [100]
 
 
-async def test_avisa_a_cada_chat_privado(make_notice_bot):
+async def test_warns_each_private_chat(make_notice_bot):
     """Cada chat privado distinto recibe su aviso."""
     bot = make_notice_bot((7, 8))
     app = _fake_app([_upd(1, 100), _upd(2, 200, user_id=8)])
 
     await bot._announce_back_online(app)
 
-    assert _avisados(app) == [100, 200]
+    assert _warned(app) == [100, 200]
 
 
-async def test_excluye_grupos(make_notice_bot):
+async def test_excludes_groups(make_notice_bot):
     """Un grupo con actividad pendiente NO recibe aviso; el privado sí."""
     bot = make_notice_bot()
     app = _fake_app([_upd(1, -555, chat_type="supergroup"), _upd(2, 100, chat_type="private")])
 
     await bot._announce_back_online(app)
 
-    assert _avisados(app) == [100]
+    assert _warned(app) == [100]
 
 
-async def test_aviso_solo_a_vinculados_no_revocados(make_notice_bot, fake_identity_gate):
+async def test_warning_only_to_linked_non_revoked(make_notice_bot, fake_identity_gate):
     """Un remitente sin vínculo (nunca vinculado, o revocado) no recibe aviso."""
     bot = make_notice_bot((7, 8))
-    fake_identity_gate._puertas.pop(("telegram", "8"))  # revocado: el gate ya no lo resuelve
+    fake_identity_gate._gates.pop(("telegram", "8"))  # revocado: el gate ya no lo resuelve
     app = _fake_app([_upd(1, 100, user_id=7), _upd(2, 200, user_id=8), _upd(3, 300, user_id=42)])
 
     await bot._announce_back_online(app)
 
-    assert _avisados(app) == [100]
+    assert _warned(app) == [100]
 
 
-async def test_aviso_omite_agente_no_permitido(make_notice_bot, fake_identity_gate):
+async def test_warning_skips_disallowed_agent(make_notice_bot, fake_identity_gate):
     """Un vinculado cuyos agentes permitidos no incluyen a este agente no recibe aviso."""
     bot = make_notice_bot((7,))
-    restringido = UsuarioResuelto(usuario_id="r", nombre="R", rol=Rol.GUEST, agentes=("otro",))
-    permitido = UsuarioResuelto(usuario_id="p", nombre="P", rol=Rol.GUEST, agentes=(_AGENTE,))
-    fake_identity_gate.registrar("telegram", "8", restringido)
-    fake_identity_gate.registrar("telegram", "9", permitido)
+    restricted = ResolvedUser(user_id="r", name="R", role=UserRole.GUEST, agents=("otro",))
+    allowed = ResolvedUser(user_id="p", name="P", role=UserRole.GUEST, agents=(_AGENT,))
+    fake_identity_gate.register("telegram", "8", restricted)
+    fake_identity_gate.register("telegram", "9", allowed)
     app = _fake_app([_upd(1, 100), _upd(2, 200, user_id=8), _upd(3, 300, user_id=9)])
 
     await bot._announce_back_online(app)
 
-    assert _avisados(app) == [100, 300]
+    assert _warned(app) == [100, 300]
 
 
-async def test_texto_del_aviso_es_universal(make_notice_bot):
+async def test_warning_text_is_universal(make_notice_bot):
     """El aviso usa BACK_ONLINE_NOTICE (solo emojis, sin idioma)."""
     bot = make_notice_bot()
     app = _fake_app([_upd(1, 100)])
@@ -158,7 +158,7 @@ async def test_texto_del_aviso_es_universal(make_notice_bot):
     assert app.bot.send_message.await_args.kwargs["text"] == BACK_ONLINE_NOTICE
 
 
-async def test_confirma_offset_del_ultimo_pendiente(make_notice_bot):
+async def test_confirms_offset_of_last_pending(make_notice_bot):
     """La segunda llamada a get_updates confirma offset = último update_id + 1."""
     bot = make_notice_bot()
     app = _fake_app([_upd(5, 100), _upd(9, 100)])
@@ -169,7 +169,7 @@ async def test_confirma_offset_del_ultimo_pendiente(make_notice_bot):
     assert app.bot.get_updates.await_args_list[1].kwargs["offset"] == 10
 
 
-async def test_cola_vacia_no_avisa(make_notice_bot):
+async def test_empty_queue_does_not_warn(make_notice_bot):
     """Sin pendientes: no avisa y no confirma offset (una sola llamada)."""
     bot = make_notice_bot()
     app = MagicMock()
@@ -182,7 +182,7 @@ async def test_cola_vacia_no_avisa(make_notice_bot):
     assert app.bot.get_updates.await_count == 1
 
 
-async def test_excepcion_en_get_updates_no_aborta_el_arranque(make_notice_bot):
+async def test_exception_in_get_updates_does_not_abort_startup(make_notice_bot):
     """Si get_updates falla (red caída), no propaga y no avisa."""
     bot = make_notice_bot()
     app = MagicMock()
@@ -194,7 +194,7 @@ async def test_excepcion_en_get_updates_no_aborta_el_arranque(make_notice_bot):
     app.bot.send_message.assert_not_awaited()
 
 
-async def test_un_chat_que_falla_no_aborta_los_demas(make_notice_bot):
+async def test_failing_chat_does_not_abort_the_others(make_notice_bot):
     """Si el envío a un chat falla (bloqueado/borrado), los demás se intentan igual."""
     bot = make_notice_bot((7, 8))
     app = _fake_app([_upd(1, 100), _upd(2, 200, user_id=8)])
@@ -205,7 +205,7 @@ async def test_un_chat_que_falla_no_aborta_los_demas(make_notice_bot):
     assert app.bot.send_message.await_count == 2
 
 
-async def test_throttle_entre_envios(make_notice_bot):
+async def test_throttle_between_sends(make_notice_bot):
     """N chats → N-1 esperas (el sleep va entre envíos, no después del último)."""
     bot = make_notice_bot((7, 8, 9))
     app = _fake_app([_upd(1, 100), _upd(2, 200, user_id=8), _upd(3, 300, user_id=9)])
@@ -217,7 +217,7 @@ async def test_throttle_entre_envios(make_notice_bot):
     assert mock_sleep.await_count == 2
 
 
-async def test_un_solo_chat_no_espera(make_notice_bot):
+async def test_single_chat_does_not_wait(make_notice_bot):
     """Un único chat no agrega latencia de throttle al arranque."""
     bot = make_notice_bot()
     app = _fake_app([_upd(1, 100)])
@@ -229,7 +229,7 @@ async def test_un_solo_chat_no_espera(make_notice_bot):
     mock_sleep.assert_not_awaited()
 
 
-async def test_identity_db_caida_no_aborta_el_arranque(make_notice_bot, fake_identity_gate, caplog):
+async def test_identity_db_down_does_not_abort_startup(make_notice_bot, fake_identity_gate, caplog):
     """Si resolver la identidad falla (``identity.db`` bloqueada), el arranque sigue: ese
     chat no recibe aviso, los demás sí, y queda un ERROR que nombra lo que se perdió."""
     import logging
@@ -237,16 +237,16 @@ async def test_identity_db_caida_no_aborta_el_arranque(make_notice_bot, fake_ide
     bot = make_notice_bot((7, 8))
     original = fake_identity_gate.resolver
 
-    async def resolver_que_falla(canal: str, id_externo: str):
-        if id_externo == "7":
+    async def failing_resolver(channel: str, external_id: str):
+        if external_id == "7":
             raise RuntimeError("database is locked")
-        return await original(canal, id_externo)
+        return await original(channel, external_id)
 
-    fake_identity_gate.resolver = resolver_que_falla
+    fake_identity_gate.resolver = failing_resolver
     app = _fake_app([_upd(1, 100, user_id=7), _upd(2, 200, user_id=8)])
 
     with caplog.at_level(logging.ERROR):
         await bot._announce_back_online(app)  # no debe levantar
 
-    assert _avisados(app) == [200]
+    assert _warned(app) == [200]
     assert any("aviso de vuelta online" in r.getMessage() for r in caplog.records)

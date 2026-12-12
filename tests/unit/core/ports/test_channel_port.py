@@ -5,12 +5,12 @@ from __future__ import annotations
 from inaki.kernel.ports.channel_port import BufferingIntermediateSink
 
 
-async def test_buffering_sink_empieza_vacio():
+async def test_buffering_sink_starts_empty():
     sink = BufferingIntermediateSink()
     assert sink.messages == []
 
 
-async def test_buffering_sink_acumula_en_orden():
+async def test_buffering_sink_accumulates_in_order():
     sink = BufferingIntermediateSink()
     await sink.emit("uno")
     await sink.emit("dos")
@@ -18,7 +18,7 @@ async def test_buffering_sink_acumula_en_orden():
     assert sink.messages == ["uno", "dos", "tres"]
 
 
-async def test_buffering_sink_messages_devuelve_copia():
+async def test_buffering_sink_messages_returns_copy():
     """`messages` no debe permitir mutar el estado interno del sink."""
     sink = BufferingIntermediateSink()
     await sink.emit("a")
@@ -32,7 +32,7 @@ async def test_buffering_sink_messages_devuelve_copia():
 # ---------------------------------------------------------------------------
 
 
-async def test_outbound_intermediate_sink_manda_texto_sin_historial() -> None:
+async def test_outbound_intermediate_sink_sends_text_without_history() -> None:
     from unittest.mock import AsyncMock, MagicMock
 
     from inaki.kernel.domain.outbound_kind import OutboundKind
@@ -48,7 +48,7 @@ async def test_outbound_intermediate_sink_manda_texto_sin_historial() -> None:
     )
 
 
-async def test_outbound_intermediate_sink_traga_fallos_del_transporte(caplog) -> None:
+async def test_outbound_intermediate_sink_swallows_transport_failures(caplog) -> None:
     import logging
     from unittest.mock import AsyncMock, MagicMock
 

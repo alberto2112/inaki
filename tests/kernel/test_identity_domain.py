@@ -2,29 +2,29 @@
 
 from __future__ import annotations
 
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 
 
-def test_rol_valores() -> None:
-    assert Rol.OPERATOR == "operator"
-    assert Rol.GUEST == "guest"
-    assert {r.value for r in Rol} == {"operator", "guest"}
+def test_role_values() -> None:
+    assert UserRole.OPERATOR == "operator"
+    assert UserRole.GUEST == "guest"
+    assert {r.value for r in UserRole} == {"operator", "guest"}
 
 
-def test_usuario_resuelto_expone_id_y_nombre() -> None:
-    u = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
-    assert u.usuario_id == "ana"
-    assert u.nombre == "Ana"
-    assert u.rol is Rol.GUEST
-    assert u.agentes is None
+def test_resolved_user_exposes_id_and_name() -> None:
+    u = ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST)
+    assert u.user_id == "ana"
+    assert u.name == "Ana"
+    assert u.role is UserRole.GUEST
+    assert u.agents is None
 
 
-def test_permite_none_es_todos() -> None:
-    u = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST, agentes=None)
-    assert u.permite("cualquiera") is True
+def test_allows_none_is_all() -> None:
+    u = ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST, agents=None)
+    assert u.allows("cualquiera") is True
 
 
-def test_permite_lista() -> None:
-    u = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST, agentes=("dev",))
-    assert u.permite("dev") is True
-    assert u.permite("otro") is False
+def test_allows_list() -> None:
+    u = ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST, agents=("dev",))
+    assert u.allows("dev") is True
+    assert u.allows("otro") is False

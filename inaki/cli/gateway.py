@@ -8,17 +8,17 @@ gateway_app = typer.Typer(help="Canal gateway: certificado y emparejamiento (sin
 
 
 @gateway_app.callback()
-def _grupo() -> None:
+def _group() -> None:
     """Agrupa los subcomandos (sin esto typer colapsa un único comando en la raíz)."""
 
 
 @gateway_app.command("fingerprint")
 def fingerprint() -> None:
     """Imprime la huella del certificado TLS del listener (la que muestra la app)."""
-    from inaki.channels.gateway.tls import huella
-    from inaki.cli.users import certificado_gateway
+    from inaki.channels.gateway.tls import cert_fingerprint
+    from inaki.cli.users import gateway_certificate
 
-    cert = certificado_gateway()
+    cert = gateway_certificate()
     if cert is None:
         typer.echo(
             "Error: el canal gateway todavía no generó su certificado "
@@ -26,4 +26,4 @@ def fingerprint() -> None:
             err=True,
         )
         raise typer.Exit(code=1)
-    typer.echo(huella(cert))
+    typer.echo(cert_fingerprint(cert))

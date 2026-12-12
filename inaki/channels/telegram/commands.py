@@ -29,11 +29,11 @@ from telegram import BotCommand, Message, Update
 from telegram.ext import Application, ContextTypes
 
 from inaki.channels.telegram.auth import TelegramAuth
-from inaki.channels.telegram.compuerta import CANAL, CompuertaTelegram
-from inaki.channels.telegram.message_mapper import _TIPOS_GRUPO, split_message
+from inaki.channels.telegram.identity_gate import CHANNEL, TelegramGate
+from inaki.channels.telegram.message_mapper import _GROUP_TYPES, split_message
 from inaki.channels.telegram.ports import TelegramBotPorts, TelegramBotSettings
 from inaki.channels.telegram.rate_limit import GroupRateLimit
-from inaki.kernel.domain.identity import Rol, UsuarioResuelto
+from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.scheduler.domain.task import ScheduledTask
 from inaki.shared.channel_context import (
     ChannelContext,
@@ -44,7 +44,7 @@ from inaki.shared.errors import TaskNotFoundError
 
 logger = logging.getLogger(__name__)
 
-_EFFORT_APAGADO = frozenset({"off", "none", "null"})
+_EFFORT_OFF = frozenset({"off", "none", "null"})
 """Palabras con las que ``/effort`` desactiva el razonamiento (``reasoning_effort: null``)."""
 
 
@@ -57,13 +57,13 @@ def _set_model(args: list[str]) -> tuple[str, Any]:
     """
     if len(args) == 1:
         return "llm.model", args[0]
-    provider, modelo = args
-    return "llm", {"provider": provider, "model": modelo}
+    provider, model = args
+    return "llm", {"provider": provider, "model": model}
 
 
 def _set_effort(args: list[str]) -> tuple[str, Any]:
-    normalizado = args[0].strip().lower()
-    return "llm.reasoning_effort", None if normalizado in _EFFORT_APAGADO else normalizado
+    normalized = args[0].strip().lower()
+    return "llm.reasoning_effort", None if normalized in _EFFORT_OFF else normalized
 
 
 def _set_temperature(args: list[str]) -> tuple[str, Any]:
@@ -72,7 +72,7 @@ def _set_temperature(args: list[str]) -> tuple[str, Any]:
 
 
 @dataclass(frozen=True)
-class _AtajoDeConfig:
+class _ConfigShortcut:
     """Un slash que es atajo de la tool ``config``.
 
     ``lectura`` son los paths que muestra sin argumentos; ``escritura`` traduce de 1 a
@@ -80,28 +80,28 @@ class _AtajoDeConfig:
     no se puede interpretar).
     """
 
-    comando: str
-    uso: str
-    lectura: tuple[str, ...]
+    command: str
+    usage: str
+    reading: tuple[str, ...]
     max_args: int
-    escritura: Callable[[list[str]], tuple[str, Any]]
+    write: Callable[[list[str]], tuple[str, Any]]
 
 
-_MODEL = _AtajoDeConfig(
+_MODEL = _ConfigShortcut(
     "/model", "[provider] <modelo>", ("llm.provider", "llm.model"), 2, _set_model
 )
-_EFFORT = _AtajoDeConfig("/effort", "<nivel|off>", ("llm.reasoning_effort",), 1, _set_effort)
-_TEMPERATURE = _AtajoDeConfig("/temperature", "<valor>", ("llm.temperature",), 1, _set_temperature)
+_EFFORT = _ConfigShortcut("/effort", "<nivel|off>", ("llm.reasoning_effort",), 1, _set_effort)
+_TEMPERATURE = _ConfigShortcut("/temperature", "<valor>", ("llm.temperature",), 1, _set_temperature)
 
 
-class _Exige(Enum):
+class _Requires(Enum):
     """Qué le pide un slash a quien lo invoca."""
 
-    VINCULADO = "vinculado"
+    LINKED = "vinculado"
     """Cualquier usuario vinculado."""
-    OPERADOR = "operador"
+    OPERATOR = "operador"
     """Un usuario vinculado con rol operador."""
-    SEGUN_CHAT = "segun_chat"
+    PER_CHAT = "segun_chat"
     """Vinculado en su privado; operador en un grupo (``/stop`` ``/clear`` ``/new``)."""
 
 
@@ -115,7 +115,7 @@ class SlashCommands:
         settings: TelegramBotSettings,
         app: Application,
         auth: TelegramAuth,
-        compuerta: CompuertaTelegram,
+        identity_gate: TelegramGate,
         rate_limit: GroupRateLimit,
         reloader: Any,
     ) -> None:
@@ -123,37 +123,37 @@ class SlashCommands:
         self._settings = settings
         self._app = app
         self._auth = auth
-        self._compuerta = compuerta
+        self._gate = identity_gate
         self._rate_limit = rate_limit
         # DaemonReloader compartido — lo inyecta el composition root. Permite que
         # /reload cierre y reabra todos los canales del daemon. Opcional: en tests
         # o arranques sueltos puede ser None y /reload responde sin efecto.
         self._reloader = reloader
 
-    async def _autorizar(
-        self, update: Update, exige: _Exige, *, cualquier_chat: bool = False
-    ) -> UsuarioResuelto | None:
+    async def _authorize(
+        self, update: Update, requires: _Requires, *, any_chat: bool = False
+    ) -> ResolvedUser | None:
         """El usuario vinculado que invoca el slash si cumple ``exige``; ``None`` = silencio.
 
         Resuelve por el ``user.id`` exacto del update (no vinculado, revocado o sin este
         agente entre los permitidos → ``None``).
-        En un grupo, ``allowed_chat_ids`` manda (salvo ``cualquier_chat``, de ``/chatid``).
+        En un grupo, ``allowed_chat_ids`` manda (salvo ``any_chat``, de ``/chatid``).
         """
         user = update.effective_user
         chat = update.effective_chat
         if user is None or chat is None:
             return None
-        en_grupo = chat.type in _TIPOS_GRUPO
-        if en_grupo and not cualquier_chat and not self._auth.is_allowed_chat(chat.id):
+        in_group = chat.type in _GROUP_TYPES
+        if in_group and not any_chat and not self._auth.is_allowed_chat(chat.id):
             return None
-        usuario = await self._ports.identity_gate.resolver(CANAL, str(user.id))
+        linked_user = await self._ports.identity_gate.resolver(CHANNEL, str(user.id))
         # Sin este agente entre los suyos, igual que la compuerta del turno: silencio.
-        if usuario is None or not usuario.permite(self._settings.id):
+        if linked_user is None or not linked_user.allows(self._settings.id):
             return None
-        es_operador = usuario.rol == Rol.OPERATOR
-        if exige is _Exige.OPERADOR or (exige is _Exige.SEGUN_CHAT and en_grupo):
-            return usuario if es_operador else None
-        return usuario
+        is_operator = linked_user.role == UserRole.OPERATOR
+        if requires is _Requires.OPERATOR or (requires is _Requires.PER_CHAT and in_group):
+            return linked_user if is_operator else None
+        return linked_user
 
     async def cmd_chatid(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """/chatid — responde con el ID del chat actual.
@@ -169,7 +169,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.VINCULADO, cualquier_chat=True) is None:
+        if await self._authorize(update, _Requires.LINKED, any_chat=True) is None:
             return
 
         chat_id = chat.id
@@ -188,7 +188,7 @@ class SlashCommands:
         """/start — presentación del agente, y canje del token del enlace profundo.
 
         ``/start <token>`` (``t.me/<bot>?start=<token>``) es la MISMA compuerta que el texto
-        plano (``canjear_desde``): no es un slash del operador. Sin argumentos: un vinculado
+        plano (``redeem_from``): no es un slash del operador. Sin argumentos: un vinculado
         recibe la presentación y un no vinculado, la respuesta de la compuerta ("No te
         conozco…"). En un grupo, silencio.
         """
@@ -196,12 +196,12 @@ class SlashCommands:
         message = update.message
         if chat is None or message is None or update.effective_user is None:
             return
-        if chat.type in _TIPOS_GRUPO:
+        if chat.type in _GROUP_TYPES:
             return
         if context.args:
-            await self._compuerta.canjear_desde(update, context.args[0])
+            await self._gate.redeem_from(update, context.args[0])
             return
-        if await self._compuerta.admitir(update) is None:
+        if await self._gate.admit(update) is None:
             return
         await message.reply_text(f"Hola, soy {self._settings.name}. {self._settings.description}")
 
@@ -210,7 +210,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if await self._autorizar(update, _Exige.VINCULADO) is None:
+        if await self._authorize(update, _Requires.LINKED) is None:
             return
         await message.reply_text(
             "/stop — Detener la tarea en curso de ESTE chat (kill-switch)\n"
@@ -238,7 +238,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
         uc = self._ports.consolidate_memory
         if uc is None:
@@ -256,7 +256,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
         uc = self._ports.reconcile_memory
         if uc is None:
@@ -282,7 +282,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
+        if await self._authorize(update, _Requires.PER_CHAT) is None:
             return
         scope = (self._settings.id, "telegram", str(chat.id))
         if await self._ports.scope_registry.request_cancel(scope):
@@ -299,7 +299,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
+        if await self._authorize(update, _Requires.PER_CHAT) is None:
             return
         chat_id = str(chat.id)
         try:
@@ -330,7 +330,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.SEGUN_CHAT) is None:
+        if await self._authorize(update, _Requires.PER_CHAT) is None:
             return
         chat_id = str(chat.id)
 
@@ -380,29 +380,29 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
         if self._reloader is None:
             await message.reply_text(
                 "Reload no disponible — el bot no fue arrancado con DaemonReloader inyectado."
             )
             return
-        descartados: list[str] = self._reloader.request_reload() or []
+        discarded: list[str] = self._reloader.request_reload() or []
         logger.info(
             "Reload solicitado vía /reload Telegram",
             extra={
                 "agent_id": self._settings.id,
                 "user_id": user.id,
                 "chat_id": chat.id,
-                "overrides_descartados": len(descartados),
+                "overrides_descartados": len(discarded),
             },
         )
-        texto = "Reiniciando daemon..."
-        if descartados:
-            texto += "\nSe descartan los cambios de runtime:\n" + "\n".join(
-                f"- {linea}" for linea in descartados
+        text = "Reiniciando daemon..."
+        if discarded:
+            text += "\nSe descartan los cambios de runtime:\n" + "\n".join(
+                f"- {line}" for line in discarded
             )
-        await message.reply_text(texto)
+        await message.reply_text(text)
 
     async def cmd_model(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/model [[provider] modelo]` — muestra o cambia ``llm.model`` (y ``llm.provider``)."""
@@ -420,7 +420,7 @@ class SlashCommands:
         self,
         update: Update,
         context: ContextTypes.DEFAULT_TYPE,
-        atajo: _AtajoDeConfig,
+        shortcut: _ConfigShortcut,
     ) -> None:
         """Atajo de la tool ``config``: sin argumentos ``get``, con ellos ``set``.
 
@@ -428,7 +428,7 @@ class SlashCommands:
         y el reload que aplica el cambio son los de ``config set`` (efímero: se pierde
         con ``/reload`` o reinicio). Leer y cambiar es del operador vinculado; cambiar,
         además, solo por privado. El kernel hace cumplir ``requires_operator``
-        en el tool loop, pero esto no es un turno: el canal decide ``es_operador`` y acá se
+        en el tool loop, pero esto no es un turno: el canal decide ``is_operator`` y acá se
         aplica, igual que en un turno.
 
         El ``set`` corre con el ``ChannelContext`` de este chat publicado para que la
@@ -439,7 +439,7 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
         tools = self._ports.tools
         if tools is None:
@@ -448,47 +448,47 @@ class SlashCommands:
 
         args = context.args or []
         if not args:
-            salidas = [
+            outputs = [
                 (await tools.execute("config", operation="get", path=path)).output
-                for path in atajo.lectura
+                for path in shortcut.reading
             ]
-            await message.reply_text("\n".join(salidas))
+            await message.reply_text("\n".join(outputs))
             return
 
-        if chat.type in _TIPOS_GRUPO:
+        if chat.type in _GROUP_TYPES:
             await message.reply_text(
                 f"Cambiar la config es solo por privado. "
-                f"Sin argumentos, {atajo.comando} muestra el valor actual."
+                f"Sin argumentos, {shortcut.command} muestra el valor actual."
             )
             return
-        if len(args) > atajo.max_args:
-            await message.reply_text(f"Uso: {atajo.comando} {atajo.uso}")
+        if len(args) > shortcut.max_args:
+            await message.reply_text(f"Uso: {shortcut.command} {shortcut.usage}")
             return
         try:
-            path, valor = atajo.escritura(args)
+            path, value = shortcut.write(args)
         except ValueError:
-            await message.reply_text(f"Valor inválido para {atajo.comando}: '{' '.join(args)}'.")
+            await message.reply_text(f"Valor inválido para {shortcut.command}: '{' '.join(args)}'.")
             return
 
-        contexto = ChannelContext(
+        channel_context = ChannelContext(
             channel_type="telegram", user_id=str(user.id), chat_id=str(chat.id)
         )
-        token = set_current_channel_context(contexto)
+        token = set_current_channel_context(channel_context)
         try:
-            resultado = await tools.execute("config", operation="set", path=path, value=valor)
+            result = await tools.execute("config", operation="set", path=path, value=value)
         finally:
             reset_current_channel_context(token)
         logger.info(
             "%s vía Telegram",
-            atajo.comando,
+            shortcut.command,
             extra={
                 "agent_id": self._settings.id,
                 "user_id": user.id,
                 "path": path,
-                "success": resultado.success,
+                "success": result.success,
             },
         )
-        await message.reply_text(resultado.output)
+        await message.reply_text(result.output)
 
     async def cmd_ratelimit(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/ratelimit [count [window] | reset]` — override en runtime del rate limiter.
@@ -506,7 +506,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
 
         if not self._rate_limit.enabled:
@@ -584,13 +584,13 @@ class SlashCommands:
 
         # Construir respuesta con avisos de clamp si aplican.
         current_window = self._rate_limit.window_seconds
-        partes = [f"Rate limiter actualizado: count={count}, window={current_window}s."]
+        parts = [f"Rate limiter actualizado: count={count}, window={current_window}s."]
         if count_clamped:
-            partes.append(f"⚠ count clampeado de {count_raw} a 99 (máx).")
+            parts.append(f"⚠ count clampeado de {count_raw} a 99 (máx).")
         if window_clamped:
-            partes.append(f"⚠ window clampeada de {window_raw}s a 900s (máx).")
-        partes.append("(en memoria — se pierde al reiniciar el daemon)")
-        await message.reply_text("\n".join(partes))
+            parts.append(f"⚠ window clampeada de {window_raw}s a 900s (máx).")
+        parts.append("(en memoria — se pierde al reiniciar el daemon)")
+        await message.reply_text("\n".join(parts))
 
     async def cmd_scheduler(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/scheduler {list|show|enable|disable|run} [id]` — gestión de tareas.
@@ -602,7 +602,7 @@ class SlashCommands:
         message = update.message
         if user is None or message is None:
             return
-        if await self._autorizar(update, _Exige.OPERADOR) is None:
+        if await self._authorize(update, _Requires.OPERATOR) is None:
             return
 
         uc = self._ports.schedule_task

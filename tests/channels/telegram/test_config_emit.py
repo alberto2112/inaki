@@ -23,7 +23,7 @@ from inaki.channels.telegram.config import (
 # ---------------------------------------------------------------------------
 
 
-def test_emit_config_defaults_solo_assistant_response_true():
+def test_emit_config_defaults_only_assistant_response_true():
     """Sin override, solo ``assistant_response`` está activo (backward-compat)."""
     cfg = BroadcastEmitConfig()
     assert cfg.assistant_response is True
@@ -31,7 +31,7 @@ def test_emit_config_defaults_solo_assistant_response_true():
     assert cfg.user_input_photo is False
 
 
-def test_broadcast_config_sin_emit_usa_defaults():
+def test_broadcast_config_without_emit_uses_defaults():
     """Un BroadcastConfig sin bloque ``emit`` instancia un BroadcastEmitConfig default."""
     cfg = BroadcastConfig(server=BroadcastServerConfig(port=9000), auth="x" * 16)
     assert isinstance(cfg.emit, BroadcastEmitConfig)
@@ -45,7 +45,7 @@ def test_broadcast_config_sin_emit_usa_defaults():
 # ---------------------------------------------------------------------------
 
 
-def test_emit_config_activa_user_input_voice_y_photo_explicitos():
+def test_emit_config_enables_explicit_user_input_voice_and_photo():
     """Activar ``user_input_voice`` y ``user_input_photo`` mantiene ``assistant_response`` true por default."""
     cfg = BroadcastEmitConfig(user_input_voice=True, user_input_photo=True)
     assert cfg.assistant_response is True
@@ -53,7 +53,7 @@ def test_emit_config_activa_user_input_voice_y_photo_explicitos():
     assert cfg.user_input_photo is True
 
 
-def test_broadcast_config_con_emit_explicito():
+def test_broadcast_config_with_explicit_emit():
     """``broadcast.emit`` configurado explícitamente sobreescribe los defaults."""
     cfg = BroadcastConfig(
         server=BroadcastServerConfig(port=9000),
@@ -70,7 +70,7 @@ def test_broadcast_config_con_emit_explicito():
 # ---------------------------------------------------------------------------
 
 
-def test_emit_config_todos_false_modo_solo_receiver():
+def test_emit_config_all_false_receiver_only_mode():
     """Con todos los flags en false, el agente no emite ningún broadcast."""
     cfg = BroadcastEmitConfig(
         assistant_response=False,
@@ -87,13 +87,13 @@ def test_emit_config_todos_false_modo_solo_receiver():
 # ---------------------------------------------------------------------------
 
 
-def test_emit_config_rechaza_string_en_lugar_de_bool():
+def test_emit_config_rejects_string_instead_of_bool():
     """Pydantic rechaza valores no-booleanos en los flags."""
     with pytest.raises(ValidationError):
         BroadcastEmitConfig(user_input_voice="yes")  # type: ignore[arg-type]
 
 
-def test_emit_config_rechaza_int_no_booleano():
+def test_emit_config_rejects_non_boolean_int():
     """Pydantic rechaza enteros no-coercibles a bool."""
     with pytest.raises(ValidationError):
         BroadcastEmitConfig(user_input_photo=2)  # type: ignore[arg-type]

@@ -18,7 +18,7 @@ import pytest
 
 from inaki.kernel.domain.conversation_state import ConversationState
 from inaki.kernel.domain.llm_response import LLMResponse
-from inaki.kernel.ports.history_port import IHistoryStore, LotePendiente
+from inaki.kernel.ports.history_port import IHistoryStore, PendingBatch
 from inaki.kernel.ports.scope_registry_port import Scope
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.kernel._tool_loop import run_tool_loop
@@ -72,14 +72,14 @@ class _FakeHistoryStore(IHistoryStore):
         channel: str = "",
         chat_id: str = "",
     ) -> tuple[int, list[Message]]:
-        nuevos = [
+        new = [
             (idx + 1, m)
             for idx, m in enumerate(self.messages)
             if idx + 1 > after_id and m.role == Role.USER
         ]
-        if not nuevos:
+        if not new:
             return after_id, []
-        return nuevos[-1][0], [m for _, m in nuevos]
+        return new[-1][0], [m for _, m in new]
 
     # Métodos no usados por el tool loop — stubs para satisfacer el ABC.
     async def append(self, *args, **kwargs) -> int | None:  # noqa: ARG002
@@ -100,7 +100,7 @@ class _FakeHistoryStore(IHistoryStore):
     async def search(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
         return list(self.messages)
 
-    async def load_uninfused_por_identidad(self, *args, **kwargs) -> list[LotePendiente]:  # noqa: ARG002
+    async def load_uninfused_by_identity(self, *args, **kwargs) -> list[PendingBatch]:  # noqa: ARG002
         return []
 
     async def mark_infused_ids(self, *args, **kwargs) -> int:  # noqa: ARG002
@@ -249,7 +249,7 @@ async def test_counter_resets_when_drain_returns_messages():
     assert call_count == 3
 
 
-async def test_reset_cap_acota_el_turno_ante_pushes_infinitos():
+async def test_reset_cap_bounds_turn_under_infinite_pushes():
     """Un usuario que empuja un mensaje en CADA iteración no puede alargar el
     turno indefinidamente: tras ``_MAX_INFLIGHT_ITER_RESETS`` resets, el
     contador avanza y el loop termina (bug reportado: 6 pokes → ~8.5 min).
@@ -432,7 +432,7 @@ async def test_drained_messages_are_not_re_drained():
     assert user_contents.count("ya estaba") == 1
 
 
-async def test_cursor_respeta_coalesce_sin_duplicar():
+async def test_cursor_respects_coalesce_without_duplicating():
     """Escenario history-derived (flush de grupo) con coalesce: la DB tiene 3
     user-msgs [u1, u2, u3] fusionados en un solo bloque para el LLM. Con el
     cursor por rowid (bootstrap = MAX(id) = 3), NINGUNO se re-drena — el viejo
@@ -471,7 +471,7 @@ async def test_cursor_respeta_coalesce_sin_duplicar():
     assert seen_user_msgs == ["u1\nu2\nu3"]
 
 
-async def test_cursor_drena_nuevo_msg_post_coalesce():
+async def test_cursor_drains_new_msg_post_coalesce():
     """Con coalesce + cursor, los mensajes GENUINAMENTE nuevos siguen drenándose."""
     u1 = Message(role=Role.USER, content="u1")
     u2 = Message(role=Role.USER, content="u2")
@@ -515,7 +515,7 @@ async def test_cursor_drena_nuevo_msg_post_coalesce():
     assert seen_messages_iter_2 == ["u1\nu2", "cancela todo"]
 
 
-async def test_cursor_inmune_a_ventana_max_messages_llena():
+async def test_cursor_immune_to_full_max_messages_window():
     """Regresión del bug "para" (2026-07-12): con la ventana `max_messages`
     LLENA, un mensaje user nuevo expulsa una fila user vieja del borde y el
     CONTEO de users sobre load() no crece → el drain viejo quedaba ciego y el
@@ -543,15 +543,15 @@ async def test_cursor_inmune_a_ventana_max_messages_llena():
     )
 
     call_count = 0
-    seen_para = False
+    seen_for = False
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
-        nonlocal call_count, seen_para
+        nonlocal call_count, seen_for
         call_count += 1
         if call_count == 1:
             history.messages.append(Message(role=Role.USER, content="para"))
             return _tool_call_response()
-        seen_para = any(m.content == "para" for m in messages if m.role == Role.USER)
+        seen_for = any(m.content == "para" for m in messages if m.role == Role.USER)
         return LLMResponse.of_text("ok, paro")
 
     llm = AsyncMock()
@@ -572,7 +572,7 @@ async def test_cursor_inmune_a_ventana_max_messages_llena():
     )
 
     assert result == "ok, paro"
-    assert seen_para, "el 'para' debía llegar al LLM aunque la ventana no crezca"
+    assert seen_for, "el 'para' debía llegar al LLM aunque la ventana no crezca"
 
 
 async def test_drain_at_checkpoint_b_after_tools():
@@ -634,7 +634,7 @@ def _schema(name: str) -> dict:
     return {"type": "function", "function": {"name": name, "description": "", "parameters": {}}}
 
 
-async def test_checkpoint_c_absorbe_mensaje_llegado_durante_la_respuesta_final():
+async def test_checkpoint_c_absorbs_message_arrived_during_final_response():
     """Un mensaje que aterriza mientras el LLM compone la respuesta final NO se pierde.
 
     Antes del checkpoint C esto era el bug del "ACK que miente": el usuario
@@ -645,18 +645,18 @@ async def test_checkpoint_c_absorbe_mensaje_llegado_durante_la_respuesta_final()
     history = _FakeHistoryStore(initial=[initial_msg])
 
     call_count = 0
-    vio_correccion = False
-    vio_borrador = False
+    saw_correction = False
+    saw_draft = False
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
-        nonlocal call_count, vio_correccion, vio_borrador
+        nonlocal call_count, saw_correction, saw_draft
         call_count += 1
         if call_count == 1:
             # El usuario escribe MIENTRAS se genera esta respuesta "final".
             history.messages.append(Message(role=Role.USER, content="esperá, mejor Y"))
             return LLMResponse.of_text("Listo: X resuelto")
-        vio_correccion = any(m.content == "esperá, mejor Y" for m in messages)
-        vio_borrador = any(m.content == "Listo: X resuelto" for m in messages)
+        saw_correction = any(m.content == "esperá, mejor Y" for m in messages)
+        saw_draft = any(m.content == "Listo: X resuelto" for m in messages)
         return LLMResponse.of_text("Listo: Y resuelto")
 
     llm = AsyncMock()
@@ -677,11 +677,11 @@ async def test_checkpoint_c_absorbe_mensaje_llegado_durante_la_respuesta_final()
     )
 
     assert result == "Listo: Y resuelto", "la respuesta final debe contemplar la corrección"
-    assert vio_correccion, "el LLM debía ver el mensaje in-flight"
-    assert vio_borrador, "el borrador queda en working_messages: el LLM no pierde su trabajo"
+    assert saw_correction, "el LLM debía ver el mensaje in-flight"
+    assert saw_draft, "el borrador queda en working_messages: el LLM no pierde su trabajo"
 
 
-async def test_checkpoint_c_sin_drain_devuelve_igual_que_siempre():
+async def test_checkpoint_c_without_drain_returns_as_always():
     """Regresión: sin mensajes nuevos, el checkpoint C es transparente."""
     initial_msg = Message(role=Role.USER, content="hacé X")
     history = _FakeHistoryStore(initial=[initial_msg])
@@ -707,17 +707,17 @@ async def test_checkpoint_c_sin_drain_devuelve_igual_que_siempre():
     assert llm.complete.await_count == 1
 
 
-async def test_checkpoint_c_borrador_no_se_emite_ni_se_persiste():
+async def test_checkpoint_c_draft_not_emitted_or_persisted():
     """El borrador descartado no llega al canal ni a history: el usuario nunca lo vio.
 
     Misma regla que ``__SKIP__``: no entregado ⇒ no persistido.
     """
     initial_msg = Message(role=Role.USER, content="hacé X")
     history = _FakeHistoryStore(initial=[initial_msg])
-    persistidos: list[Message] = []
+    persisted: list[Message] = []
 
     async def _persist(msg: Message) -> None:
-        persistidos.append(msg)
+        persisted.append(msg)
 
     call_count = 0
 
@@ -753,13 +753,13 @@ async def test_checkpoint_c_borrador_no_se_emite_ni_se_persiste():
     )
 
     assert result == "final"
-    emitidos = [c.args[0] for c in sink.emit.await_args_list]
-    assert "BORRADOR-DESCARTADO" not in emitidos, "el borrador no se emite al canal"
-    assert all("BORRADOR-DESCARTADO" not in m.content for m in persistidos)
+    emitted_items = [c.args[0] for c in sink.emit.await_args_list]
+    assert "BORRADOR-DESCARTADO" not in emitted_items, "el borrador no se emite al canal"
+    assert all("BORRADOR-DESCARTADO" not in m.content for m in persisted)
     assert all("BORRADOR-DESCARTADO" not in m.content for m in trace)
 
 
-async def test_checkpoint_c_termina_aunque_el_usuario_escriba_sin_parar():
+async def test_checkpoint_c_terminates_even_if_user_types_nonstop():
     """Guard anti-loop-infinito: pasado el tope de resets, el contador avanza.
 
     Sin esto, un usuario que escribe en cada respuesta mantiene el turno vivo
@@ -804,7 +804,7 @@ async def test_checkpoint_c_termina_aunque_el_usuario_escriba_sin_parar():
 # ---------------------------------------------------------------------------
 
 
-async def test_reroute_une_schemas_nuevos_sin_sacar_los_viejos():
+async def test_reroute_unions_new_schemas_without_removing_old():
     """Un in-flight que cambia de tema trae sus tools; las del tema viejo quedan.
 
     Nunca se reemplaza el set: el turno tiene trabajo en vuelo con las viejas.
@@ -813,7 +813,7 @@ async def test_reroute_une_schemas_nuevos_sin_sacar_los_viejos():
     history = _FakeHistoryStore(initial=[initial_msg])
 
     call_count = 0
-    tools_vistas: list[str] = []
+    tools_seen: list[str] = []
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
         nonlocal call_count
@@ -821,15 +821,15 @@ async def test_reroute_une_schemas_nuevos_sin_sacar_los_viejos():
         if call_count == 1:
             history.messages.append(Message(role=Role.USER, content="che, agendame una tarea"))
             return _tool_call_response()
-        tools_vistas.extend(s["function"]["name"] for s in (tools or []))
+        tools_seen.extend(s["function"]["name"] for s in (tools or []))
         return LLMResponse.of_text("hecho")
 
     llm = AsyncMock()
     llm.complete = AsyncMock(side_effect=llm_complete)
     llm.thinking_active = False
 
-    async def _reroute(texto: str) -> list[dict]:
-        assert "agendame" in texto
+    async def _reroute(text: str) -> list[dict]:
+        assert "agendame" in text
         return [_schema("scheduler")]
 
     await run_tool_loop(
@@ -847,17 +847,17 @@ async def test_reroute_une_schemas_nuevos_sin_sacar_los_viejos():
         reroute_max_extra_tools=5,
     )
 
-    assert "scheduler" in tools_vistas, "la tool del tema nuevo debía hacerse visible"
-    assert "search" in tools_vistas, "las tools del tema viejo NO se sacan"
+    assert "scheduler" in tools_seen, "la tool del tema nuevo debía hacerse visible"
+    assert "search" in tools_seen, "las tools del tema viejo NO se sacan"
 
 
-async def test_reroute_respeta_el_techo_de_tools_extra():
+async def test_reroute_respects_extra_tools_ceiling():
     """El set visible no puede crecer sin límite: degrada la selección del LLM."""
     initial_msg = Message(role=Role.USER, content="hacé X")
     history = _FakeHistoryStore(initial=[initial_msg])
 
     call_count = 0
-    tools_vistas: list[str] = []
+    tools_seen: list[str] = []
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
         nonlocal call_count
@@ -865,14 +865,14 @@ async def test_reroute_respeta_el_techo_de_tools_extra():
         if call_count == 1:
             history.messages.append(Message(role=Role.USER, content="cambio total de tema"))
             return _tool_call_response()
-        tools_vistas.extend(s["function"]["name"] for s in (tools or []))
+        tools_seen.extend(s["function"]["name"] for s in (tools or []))
         return LLMResponse.of_text("hecho")
 
     llm = AsyncMock()
     llm.complete = AsyncMock(side_effect=llm_complete)
     llm.thinking_active = False
 
-    async def _reroute(texto: str) -> list[dict]:  # noqa: ARG001
+    async def _reroute(text: str) -> list[dict]:  # noqa: ARG001
         return [_schema("t1"), _schema("t2"), _schema("t3")]
 
     await run_tool_loop(
@@ -890,11 +890,11 @@ async def test_reroute_respeta_el_techo_de_tools_extra():
         reroute_max_extra_tools=2,
     )
 
-    assert "t1" in tools_vistas and "t2" in tools_vistas
-    assert "t3" not in tools_vistas, "el tercer schema excede el techo"
+    assert "t1" in tools_seen and "t2" in tools_seen
+    assert "t3" not in tools_seen, "el tercer schema excede el techo"
 
 
-async def test_reroute_que_falla_no_mata_el_turno():
+async def test_failing_reroute_does_not_kill_turn():
     """Perder el turno entero sería peor que perder las tools nuevas."""
     initial_msg = Message(role=Role.USER, content="hacé X")
     history = _FakeHistoryStore(initial=[initial_msg])
@@ -913,7 +913,7 @@ async def test_reroute_que_falla_no_mata_el_turno():
     llm.complete = AsyncMock(side_effect=llm_complete)
     llm.thinking_active = False
 
-    async def _reroute(texto: str) -> list[dict]:  # noqa: ARG001
+    async def _reroute(text: str) -> list[dict]:  # noqa: ARG001
         raise RuntimeError("embedder caído")
 
     result = await run_tool_loop(
@@ -939,23 +939,23 @@ async def test_reroute_que_falla_no_mata_el_turno():
 # ---------------------------------------------------------------------------
 
 
-async def test_inflight_en_memoria_drena_sin_history_store():
+async def test_in_memory_inflight_drains_without_history_store():
     """Un turno que no toca history.db (efímero) drena mensajes en vuelo desde
     una cola en memoria, en los mismos checkpoints que la fuente persistida."""
-    from inaki.kernel.domain.inflight import ColaInflight
+    from inaki.kernel.domain.inflight import InflightQueue
 
     initial_msg = Message(role=Role.USER, content="buscá casas")
-    cola = ColaInflight()
+    tail = InflightQueue()
     call_count = 0
-    visto_en_iter_2 = False
+    seen_in_iter_2 = False
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
-        nonlocal call_count, visto_en_iter_2
+        nonlocal call_count, seen_in_iter_2
         call_count += 1
         if call_count == 1:
-            cola.encolar(Message(role=Role.USER, content="y que admita perros"))
+            tail.enqueue(Message(role=Role.USER, content="y que admita perros"))
             return _tool_call_response()
-        visto_en_iter_2 = any(m.content == "y que admita perros" for m in messages)
+        seen_in_iter_2 = any(m.content == "y que admita perros" for m in messages)
         return LLMResponse.of_text("listo")
 
     llm = AsyncMock()
@@ -971,27 +971,27 @@ async def test_inflight_en_memoria_drena_sin_history_store():
         max_iterations=5,
         circuit_breaker_threshold=3,
         agent_id="agent1",
-        inflight=cola,
+        inflight=tail,
     )
 
     assert result == "listo"
-    assert visto_en_iter_2
-    assert await cola.pendientes() == []  # drenar vacía la cola
+    assert seen_in_iter_2
+    assert await tail.pending() == []  # drenar vacía la cola
 
 
-async def test_inflight_en_memoria_respeta_checkpoint_c():
+async def test_in_memory_inflight_respects_checkpoint_c():
     """Un mensaje que llega mientras el LLM genera la respuesta final no se
     pierde: el checkpoint C lo drena y la respuesta deja de ser final."""
-    from inaki.kernel.domain.inflight import ColaInflight
+    from inaki.kernel.domain.inflight import InflightQueue
 
-    cola = ColaInflight()
+    tail = InflightQueue()
     call_count = 0
 
     async def llm_complete(messages, system_prompt, tools=None):  # noqa: ARG001
         nonlocal call_count
         call_count += 1
         if call_count == 1:
-            cola.encolar(Message(role=Role.USER, content="esperá, una cosa más"))
+            tail.enqueue(Message(role=Role.USER, content="esperá, una cosa más"))
             return LLMResponse.of_text("borrador")
         return LLMResponse.of_text("final con la cosa más")
 
@@ -1008,16 +1008,16 @@ async def test_inflight_en_memoria_respeta_checkpoint_c():
         max_iterations=5,
         circuit_breaker_threshold=3,
         agent_id="agent1",
-        inflight=cola,
+        inflight=tail,
     )
 
     assert result == "final con la cosa más"
     assert call_count == 2
 
 
-async def test_inflight_y_history_store_juntos_es_error():
+async def test_inflight_and_history_store_together_is_error():
     """Dos fuentes de drain a la vez es ambiguo: el loop lo rechaza."""
-    from inaki.kernel.domain.inflight import ColaInflight
+    from inaki.kernel.domain.inflight import InflightQueue
 
     llm = AsyncMock()
     llm.complete = AsyncMock(return_value=LLMResponse.of_text("x"))
@@ -1035,11 +1035,11 @@ async def test_inflight_y_history_store_juntos_es_error():
             agent_id="agent1",
             history_store=_FakeHistoryStore(),
             scope=_SCOPE,
-            inflight=ColaInflight(),
+            inflight=InflightQueue(),
         )
 
 
-async def test_history_store_sin_scope_no_toca_el_store():
+async def test_history_store_without_scope_does_not_touch_store():
     """Sin scope no hay drain: el loop no consulta el store ni bootstrapea."""
     store = MagicMock(spec=IHistoryStore)
     llm = AsyncMock()

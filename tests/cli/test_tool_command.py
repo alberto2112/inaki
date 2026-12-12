@@ -75,7 +75,7 @@ def _invoke_tool(args: list[str], mock_client: MagicMock | None = None):
 # ---------------------------------------------------------------------------
 
 
-def test_tool_list_muestra_nombres() -> None:
+def test_tool_list_shows_names() -> None:
     """--list sin --verbose imprime solo los nombres de las tools, uno por línea."""
     result, _ = _invoke_tool(["--list"])
 
@@ -84,7 +84,7 @@ def test_tool_list_muestra_nombres() -> None:
     assert "read_file" in result.output
 
 
-def test_tool_list_verbose_muestra_descripcion() -> None:
+def test_tool_list_verbose_shows_description() -> None:
     """--list --verbose muestra descripción de cada tool."""
     result, _ = _invoke_tool(["--list", "--verbose"])
 
@@ -93,7 +93,7 @@ def test_tool_list_verbose_muestra_descripcion() -> None:
     assert "Lee un archivo" in result.output
 
 
-def test_tool_list_verbose_muestra_schema() -> None:
+def test_tool_list_verbose_shows_schema() -> None:
     """--list --verbose incluye el schema de parámetros."""
     result, _ = _invoke_tool(["--list", "--verbose"])
 
@@ -107,73 +107,73 @@ def test_tool_list_verbose_muestra_schema() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_invocacion_arg_string() -> None:
+def test_tool_invocation_arg_string() -> None:
     """--arg key=valor pasa el valor como string cuando no parsea como JSON."""
     result, client = _invoke_tool(["shell_exec", "--arg", "cmd=ls -la"])
 
     assert result.exit_code == 0, result.output
     args, kwargs = client.invoke_tool.call_args
-    args_pasados = args[2] if len(args) >= 3 else kwargs.get("args", {})
-    assert args_pasados["cmd"] == "ls -la"
+    passed_args = args[2] if len(args) >= 3 else kwargs.get("args", {})
+    assert passed_args["cmd"] == "ls -la"
 
 
-def test_tool_invocacion_arg_entero() -> None:
+def test_tool_invocation_arg_integer() -> None:
     """--arg n=5 parsea como int vía JSON."""
     result, client = _invoke_tool(["shell_exec", "--arg", "n=5"])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["n"] == 5
-    assert isinstance(args_pasados["n"], int)
+    passed_args = args[2]
+    assert passed_args["n"] == 5
+    assert isinstance(passed_args["n"], int)
 
 
-def test_tool_invocacion_arg_bool() -> None:
+def test_tool_invocation_arg_bool() -> None:
     """--arg flag=true parsea como bool True."""
     result, client = _invoke_tool(["shell_exec", "--arg", "flag=true"])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["flag"] is True
+    passed_args = args[2]
+    assert passed_args["flag"] is True
 
 
-def test_tool_invocacion_arg_null() -> None:
+def test_tool_invocation_arg_null() -> None:
     """--arg x=null parsea como None."""
     result, client = _invoke_tool(["shell_exec", "--arg", "x=null"])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["x"] is None
+    passed_args = args[2]
+    assert passed_args["x"] is None
 
 
-def test_tool_invocacion_arg_multiple() -> None:
+def test_tool_invocation_arg_multiple() -> None:
     """Múltiples --arg construyen el dict correctamente."""
     result, client = _invoke_tool(["shell_exec", "--arg", "a=1", "--arg", "b=dos"])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["a"] == 1
-    assert args_pasados["b"] == "dos"
+    passed_args = args[2]
+    assert passed_args["a"] == 1
+    assert passed_args["b"] == "dos"
 
 
-def test_tool_invocacion_arg_sin_igual_es_error() -> None:
+def test_tool_invocation_arg_without_equals_is_error() -> None:
     """Un --arg sin '=' es error de validación (exit 2)."""
     result, _ = _invoke_tool(["shell_exec", "--arg", "malformado"])
 
     assert result.exit_code == 2
 
 
-def test_tool_invocacion_arg_valor_vacio() -> None:
+def test_tool_invocation_arg_empty_value() -> None:
     """--arg k= (valor vacío) pasa string vacío."""
     result, client = _invoke_tool(["shell_exec", "--arg", "k="])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["k"] == ""
+    passed_args = args[2]
+    assert passed_args["k"] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -181,25 +181,25 @@ def test_tool_invocacion_arg_valor_vacio() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_invocacion_json() -> None:
+def test_tool_invocation_json() -> None:
     """--json '{\"n\": 5}' pasa el dict parseado."""
     result, client = _invoke_tool(["shell_exec", "--json", '{"n": 5, "s": "hola"}'])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados["n"] == 5
-    assert args_pasados["s"] == "hola"
+    passed_args = args[2]
+    assert passed_args["n"] == 5
+    assert passed_args["s"] == "hola"
 
 
-def test_tool_invocacion_json_invalido_es_error() -> None:
+def test_tool_invocation_invalid_json_is_error() -> None:
     """--json con JSON inválido es exit 2."""
     result, _ = _invoke_tool(["shell_exec", "--json", "no-es-json"])
 
     assert result.exit_code == 2
 
 
-def test_tool_invocacion_json_no_objeto_es_error() -> None:
+def test_tool_invocation_json_non_object_is_error() -> None:
     """--json con array en vez de object es exit 2."""
     result, _ = _invoke_tool(["shell_exec", "--json", "[1,2,3]"])
 
@@ -211,14 +211,14 @@ def test_tool_invocacion_json_no_objeto_es_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_invocacion_sin_args() -> None:
+def test_tool_invocation_without_args() -> None:
     """Invocación sin --arg ni --json pasa dict vacío."""
     result, client = _invoke_tool(["shell_exec"])
 
     assert result.exit_code == 0, result.output
     args, _ = client.invoke_tool.call_args
-    args_pasados = args[2]
-    assert args_pasados == {}
+    passed_args = args[2]
+    assert passed_args == {}
 
 
 # ---------------------------------------------------------------------------
@@ -226,34 +226,34 @@ def test_tool_invocacion_sin_args() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_raw_imprime_output_crudo() -> None:
+def test_tool_raw_prints_raw_output() -> None:
     """--raw imprime el output literal sin formatear como JSON."""
-    crudo = '{"exitcode":0,"stdout":"ok"}'
+    raw = '{"exitcode":0,"stdout":"ok"}'
     client = _make_mock_client(
-        invoke_result={"tool_name": "shell_exec", "output": crudo, "success": True, "error": None}
+        invoke_result={"tool_name": "shell_exec", "output": raw, "success": True, "error": None}
     )
     result, _ = _invoke_tool(["shell_exec", "--raw"], mock_client=client)
 
     assert result.exit_code == 0, result.output
-    assert crudo in result.output
+    assert raw in result.output
 
 
-def test_tool_sin_raw_formatea_json() -> None:
+def test_tool_without_raw_formats_json() -> None:
     """Sin --raw, si el output es JSON, lo imprime indentado."""
-    crudo = '{"exitcode":0,"stdout":"ok"}'
+    raw = '{"exitcode":0,"stdout":"ok"}'
     client = _make_mock_client(
-        invoke_result={"tool_name": "shell_exec", "output": crudo, "success": True, "error": None}
+        invoke_result={"tool_name": "shell_exec", "output": raw, "success": True, "error": None}
     )
     result, _ = _invoke_tool(["shell_exec"], mock_client=client)
 
     assert result.exit_code == 0, result.output
     # Debe estar indentado (tiene saltos de línea adicionales)
-    datos = json.loads(crudo)
-    esperado = json.dumps(datos, indent=2, ensure_ascii=False)
-    assert esperado in result.output
+    data = json.loads(raw)
+    expected = json.dumps(data, indent=2, ensure_ascii=False)
+    assert expected in result.output
 
 
-def test_tool_sin_raw_output_no_json_imprime_crudo() -> None:
+def test_tool_without_raw_non_json_output_prints_raw() -> None:
     """Sin --raw, si el output no es JSON, lo imprime tal cual."""
     client = _make_mock_client(
         invoke_result={
@@ -274,21 +274,21 @@ def test_tool_sin_raw_output_no_json_imprime_crudo() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_list_y_nombre_a_la_vez_es_error() -> None:
+def test_tool_list_and_name_together_is_error() -> None:
     """--list + nombre son mutuamente excluyentes → exit 2."""
     result, _ = _invoke_tool(["--list", "shell_exec"])
 
     assert result.exit_code == 2
 
 
-def test_tool_arg_y_json_a_la_vez_es_error() -> None:
+def test_tool_arg_and_json_together_is_error() -> None:
     """--arg y --json son mutuamente excluyentes → exit 2."""
     result, _ = _invoke_tool(["shell_exec", "--arg", "k=v", "--json", '{"k": "v"}'])
 
     assert result.exit_code == 2
 
 
-def test_tool_sin_list_ni_nombre_es_error() -> None:
+def test_tool_without_list_or_name_is_error() -> None:
     """Sin --list ni nombre de tool → exit 2."""
     result, _ = _invoke_tool([])
 
@@ -300,7 +300,7 @@ def test_tool_sin_list_ni_nombre_es_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_tool_falla_sale_con_exit_1() -> None:
+def test_tool_fails_exits_with_1() -> None:
     """Cuando success=False, el comando sale con exit code 1."""
     client = _make_mock_client(
         invoke_result={
@@ -315,7 +315,7 @@ def test_tool_falla_sale_con_exit_1() -> None:
     assert result.exit_code == 1
 
 
-def test_tool_falla_imprime_mensaje_de_error() -> None:
+def test_tool_fails_prints_error_message() -> None:
     """Cuando success=False, el mensaje de error aparece en el output."""
     client = _make_mock_client(
         invoke_result={

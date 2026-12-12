@@ -53,7 +53,7 @@ class ChannelContext(BaseModel, frozen=True):
 
     @field_validator("channel_type", "user_id", mode="before")
     @classmethod
-    def _no_vacio(cls, v: str) -> str:
+    def _non_empty(cls, v: str) -> str:
         """Rechaza cadenas vacías o que contienen solo espacios en blanco."""
         if not isinstance(v, str) or not v.strip():
             raise ValueError("no puede ser vacío ni contener solo espacios en blanco")
@@ -63,7 +63,7 @@ class ChannelContext(BaseModel, frozen=True):
         "chat_id", "sender_name", "username", "first_name", "last_name", "reply_to", mode="before"
     )
     @classmethod
-    def _opcional_normalizar(cls, v: str | None) -> str | None:
+    def _optional_normalize(cls, v: str | None) -> str | None:
         """Permite ``None`` pero rechaza strings vacíos/blancos para evitar ambigüedad.
 
         Patrón compartido por todos los campos opcionales: o el caller informa un
@@ -117,7 +117,7 @@ class ChannelContext(BaseModel, frozen=True):
 #
 # Consumidores: las tools que necesitan saber "desde qué conversación me
 # llamaron" (scheduler channel_send, face tools, send/download de Telegram)
-# leen esto vía ``contexto_del_turno.get_channel_context()`` durante el tool
+# leen esto vía ``turn_context.get_channel_context()`` durante el tool
 # loop, que SIEMPRE ocurre dentro de un ``execute()`` en curso. ``delegate`` NO:
 # lee el scope del turno (abajo).
 
@@ -165,12 +165,12 @@ class TurnScope(NamedTuple):
 
     channel: str
     chat_id: str
-    identidad: IdentityScope | None = None
+    identity: IdentityScope | None = None
 
     @property
-    def clave_de_identidad(self) -> IdentityScope:
+    def identity_key(self) -> IdentityScope:
         """La identidad del turno, o la propia conversación si no hay usuario."""
-        return self.identidad or IdentityScope(self.channel, self.chat_id)
+        return self.identity or IdentityScope(self.channel, self.chat_id)
 
 
 _current_turn_scope: ContextVar[TurnScope | None] = ContextVar("current_turn_scope", default=None)

@@ -43,8 +43,8 @@ class InsightFaceVisionAdapter(IVisionPort):
                        Por defecto ``"buffalo_sc"`` (512d, CPU-friendly).
     """
 
-    def __init__(self, nombre_modelo: str = "buffalo_sc") -> None:
-        self._nombre_modelo = nombre_modelo
+    def __init__(self, model_name: str = "buffalo_sc") -> None:
+        self._model_name = model_name
         self._app: Any | None = None  # lazy — NO inicializar aquí
 
     def _get_app(self) -> Any:
@@ -57,13 +57,13 @@ class InsightFaceVisionAdapter(IVisionPort):
         if self._app is None:
             logger.info(
                 "Inicializando InsightFace modelo='%s' ctx='%s' (primera detección)...",
-                self._nombre_modelo,
+                self._model_name,
                 _CTX_ID,
             )
             import insightface.app as _insightface_app
 
             app = _insightface_app.FaceAnalysis(
-                name=self._nombre_modelo,
+                name=self._model_name,
                 providers=["CPUExecutionProvider"],
             )
             app.prepare(ctx_id=0, det_size=(640, 640))
@@ -95,29 +95,29 @@ class InsightFaceVisionAdapter(IVisionPort):
             img_np = np.array(img_pil)
 
             app = self._get_app()
-            caras_raw = app.get(img_np)
+            raw_faces = app.get(img_np)
         except VisionError:
             raise
         except Exception as exc:
             raise VisionError(
-                f"Error en detección facial (modelo '{self._nombre_modelo}'): {exc}"
+                f"Error en detección facial (modelo '{self._model_name}'): {exc}"
             ) from exc
 
-        resultados: list[FaceDetection] = []
-        for cara in caras_raw:
-            bbox_arr = cara.bbox  # [x1, y1, x2, y2] float
+        results: list[FaceDetection] = []
+        for face in raw_faces:
+            bbox_arr = face.bbox  # [x1, y1, x2, y2] float
             x1, y1, x2, y2 = (int(round(v)) for v in bbox_arr)
-            embedding_lista: list[float] = cara.embedding.tolist()
-            score: float = float(cara.det_score)
+            embedding_list: list[float] = face.embedding.tolist()
+            score: float = float(face.det_score)
 
-            resultados.append(
+            results.append(
                 FaceDetection(
                     bbox=BBox(x=x1, y=y1, w=x2 - x1, h=y2 - y1),
-                    embedding=embedding_lista,
+                    embedding=embedding_list,
                     detection_score=score,
                 )
             )
 
         # Ordenar por score desc (InsightFace generalmente ya lo hace, pero garantizamos)
-        resultados.sort(key=lambda fd: fd.detection_score, reverse=True)
-        return resultados
+        results.sort(key=lambda fd: fd.detection_score, reverse=True)
+        return results

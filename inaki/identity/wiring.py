@@ -14,25 +14,25 @@ from datetime import timedelta
 from pathlib import Path
 
 from inaki.config import IdentityConfig
-from inaki.identity.adapters.entrega_por_canal import EntregaPorCanal
+from inaki.identity.adapters.delivery_by_channel import ChannelDelivery
 from inaki.identity.adapters.sqlite_identity_store import SqliteIdentityStore
-from inaki.identity.ports import IEntregaDeMensajes, IIdentityStore, IReetiquetadorDeVinculo
-from inaki.identity.rate_limit import LimitadorDeCanjes
+from inaki.identity.ports import IMessageDelivery, IIdentityStore, ILinkRelabeler
+from inaki.identity.rate_limit import RedemptionLimiter
 from inaki.identity.settings import IdentitySettings
 from inaki.identity.tools.users_tool import UsersTool
-from inaki.identity.use_cases.identificar import IdentificarUseCase
+from inaki.identity.use_cases.identify import IdentifyUseCase
 from inaki.identity.use_cases.manage_users import ManageUsersUseCase
-from inaki.identity.use_cases.reetiquetar import ReetiquetarVinculoUseCase
+from inaki.identity.use_cases.relabel import RelabelLinkUseCase
 from inaki.kernel.ports.channel_port import IChannelSender
-from inaki.kernel.ports.identity_port import IReetiquetadorDeIdentidad
+from inaki.kernel.ports.identity_port import IIdentityRelabeler
 
 
 def build_identity_settings(cfg: IdentityConfig) -> IdentitySettings:
     return IdentitySettings(
         db_filename=cfg.db_filename,
-        token_ttl_invitacion_hours=cfg.token_ttl_invitacion_hours,
-        token_ttl_autoservicio_minutes=cfg.token_ttl_autoservicio_minutes,
-        canjes_fallidos_por_hora=cfg.canjes_fallidos_por_hora,
+        token_ttl_invitation_hours=cfg.token_ttl_invitacion_hours,
+        token_ttl_self_service_minutes=cfg.token_ttl_autoservicio_minutes,
+        failed_redemptions_per_hour=cfg.canjes_fallidos_por_hora,
     )
 
 
@@ -43,30 +43,30 @@ class Identity:
     settings: IdentitySettings
     store: IIdentityStore
     manage: ManageUsersUseCase
-    identificar: IdentificarUseCase
-    limitador: LimitadorDeCanjes
+    identify: IdentifyUseCase
+    limiter: RedemptionLimiter
 
 
 def build_identity(
     cfg: IdentityConfig,
     *,
-    reetiquetador: IReetiquetadorDeVinculo,
-    entrega: IEntregaDeMensajes,
+    relabeler: ILinkRelabeler,
+    delivery: IMessageDelivery,
 ) -> Identity:
     """Identidad completa del daemon: gestión, identificación y canje con su limitador."""
     settings = build_identity_settings(cfg)
     store = SqliteIdentityStore(settings)
-    limitador = LimitadorDeCanjes(
-        maximo_fallidos=settings.canjes_fallidos_por_hora, ventana=timedelta(hours=1)
+    limiter = RedemptionLimiter(
+        max_failed=settings.failed_redemptions_per_hour, window=timedelta(hours=1)
     )
     return Identity(
         settings=settings,
         store=store,
         manage=ManageUsersUseCase(store=store, settings=settings),
-        identificar=IdentificarUseCase(
-            store=store, limitador=limitador, reetiquetador=reetiquetador, entrega=entrega
+        identify=IdentifyUseCase(
+            store=store, limiter=limiter, relabeler=relabeler, delivery=delivery
         ),
-        limitador=limitador,
+        limiter=limiter,
     )
 
 
@@ -86,18 +86,16 @@ def build_users_tool(
     return UsersTool(manage=manage, sender=sender, agent_id=agent_id)
 
 
-def build_entrega(sender: IChannelSender) -> IEntregaDeMensajes:
+def build_delivery(sender: IChannelSender) -> IMessageDelivery:
     """La entrega de avisos de identidad sobre el sender de canales (el router)."""
-    return EntregaPorCanal(sender)
+    return ChannelDelivery(sender)
 
 
-def build_reetiquetar_vinculo(
+def build_relabel_link(
     identity: Identity,
     *,
-    reetiquetadores: dict[str, IReetiquetadorDeIdentidad],
+    relabelers: dict[str, IIdentityRelabeler],
     users_dir: str | Path,
-) -> ReetiquetarVinculoUseCase:
+) -> RelabelLinkUseCase:
     """El reetiquetado de vínculos, sobre el almacén de ``identity`` y un reetiquetador por agente."""
-    return ReetiquetarVinculoUseCase(
-        reetiquetadores=reetiquetadores, users_dir=users_dir, store=identity.store
-    )
+    return RelabelLinkUseCase(relabelers=relabelers, users_dir=users_dir, store=identity.store)

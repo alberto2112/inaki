@@ -34,7 +34,7 @@ from inaki.shared.channel_context import ChannelContext
 logger = logging.getLogger(__name__)
 
 
-_TIPOS_VALIDOS: tuple[DownloadableContentType, ...] = (
+_VALID_TYPES: tuple[DownloadableContentType, ...] = (
     "photo",
     "album",
     "audio",
@@ -81,7 +81,7 @@ class DownloadFromTelegramTool(ITool):
         "properties": {
             "content_type": {
                 "type": "string",
-                "enum": list(_TIPOS_VALIDOS),
+                "enum": list(_VALID_TYPES),
             },
             "count": {
                 "type": "integer",
@@ -127,9 +127,9 @@ class DownloadFromTelegramTool(ITool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         content_type = str(kwargs.get("content_type") or "").strip().lower()
-        if content_type not in _TIPOS_VALIDOS:
+        if content_type not in _VALID_TYPES:
             return self._fail(
-                f"content_type inválido: {content_type!r}. Válidos: {sorted(_TIPOS_VALIDOS)}",
+                f"content_type inválido: {content_type!r}. Válidos: {sorted(_VALID_TYPES)}",
                 retryable=False,
             )
 
@@ -192,7 +192,7 @@ class DownloadFromTelegramTool(ITool):
         files_payload: list[dict] = []
         for record in records:
             try:
-                path = await self._descargar(record, download_dir)
+                path = await self._download(record, download_dir)
             except Exception as exc:  # noqa: BLE001
                 logger.exception(
                     "download_from_telegram: error descargando file_id=%s", record.file_id
@@ -221,8 +221,8 @@ class DownloadFromTelegramTool(ITool):
             success=True,
         )
 
-    async def _descargar(self, record: TelegramFileRecord, download_dir: Path) -> Path:
-        ext = _extension_para(record)
+    async def _download(self, record: TelegramFileRecord, download_dir: Path) -> Path:
+        ext = _extension_for(record)
         dest = download_dir / f"{record.file_unique_id}{ext}"
         if dest.exists():
             logger.debug("download_from_telegram cache hit: %s", dest)
@@ -271,7 +271,7 @@ def _parse_iso_utc(raw: object, label: str) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _extension_para(record: TelegramFileRecord) -> str:
+def _extension_for(record: TelegramFileRecord) -> str:
     if record.mime_type:
         ext = mimetypes.guess_extension(record.mime_type)
         if ext:

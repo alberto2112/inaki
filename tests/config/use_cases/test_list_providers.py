@@ -8,7 +8,7 @@ from inaki.config.ports import IConfigRepository, LayerName
 from inaki.config.use_cases.list_providers import ListProvidersUseCase, ProviderInfo
 
 
-def _repo_con_datos(global_data: dict) -> MagicMock:
+def _repo_with_data(global_data: dict) -> MagicMock:
     repo = MagicMock(spec=IConfigRepository)
 
     def read_layer(layer: LayerName, agent_id: str | None = None) -> dict:
@@ -20,13 +20,13 @@ def _repo_con_datos(global_data: dict) -> MagicMock:
     return repo
 
 
-def test_lista_providers_sin_api_key() -> None:
+def test_lists_providers_without_api_key() -> None:
     """Los providers se devuelven SIN el valor de la api_key.
 
     La credencial vive en la misma entrada de ``global.yaml`` que el resto de
     los campos, así que el filtrado es responsabilidad del use case.
     """
-    repo = _repo_con_datos(
+    repo = _repo_with_data(
         global_data={
             "providers": {
                 "groq": {
@@ -38,51 +38,51 @@ def test_lista_providers_sin_api_key() -> None:
         },
     )
     uc = ListProvidersUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    assert len(resultado) == 1
-    groq = resultado[0]
+    assert len(result) == 1
+    groq = result[0]
     assert isinstance(groq, ProviderInfo)
     assert groq.key == "groq"
     assert groq.type == "groq"
     assert groq.base_url == "https://api.groq.com"
     # ProviderInfo no expone la credencial, solo si está definida
     assert not hasattr(groq, "api_key")
-    assert groq.tiene_api_key is True
+    assert groq.has_api_key is True
 
 
-def test_tiene_api_key_true_cuando_existe_en_global() -> None:
+def test_has_api_key_true_when_it_exists_in_global() -> None:
     """tiene_api_key=True si la api_key está en la entrada de global.yaml."""
-    repo = _repo_con_datos(
+    repo = _repo_with_data(
         global_data={"providers": {"openai": {"type": "openai", "api_key": "sk-xxx"}}},
     )
     uc = ListProvidersUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    assert resultado[0].tiene_api_key is True
+    assert result[0].has_api_key is True
 
 
-def test_tiene_api_key_false_cuando_no_existe() -> None:
+def test_has_api_key_false_when_it_does_not_exist() -> None:
     """tiene_api_key=False si la entrada no declara api_key."""
-    repo = _repo_con_datos(
+    repo = _repo_with_data(
         global_data={"providers": {"ollama": {"type": "ollama"}}},
     )
     uc = ListProvidersUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    assert resultado[0].tiene_api_key is False
+    assert result[0].has_api_key is False
 
 
-def test_lista_vacia_sin_exception() -> None:
+def test_empty_list_without_exception() -> None:
     """Sin providers devuelve lista vacía sin error."""
-    repo = _repo_con_datos({})
+    repo = _repo_with_data({})
     uc = ListProvidersUseCase(repo)
     assert uc.execute() == []
 
 
-def test_lista_todos_los_providers_de_global() -> None:
+def test_lists_all_providers_from_global() -> None:
     """Todos los providers del registry aparecen, con o sin credencial."""
-    repo = _repo_con_datos(
+    repo = _repo_with_data(
         global_data={
             "providers": {
                 "groq": {"type": "groq"},
@@ -91,25 +91,25 @@ def test_lista_todos_los_providers_de_global() -> None:
         },
     )
     uc = ListProvidersUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    keys = {p.key for p in resultado}
+    keys = {p.key for p in result}
     assert keys == {"groq", "openai"}
 
 
-def test_solo_lee_la_capa_global() -> None:
+def test_only_reads_global_layer() -> None:
     """El registry vive entero en global.yaml — no hay otra capa que leer."""
-    repo = _repo_con_datos({"providers": {"groq": {"type": "groq"}}})
+    repo = _repo_with_data({"providers": {"groq": {"type": "groq"}}})
     uc = ListProvidersUseCase(repo)
     uc.execute()
 
-    capas_leidas = [call[0][0] for call in repo.read_layer.call_args_list]
-    assert capas_leidas == [LayerName.GLOBAL]
+    layers_read = [call[0][0] for call in repo.read_layer.call_args_list]
+    assert layers_read == [LayerName.GLOBAL]
 
 
-def test_resultado_ordenado_por_key() -> None:
+def test_result_sorted_by_key() -> None:
     """Los providers se retornan ordenados alfabéticamente por key."""
-    repo = _repo_con_datos(
+    repo = _repo_with_data(
         global_data={
             "providers": {
                 "zz-provider": {},
@@ -119,6 +119,6 @@ def test_resultado_ordenado_por_key() -> None:
         },
     )
     uc = ListProvidersUseCase(repo)
-    resultado = uc.execute()
+    result = uc.execute()
 
-    assert [p.key for p in resultado] == ["aa-provider", "mm-provider", "zz-provider"]
+    assert [p.key for p in result] == ["aa-provider", "mm-provider", "zz-provider"]

@@ -35,7 +35,7 @@ from inaki.kernel.domain.background_task import (
 )
 from inaki.kernel.domain.delegation_result import DelegationResult
 from inaki.kernel.ports.tool_port import ToolResult
-from inaki.app.assembly import contexto_del_turno
+from inaki.app.assembly import turn_context
 from inaki.shared.channel_context import (
     TurnScope,
     reset_current_channel_context,
@@ -501,7 +501,7 @@ async def test_passes_correct_args_to_child_one_shot():
     assert RESULT_FORMAT_FOOTER in effective
 
 
-def test_el_footer_tiene_una_sola_fuente_en_result_contract():
+def test_footer_has_single_source_in_result_contract():
     """bg-delegation-transcript: el path async y el sync comparten el MISMO footer; si
     ``delegate_tool`` volviera a definir una copia, divergirían en silencio."""
     assert not hasattr(delegate_tool_module, "_RESULT_FORMAT_FOOTER")
@@ -855,7 +855,7 @@ def _make_async_tool(
     return tool, queue, caller_container
 
 
-async def test_default_async_invoca_queue_enqueue() -> None:
+async def test_default_async_invokes_queue_enqueue() -> None:
     """REQ-DG-10: sin `wait`, default async → `queue.enqueue` es invocado."""
     tool, queue, _ = _make_async_tool()
 
@@ -872,7 +872,7 @@ async def test_default_async_invoca_queue_enqueue() -> None:
     assert kwargs["timeout_seconds"] == _TIMEOUT_SECONDS
 
 
-async def test_default_async_devuelve_queued_tool_result() -> None:
+async def test_default_async_return_queued_tool_result() -> None:
     """REQ-DG-10: ToolResult tiene status=success, summary='Delegation queued', details=task_id."""
     queue = MagicMock()
     queue.enqueue = AsyncMock(return_value=EnqueuedTask(task_id="bg-7"))
@@ -888,18 +888,18 @@ async def test_default_async_devuelve_queued_tool_result() -> None:
     assert dr.details == "bg-7"
 
 
-async def test_default_async_completa_en_menos_de_50ms() -> None:
+async def test_default_async_completes_in_under_50ms() -> None:
     """REQ-DG-10: latencia <50ms (el padre no espera al hijo)."""
     tool, _, _ = _make_async_tool()
 
-    inicio = time.perf_counter()
+    start = time.perf_counter()
     await tool.execute(agent_id="researcher", task="x")
-    elapsed = time.perf_counter() - inicio
+    elapsed = time.perf_counter() - start
 
     assert elapsed < 0.050
 
 
-async def test_async_propaga_el_scope_del_turno() -> None:
+async def test_async_propagate_scope_turn() -> None:
     """El scope del enqueue es el scope de historial del turno en curso."""
     caller_container = MagicMock()
     caller_container.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
@@ -912,12 +912,12 @@ async def test_async_propaga_el_scope_del_turno() -> None:
     assert kwargs["chat_id"] == "42"
 
 
-async def test_async_relanzada_desde_un_turno_bg_conserva_la_conversacion() -> None:
+async def test_async_relaunched_from_turn_bg_keep_conversation() -> None:
     """Regresión FIX bg-scope-del-turno (2026-10-23): el turno que procesa un
     ``[bg-N]`` corre SIN ChannelContext. Una delegación relanzada desde ahí se
     encolaba con ``("", "")`` y su resultado se perdía en un historial huérfano.
     Con el contexto real del arnés: ctx ausente, scope presente."""
-    tool, queue, _ = _make_async_tool(caller_container=contexto_del_turno)
+    tool, queue, _ = _make_async_tool(caller_container=turn_context)
 
     token_ctx = set_current_channel_context(None)
     token_scope = set_current_turn_scope(TurnScope("telegram", "-5391232271"))
@@ -932,7 +932,7 @@ async def test_async_relanzada_desde_un_turno_bg_conserva_la_conversacion() -> N
     assert kwargs["chat_id"] == "-5391232271"
 
 
-async def test_async_fallback_canal_vacio_sin_turno() -> None:
+async def test_async_fallback_channel_empty_without_turn() -> None:
     """Sin turno activo (p. ej. la invocación admin) → channel='' chat_id=''."""
     tool, queue, _ = _make_async_tool()  # default: get_turn_scope → None
 
@@ -943,7 +943,7 @@ async def test_async_fallback_canal_vacio_sin_turno() -> None:
     assert kwargs["chat_id"] == ""
 
 
-async def test_async_aplica_allow_list_check() -> None:
+async def test_async_apply_allow_list_check() -> None:
     """REQ-DG-2 también aplica al path async: target fuera de allow-list → target_not_allowed."""
     tool, queue, _ = _make_async_tool(allowed_targets=["solo_este"])
 
@@ -955,7 +955,7 @@ async def test_async_aplica_allow_list_check() -> None:
     assert dr.reason == "target_not_allowed"
 
 
-async def test_async_falla_grasiosamente_si_enqueue_lanza() -> None:
+async def test_async_fail_gracefully_if_enqueue_raise() -> None:
     """REQ-DG-8: nunca propaga. Si queue.enqueue lanza, retorna ToolResult failed."""
     queue = MagicMock()
     queue.enqueue = AsyncMock(side_effect=RuntimeError("cola rota"))
@@ -977,7 +977,7 @@ async def test_async_falla_grasiosamente_si_enqueue_lanza() -> None:
 _WORKDIR = "/home/pi/.inaki/workspace/dwss/x7k2p9qa"
 
 
-async def _queued_con(enqueued: EnqueuedTask) -> DelegationResult:
+async def _queued_with(enqueued: EnqueuedTask) -> DelegationResult:
     queue = MagicMock()
     queue.enqueue = AsyncMock(return_value=enqueued)
     tool, _, _ = _make_async_tool(queue=queue)
@@ -985,38 +985,38 @@ async def _queued_con(enqueued: EnqueuedTask) -> DelegationResult:
     return DelegationResult.model_validate_json(result.output)
 
 
-async def test_queued_con_workdir_informa_ruta_relativa_absoluta_y_retencion() -> None:
-    dr = await _queued_con(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
+async def test_queued_with_workdir_reports_relative_absolute_path_and_retention() -> None:
+    dr = await _queued_with(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
 
     assert dr.status == "success"
     assert dr.summary == "Delegation queued"
     assert dr.details is not None
-    lineas = dr.details.splitlines()
-    assert lineas[0] == "bg-1000"
+    lines = dr.details.splitlines()
+    assert lines[0] == "bg-1000"
     assert "`dwss/x7k2p9qa/`" in dr.details
     assert f"`{_WORKDIR}`" in dr.details
     assert "deleted together with the task record" in dr.details
     assert "14 days" in dr.details and "last 20 per agent" in dr.details
 
 
-async def test_queued_con_workdir_no_invita_a_dejar_insumos_despues() -> None:
+async def test_queued_with_workdir_does_not_invite_leaving_inputs_later() -> None:
     """REQ-BGW-5 S2: dejar ficheros DESPUÉS del queued es una carrera con el arranque del
     hijo; los insumos van por ``input_files``."""
-    dr = await _queued_con(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
+    dr = await _queued_with(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
 
-    texto = (dr.details or "").lower()
-    for frase in ("drop", "leave", "put your files", "copy your files", "may have started"):
-        assert frase not in texto
+    text = (dr.details or "").lower()
+    for phrase in ("drop", "leave", "put your files", "copy your files", "may have started"):
+        assert phrase not in text
 
 
-async def test_queued_sin_workdir_sigue_siendo_solo_el_id() -> None:
-    dr = await _queued_con(EnqueuedTask(task_id="bg-1000"))
+async def test_queued_without_workdir_remains_only_the_id() -> None:
+    dr = await _queued_with(EnqueuedTask(task_id="bg-1000"))
 
     assert dr.details == "bg-1000"
 
 
-async def test_queued_con_workdir_no_disponible_lo_dice_sin_fingir_ruta() -> None:
-    dr = await _queued_con(EnqueuedTask(task_id="bg-1000", workdir_unavailable=True))
+async def test_queued_with_workdir_unavailable_says_so_without_faking_path() -> None:
+    dr = await _queued_with(EnqueuedTask(task_id="bg-1000", workdir_unavailable=True))
 
     assert dr.details is not None
     assert dr.details.splitlines()[0] == "bg-1000"
@@ -1029,7 +1029,7 @@ async def test_queued_con_workdir_no_disponible_lo_dice_sin_fingir_ruta() -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_el_schema_expone_input_files_como_lista_opcional_de_strings() -> None:
+def test_schema_exposes_input_files_as_optional_list_of_strings() -> None:
     prop = DelegateTool.parameters_schema["properties"]["input_files"]
 
     assert prop["type"] == "array"
@@ -1041,7 +1041,7 @@ def test_el_schema_expone_input_files_como_lista_opcional_de_strings() -> None:
     assert "20" in prop["description"] and "50 MiB" in prop["description"]
 
 
-async def test_input_files_con_wait_true_falla_sin_encolar_ni_construir_el_hijo() -> None:
+async def test_input_files_with_wait_true_fails_without_enqueue_or_building_child() -> None:
     """REQ-BGW-11 S1: la precondición se chequea antes de tocar nada."""
     tool, queue, _ = _make_async_tool()
 
@@ -1058,7 +1058,7 @@ async def test_input_files_con_wait_true_falla_sin_encolar_ni_construir_el_hijo(
     assert dr.summary == "input_files requires background mode (wait=false)."
 
 
-async def test_input_files_vacio_se_comporta_como_ausente() -> None:
+async def test_empty_input_files_behaves_as_absent() -> None:
     """REQ-BGW-11 S3: ``[]`` no es un pedido; ni siquiera con wait=true falla."""
     tool, queue, _ = _make_async_tool()
 
@@ -1069,7 +1069,7 @@ async def test_input_files_vacio_se_comporta_como_ausente() -> None:
     assert DelegationResult.model_validate_json(result.output).status == "success"
 
 
-async def test_input_files_se_pasa_a_la_cola_en_el_orden_pedido() -> None:
+async def test_input_files_passed_to_queue_in_requested_order() -> None:
     tool, queue, _ = _make_async_tool()
 
     await tool.execute(agent_id="researcher", task="x", input_files=["b/z.csv", "a/y.md"])
@@ -1077,7 +1077,7 @@ async def test_input_files_se_pasa_a_la_cola_en_el_orden_pedido() -> None:
     assert queue.enqueue.await_args.kwargs["input_files"] == ("b/z.csv", "a/y.md")
 
 
-async def test_input_files_como_string_suelto_es_una_lista_de_uno() -> None:
+async def test_input_files_as_single_string_is_list_of_one() -> None:
     """El LLM a veces manda el string en lugar de la lista; no se parte en caracteres."""
     tool, queue, _ = _make_async_tool()
 
@@ -1100,14 +1100,14 @@ async def test_input_files_como_string_suelto_es_una_lista_de_uno() -> None:
         ("input_file_copy_failed", "notas/a.md"),
     ],
 )
-async def test_input_files_rechazados_se_devuelven_como_failed_con_su_reason(
+async def test_rejected_input_files_returned_as_failed_with_reason(
     reason: str, path: str | None
 ) -> None:
     """REQ-BGW-12/13: cada rechazo de la cola llega al LLM con su ``reason`` estable, el
     mensaje del dominio como summary y la ruta ofensora en details. Nada se encola."""
-    excepcion = InputFilesRejected(reason, path)  # type: ignore[arg-type]
+    exception = InputFilesRejected(reason, path)  # type: ignore[arg-type]
     queue = MagicMock()
-    queue.enqueue = AsyncMock(side_effect=excepcion)
+    queue.enqueue = AsyncMock(side_effect=exception)
     tool, _, _ = _make_async_tool(queue=queue)
 
     result = await tool.execute(agent_id="researcher", task="x", input_files=["lo-que-sea"])
@@ -1116,11 +1116,11 @@ async def test_input_files_rechazados_se_devuelven_como_failed_con_su_reason(
     assert result.success is False
     assert dr.status == "failed"
     assert dr.reason == reason
-    assert dr.summary == str(excepcion)
+    assert dr.summary == str(exception)
     assert dr.details == path
 
 
-async def test_un_error_que_no_es_de_input_files_sigue_siendo_enqueue_failed() -> None:
+async def test_error_not_from_input_files_remains_enqueue_failed() -> None:
     queue = MagicMock()
     queue.enqueue = AsyncMock(side_effect=RuntimeError("cola rota"))
     tool, _, _ = _make_async_tool(queue=queue)
@@ -1130,9 +1130,9 @@ async def test_un_error_que_no_es_de_input_files_sigue_siendo_enqueue_failed() -
     assert DelegationResult.model_validate_json(result.output).reason == "enqueue_failed"
 
 
-async def test_queued_con_insumos_los_nombra_en_details() -> None:
+async def test_queued_with_inputs_names_them_in_details() -> None:
     """REQ-BGW-14 S1: los basenames copiados figuran en el resultado queued."""
-    dr = await _queued_con(
+    dr = await _queued_with(
         EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR, input_files=["a.md", "b.csv"])
     )
 
@@ -1140,8 +1140,8 @@ async def test_queued_con_insumos_los_nombra_en_details() -> None:
     assert "Input files copied there before it started: a.md, b.csv." in dr.details
 
 
-async def test_queued_sin_insumos_no_menciona_input_files() -> None:
-    dr = await _queued_con(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
+async def test_queued_without_inputs_does_not_mention_input_files() -> None:
+    dr = await _queued_with(EnqueuedTask(task_id="bg-1000", workdir=_WORKDIR))
 
     assert "Input files" not in (dr.details or "")
 
@@ -1163,7 +1163,7 @@ def _make_tool_with_targets(allowed: list[str]) -> DelegateTool:
     )
 
 
-def test_schema_declara_enum_con_los_targets_permitidos():
+def test_schema_declares_enum_with_allowed_targets():
     """El LLM no tiene otra fuente para saber qué agent_ids existen: el schema
     per-instancia declara `enum` + la lista en la description. Caso real: sin
     esto el modelo inventó 'research-analyst' y abandonó la delegación."""
@@ -1174,7 +1174,7 @@ def test_schema_declara_enum_con_los_targets_permitidos():
     assert "coder, deep_research" in agent_id_schema["description"]
 
 
-def test_schema_de_clase_no_se_contamina_entre_instancias():
+def test_class_schema_not_polluted_between_instances():
     """El schema especializado es del la instancia — la clase (y otras
     instancias con otra allow-list) no deben verse afectadas."""
     tool_a = _make_tool_with_targets(["deep_research"])
@@ -1185,14 +1185,14 @@ def test_schema_de_clase_no_se_contamina_entre_instancias():
     assert tool_b.parameters_schema["properties"]["agent_id"]["enum"] == ["coder"]
 
 
-def test_schema_sin_allowlist_queda_generico():
+def test_schema_without_allowlist_stays_generic():
     """allowed_targets vacío = sin restricción → schema de clase intacto, sin enum."""
     tool = _make_tool_with_targets([])
 
     assert "enum" not in tool.parameters_schema["properties"]["agent_id"]
 
 
-async def test_error_target_not_allowed_lista_los_targets_validos():
+async def test_error_target_not_allowed_lists_valid_targets():
     """El error es auto-reparador: le dice al LLM qué targets SÍ existen para
     que el reintento inmediato acierte, en vez de un dead-end que lo hace
     abandonar la delegación."""
@@ -1206,7 +1206,7 @@ async def test_error_target_not_allowed_lista_los_targets_validos():
     assert "Retry" in dr.summary
 
 
-async def test_error_target_not_allowed_async_tambien_lista_targets():
+async def test_error_target_not_allowed_async_also_lists_targets():
     """Mismo mensaje auto-reparador en el path async (wait=False, default)."""
     tool = _make_tool_with_targets(["deep_research"])
 
@@ -1240,8 +1240,8 @@ def _dr(result: ToolResult) -> DelegationResult:
     return DelegationResult.model_validate_json(result.output)
 
 
-class TestEsquemaDeResume:
-    def test_resume_es_un_string_opcional_descrito_en_ingles(self) -> None:
+class TestResumeSchema:
+    def test_resume_is_optional_string_described_in_english(self) -> None:
         prop = DelegateTool.parameters_schema["properties"]["resume"]
 
         assert prop["type"] == "string"
@@ -1250,24 +1250,24 @@ class TestEsquemaDeResume:
         assert "needs_input" in prop["description"]
         assert "\n" not in prop["description"]
 
-    def test_agent_id_dice_que_no_hace_falta_con_resume(self) -> None:
+    def test_agent_id_say_no_do_needed_with_resume(self) -> None:
         desc = DelegateTool.parameters_schema["properties"]["agent_id"]["description"]
 
         assert "Required unless resume is set" in desc
 
-    def test_la_allowlist_conserva_la_aclaracion_de_resume_en_agent_id(self) -> None:
+    def test_allowlist_keeps_resume_clarification_in_agent_id(self) -> None:
         tool = _make_tool_with_targets(["coder", "deep_research"])
 
         desc = tool.parameters_schema["properties"]["agent_id"]["description"]
         assert "Must be one of: coder, deep_research." in desc
         assert "Required unless resume is set" in desc
 
-    def test_la_descripcion_del_tool_sigue_siendo_texto_plano_y_menciona_resume(self) -> None:
+    def test_tool_description_remains_plain_text_and_mentions_resume(self) -> None:
         assert "\n" not in DelegateTool.description
         assert "`" not in DelegateTool.description
         assert "resume" in DelegateTool.description
 
-    async def test_el_registry_no_rechaza_un_resume_sin_agent_id(self) -> None:
+    async def test_registry_does_not_reject_resume_without_agent_id(self) -> None:
         from inaki.tools.registry import ToolRegistry
 
         tool, queue = _resume_tool()
@@ -1280,8 +1280,8 @@ class TestEsquemaDeResume:
         queue.resume.assert_awaited_once()
 
 
-class TestAgentIdSinResume:
-    async def test_sin_agent_id_ni_resume_falla_pidiendo_agent_id(self) -> None:
+class TestAgentIdWithoutResume:
+    async def test_without_agent_id_or_resume_fails_asking_for_agent_id(self) -> None:
         tool, queue = _resume_tool()
 
         res = await tool.execute(task="hacé algo")
@@ -1294,14 +1294,14 @@ class TestAgentIdSinResume:
         queue.enqueue.assert_not_awaited()
         queue.resume.assert_not_awaited()
 
-    async def test_agent_id_vacio_cuenta_como_ausente(self) -> None:
+    async def test_agent_id_empty_count_as_absent(self) -> None:
         tool, _ = _resume_tool()
 
         res = await tool.execute(agent_id="  ", task="hacé algo")
 
         assert _dr(res).reason == "agent_id_required"
 
-    async def test_con_wait_true_tambien_exige_agent_id(self) -> None:
+    async def test_with_wait_true_require_agent_id(self) -> None:
         tool, _ = _resume_tool()
 
         res = await tool.execute(task="hacé algo", wait=True)
@@ -1309,8 +1309,8 @@ class TestAgentIdSinResume:
         assert _dr(res).reason == "agent_id_required"
 
 
-class TestResumeFeliz:
-    async def test_resumed_es_success_con_iteraciones_y_aviso_del_bg(self) -> None:
+class TestHappyResume:
+    async def test_resumed_is_success_with_iterations_and_bg_warning(self) -> None:
         tool, queue = _resume_tool()
 
         res = await tool.execute(resume="bg-7", task="  la respuesta  ")
@@ -1324,7 +1324,7 @@ class TestResumeFeliz:
         assert "[bg-N] message" in (dr.details or "")
         queue.enqueue.assert_not_awaited()
 
-    async def test_pasa_caller_respuesta_y_allowlist_a_la_cola(self) -> None:
+    async def test_passes_caller_response_and_allowlist_to_queue(self) -> None:
         tool, queue = _resume_tool(allowed=["researcher", "coder"])
 
         await tool.execute(resume="bg-7", task="la respuesta", agent_id="researcher")
@@ -1337,7 +1337,7 @@ class TestResumeFeliz:
             allowed_targets=["researcher", "coder"],
         )
 
-    async def test_sin_agent_id_el_target_va_en_none(self) -> None:
+    async def test_without_agent_id_target_is_none(self) -> None:
         tool, queue = _resume_tool()
 
         await tool.execute(resume="bg-7", task="la respuesta")
@@ -1345,14 +1345,14 @@ class TestResumeFeliz:
         assert queue.resume.await_args.kwargs["target_agent_id"] is None
         assert queue.resume.await_args.kwargs["allowed_targets"] == _ALLOWED_TARGETS
 
-    async def test_no_construye_el_hijo(self) -> None:
+    async def test_does_not_build_child(self) -> None:
         tool, _ = _resume_tool()
 
         await tool.execute(resume="bg-7", task="la respuesta")
 
         tool._build_child.assert_not_called()  # type: ignore[attr-defined]
 
-    async def test_el_id_se_normaliza_sin_espacios(self) -> None:
+    async def test_id_is_normalized_without_spaces(self) -> None:
         tool, queue = _resume_tool()
 
         await tool.execute(resume="  bg-7 ", task="la respuesta")
@@ -1360,7 +1360,7 @@ class TestResumeFeliz:
         assert queue.resume.await_args.args[0] == "bg-7"
 
 
-class TestResumeRechazosLocales:
+class TestResumeLocalRejections:
     """REQ-RES-6: rechazos con reason estable, SIN tocar la cola (la task sigue como estaba)."""
 
     @pytest.mark.parametrize(
@@ -1373,7 +1373,7 @@ class TestResumeRechazosLocales:
             ({"task": "   \n "}, "resume_answer_empty"),
         ],
     )
-    async def test_cada_rechazo_tiene_su_reason_y_no_toca_la_cola(
+    async def test_each_rejection_have_reason_no_touch_tail(
         self, kwargs: dict, reason: str
     ) -> None:
         tool, queue = _resume_tool()
@@ -1389,7 +1389,7 @@ class TestResumeRechazosLocales:
         queue.resume.assert_not_awaited()
         queue.enqueue.assert_not_awaited()
 
-    async def test_input_files_vacio_no_es_un_pedido(self) -> None:
+    async def test_empty_input_files_is_not_a_request(self) -> None:
         tool, queue = _resume_tool()
 
         res = await tool.execute(resume="bg-7", task="la respuesta", input_files=[])
@@ -1397,7 +1397,7 @@ class TestResumeRechazosLocales:
         assert res.success is True
         queue.resume.assert_awaited_once()
 
-    async def test_sin_cola_falla_con_background_delegation_unavailable(self) -> None:
+    async def test_without_queue_fails_with_background_delegation_unavailable(self) -> None:
         tool = DelegateTool(
             allowed_targets=_ALLOWED_TARGETS,
             build_child=MagicMock(),
@@ -1412,7 +1412,7 @@ class TestResumeRechazosLocales:
 
         assert _dr(res).reason == "background_delegation_unavailable"
 
-    async def test_una_excepcion_de_la_cola_no_se_propaga(self) -> None:
+    async def test_queue_exception_does_not_propagate(self) -> None:
         tool, queue = _resume_tool()
         queue.resume = AsyncMock(side_effect=RuntimeError("boom"))
 
@@ -1424,7 +1424,7 @@ class TestResumeRechazosLocales:
         assert "RuntimeError" in dr.summary
 
 
-class TestResumeOutcomesNoFelices:
+class TestResumeUnhappyOutcomes:
     """REQ-RES-6/7: todo outcome distinto de ``resumed`` es ``failed`` con reason = outcome."""
 
     @pytest.mark.parametrize(
@@ -1442,7 +1442,7 @@ class TestResumeOutcomesNoFelices:
             ResumeOutcome(outcome="unavailable", task_id="bg-7", detail="try again later"),
         ],
     )
-    async def test_reason_es_el_nombre_del_outcome(self, outcome: ResumeOutcome) -> None:
+    async def test_reason_is_the_outcome_name(self, outcome: ResumeOutcome) -> None:
         tool, _ = _resume_tool(outcome)
 
         res = await tool.execute(resume=outcome.task_id, task="la respuesta")
@@ -1454,29 +1454,29 @@ class TestResumeOutcomesNoFelices:
         assert res.error == outcome.outcome
         assert dr.summary
 
-    async def test_not_found_dice_que_ya_no_la_tiene_sin_afirmar_inexistencia(self) -> None:
+    async def test_not_found_says_no_longer_has_it_without_asserting_nonexistence(self) -> None:
         tool, _ = _resume_tool(ResumeOutcome(outcome="not_found", task_id="bg-7"))
 
         res = await tool.execute(resume="bg-7", task="x")
 
-        texto = _dr(res).summary
-        assert "I no longer have bg-7" in texto
-        for prohibido in ("doesn't exist", "does not exist", "never existed"):
-            assert prohibido not in texto
+        text = _dr(res).summary
+        assert "I no longer have bg-7" in text
+        for forbidden in ("doesn't exist", "does not exist", "never existed"):
+            assert forbidden not in text
 
-    async def test_not_found_de_un_bg_m_usa_el_detalle_de_la_cola(self) -> None:
+    async def test_not_found_of_bg_m_uses_queue_detail(self) -> None:
         tool, _ = _resume_tool(
             ResumeOutcome(outcome="not_found", task_id="bg-m3", detail="it has no durable record")
         )
 
         res = await tool.execute(resume="bg-m3", task="x")
 
-        texto = _dr(res).summary
-        assert "no durable record" in texto
-        assert "I no longer have" not in texto
-        assert "exist" not in texto
+        text = _dr(res).summary
+        assert "no durable record" in text
+        assert "I no longer have" not in text
+        assert "exist" not in text
 
-    async def test_not_awaiting_nombra_el_estado(self) -> None:
+    async def test_not_awaiting_names_the_state(self) -> None:
         tool, _ = _resume_tool(
             ResumeOutcome(outcome="not_awaiting", task_id="bg-7", status="running")
         )
@@ -1485,7 +1485,7 @@ class TestResumeOutcomesNoFelices:
 
         assert "running" in _dr(res).summary
 
-    async def test_transcript_incomplete_sugiere_delegar_de_nuevo_con_la_respuesta(self) -> None:
+    async def test_transcript_incomplete_suggests_delegating_again_with_the_answer(self) -> None:
         tool, _ = _resume_tool(
             ResumeOutcome(
                 outcome="transcript_incomplete", task_id="bg-7", detail="seq is not contiguous"
@@ -1499,7 +1499,7 @@ class TestResumeOutcomesNoFelices:
         assert "delegate again including the answer" in dr.summary
         assert "seq is not contiguous" in (dr.details or dr.summary)
 
-    async def test_target_mismatch_dice_cual_es_el_target_de_la_fila(self) -> None:
+    async def test_target_mismatch_says_which_is_the_row_target(self) -> None:
         tool, _ = _resume_tool(
             ResumeOutcome(outcome="target_mismatch", task_id="bg-7", target_agent_id="coder")
         )
@@ -1508,7 +1508,7 @@ class TestResumeOutcomesNoFelices:
 
         assert "coder" in _dr(res).summary
 
-    async def test_unavailable_usa_el_detalle(self) -> None:
+    async def test_unavailable_uses_the_detail(self) -> None:
         tool, _ = _resume_tool(
             ResumeOutcome(outcome="unavailable", task_id="bg-7", detail="try again later")
         )
@@ -1517,7 +1517,7 @@ class TestResumeOutcomesNoFelices:
 
         assert "try again later" in _dr(res).summary
 
-    async def test_ningun_texto_de_rechazo_promete_continuacion(self) -> None:
+    async def test_no_rejection_text_promises_continuation(self) -> None:
         tool, _ = _resume_tool(ResumeOutcome(outcome="no_iterations_left", task_id="bg-7"))
 
         res = await tool.execute(resume="bg-7", task="x")

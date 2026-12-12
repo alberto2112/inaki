@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from inaki.scheduler.domain.task import ShellExecPayload, WebhookPayload
 
 
-class _Ejecutable(Protocol):
+class _Executable(Protocol):
     """Un use case con ``execute()`` — el scheduler no conoce los de memoria, solo los dispara."""
 
     async def execute(self) -> str: ...
@@ -22,7 +22,7 @@ class _Ejecutable(Protocol):
 class ConsolidationDispatchAdapter:
     """Thin wrapper so the scheduler service doesn't import the use case directly."""
 
-    def __init__(self, use_case: _Ejecutable) -> None:
+    def __init__(self, use_case: _Executable) -> None:
         self._uc = use_case
 
     async def consolidate_all(self) -> str:
@@ -39,7 +39,7 @@ class ReconcileDispatchAdapter:
     """
 
     # Mapping (no dict): covariante en el valor, así el container pasa su dict tipado.
-    def __init__(self, reconcilers: Mapping[str, _Ejecutable]) -> None:
+    def __init__(self, reconcilers: Mapping[str, _Executable]) -> None:
         self._reconcilers = reconcilers
 
     async def reconcile(self, agent_id: str) -> str:

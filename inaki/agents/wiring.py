@@ -17,7 +17,7 @@ from inaki.agents.delegation.background_tasks_tool import BackgroundTasksTool
 from inaki.agents.delegation.delegate_tool import DelegateTool, DelegationCaller
 from inaki.agents.delegation.ports import IBackgroundTaskStore
 from inaki.agents.delegation.sqlite_task_store import SQLiteBackgroundTaskStore
-from inaki.agents.delegation.workdirs import GestorDeWorkdirs
+from inaki.agents.delegation.workdirs import WorkdirManager
 from inaki.config import (
     SUBAGENT_DEFAULTS,
     AgentConfig,
@@ -54,13 +54,13 @@ def build_background_queue(
     result_sender: IChannelSender,
     store: IBackgroundTaskStore | None = None,
     workspaces: Mapping[str, Path] | None = None,
-    con_workdir: Iterable[str] = (),
+    with_workdir: Iterable[str] = (),
 ) -> BackgroundDelegationQueueAdapter:
     """Cola de delegaciones en background.
 
     ``store``: persistencia del estado y del transcript (``None`` = modo en memoria).
     ``workspaces``: ``caller_id`` → ``workspace.path`` de cada agente que puede delegar;
-    ``con_workdir``: los callers con ``delegation.grant_workdir``. Las decide el composition
+    ``with_workdir``: los callers con ``delegation.grant_workdir``. Las decide el composition
     root (esta cola es harness-global y los workspaces son per-agente). El gestor se arma
     SIEMPRE, aunque ningún caller tenga el flag: ``inspect`` y la poda lo usan igual sobre
     filas que pueden traer un workdir de una config anterior.
@@ -71,7 +71,7 @@ def build_background_queue(
         max_concurrent=3,
         result_sender=result_sender,
         store=store,
-        workdirs=GestorDeWorkdirs(workspaces or {}, con_workdir),
+        workdirs=WorkdirManager(workspaces or {}, with_workdir),
     )
 
 
@@ -152,7 +152,7 @@ def build_background_tasks_tool(
     return BackgroundTasksTool(queue=queue, caller_agent_id=caller_agent_id)
 
 
-class _DescripcionDeAgente(Protocol):
+class _AgentDescription(Protocol):
     """Lo que la sección de descubrimiento necesita de un agente ya construido
     (fallback cuando el registry no tiene el delta crudo del target)."""
 
@@ -171,7 +171,7 @@ def build_discovery_section(
     sub_agent_ids: list[str] | None,
     *,
     get_sub_agent_raw: Callable[[str], dict | None] | None,
-    describir_agente: Callable[[str], _DescripcionDeAgente | None],
+    describe_agent: Callable[[str], _AgentDescription | None],
 ) -> str:
     """Sección del system prompt que lista los targets de delegación.
 
@@ -197,7 +197,7 @@ def build_discovery_section(
                 else "inherits this agent's full toolkit"
             )
         else:
-            target = describir_agente(target_id)
+            target = describe_agent(target_id)
             if target is None:
                 logger.debug(
                     "Agente '%s': target '%s' not found in registry — skipping in discovery",

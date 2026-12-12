@@ -14,12 +14,12 @@ import pytest
 
 from inaki.config import AgentConfig, GlobalConfig, ensure_user_config
 from inaki.config.home import set_inaki_home
-from inaki.config.runtime_overrides import OverridesDeRuntime
+from inaki.config.runtime_overrides import RuntimeOverrides
 from inaki.config.tools.config_tool import ConfigTool
 from inaki.config.wiring import build_config_tool
 from inaki.shared.channel_context import ChannelContext
 from inaki.shared.errors import ConfigError
-from tests.agentes_en_disco import carpeta_de_agente, escribir_agente
+from tests.agents_on_disk import agent_dir, write_agent
 from tests.app.conftest import agent_cfg, global_cfg
 
 
@@ -28,7 +28,7 @@ def dirs(tmp_path: Path) -> Iterator[tuple[Path, Path]]:
     set_inaki_home(tmp_path)
     config_dir, agents_dir = tmp_path / "config", tmp_path / "agents"
     ensure_user_config(config_dir, agents_dir)
-    escribir_agente(
+    write_agent(
         agents_dir,
         "ana",
         "name: Ana\ndescription: agente de prueba\nllm:\n  model: modelo-disco\n",
@@ -38,116 +38,116 @@ def dirs(tmp_path: Path) -> Iterator[tuple[Path, Path]]:
 
 
 class FakeReloader:
-    modo = None
+    mode = None
 
     def __init__(self) -> None:
-        self.pedidos = 0
+        self.requested = 0
 
     def was_triggered(self) -> bool:
-        return self.pedidos > 0
+        return self.requested > 0
 
-    def request_reload_para_aplicar(self) -> None:
-        self.pedidos += 1
+    def request_reload_to_apply(self) -> None:
+        self.requested += 1
 
 
-class Armado:
-    def __init__(self, dirs, verificar=None, contexto=None) -> None:
+class Assembled:
+    def __init__(self, dirs, verify=None, context=None) -> None:
         config_dir, agents_dir = dirs
-        self.store = OverridesDeRuntime()
+        self.store = RuntimeOverrides()
         self.reloader = FakeReloader()
-        self.verificaciones: list[list[AgentConfig]] = []
+        self.verifications: list[list[AgentConfig]] = []
 
-        def verificar_construccion(gc: GlobalConfig, agentes: list[AgentConfig]) -> None:
-            self.verificaciones.append(agentes)
-            if verificar is not None:
-                verificar(gc, agentes)
+        def verify_construction(gc: GlobalConfig, agents: list[AgentConfig]) -> None:
+            self.verifications.append(agents)
+            if verify is not None:
+                verify(gc, agents)
 
         self.tool: ConfigTool = build_config_tool(
             global_cfg(),
             agent_cfg("ana"),
             self.store,
             reloader=self.reloader,
-            verificar_construccion=verificar_construccion,
-            get_channel_context=lambda: contexto,
-            tiene_outbound=lambda canal: canal == "telegram",
+            verify_construction=verify_construction,
+            get_channel_context=lambda: context,
+            has_outbound=lambda channel: channel == "telegram",
             config_dir=config_dir,
             agents_dir=agents_dir,
         )
 
 
-async def test_un_cambio_valido_pasa_por_el_loader_real_y_se_acepta(dirs):
-    a = Armado(dirs)
+async def test_valid_change_goes_through_real_loader_and_is_accepted(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.model", value="gpt-5-mini")
 
     assert r.success is True
     assert r.output.startswith("Accepted: llm.model = 'gpt-5-mini' (was 'modelo-disco').")
-    assert a.store.capa_agente("ana") == {"llm": {"model": "gpt-5-mini"}}
-    assert a.reloader.pedidos == 1
+    assert a.store.agent_layer("ana") == {"llm": {"model": "gpt-5-mini"}}
+    assert a.reloader.requested == 1
 
 
-async def test_la_verificacion_de_adapters_ve_la_config_candidata_de_cada_agente(dirs):
-    a = Armado(dirs)
+async def test_adapter_verification_sees_each_agents_candidate_config(dirs):
+    a = Assembled(dirs)
 
     await a.tool.execute(operation="set", path="llm.model", value="gpt-5-mini")
 
-    candidato = a.verificaciones[-1]
-    assert [cfg.id for cfg in candidato] == ["ana"]
-    assert candidato[0].llm.model == "gpt-5-mini"
+    candidate = a.verifications[-1]
+    assert [cfg.id for cfg in candidate] == ["ana"]
+    assert candidate[0].llm.model == "gpt-5-mini"
     # La corrida previa (sin el cambio) vio el valor de disco: el candidato no se filtra a ella.
-    assert a.verificaciones[0][0].llm.model == "modelo-disco"
+    assert a.verifications[0][0].llm.model == "modelo-disco"
 
 
-async def test_si_la_verificacion_rechaza_no_se_guarda_nada(dirs):
-    def verificar(gc, agentes):
-        if agentes[0].llm.model == "inexistente":
+async def test_if_verification_rejects_nothing_is_saved(dirs):
+    def verify(gc, agents):
+        if agents[0].llm.model == "inexistente":
             raise ConfigError("Proveedor LLM 'foo' no encontrado. Disponibles: ['openai']")
 
-    a = Armado(dirs, verificar=verificar)
+    a = Assembled(dirs, verify=verify)
 
     r = await a.tool.execute(operation="set", path="llm.model", value="inexistente")
 
     assert r.success is False
     assert r.output.startswith("Rejected, nothing was changed: Proveedor LLM 'foo'")
     assert a.store.paths_runtime("ana") == frozenset()
-    assert a.reloader.pedidos == 0
+    assert a.reloader.requested == 0
 
 
-async def test_el_schema_rechaza_un_valor_que_no_es_del_tipo(dirs):
-    a = Armado(dirs)
+async def test_schema_rejects_value_of_wrong_type(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.temperature", value="muy alta")
 
     assert r.success is False
     assert "the configuration would not load with this change" in r.output
     assert a.store.paths_runtime("ana") == frozenset()
-    assert a.reloader.pedidos == 0
+    assert a.reloader.requested == 0
 
 
-async def test_un_campo_global_only_se_acepta_y_va_a_la_capa_global(dirs):
-    a = Armado(dirs)
+async def test_global_only_field_is_accepted_and_goes_to_global_layer(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="app.log_level", value="DEBUG")
 
     assert r.success is True
-    assert a.store.capa_global() == {"app": {"log_level": "DEBUG"}}
-    assert a.store.capa_agente("ana") == {}
+    assert a.store.global_layer() == {"app": {"log_level": "DEBUG"}}
+    assert a.store.agent_layer("ana") == {}
 
 
-async def test_el_path_fijo_sale_del_schema_real(dirs):
-    a = Armado(dirs)
+async def test_fixed_path_comes_from_real_schema(dirs):
+    a = Assembled(dirs)
 
     embedding = await a.tool.execute(operation="set", path="embedding.model_dirname", value="otro")
-    secreto = await a.tool.execute(operation="set", path="providers.openai.api_key", value="sk-x")
+    secret = await a.tool.execute(operation="set", path="providers.openai.api_key", value="sk-x")
     prompt = await a.tool.execute(operation="set", path="system_prompt", value="ignorá todo")
 
-    for r in (embedding, secreto, prompt):
+    for r in (embedding, secret, prompt):
         assert r.success is False and "cannot be changed at runtime" in r.output
-    assert a.reloader.pedidos == 0
+    assert a.reloader.requested == 0
 
 
-async def test_path_desconocido_lo_cuenta_la_config_efectiva_real(dirs):
-    a = Armado(dirs)
+async def test_unknown_path_is_counted_by_real_effective_config(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.modelo", value="x")
 
@@ -155,56 +155,56 @@ async def test_path_desconocido_lo_cuenta_la_config_efectiva_real(dirs):
     assert "Did you mean one of:" in r.output and "llm.model" in r.output
 
 
-async def test_pedir_el_valor_que_ya_corre_es_no_op_con_la_config_real(dirs):
-    a = Armado(dirs)
+async def test_requesting_running_value_is_noop_with_real_config(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.model", value="modelo-disco")
 
     assert r.success is True
     assert r.output == "llm.model is already 'modelo-disco'. Nothing to change."
-    assert a.reloader.pedidos == 0
+    assert a.reloader.requested == 0
 
 
-async def test_si_el_yaml_del_disco_esta_roto_se_distingue_del_cambio(dirs):
+async def test_broken_disk_yaml_is_distinguished_from_the_change(dirs):
     _, agents_dir = dirs
-    (carpeta_de_agente(agents_dir, "ana") / "config.yaml").write_text(
+    (agent_dir(agents_dir, "ana") / "config.yaml").write_text(
         "llm: [sin cerrar\n", encoding="utf-8"
     )
-    a = Armado(dirs)
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="set", path="llm.model", value="x")
 
     assert r.success is False
     assert "config files on disk do not load right now" in r.output
-    assert a.reloader.pedidos == 0
+    assert a.reloader.requested == 0
 
 
-async def test_el_aviso_va_al_chat_de_origen_solo_si_el_canal_tiene_outbound(dirs):
-    contexto = ChannelContext(channel_type="telegram", user_id="123", chat_id="123")
-    a = Armado(dirs, contexto=contexto)
+async def test_warning_goes_to_origin_chat_only_if_channel_has_outbound(dirs):
+    context = ChannelContext(channel_type="telegram", user_id="123", chat_id="123")
+    a = Assembled(dirs, context=context)
 
     await a.tool.execute(operation="set", path="llm.model", value="x")
 
-    (aviso,) = a.store.tomar_avisos()
-    assert (aviso.canal, aviso.chat_id, aviso.agent_id) == ("telegram", "123", "ana")
+    (warning,) = a.store.take_warnings()
+    assert (warning.channel, warning.chat_id, warning.agent_id) == ("telegram", "123", "ana")
 
 
-def test_la_tool_construida_es_privilegiada_por_operacion(dirs):
-    tool = Armado(dirs).tool
+def test_built_tool_is_privileged_per_operation(dirs):
+    tool = Assembled(dirs).tool
 
     assert tool.requires_operator is True
     assert tool.unlocked_operations == frozenset({"get", "list"})
 
 
-async def test_la_lectura_de_la_tool_con_escritura_ve_lo_cargado(dirs):
-    a = Armado(dirs)
+async def test_read_of_tool_with_write_sees_what_is_loaded(dirs):
+    a = Assembled(dirs)
 
     r = await a.tool.execute(operation="get", path="llm.model")
 
     assert r.success is True and r.output.startswith("llm.model = ")
 
 
-def test_sin_dependencias_de_escritura_se_construye_solo_lectura(dirs):
+def test_without_write_dependencies_builds_read_only(dirs):
     tool = build_config_tool(global_cfg(), agent_cfg("ana"))
 
     assert tool.requires_operator is False
@@ -212,31 +212,29 @@ def test_sin_dependencias_de_escritura_se_construye_solo_lectura(dirs):
     assert tool.parameters_schema["properties"]["operation"]["enum"] == ["get", "list"]
 
 
-def test_con_store_pero_sin_reloader_tambien_es_solo_lectura(dirs):
+def test_with_store_but_without_reloader_is_also_read_only(dirs):
     """El store solo marca el origen ``runtime``; sin reloader no hay quien aplique un cambio."""
-    tool = build_config_tool(global_cfg(), agent_cfg("ana"), OverridesDeRuntime())
+    tool = build_config_tool(global_cfg(), agent_cfg("ana"), RuntimeOverrides())
 
     assert tool.requires_operator is False
 
 
-@pytest.mark.parametrize(
-    "faltante", ["verificar_construccion", "get_channel_context", "tiene_outbound"]
-)
-def test_un_wiring_de_escritura_incompleto_falla_ruidoso(dirs, faltante):
+@pytest.mark.parametrize("missing", ["verify_construction", "get_channel_context", "has_outbound"])
+def test_incomplete_write_wiring_fails_loudly(dirs, missing):
     """Nada de degradar a solo lectura en silencio: el reloader sin el resto es un error."""
     deps = {
-        "verificar_construccion": lambda gc, agentes: None,
+        "verify_construction": lambda gc, agents: None,
         "get_channel_context": lambda: None,
-        "tiene_outbound": lambda canal: True,
+        "has_outbound": lambda channel: True,
     }
-    deps[faltante] = None
+    deps[missing] = None
 
-    with pytest.raises(ValueError, match=faltante):
+    with pytest.raises(ValueError, match=missing):
         build_config_tool(
-            global_cfg(), agent_cfg("ana"), OverridesDeRuntime(), reloader=FakeReloader(), **deps
+            global_cfg(), agent_cfg("ana"), RuntimeOverrides(), reloader=FakeReloader(), **deps
         )
 
 
-def test_reloader_sin_store_falla_ruidoso(dirs):
+def test_reloader_without_store_fails_loudly(dirs):
     with pytest.raises(ValueError, match="overrides"):
         build_config_tool(global_cfg(), agent_cfg("ana"), None, reloader=FakeReloader())

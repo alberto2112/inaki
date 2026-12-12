@@ -21,18 +21,18 @@ import json
 import logging
 from typing import Any
 
-from inaki.identity.domain.token import OrigenToken, TokenGenerado
+from inaki.identity.domain.token import TokenOrigin, GeneratedToken
 from inaki.identity.use_cases.manage_users import ManageUsersUseCase
-from inaki.kernel.domain.identity import Rol
+from inaki.kernel.domain.identity import UserRole
 from inaki.kernel.ports.channel_port import IChannelSender
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.shared.channel_context import TurnScope, current_turn_scope
-from inaki.shared.errors import UsuarioNoEncontradoError, UsuarioYaExisteError
-from inaki.shared.identity import CANAL_USUARIO
+from inaki.shared.errors import UserNotFoundError, UserAlreadyExistsError
+from inaki.shared.identity import USER_CHANNEL
 
 logger = logging.getLogger(__name__)
 
-_OPERACIONES = [
+_OPERATIONS = [
     "add",
     "token",
     "token_propio",
@@ -45,18 +45,18 @@ _OPERACIONES = [
     "rename",
     "revoke",
 ]
-_REMITE_A_CLI = "Usá `inaki users token <id>` desde la terminal."
+_REFER_TO_CLI = "Usá `inaki users token <id>` desde la terminal."
 
 
-class _Rechazo(Exception):
+class _Rejection(Exception):
     """Operación rechazada antes de tocar nada; el mensaje es apto para el modelo."""
 
 
-def _es_verdadero(valor: Any) -> bool:
+def _is_true(value: Any) -> bool:
     """Booleano del LLM: ``True`` o el texto ``"true"``; ``"false"`` NO es verdadero."""
-    if isinstance(valor, str):
-        return valor.strip().lower() == "true"
-    return valor is True
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
 
 
 class UsersTool(ITool):
@@ -81,7 +81,7 @@ class UsersTool(ITool):
     parameters_schema = {
         "type": "object",
         "properties": {
-            "operation": {"type": "string", "enum": _OPERACIONES},
+            "operation": {"type": "string", "enum": _OPERATIONS},
             "usuario_id": {
                 "type": "string",
                 "description": "User slug (a-z, 0-9, '-'). Not used by 'token_propio'.",
@@ -93,7 +93,7 @@ class UsersTool(ITool):
                 "items": {"type": "string"},
                 "description": "Allowed agent ids; omitted or empty means all agents.",
             },
-            "rol": {"type": "string", "enum": [r.value for r in Rol]},
+            "rol": {"type": "string", "enum": [r.value for r in UserRole]},
             "canal": {"type": "string", "description": "'unlink': channel name."},
             "id_externo": {"type": "string", "description": "'unlink': id in that channel."},
         },
@@ -111,77 +111,77 @@ class UsersTool(ITool):
         self._agent_id = agent_id
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        operacion = self.operation_of(kwargs)
+        operation = self.operation_of(kwargs)
         try:
-            if operacion == "token_propio":
-                return await self._token_propio()
-            if operacion == "add":
+            if operation == "token_propio":
+                return await self._own_token()
+            if operation == "add":
                 return await self._add(kwargs)
-            if operacion == "token":
-                return await self._token_de_otro(kwargs)
-            if operacion == "list":
-                return self._ok([_usuario(u) for u in await self._manage.list()])
-            if operacion == "show":
-                return self._ok(_usuario(await self._manage.show(self._id(kwargs))))
-            if operacion == "links":
-                vinculos = await self._manage.links(self._id(kwargs))
-                return self._ok([v.model_dump(mode="json") for v in vinculos])
-            if operacion == "unlink":
-                borrado = await self._manage.unlink(
-                    self._requerido(kwargs, "canal"), self._requerido(kwargs, "id_externo")
+            if operation == "token":
+                return await self._other_user_token(kwargs)
+            if operation == "list":
+                return self._ok([_user(u) for u in await self._manage.list()])
+            if operation == "show":
+                return self._ok(_user(await self._manage.show(self._id(kwargs))))
+            if operation == "links":
+                links = await self._manage.links(self._id(kwargs))
+                return self._ok([_link(v) for v in links])
+            if operation == "unlink":
+                deletion = await self._manage.unlink(
+                    self._required(kwargs, "canal"), self._required(kwargs, "id_externo")
                 )
-                return self._ok({"unlinked": borrado})
-            if operacion == "role":
-                await self._manage.role(self._id(kwargs), Rol(self._requerido(kwargs, "rol")))
+                return self._ok({"unlinked": deletion})
+            if operation == "role":
+                await self._manage.role(self._id(kwargs), UserRole(self._required(kwargs, "rol")))
                 return self._ok({"updated": True})
-            if operacion == "agents":
+            if operation == "agents":
                 await self._manage.agents(self._id(kwargs), kwargs.get("agentes"))
                 return self._ok({"updated": True})
-            if operacion == "rename":
-                await self._manage.rename(self._id(kwargs), self._requerido(kwargs, "nombre"))
+            if operation == "rename":
+                await self._manage.rename(self._id(kwargs), self._required(kwargs, "nombre"))
                 return self._ok({"updated": True})
-            if operacion == "revoke":
+            if operation == "revoke":
                 await self._manage.revoke(self._id(kwargs))
                 return self._ok({"revoked": True})
-            return self._fail(f"Operación desconocida: {operacion!r}.", retryable=False)
-        except _Rechazo as exc:
+            return self._fail(f"Operación desconocida: {operation!r}.", retryable=False)
+        except _Rejection as exc:
             return self._fail(str(exc), retryable=False)
-        except (UsuarioNoEncontradoError, UsuarioYaExisteError, ValueError) as exc:
+        except (UserNotFoundError, UserAlreadyExistsError, ValueError) as exc:
             return self._fail(str(exc), retryable=False)
 
     # -- operaciones que emiten un token ------------------------------------------------
 
-    async def _token_propio(self) -> ToolResult:
-        scope = self._conversacion_viva()
-        identidad = scope.clave_de_identidad
-        if identidad.channel != CANAL_USUARIO:
-            raise _Rechazo(
+    async def _own_token(self) -> ToolResult:
+        scope = self._live_conversation()
+        identity = scope.identity_key
+        if identity.channel != USER_CHANNEL:
+            raise _Rejection(
                 "El token propio solo se pide en un chat privado con un usuario vinculado."
             )
-        usuario_id = identidad.chat_id
-        token = await self._manage.token(usuario_id, origen=OrigenToken.AUTOSERVICIO)
-        await self._entregar(token, scope, para=usuario_id)
-        return self._ok({"sent": True, "usuario_id": usuario_id})
+        user_id = identity.chat_id
+        token = await self._manage.token(user_id, source=TokenOrigin.SELF_SERVICE)
+        await self._deliver(token, scope, for_target=user_id)
+        return self._ok({"sent": True, "usuario_id": user_id})
 
     async def _add(self, kwargs: dict[str, Any]) -> ToolResult:
-        scope = self._conversacion_viva()
-        usuario, token = await self._manage.add(
+        scope = self._live_conversation()
+        user, token = await self._manage.add(
             self._id(kwargs),
-            nombre=kwargs.get("nombre") or None,
-            operador=_es_verdadero(kwargs.get("operator")),
-            agentes=kwargs.get("agentes"),
+            name=kwargs.get("nombre") or None,
+            operator=_is_true(kwargs.get("operator")),
+            agents=kwargs.get("agentes"),
         )
-        await self._entregar(token, scope, para=usuario.id)
-        return self._ok({"sent": True, "usuario_id": usuario.id})
+        await self._deliver(token, scope, for_target=user.id)
+        return self._ok({"sent": True, "usuario_id": user.id})
 
-    async def _token_de_otro(self, kwargs: dict[str, Any]) -> ToolResult:
-        scope = self._conversacion_viva()
-        usuario_id = self._id(kwargs)
-        token = await self._manage.token(usuario_id)
-        await self._entregar(token, scope, para=usuario_id)
-        return self._ok({"sent": True, "usuario_id": usuario_id})
+    async def _other_user_token(self, kwargs: dict[str, Any]) -> ToolResult:
+        scope = self._live_conversation()
+        user_id = self._id(kwargs)
+        token = await self._manage.token(user_id)
+        await self._deliver(token, scope, for_target=user_id)
+        return self._ok({"sent": True, "usuario_id": user_id})
 
-    def _conversacion_viva(self) -> TurnScope:
+    def _live_conversation(self) -> TurnScope:
         """El scope del turno, solo si su conversación tiene outbound para entregar."""
         scope = current_turn_scope()
         if (
@@ -189,64 +189,64 @@ class UsersTool(ITool):
             or not scope.chat_id
             or not self._sender.is_conversational(scope.channel, self._agent_id)
         ):
-            raise _Rechazo(
+            raise _Rejection(
                 "No hay una conversación por la que entregar el token de forma segura. "
-                + _REMITE_A_CLI
+                + _REFER_TO_CLI
             )
         return scope
 
-    async def _entregar(self, token: TokenGenerado, scope: TurnScope, *, para: str) -> None:
+    async def _deliver(self, token: GeneratedToken, scope: TurnScope, *, for_target: str) -> None:
         """Manda el token por la conversación; si no se prueba la entrega, lo invalida."""
-        destino = f"{scope.channel}:{scope.chat_id}"
-        texto = (
-            f"Token de registro para '{para}': {token.mostrar()}\n"
-            f"Canjealo en la puerta a vincular con /start {token.mostrar()}"
+        target = f"{scope.channel}:{scope.chat_id}"
+        text = (
+            f"Token de registro para '{for_target}': {token.display()}\n"
+            f"Canjealo en la puerta a vincular con /start {token.display()}"
         )
         try:
-            resultado = await self._sender.send_message(
-                destino, texto, agent_id=self._agent_id, record_history=False
+            result = await self._sender.send_message(
+                target, text, agent_id=self._agent_id, record_history=False
             )
         except Exception as exc:
-            await self._invalidar(token)
+            await self._invalidate(token)
             logger.error(
                 "No se pudo entregar el token de '%s' por %s (%s); quedó invalidado.",
-                para,
-                destino,
+                for_target,
+                target,
                 type(exc).__name__,
             )
-            raise _Rechazo(
-                "No se pudo entregar el token; quedó invalidado. " + _REMITE_A_CLI
+            raise _Rejection(
+                "No se pudo entregar el token; quedó invalidado. " + _REFER_TO_CLI
             ) from None
-        if resultado.resolved_target != resultado.original_target:
-            await self._invalidar(token)
+        if result.resolved_target != result.original_target:
+            await self._invalidate(token)
             logger.error(
                 "El token de '%s' no llegó a la conversación %s (resolvió a %s); quedó invalidado.",
-                para,
-                destino,
-                resultado.resolved_target,
+                for_target,
+                target,
+                result.resolved_target,
             )
-            raise _Rechazo(
+            raise _Rejection(
                 "No se pudo entregar el token por la conversación; quedó invalidado. "
-                + _REMITE_A_CLI
+                + _REFER_TO_CLI
             )
 
-    async def _invalidar(self, token: TokenGenerado) -> None:
+    async def _invalidate(self, token: GeneratedToken) -> None:
         try:
-            await self._manage.invalidar(token)
+            await self._manage.invalidate(token)
         except Exception:
             logger.exception("No se pudo invalidar un token no entregado (expirará solo).")
 
     # -- helpers ------------------------------------------------------------------------
 
     @staticmethod
-    def _requerido(kwargs: dict[str, Any], campo: str) -> str:
-        valor = str(kwargs.get(campo) or "").strip()
-        if not valor:
-            raise _Rechazo(f"'{campo}' es requerido.")
-        return valor
+    def _required(kwargs: dict[str, Any], field: str) -> str:
+        value = str(kwargs.get(field) or "").strip()
+        if not value:
+            raise _Rejection(f"'{field}' es requerido.")
+        return value
 
     def _id(self, kwargs: dict[str, Any]) -> str:
-        return self._requerido(kwargs, "usuario_id")
+        return self._required(kwargs, "usuario_id")
 
     def _ok(self, payload: Any) -> ToolResult:
         return ToolResult(
@@ -263,8 +263,32 @@ class UsersTool(ITool):
         )
 
 
-def _usuario(usuario: Any) -> dict[str, Any]:
-    datos = usuario.model_dump(mode="json")
-    if usuario.agentes is not None:
-        datos["agentes"] = sorted(usuario.agentes)
-    return datos
+# Claves de salida de la tool: el LLM las ve (y el historial las guarda), así que son
+# contrato y no siguen el nombre de los campos del dominio.
+_USER_KEYS = {
+    "id": "id",
+    "name": "nombre",
+    "role": "rol",
+    "agents": "agentes",
+    "created_at": "creado_en",
+    "revoked_at": "revocado_en",
+}
+_LINK_KEYS = {
+    "channel": "canal",
+    "external_id": "id_externo",
+    "user_id": "usuario_id",
+    "label": "etiqueta",
+    "created_at": "creado_en",
+    "relabeled_at": "reetiquetado_en",
+}
+
+
+def _user(user: Any) -> dict[str, Any]:
+    data = user.model_dump(mode="json")
+    if user.agents is not None:
+        data["agents"] = sorted(user.agents)
+    return {_USER_KEYS[k]: v for k, v in data.items()}
+
+
+def _link(link: Any) -> dict[str, Any]:
+    return {_LINK_KEYS[k]: v for k, v in link.model_dump(mode="json").items()}

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from inaki.channels.telegram.ports import TelegramChannelSettings
-from tests.channels.telegram.conftest import GateAbierto
+from tests.channels.telegram.conftest import OpenGate
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def mock_container() -> MagicMock:
     container = MagicMock()
     container.consolidate_memory.execute = AsyncMock(return_value="2 recuerdos extraídos")
     container.history.clear_history = AsyncMock(return_value=None)
-    container.identity_gate = GateAbierto(operadores=("12345",), desvinculados=("99999", "999"))
+    container.identity_gate = OpenGate(operators=("12345",), unlinked=("99999", "999"))
     return container
 
 
@@ -54,7 +54,7 @@ def _make_update() -> MagicMock:
     return update
 
 
-async def test_cmd_new_consolida_antes_de_limpiar(bot, mock_container) -> None:
+async def test_cmd_new_consolidates_before_clearing(bot, mock_container) -> None:
     """El orden es consolidar → limpiar; ambos se ejecutan en el happy path."""
     order: list[str] = []
 
@@ -73,7 +73,7 @@ async def test_cmd_new_consolida_antes_de_limpiar(bot, mock_container) -> None:
     assert order == ["consolidate", "clear"]
 
 
-async def test_cmd_new_limpia_scope_del_chat(bot, mock_container) -> None:
+async def test_cmd_new_clears_chat_scope(bot, mock_container) -> None:
     """El clear apunta al chat actual, no a todo el agente."""
     await bot._commands.cmd_new(_make_update(), MagicMock())
 
@@ -83,7 +83,7 @@ async def test_cmd_new_limpia_scope_del_chat(bot, mock_container) -> None:
     )
 
 
-async def test_cmd_new_aborta_clear_si_consolidacion_falla(bot, mock_container) -> None:
+async def test_cmd_new_aborts_clear_if_consolidation_fails(bot, mock_container) -> None:
     """Si consolidate explota, NO se limpia el historial (protección de datos)."""
     mock_container.consolidate_memory.execute.side_effect = RuntimeError("LLM caído")
 
@@ -92,7 +92,7 @@ async def test_cmd_new_aborta_clear_si_consolidacion_falla(bot, mock_container) 
     mock_container.history.clear_history.assert_not_awaited()
 
 
-async def test_cmd_new_sin_consolidador_limpia_igual(bot, mock_container) -> None:
+async def test_cmd_new_without_consolidator_clears_anyway(bot, mock_container) -> None:
     """Sin use case de consolidación disponible, igual limpia el chat."""
     mock_container.consolidate_memory = None
 

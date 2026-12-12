@@ -161,16 +161,16 @@ class AgentContext(BaseModel):
 
         if self.knowledge_chunks:
             # Agrupar por source_id manteniendo el orden de aparición
-            grupos: dict[str, list[KnowledgeChunk]] = {}
+            groups: dict[str, list[KnowledgeChunk]] = {}
             for chunk in self.knowledge_chunks:
-                grupos.setdefault(chunk.source_id, []).append(chunk)
+                groups.setdefault(chunk.source_id, []).append(chunk)
 
-            bloque = "\n## Relevant Knowledge\n"
-            for source_id, fragmentos in grupos.items():
-                bloque += f"\n### {source_id}\n"
-                for fragmento in fragmentos:
-                    bloque += f"- [{fragmento.score:.2f}] {fragmento.content}\n"
-            sections.append(bloque)
+            knowledge_block = "\n## Relevant Knowledge\n"
+            for source_id, fragments in groups.items():
+                knowledge_block += f"\n### {source_id}\n"
+                for fragment in fragments:
+                    knowledge_block += f"- [{fragment.score:.2f}] {fragment.content}\n"
+            sections.append(knowledge_block)
 
         if extra_sections:
             for section in extra_sections:

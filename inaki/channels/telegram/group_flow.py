@@ -17,10 +17,10 @@ from telegram import Bot, Update, User
 from inaki.channels.telegram.message_mapper import (
     _safe_optional_str,
     compose_sender_identity,
-    dirigido_a,
+    addressed_to,
     extract_sender_name,
     format_group_message,
-    hay_destinatario_explicito,
+    has_explicit_recipient,
 )
 from inaki.channels.telegram.rate_limit import GroupRateLimit
 from inaki.channels.telegram.reactions import Reactions
@@ -73,9 +73,9 @@ class GroupFlow:
         # lo persistido sin turno (``listen``/``mention`` sin mención) como
         # contexto, pero eso no debe diluir el embedding del routing — e5 trunca
         # y se quedaría con lo más viejo. El flush la consume entera.
-        self.consultas: dict[str, list[str]] = {}
+        self.queries: dict[str, list[str]] = {}
 
-    def es_para_otro(self, message) -> bool:
+    def is_for_other(self, message) -> bool:
         """``True`` si el mensaje apunta a un destinatario concreto que NO es este bot.
 
         Reply a un bot ≡ mención implícita. Esos mensajes se descartan enteros (ni
@@ -83,11 +83,11 @@ class GroupFlow:
         """
         return bool(
             self.bot_username
-            and hay_destinatario_explicito(message)
-            and not dirigido_a(message, self.bot_username)
+            and has_explicit_recipient(message)
+            and not addressed_to(message, self.bot_username)
         )
 
-    def dispara_turno(self, message) -> bool:
+    def triggers_turn(self, message) -> bool:
         """Decide si un mensaje de grupo ya persistido dispara un turno del LLM.
 
         Persistir y disparar son dos decisiones: en ``listen`` y en ``mention``
@@ -108,7 +108,7 @@ class GroupFlow:
                 self._agent_id,
             )
             return False
-        return dirigido_a(message, self.bot_username)
+        return addressed_to(message, self.bot_username)
 
     async def handle_message(
         self, update: Update, user_input: str, chat_type: str, *, preformatted: bool = False
@@ -116,11 +116,11 @@ class GroupFlow:
         """Maneja mensajes de chats grupales según el behavior configurado.
 
         Flujo:
-        1. Descartar lo dirigido explícitamente a otro (``es_para_otro``).
+        1. Descartar lo dirigido explícitamente a otro (``is_for_other``).
         2. Persistir el mensaje en el historial via ``record_user_message`` —
            SIEMPRE, en los tres behaviors: lo que se dijo en el grupo es contexto
            aunque no dispare turno.
-        3. Si ``dispara_turno`` → ``disparar`` (reacción, rate limiter, flush).
+        3. Si ``triggers_turn`` → ``fire`` (reacción, rate limiter, flush).
 
         Args:
             preformatted: ``True`` cuando ``user_input`` ya viene formateado por
@@ -137,23 +137,23 @@ class GroupFlow:
         chat_id_str = str(chat.id)
 
         # La autorización del grupo (allowed_chat_ids) ya se resolvió upstream en
-        # ``CompuertaTelegram.admitir`` — todos los handlers de mensaje la
+        # ``TelegramGate.admit`` — todos los handlers de mensaje la
         # chequean antes de llegar acá. No se repite el check.
-        if self.es_para_otro(update.message):
+        if self.is_for_other(update.message):
             return
 
         if preformatted:
-            contenido_grupo = f"{extract_sender_name(update.message)} sent:\n{user_input}"
+            group_content = f"{extract_sender_name(update.message)} sent:\n{user_input}"
         else:
-            contenido_grupo = format_group_message(update.message)
+            group_content = format_group_message(update.message)
         await self._history.record_user_message(
-            contenido_grupo, channel="telegram", chat_id=chat_id_str
+            group_content, channel="telegram", chat_id=chat_id_str
         )
 
-        if self.dispara_turno(update.message):
-            await self.disparar(update, chat_type, consulta=contenido_grupo)
+        if self.triggers_turn(update.message):
+            await self.fire(update, chat_type, query=group_content)
 
-    async def disparar(self, update: Update, chat_type: str, *, consulta: str) -> None:
+    async def fire(self, update: Update, chat_type: str, *, query: str) -> None:
         """Dispara (o se suma a) el turno de grupo por un mensaje YA persistido.
 
         Lo llaman ``handle_message`` y los handlers de media (audio, foto), que
@@ -190,7 +190,7 @@ class GroupFlow:
         # todo lo persistido dispara (incluidos los broadcasts del ingress, que no
         # pasan por acá): el trailing batch entero ya ES la consulta.
         if self._behavior == "mention":
-            self.consultas.setdefault(chat_id_str, []).append(consulta)
+            self.queries.setdefault(chat_id_str, []).append(query)
         await self._reactions.react_group(update, "👀")
 
         if self._behavior == "autonomous" and self._rate_limit.enabled:
@@ -200,15 +200,15 @@ class GroupFlow:
                 # el mismo mensaje que levanta el cooldown ya puede responderse.
                 self._rate_limit.reset(chat_id_str)
 
-            enfriando = self._rate_limit.cooldown(chat_id_str)
-            if enfriando is not None:
+            cooling_down = self._rate_limit.cooldown(chat_id_str)
+            if cooling_down is not None:
                 logger.debug(
                     "Cooldown activo en grupo (agent=%s, chat_id=%s, consecutivas=%d, "
                     "retry_in=%.1fs)",
                     self._agent_id,
                     chat_id_str,
-                    enfriando.consecutive,
-                    enfriando.retry_in,
+                    cooling_down.consecutive,
+                    cooling_down.retry_in,
                 )
                 return
 
@@ -247,11 +247,11 @@ class GroupFlow:
         await asyncio.sleep(delay)
         # Sin consultas acumuladas (flush de un broadcast entrante) → ``None``: el
         # kernel deriva la query del trailing batch, como siempre.
-        consulta = "\n".join(self.consultas.pop(chat_id_str, [])) or None
-        respondio = await self._turns.run_group(
-            chat_id_str, chat_type, self.last_sender.get(chat_id_str, {}), consulta=consulta
+        query = "\n".join(self.queries.pop(chat_id_str, [])) or None
+        replied = await self._turns.run_group(
+            chat_id_str, chat_type, self.last_sender.get(chat_id_str, {}), query=query
         )
-        if respondio and self._behavior == "autonomous":
+        if replied and self._behavior == "autonomous":
             self._rate_limit.record_response(chat_id_str)
 
     async def resolve_bot_username(self, bot: Bot) -> User | None:

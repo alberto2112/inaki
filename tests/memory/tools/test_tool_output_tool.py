@@ -20,30 +20,30 @@ def store(tmp_path):
     return SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(tmp_path / "h.db")))
 
 
-async def _archivar(store: SQLiteHistoryStore, agent_id: str, ref: str, completo: str) -> None:
+async def _archive(store: SQLiteHistoryStore, agent_id: str, ref: str, full: str) -> None:
     await store.append(
         agent_id,
         Message(role=Role.TOOL, content="cabeza…cola", tool_call_id="call_1"),
         channel="telegram",
         chat_id="100",
-        full_output=ToolOutputArchive(ref=ref, content=completo),
+        full_output=ToolOutputArchive(ref=ref, content=full),
     )
 
 
-async def test_devuelve_el_output_completo_por_ref(store):
-    completo = 'HTML inútil\n{"exit": 0}'
-    await _archivar(store, "agent1", "abc123", completo)
+async def test_returns_full_output_by_ref(store):
+    full = 'HTML inútil\n{"exit": 0}'
+    await _archive(store, "agent1", "abc123", full)
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
     res = await tool.execute(ref="abc123")
 
     assert res.success is True
     assert '{"exit": 0}' in res.output
-    assert res.output.endswith(completo)
-    assert f"of {len(completo)}." in res.output
+    assert res.output.endswith(full)
+    assert f"of {len(full)}." in res.output
 
 
-async def test_el_load_solo_ve_el_content_truncado(store):
+async def test_load_only_sees_truncated_content(store):
     """El completo NUNCA entra al contexto por la ventana: solo por la tool."""
     await store.append(
         "agent1",
@@ -55,15 +55,15 @@ async def test_el_load_solo_ve_el_content_truncado(store):
         channel="telegram",
         chat_id="100",
     )
-    await _archivar(store, "agent1", "abc123", "X" * 5000)
+    await _archive(store, "agent1", "abc123", "X" * 5000)
 
-    mensajes = await store.load("agent1")
+    messages = await store.load("agent1")
 
-    assert [m.content for m in mensajes] == ["", "cabeza…cola"]
+    assert [m.content for m in messages] == ["", "cabeza…cola"]
 
 
-async def test_scopea_por_agent_id(store):
-    await _archivar(store, "agent2", "abc123", "secreto de otro agente")
+async def test_scopes_by_agent_id(store):
+    await _archive(store, "agent2", "abc123", "secreto de otro agente")
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
     res = await tool.execute(ref="abc123")
@@ -72,7 +72,7 @@ async def test_scopea_por_agent_id(store):
     assert "No stored output" in res.output
 
 
-async def test_ref_ausente_dice_no_lo_tengo_no_que_no_existio(store):
+async def test_missing_ref_says_not_have_it_not_that_it_never_existed(store):
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
     res = await tool.execute(ref="inexistente")
@@ -81,7 +81,7 @@ async def test_ref_ausente_dice_no_lo_tengo_no_que_no_existio(store):
     assert "proves NOTHING" in res.output
 
 
-async def test_sin_ref_falla_sin_reintento(store):
+async def test_without_ref_fails_without_retry(store):
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
     res = await tool.execute()
@@ -90,22 +90,22 @@ async def test_sin_ref_falla_sin_reintento(store):
     assert res.retryable is False
 
 
-async def test_pagina_los_outputs_largos(store):
-    completo = "A" * _PAGE_CHARS + "B" * 10
-    await _archivar(store, "agent1", "abc123", completo)
+async def test_paginates_long_outputs(store):
+    full = "A" * _PAGE_CHARS + "B" * 10
+    await _archive(store, "agent1", "abc123", full)
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
-    primera = await tool.execute(ref="abc123")
-    segunda = await tool.execute(ref="abc123", offset=_PAGE_CHARS)
+    first = await tool.execute(ref="abc123")
+    second = await tool.execute(ref="abc123", offset=_PAGE_CHARS)
 
-    assert "B" not in primera.output.splitlines()[1]
-    assert f"offset={_PAGE_CHARS}" in primera.output
-    assert segunda.output.splitlines()[1] == "B" * 10
-    assert "continues" not in segunda.output
+    assert "B" not in first.output.splitlines()[1]
+    assert f"offset={_PAGE_CHARS}" in first.output
+    assert second.output.splitlines()[1] == "B" * 10
+    assert "continues" not in second.output
 
 
-async def test_offset_fuera_de_rango(store):
-    await _archivar(store, "agent1", "abc123", "corto")
+async def test_offset_out_of_range(store):
+    await _archive(store, "agent1", "abc123", "corto")
     tool = ToolOutputTool(history=store, agent_id="agent1")
 
     res = await tool.execute(ref="abc123", offset=99)
@@ -113,10 +113,10 @@ async def test_offset_fuera_de_rango(store):
     assert res.success is False
 
 
-async def test_trim_purga_el_output_con_su_fila(store):
+async def test_trim_purges_output_with_its_row(store):
     """Retención acoplada: el completo vive y muere con la fila del historial."""
     await store.append("agent1", Message(role=Role.USER, content="viejo"), "telegram", "100")
-    await _archivar(store, "agent1", "abc123", "completo")
+    await _archive(store, "agent1", "abc123", "completo")
     await store.append("agent1", Message(role=Role.ASSISTANT, content="ok"), "telegram", "100")
     await store.append("agent1", Message(role=Role.USER, content="nuevo"), "telegram", "100")
     await store.append("agent1", Message(role=Role.ASSISTANT, content="dale"), "telegram", "100")
@@ -126,7 +126,7 @@ async def test_trim_purga_el_output_con_su_fila(store):
     assert await store.get_tool_output("agent1", "abc123") is None
 
 
-async def test_migra_una_db_sin_las_columnas_nuevas(tmp_path):
+async def test_migrates_db_without_the_new_columns(tmp_path):
     db = tmp_path / "vieja.db"
     with sqlite3.connect(db) as conn:
         conn.execute(
@@ -137,6 +137,6 @@ async def test_migra_una_db_sin_las_columnas_nuevas(tmp_path):
         )
     store = SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(db)))
 
-    await _archivar(store, "agent1", "abc123", "completo")
+    await _archive(store, "agent1", "abc123", "completo")
 
     assert await store.get_tool_output("agent1", "abc123") == "completo"

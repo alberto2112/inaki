@@ -10,215 +10,215 @@ from __future__ import annotations
 import pytest
 
 from inaki.config.runtime_overrides import (
-    AvisoPendiente,
-    EntradaOverride,
-    OverridesDeRuntime,
-    destino_de,
+    PendingWarning,
+    OverrideEntry,
+    RuntimeOverrides,
+    target_of,
 )
 from inaki.shared.errors import ConfigError
 
 
-def _agente(agent_id: str, path: str, valor) -> EntradaOverride:
-    return EntradaOverride.para(agent_id, path, valor)
+def _agent(agent_id: str, path: str, value) -> OverrideEntry:
+    return OverrideEntry.for_target(agent_id, path, value)
 
 
-class TestDestinoDerivadoDelSchema:
+class TestTargetDerivedFromSchema:
     @pytest.mark.parametrize(
         "path",
         ["llm.model", "tools.pinned", "memories.consolidation.enabled", "transcription"],
     )
-    def test_un_bloque_que_el_agente_declara_va_al_agente(self, path):
-        assert destino_de(path) == "agente"
+    def test_block_the_agent_declares_goes_to_agent(self, path):
+        assert target_of(path) == "agente"
 
     @pytest.mark.parametrize(
         "path",
         ["user.timezone", "scheduler.enabled", "app.log_level", "knowledge.sources"],
     )
-    def test_un_bloque_solo_global_va_a_global(self, path):
-        assert destino_de(path) == "global"
+    def test_global_only_block_goes_to_global(self, path):
+        assert target_of(path) == "global"
 
-    def test_la_entrada_para_un_path_global_no_lleva_agent_id(self):
-        entrada = EntradaOverride.para("anacleto", "user.timezone", "UTC")
+    def test_entry_for_global_path_has_no_agent_id(self):
+        entry = OverrideEntry.for_target("anacleto", "user.timezone", "UTC")
 
-        assert entrada.destino == "global"
-        assert entrada.agent_id is None
+        assert entry.target == "global"
+        assert entry.agent_id is None
 
-    def test_la_entrada_para_un_path_de_agente_lleva_el_agent_id(self):
-        entrada = EntradaOverride.para("anacleto", "llm.model", "x")
+    def test_entry_for_agent_path_carries_agent_id(self):
+        entry = OverrideEntry.for_target("anacleto", "llm.model", "x")
 
-        assert entrada.destino == "agente"
-        assert entrada.agent_id == "anacleto"
+        assert entry.target == "agente"
+        assert entry.agent_id == "anacleto"
 
 
-class TestValidacionDeLaEntrada:
-    def test_destino_agente_sin_agent_id_es_un_error_de_programa(self):
+class TestEntryValidation:
+    def test_agent_target_without_agent_id_is_programming_error(self):
         with pytest.raises(ValueError, match="agent_id"):
-            EntradaOverride(destino="agente", agent_id=None, path="llm.model", valor="x")
+            OverrideEntry(target="agente", agent_id=None, path="llm.model", value="x")
 
-    def test_destino_global_con_agent_id_es_un_error_de_programa(self):
+    def test_global_target_with_agent_id_is_programming_error(self):
         with pytest.raises(ValueError, match="agent_id"):
-            EntradaOverride(destino="global", agent_id="a", path="user.timezone", valor="x")
+            OverrideEntry(target="global", agent_id="a", path="user.timezone", value="x")
 
     @pytest.mark.parametrize("path", ["", ".", "llm.", ".model", "llm..model"])
-    def test_un_path_con_segmentos_vacios_se_rechaza(self, path):
+    def test_path_with_empty_segments_is_rejected(self, path):
         with pytest.raises(ValueError, match="path"):
-            EntradaOverride(destino="global", agent_id=None, path=path, valor=1)
+            OverrideEntry(target="global", agent_id=None, path=path, value=1)
 
-    def test_el_valor_se_copia_al_crear_la_entrada(self):
-        valor = {"enabled": False}
-        entrada = _agente("a", "memories.consolidation", valor)
-        valor["enabled"] = True  # el llamador muta lo que pasó
+    def test_value_is_copied_when_creating_entry(self):
+        value = {"enabled": False}
+        entry = _agent("a", "memories.consolidation", value)
+        value["enabled"] = True  # el llamador muta lo que pasó
 
-        assert entrada.valor == {"enabled": False}
+        assert entry.value == {"enabled": False}
 
 
-class TestCapasConElMotorUnicoDeMerge:
-    def test_una_entrada_se_materializa_como_dict_anidado(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "gpt-5-mini"), None)
+class TestLayersWithSingleMergeEngine:
+    def test_entry_materializes_as_nested_dict(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "gpt-5-mini"), None)
 
-        assert store.capa_agente("a") == {"llm": {"model": "gpt-5-mini"}}
+        assert store.agent_layer("a") == {"llm": {"model": "gpt-5-mini"}}
 
-    def test_el_mismo_path_dos_veces_gana_la_ultima(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.temperature", 0.3), None)
-        store.agregar(_agente("a", "llm.temperature", 0.9), None)
+    def test_same_path_twice_last_wins(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.temperature", 0.3), None)
+        store.add(_agent("a", "llm.temperature", 0.9), None)
 
-        assert store.capa_agente("a") == {"llm": {"temperature": 0.9}}
+        assert store.agent_layer("a") == {"llm": {"temperature": 0.9}}
 
-    def test_dict_con_dict_se_funde(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
-        store.agregar(_agente("a", "llm", {"temperature": 0.3}), None)
+    def test_dict_with_dict_merges(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
+        store.add(_agent("a", "llm", {"temperature": 0.3}), None)
 
-        assert store.capa_agente("a") == {"llm": {"model": "x", "temperature": 0.3}}
+        assert store.agent_layer("a") == {"llm": {"model": "x", "temperature": 0.3}}
 
-    def test_una_lista_reemplaza_entera(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "tools.pinned", ["delegate", "memory"]), None)
-        store.agregar(_agente("a", "tools.pinned", ["scheduler"]), None)
+    def test_list_replaces_whole(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "tools.pinned", ["delegate", "memory"]), None)
+        store.add(_agent("a", "tools.pinned", ["scheduler"]), None)
 
-        assert store.capa_agente("a") == {"tools": {"pinned": ["scheduler"]}}
+        assert store.agent_layer("a") == {"tools": {"pinned": ["scheduler"]}}
 
-    def test_none_pisa_el_bloque_entero(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "transcription", {"provider": "groq"}), None)
-        store.agregar(_agente("a", "transcription", None), None)
+    def test_none_overrides_whole_block(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "transcription", {"provider": "groq"}), None)
+        store.add(_agent("a", "transcription", None), None)
 
-        assert store.capa_agente("a") == {"transcription": None}
+        assert store.agent_layer("a") == {"transcription": None}
 
-    def test_un_escalar_sobre_un_dict_es_config_error(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
+    def test_scalar_over_dict_is_config_error(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
 
         with pytest.raises(ConfigError, match="Conflicto de tipos"):
-            store.agregar(_agente("a", "llm", "gpt"), None)
+            store.add(_agent("a", "llm", "gpt"), None)
 
-    def test_agregar_una_entrada_conflictiva_deja_el_store_intacto(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
-        aviso = AvisoPendiente("a", "telegram", "1", "texto")
+    def test_adding_conflicting_entry_leaves_store_intact(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
+        warning = PendingWarning("a", "telegram", "1", "texto")
 
         with pytest.raises(ConfigError):
-            store.agregar(_agente("a", "llm", "gpt"), aviso)
+            store.add(_agent("a", "llm", "gpt"), warning)
 
-        assert store.capa_agente("a") == {"llm": {"model": "x"}}
-        assert store.tomar_avisos() == []  # el aviso de la entrada rechazada tampoco entró
+        assert store.agent_layer("a") == {"llm": {"model": "x"}}
+        assert store.take_warnings() == []  # el aviso de la entrada rechazada tampoco entró
 
-    def test_las_capas_global_y_por_agente_no_se_mezclan(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "ma"), None)
-        store.agregar(_agente("b", "llm.model", "mb"), None)
-        store.agregar(_agente("a", "user.timezone", "UTC"), None)
+    def test_global_and_per_agent_layers_do_not_mix(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "ma"), None)
+        store.add(_agent("b", "llm.model", "mb"), None)
+        store.add(_agent("a", "user.timezone", "UTC"), None)
 
-        assert store.capa_global() == {"user": {"timezone": "UTC"}}
-        assert store.capas_por_agente() == {
+        assert store.global_layer() == {"user": {"timezone": "UTC"}}
+        assert store.layers_per_agent() == {
             "a": {"llm": {"model": "ma"}},
             "b": {"llm": {"model": "mb"}},
         }
-        assert store.capa_agente("b") == {"llm": {"model": "mb"}}
+        assert store.agent_layer("b") == {"llm": {"model": "mb"}}
 
-    def test_un_agente_sin_entradas_tiene_capa_vacia(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "ma"), None)
+    def test_agent_without_entries_has_empty_layer(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "ma"), None)
 
-        assert store.capa_agente("otro") == {}  # hay entradas de OTRO agente, no de este
-        assert store.capa_global() == {}
-
-
-class TestConEsPura:
-    def test_con_devuelve_un_candidato_sin_tocar_el_original(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
-
-        candidato = store.con(_agente("a", "llm.temperature", 0.3))
-
-        assert candidato.capa_agente("a") == {"llm": {"model": "x", "temperature": 0.3}}
-        assert store.capa_agente("a") == {"llm": {"model": "x"}}
-
-    def test_con_no_comparte_estado_con_el_original(self):
-        store = OverridesDeRuntime()
-        candidato = store.con(_agente("a", "llm.model", "x"))
-
-        candidato.agregar(_agente("a", "llm.temperature", 0.3), None)
-
-        assert store.capa_agente("a") == {}
-
-    def test_con_no_arrastra_los_avisos_del_original(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), AvisoPendiente("a", "telegram", "1", "t"))
-
-        candidato = store.con(_agente("a", "llm.temperature", 0.3))
-
-        assert candidato.tomar_avisos() == []
-        assert len(store.tomar_avisos()) == 1
+        assert store.agent_layer("otro") == {}  # hay entradas de OTRO agente, no de este
+        assert store.global_layer() == {}
 
 
-class TestCopiasDefensivas:
-    def test_mutar_la_capa_devuelta_no_toca_el_store(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "memories.consolidation", {"enabled": False}), None)
+class TestWithIsPure:
+    def test_with_returns_candidate_without_touching_original(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
 
-        capa = store.capa_agente("a")
-        capa["memories"]["consolidation"]["enabled"] = True
+        candidate = store.with_(_agent("a", "llm.temperature", 0.3))
 
-        assert store.capa_agente("a") == {"memories": {"consolidation": {"enabled": False}}}
+        assert candidate.agent_layer("a") == {"llm": {"model": "x", "temperature": 0.3}}
+        assert store.agent_layer("a") == {"llm": {"model": "x"}}
 
-    def test_el_loader_que_hace_pop_sobre_la_capa_no_vacia_el_store(self):
+    def test_with_does_not_share_state_with_original(self):
+        store = RuntimeOverrides()
+        candidate = store.with_(_agent("a", "llm.model", "x"))
+
+        candidate.add(_agent("a", "llm.temperature", 0.3), None)
+
+        assert store.agent_layer("a") == {}
+
+    def test_with_does_not_carry_over_original_warnings(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), PendingWarning("a", "telegram", "1", "t"))
+
+        candidate = store.with_(_agent("a", "llm.temperature", 0.3))
+
+        assert candidate.take_warnings() == []
+        assert len(store.take_warnings()) == 1
+
+
+class TestDefensiveCopies:
+    def test_mutating_returned_layer_does_not_touch_store(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "memories.consolidation", {"enabled": False}), None)
+
+        layer = store.agent_layer("a")
+        layer["memories"]["consolidation"]["enabled"] = True
+
+        assert store.agent_layer("a") == {"memories": {"consolidation": {"enabled": False}}}
+
+    def test_loader_that_pops_from_layer_does_not_empty_store(self):
         # Regresión: load_global_config hace `knowledge_raw.pop("sources")` sobre el dict
         # mergeado, y deep_merge pone el valor del override POR REFERENCIA.
-        fuentes = [{"id": "docs", "type": "document"}]
-        store = OverridesDeRuntime()
-        store.agregar(EntradaOverride.para("a", "knowledge", {"sources": fuentes}), None)
+        sources = [{"id": "docs", "type": "document"}]
+        store = RuntimeOverrides()
+        store.add(OverrideEntry.for_target("a", "knowledge", {"sources": sources}), None)
 
-        store.capa_global()["knowledge"].pop("sources")
+        store.global_layer()["knowledge"].pop("sources")
 
-        assert store.capa_global() == {"knowledge": {"sources": fuentes}}
+        assert store.global_layer() == {"knowledge": {"sources": sources}}
 
-    def test_mutar_la_capa_global_no_toca_la_de_agentes_ni_viceversa(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "user.timezone", "UTC"), None)
-        store.agregar(_agente("a", "llm.model", "x"), None)
+    def test_mutating_global_layer_does_not_touch_agents_nor_vice_versa(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "user.timezone", "UTC"), None)
+        store.add(_agent("a", "llm.model", "x"), None)
 
-        store.capas_por_agente()["a"]["llm"]["model"] = "pisado"
-        store.capa_global()["user"]["timezone"] = "pisado"
+        store.layers_per_agent()["a"]["llm"]["model"] = "pisado"
+        store.global_layer()["user"]["timezone"] = "pisado"
 
-        assert store.capa_agente("a") == {"llm": {"model": "x"}}
-        assert store.capa_global() == {"user": {"timezone": "UTC"}}
+        assert store.agent_layer("a") == {"llm": {"model": "x"}}
+        assert store.global_layer() == {"user": {"timezone": "UTC"}}
 
 
 class TestPathsRuntime:
-    def test_son_las_hojas_pisadas_del_agente_mas_las_globales(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
-        store.agregar(_agente("a", "user.timezone", "UTC"), None)
+    def test_are_agent_overridden_leaves_plus_global_ones(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
+        store.add(_agent("a", "user.timezone", "UTC"), None)
 
         assert store.paths_runtime("a") == frozenset({"llm.model", "user.timezone"})
 
-    def test_un_bloque_se_expande_a_sus_hojas(self):
-        store = OverridesDeRuntime()
-        store.agregar(
-            _agente("a", "memories.consolidation", {"enabled": False, "schedule": "0 4 * * *"}),
+    def test_block_expands_to_its_leaves(self):
+        store = RuntimeOverrides()
+        store.add(
+            _agent("a", "memories.consolidation", {"enabled": False, "schedule": "0 4 * * *"}),
             None,
         )
 
@@ -226,98 +226,96 @@ class TestPathsRuntime:
             {"memories.consolidation.enabled", "memories.consolidation.schedule"}
         )
 
-    def test_una_lista_y_un_none_son_hojas(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "tools.pinned", ["delegate"]), None)
-        store.agregar(_agente("a", "transcription", None), None)
+    def test_list_and_none_are_leaves(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "tools.pinned", ["delegate"]), None)
+        store.add(_agent("a", "transcription", None), None)
 
         assert store.paths_runtime("a") == frozenset({"tools.pinned", "transcription"})
 
-    def test_no_incluye_lo_pisado_para_otro_agente(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "ma"), None)
-        store.agregar(_agente("b", "llm.temperature", 0.3), None)
-        store.agregar(_agente("b", "user.timezone", "UTC"), None)
+    def test_does_not_include_overrides_for_other_agent(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "ma"), None)
+        store.add(_agent("b", "llm.temperature", 0.3), None)
+        store.add(_agent("b", "user.timezone", "UTC"), None)
 
         assert store.paths_runtime("a") == frozenset({"llm.model", "user.timezone"})
         assert store.paths_runtime("b") == frozenset({"llm.temperature", "user.timezone"})
 
-    def test_un_store_con_entradas_de_otro_agente_no_marca_nada_al_que_no_tiene(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "ma"), None)
+    def test_store_with_other_agent_entries_marks_nothing_for_agent_without(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "ma"), None)
 
         assert store.paths_runtime("sin-entradas") == frozenset()
 
 
-class TestDescartarTodo:
-    def test_devuelve_una_linea_por_entrada_en_orden_de_insercion(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("anacleto", "llm.model", "x"), None)
-        store.agregar(_agente("anacleto", "user.timezone", "Europe/Madrid"), None)
+class TestDiscardAll:
+    def test_returns_one_line_per_entry_in_insertion_order(self):
+        store = RuntimeOverrides()
+        store.add(_agent("anacleto", "llm.model", "x"), None)
+        store.add(_agent("anacleto", "user.timezone", "Europe/Madrid"), None)
 
-        assert store.descartar_todo() == [
+        assert store.discard_all() == [
             "anacleto: llm.model = 'x'",
             "global: user.timezone = 'Europe/Madrid'",
         ]
 
-    def test_vacia_entradas_y_avisos(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), AvisoPendiente("a", "telegram", "1", "t"))
-        store.agregar(_agente("a", "user.timezone", "UTC"), None)
+    def test_empties_entries_and_warnings(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), PendingWarning("a", "telegram", "1", "t"))
+        store.add(_agent("a", "user.timezone", "UTC"), None)
 
-        store.descartar_todo()
+        store.discard_all()
 
-        assert store.capa_agente("a") == {}
-        assert store.capa_global() == {}
+        assert store.agent_layer("a") == {}
+        assert store.global_layer() == {}
         assert store.paths_runtime("a") == frozenset()
-        assert store.tomar_avisos() == []
+        assert store.take_warnings() == []
 
-    def test_sin_entradas_devuelve_lista_vacia(self):
-        assert OverridesDeRuntime().descartar_todo() == []
+    def test_without_entries_returns_empty_list(self):
+        assert RuntimeOverrides().discard_all() == []
 
-    def test_es_idempotente(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
+    def test_is_idempotent(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
 
-        assert len(store.descartar_todo()) == 1
-        assert store.descartar_todo() == []
+        assert len(store.discard_all()) == 1
+        assert store.discard_all() == []
 
-    def test_el_store_sigue_usable_despues_de_descartar(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
-        store.descartar_todo()
+    def test_store_stays_usable_after_discard(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
+        store.discard_all()
 
-        store.agregar(_agente("a", "llm.model", "y"), None)
+        store.add(_agent("a", "llm.model", "y"), None)
 
-        assert store.capa_agente("a") == {"llm": {"model": "y"}}
+        assert store.agent_layer("a") == {"llm": {"model": "y"}}
 
 
-class TestAvisosPendientes:
-    def test_tomar_avisos_los_devuelve_y_los_vacia(self):
-        store = OverridesDeRuntime()
-        a1 = AvisoPendiente("a", "telegram", "1", "uno")
-        a2 = AvisoPendiente("a", "telegram", "2", "dos")
-        store.agregar(_agente("a", "llm.model", "x"), a1)
-        store.agregar(_agente("a", "llm.temperature", 0.3), a2)
+class TestPendingWarnings:
+    def test_take_warnings_returns_and_empties_them(self):
+        store = RuntimeOverrides()
+        a1 = PendingWarning("a", "telegram", "1", "uno")
+        a2 = PendingWarning("a", "telegram", "2", "dos")
+        store.add(_agent("a", "llm.model", "x"), a1)
+        store.add(_agent("a", "llm.temperature", 0.3), a2)
 
-        assert store.tomar_avisos() == [a1, a2]
-        assert store.tomar_avisos() == []
+        assert store.take_warnings() == [a1, a2]
+        assert store.take_warnings() == []
 
-    def test_una_entrada_sin_aviso_no_registra_ninguno(self):
-        store = OverridesDeRuntime()
-        store.agregar(_agente("a", "llm.model", "x"), None)
+    def test_entry_without_warning_registers_none(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), None)
 
-        assert store.tomar_avisos() == []
+        assert store.take_warnings() == []
 
-    def test_el_aviso_lleva_el_chat_de_origen(self):
-        store = OverridesDeRuntime()
-        store.agregar(
-            _agente("a", "llm.model", "x"), AvisoPendiente("a", "telegram", "123", "listo")
-        )
+    def test_warning_carries_origin_chat(self):
+        store = RuntimeOverrides()
+        store.add(_agent("a", "llm.model", "x"), PendingWarning("a", "telegram", "123", "listo"))
 
-        (aviso,) = store.tomar_avisos()
+        (warning,) = store.take_warnings()
 
-        assert (aviso.agent_id, aviso.canal, aviso.chat_id, aviso.texto) == (
+        assert (warning.agent_id, warning.channel, warning.chat_id, warning.text) == (
             "a",
             "telegram",
             "123",

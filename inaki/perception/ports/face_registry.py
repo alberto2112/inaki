@@ -16,14 +16,14 @@ class IFaceRegistryPort(ABC):
     @abstractmethod
     async def register_person(
         self,
-        nombre: str | None,
-        apellido: str | None,
-        fecha_nacimiento: str | None,
-        relacion: str | None,
+        name: str | None,
+        last_name: str | None,
+        birth_date: str | None,
+        relationship: str | None,
         embedding: np.ndarray,
         source_history_id: int,
         source_face_ref: str,
-        categoria: str | None = None,
+        category: str | None = None,
     ) -> Person:
         """Registra una nueva persona con su embedding inicial.
 
@@ -151,7 +151,7 @@ class IFaceRegistryPort(ABC):
     @abstractmethod
     async def list_persons(
         self,
-        incluir_ignoradas: bool = False,
+        include_ignored: bool = False,
     ) -> list[Person]:
         """Lista todas las personas registradas.
 

@@ -86,7 +86,7 @@ def test_openai_compat_preserves_tool_protocol(name: str, provider_cls: type) ->
     assert result[4] == {"role": "assistant", "content": "Listo, programada."}
 
 
-def test_ollama_desnormaliza_arguments_a_dict() -> None:
+def test_ollama_denormalizes_arguments_to_dict() -> None:
     """Ollama hereda del base pero desnormaliza arguments string→dict (formato nativo)."""
     provider = OllamaProvider(_make_cfg())
 
@@ -109,7 +109,7 @@ def test_ollama_desnormaliza_arguments_a_dict() -> None:
 @pytest.mark.parametrize(
     "name,provider_cls", PROVIDERS_OPENAI_COMPAT + [("ollama", OllamaProvider)]
 )
-def test_todos_preservan_mensajes_solo_texto(name: str, provider_cls: type) -> None:
+def test_all_preserve_text_only_messages(name: str, provider_cls: type) -> None:
     """Sanidad: una conversación sin tools nunca debe perder mensajes en ningún provider."""
     provider = provider_cls(_make_cfg())
     conv = [
@@ -125,7 +125,7 @@ def test_todos_preservan_mensajes_solo_texto(name: str, provider_cls: type) -> N
     assert [m["content"] for m in result] == [SYSTEM_PROMPT, "hola", "qué tal", "bien"]
 
 
-def test_ollama_roundtrip_arguments_parseables() -> None:
+def test_ollama_roundtrip_arguments_parseable() -> None:
     """Post-desnormalizado, el dict debe ser exactamente el JSON parseado del string original."""
     provider = OllamaProvider(_make_cfg())
 

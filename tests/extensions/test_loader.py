@@ -1,4 +1,4 @@
-"""``descubrir_extensiones``: recorre ``app.ext_dirs`` e importa cada ``manifest.py``.
+"""``discover_extensions``: recorre ``app.ext_dirs`` e importa cada ``manifest.py``.
 
 Solo descubrimiento: lo que devuelve son clases, paths y factories tal cual las
 declara el manifest. Registrarlas es del composition root (ver
@@ -16,10 +16,10 @@ from pathlib import Path
 import pytest
 
 from inaki.kernel.ports.tool_port import ITool, ToolResult
-from inaki.extensions import Extension, descubrir_extensiones, olvidar_modulos_de_extensiones
+from inaki.extensions import Extension, discover_extensions, forget_extension_modules
 from inaki.extensions import loader as loader_module
 
-_RAIZ_DEL_PROYECTO = Path(__file__).resolve().parents[2]
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _Tool(ITool):
@@ -31,25 +31,25 @@ class _Tool(ITool):
         return ToolResult(tool_name=self.name, output="ok", success=True)
 
 
-def _manifest(ext_dir: Path, nombre: str, contenido: str) -> Path:
-    directorio = ext_dir / nombre
-    directorio.mkdir(parents=True, exist_ok=True)
-    (directorio / "manifest.py").write_text(textwrap.dedent(contenido), encoding="utf-8")
-    return directorio
+def _manifest(ext_dir: Path, name: str, content: str) -> Path:
+    directory = ext_dir / name
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "manifest.py").write_text(textwrap.dedent(content), encoding="utf-8")
+    return directory
 
 
 @pytest.fixture(autouse=True)
-def _limpiar_modulos_de_manifests():
+def _clean_manifest_modules():
     yield
     for k in [k for k in sys.modules if k.startswith("_inaki_ext_")]:
         del sys.modules[k]
 
 
-def test_manifest_completo_se_devuelve_resuelto(tmp_path: Path) -> None:
+def test_complete_manifest_is_returned_resolved(tmp_path: Path) -> None:
     sys.modules["_test_mod_loader"] = type(sys)("_test_mod_loader")
     sys.modules["_test_mod_loader"].Tool = _Tool  # type: ignore[attr-defined]
     ext_dir = tmp_path / "ext"
-    directorio = _manifest(
+    directory = _manifest(
         ext_dir,
         "mi_ext",
         """\
@@ -59,84 +59,84 @@ def test_manifest_completo_se_devuelve_resuelto(tmp_path: Path) -> None:
         KNOWLEDGE_SOURCES = [lambda a, g, e: None]
         """,
     )
-    (directorio / "mi_ext.yaml").write_text("id: x\n", encoding="utf-8")
+    (directory / "mi_ext.yaml").write_text("id: x\n", encoding="utf-8")
 
-    [ext] = descubrir_extensiones([str(ext_dir)])
+    [ext] = discover_extensions([str(ext_dir)])
 
     assert ext == Extension(
-        nombre="mi_ext",
-        directorio=directorio,
+        name="mi_ext",
+        directory=directory,
         tools=(_Tool,),
-        skills=(directorio / "mi_ext.yaml",),
+        skills=(directory / "mi_ext.yaml",),
         knowledge_sources=ext.knowledge_sources,
     )
     assert len(ext.knowledge_sources) == 1
     del sys.modules["_test_mod_loader"]
 
 
-def test_manifest_vacio_o_con_none_es_una_extension_sin_nada(tmp_path: Path) -> None:
+def test_empty_or_none_manifest_is_an_extension_with_nothing(tmp_path: Path) -> None:
     """``TOOLS = None`` y ``SKILLS = []`` son manifests reales del árbol."""
     ext_dir = tmp_path / "ext"
     _manifest(ext_dir, "vacia", "")
     _manifest(ext_dir, "nula", "TOOLS = None\nSKILLS = []\n")
 
-    exts = descubrir_extensiones([str(ext_dir)])
+    exts = discover_extensions([str(ext_dir)])
 
-    assert [e.nombre for e in exts] == ["nula", "vacia"]  # orden alfabético estable
+    assert [e.name for e in exts] == ["nula", "vacia"]  # orden alfabético estable
     assert all(e.tools == () and e.skills == () and e.knowledge_sources == () for e in exts)
 
 
-def test_directorio_declarado_que_no_existe_avisa_y_sigue(tmp_path: Path, caplog) -> None:
+def test_declared_dir_that_does_not_exist_warns_and_continues(tmp_path: Path, caplog) -> None:
     """Un recurso que la config nombra no se saltea en silencio."""
     ext_dir = tmp_path / "ext"
     _manifest(ext_dir, "buena", "TOOLS = []\n")
-    ausente = tmp_path / "no_existe"
+    absent = tmp_path / "no_existe"
 
     with caplog.at_level(logging.WARNING):
-        exts = descubrir_extensiones([str(ausente), str(ext_dir)])
+        exts = discover_extensions([str(absent), str(ext_dir)])
 
-    assert [e.nombre for e in exts] == ["buena"]
-    assert str(ausente) in caplog.text and "app.ext_dirs" in caplog.text
+    assert [e.name for e in exts] == ["buena"]
+    assert str(absent) in caplog.text and "app.ext_dirs" in caplog.text
 
 
-def test_manifest_roto_se_salta_con_warning_y_el_resto_carga(tmp_path: Path, caplog) -> None:
+def test_broken_manifest_is_skipped_with_warning_and_rest_loads(tmp_path: Path, caplog) -> None:
     ext_dir = tmp_path / "ext"
     _manifest(ext_dir, "rota", "esto no es python !!!")
     _manifest(ext_dir, "sin_dependencia", "from modulo.que.no.existe import X\n")
     _manifest(ext_dir, "sana", "TOOLS = []\n")
 
     with caplog.at_level(logging.WARNING):
-        exts = descubrir_extensiones([str(ext_dir)])
+        exts = discover_extensions([str(ext_dir)])
 
-    assert [e.nombre for e in exts] == ["sana"]
+    assert [e.name for e in exts] == ["sana"]
     assert "'rota'" in caplog.text and "'sin_dependencia'" in caplog.text
 
 
-def test_skill_declarada_que_no_existe_se_omite_con_warning(tmp_path: Path, caplog) -> None:
+def test_declared_skill_that_does_not_exist_is_omitted_with_warning(tmp_path: Path, caplog) -> None:
     ext_dir = tmp_path / "ext"
-    directorio = _manifest(ext_dir, "ext", 'SKILLS = ["existe.yaml", "falta.yaml"]\n')
-    (directorio / "existe.yaml").write_text("id: x\n", encoding="utf-8")
+    directory = _manifest(ext_dir, "ext", 'SKILLS = ["existe.yaml", "falta.yaml"]\n')
+    (directory / "existe.yaml").write_text("id: x\n", encoding="utf-8")
 
     with caplog.at_level(logging.WARNING):
-        [ext] = descubrir_extensiones([str(ext_dir)])
+        [ext] = discover_extensions([str(ext_dir)])
 
-    assert ext.skills == (directorio / "existe.yaml",)
+    assert ext.skills == (directory / "existe.yaml",)
     assert "falta.yaml" in caplog.text
 
 
-def test_el_padre_del_directorio_entra_a_sys_path(tmp_path: Path) -> None:
+def test_dir_parent_enters_sys_path(tmp_path: Path) -> None:
     """Los imports internos de una extensión (``from ext.x.engine import …``) resuelven."""
     ext_dir = tmp_path / "raiz" / "ext"
-    directorio = _manifest(
+    directory = _manifest(
         ext_dir, "con_engine", "from ext.con_engine.engine import VALOR\nTOOLS = []\n"
     )
-    (directorio / "__init__.py").write_text("", encoding="utf-8")
+    (directory / "__init__.py").write_text("", encoding="utf-8")
     (ext_dir / "__init__.py").write_text("", encoding="utf-8")
-    (directorio / "engine.py").write_text("VALOR = 1\n", encoding="utf-8")
+    (directory / "engine.py").write_text("VALOR = 1\n", encoding="utf-8")
     sys.modules.pop("ext", None)
     try:
-        [ext] = descubrir_extensiones([str(ext_dir)])
-        assert ext.nombre == "con_engine"
+        [ext] = discover_extensions([str(ext_dir)])
+        assert ext.name == "con_engine"
         assert str(tmp_path / "raiz") in sys.path
     finally:
         sys.path.remove(str(tmp_path / "raiz"))
@@ -149,63 +149,63 @@ def test_el_padre_del_directorio_entra_a_sys_path(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def ext_recargable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def reloadable_ext(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Extensión con la tool en un submódulo, como las reales (``ext/x/tools/y.py``).
 
     El paquete se llama ``ext_recarga`` para no chocar con el ``ext/`` real del
     proyecto, que también está en ``sys.path``.
     """
-    monkeypatch.setattr(loader_module, "_dirs_expuestos", set())
-    raiz = tmp_path / "raiz"
-    ext_dir = raiz / "ext_recarga"
-    directorio = _manifest(ext_dir, "demo", "from ext_recarga.demo.tools.t import T\nTOOLS = [T]\n")
-    (directorio / "tools").mkdir()
-    (directorio / "tools" / "__init__.py").write_text("", encoding="utf-8")
-    fuente = directorio / "tools" / "t.py"
-    fuente.write_text('class T:\n    ops = ["viejo"]\n', encoding="utf-8")
-    yield ext_dir, fuente
-    if str(raiz) in sys.path:
-        sys.path.remove(str(raiz))
+    monkeypatch.setattr(loader_module, "_exposed_dirs", set())
+    root = tmp_path / "raiz"
+    ext_dir = root / "ext_recarga"
+    directory = _manifest(ext_dir, "demo", "from ext_recarga.demo.tools.t import T\nTOOLS = [T]\n")
+    (directory / "tools").mkdir()
+    (directory / "tools" / "__init__.py").write_text("", encoding="utf-8")
+    source = directory / "tools" / "t.py"
+    source.write_text('class T:\n    ops = ["viejo"]\n', encoding="utf-8")
+    yield ext_dir, source
+    if str(root) in sys.path:
+        sys.path.remove(str(root))
     for k in [k for k in sys.modules if k == "ext_recarga" or k.startswith("ext_recarga.")]:
         del sys.modules[k]
 
 
-def _reescribir(fuente: Path, contenido: str) -> None:
-    fuente.write_text(contenido, encoding="utf-8")
+def _rewrite(source: Path, content: str) -> None:
+    source.write_text(content, encoding="utf-8")
     # El .pyc se valida por mtime+tamaño: se fuerza un mtime distinto sin dormir.
-    stat = fuente.stat()
-    os.utime(fuente, (stat.st_atime, stat.st_mtime + 10))
+    stat = source.stat()
+    os.utime(source, (stat.st_atime, stat.st_mtime + 10))
 
 
-def test_sin_purga_un_segundo_descubrimiento_comparte_los_modulos(ext_recargable) -> None:
-    """``descubrir_extensiones`` corre POR AGENTE: todos deben ver la misma clase."""
-    ext_dir, _ = ext_recargable
-    [primera] = descubrir_extensiones([str(ext_dir)])
-    [segunda] = descubrir_extensiones([str(ext_dir)])
-    assert primera.tools[0] is segunda.tools[0]
+def test_without_purge_a_second_discovery_shares_modules(reloadable_ext) -> None:
+    """``discover_extensions`` corre POR AGENTE: todos deben ver la misma clase."""
+    ext_dir, _ = reloadable_ext
+    [first] = discover_extensions([str(ext_dir)])
+    [second] = discover_extensions([str(ext_dir)])
+    assert first.tools[0] is second.tools[0]
 
 
-def test_tras_olvidar_los_modulos_el_reload_ve_el_codigo_nuevo(ext_recargable) -> None:
+def test_after_forgetting_modules_reload_sees_new_code(reloadable_ext) -> None:
     """Regresión: un ``/reload`` mezclaba la skill nueva con la clase VIEJA."""
-    ext_dir, fuente = ext_recargable
-    [antes] = descubrir_extensiones([str(ext_dir)])
-    assert getattr(antes.tools[0], "ops") == ["viejo"]
+    ext_dir, source = reloadable_ext
+    [before] = discover_extensions([str(ext_dir)])
+    assert getattr(before.tools[0], "ops") == ["viejo"]
 
-    _reescribir(fuente, 'class T:\n    ops = ["viejo", "update_issue"]\n')
-    assert olvidar_modulos_de_extensiones() >= 3  # ext_recarga, .demo(.tools), .tools.t
+    _rewrite(source, 'class T:\n    ops = ["viejo", "update_issue"]\n')
+    assert forget_extension_modules() >= 3  # ext_recarga, .demo(.tools), .tools.t
 
-    [despues] = descubrir_extensiones([str(ext_dir)])
-    assert getattr(despues.tools[0], "ops") == ["viejo", "update_issue"]
+    [after] = discover_extensions([str(ext_dir)])
+    assert getattr(after.tools[0], "ops") == ["viejo", "update_issue"]
 
 
-def test_olvidar_no_toca_modulos_fuera_de_los_directorios_de_extensiones(
-    ext_recargable,
+def test_forget_does_not_touch_modules_outside_extension_dirs(
+    reloadable_ext,
 ) -> None:
-    ext_dir, _ = ext_recargable
-    descubrir_extensiones([str(ext_dir)])
+    ext_dir, _ = reloadable_ext
+    discover_extensions([str(ext_dir)])
     import json
 
-    olvidar_modulos_de_extensiones()
+    forget_extension_modules()
 
     assert sys.modules["json"] is json
     assert "inaki.extensions.loader" in sys.modules
@@ -213,22 +213,22 @@ def test_olvidar_no_toca_modulos_fuera_de_los_directorios_de_extensiones(
 
 
 @pytest.mark.skipif(
-    not (_RAIZ_DEL_PROYECTO / "ext").is_dir(),
+    not (_PROJECT_ROOT / "ext").is_dir(),
     reason="smoke local: ext/ del proyecto no está en esta máquina (gitignorado)",
 )
-def test_smoke_las_extensiones_reales_de_esta_maquina_cargan(caplog) -> None:
+def test_smoke_real_extensions_on_this_machine_load(caplog) -> None:
     """Cada ``ext/<x>/manifest.py`` del árbol carga y declara tools ``ITool``.
 
     Es el contrato que 15 extensiones reales dependen de que NO cambie con el
     refactor. Se salta en un clon limpio, donde ``ext/`` no existe.
     """
-    ext_dir = _RAIZ_DEL_PROYECTO / "ext"
-    esperadas = sorted(p.parent.name for p in ext_dir.glob("*/manifest.py"))
+    ext_dir = _PROJECT_ROOT / "ext"
+    expected = sorted(p.parent.name for p in ext_dir.glob("*/manifest.py"))
 
     with caplog.at_level(logging.WARNING):
-        exts = descubrir_extensiones([str(ext_dir)])
+        exts = discover_extensions([str(ext_dir)])
 
-    assert [e.nombre for e in exts] == esperadas, caplog.text
+    assert [e.name for e in exts] == expected, caplog.text
     for ext in exts:
-        assert all(isinstance(t, type) and issubclass(t, ITool) for t in ext.tools), ext.nombre
-        assert all(p.is_file() for p in ext.skills), ext.nombre
+        assert all(isinstance(t, type) and issubclass(t, ITool) for t in ext.tools), ext.name
+        assert all(p.is_file() for p in ext.skills), ext.name

@@ -106,7 +106,7 @@ mv ~/.inaki/users/telegram/alberto.md ~/.inaki/users/telegram/<chat_id>.md
 3. **Desde `users/{canal}/{chat_id}.md` → `users/user/{slug}.md`** (identidad de
    usuario, `identidad-de-usuario` en [`migraciones.md`](migraciones.md)): este SÍ
    se migra solo. Al vincular a un usuario, el reetiquetado
-   (`inaki/identity/use_cases/reetiquetar.py`) mueve el archivo de la conversación
+   (`inaki/identity/use_cases/relabel.py`) mueve el archivo de la conversación
    al del usuario, y reintenta al arrancar si quedó a medias. Si el destino ya
    existe NO lo pisa: conserva el origen y loguea un ERROR con las dos rutas para
    que los fusiones a mano. Los archivos de grupo no se mueven.

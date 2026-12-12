@@ -12,7 +12,7 @@ from typing import Literal
 
 StartupStatus = Literal["ok", "skip", "error"]
 
-_NIVEL: dict[StartupStatus, int] = {
+_LEVEL: dict[StartupStatus, int] = {
     "ok": logging.INFO,
     "skip": logging.INFO,
     "error": logging.ERROR,
@@ -44,4 +44,4 @@ def startup_event(
     if reason is not None:
         extra["reason"] = reason
     extra.update(fields)
-    logger.log(_NIVEL[status], "[startup] %s", resource, extra=extra)
+    logger.log(_LEVEL[status], "[startup] %s", resource, extra=extra)

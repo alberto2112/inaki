@@ -61,9 +61,9 @@ class YamlToolConfigStore(IToolConfigStore):
         self._fernet: Fernet | None = None
         self._yaml = YAML()
         self._yaml.preserve_quotes = True
-        self._data: dict[str, dict[str, Any]] = self._cargar_de_disco()
+        self._data: dict[str, dict[str, Any]] = self._load_from_disk()
 
-    def _cargar_de_disco(self) -> dict[str, dict[str, Any]]:
+    def _load_from_disk(self) -> dict[str, dict[str, Any]]:
         """Lee el bloque ``tool_config`` de ``store_path``. ``{}`` si no existe.
 
         Los ``enc:`` quedan tal cual; se descifran perezosamente en ``get``.
@@ -71,31 +71,31 @@ class YamlToolConfigStore(IToolConfigStore):
         if not self._store_path.exists():
             return {}
         with self._store_path.open("r", encoding="utf-8") as f:
-            documento = self._yaml.load(f) or {}
-        bloque = documento.get("tool_config") or {}
-        return {ns: dict(valores) for ns, valores in bloque.items()}
+            document = self._yaml.load(f) or {}
+        block = document.get("tool_config") or {}
+        return {ns: dict(values) for ns, values in block.items()}
 
     # ------------------------------------------------------------------
     # IToolConfigStore
     # ------------------------------------------------------------------
 
     def get(self, namespace: str) -> dict[str, Any]:
-        resultado: dict[str, Any] = {}
-        for campo, valor in self._data.get(namespace, {}).items():
-            if isinstance(valor, str) and valor.startswith(_ENC_PREFIX):
-                descifrado = self._decrypt(valor)
-                if descifrado is None:
+        result: dict[str, Any] = {}
+        for field, value in self._data.get(namespace, {}).items():
+            if isinstance(value, str) and value.startswith(_ENC_PREFIX):
+                decrypted = self._decrypt(value)
+                if decrypted is None:
                     logger.warning(
                         "tool_config.%s.%s: no se pudo descifrar (¿cambió secret.key?) — "
                         "campo omitido, re-configurá desde el chat",
                         namespace,
-                        campo,
+                        field,
                     )
                     continue
-                resultado[campo] = descifrado
+                result[field] = decrypted
             else:
-                resultado[campo] = valor
-        return resultado
+                result[field] = value
+        return result
 
     def set(
         self,
@@ -104,18 +104,18 @@ class YamlToolConfigStore(IToolConfigStore):
         sensitive: frozenset[str] = frozenset(),
     ) -> None:
         actual = self._data.setdefault(namespace, {})
-        for campo, valor in values.items():
-            if valor in (None, ""):
+        for field, value in values.items():
+            if value in (None, ""):
                 continue
-            if campo in sensitive and isinstance(valor, str):
-                valor = _ENC_PREFIX + self._get_fernet().encrypt(valor.encode()).decode()
-            actual[campo] = valor
-        self._persistir()
+            if field in sensitive and isinstance(value, str):
+                value = _ENC_PREFIX + self._get_fernet().encrypt(value.encode()).decode()
+            actual[field] = value
+        self._persist()
 
     def masked(self, namespace: str) -> dict[str, Any]:
         return {
-            campo: _MASK if isinstance(valor, str) and valor.startswith(_ENC_PREFIX) else valor
-            for campo, valor in self._data.get(namespace, {}).items()
+            field: _MASK if isinstance(value, str) and value.startswith(_ENC_PREFIX) else value
+            for field, value in self._data.get(namespace, {}).items()
         }
 
     # ------------------------------------------------------------------
@@ -141,9 +141,9 @@ class YamlToolConfigStore(IToolConfigStore):
         )
         return key
 
-    def _decrypt(self, valor: str) -> str | None:
+    def _decrypt(self, value: str) -> str | None:
         try:
-            return self._get_fernet().decrypt(valor[len(_ENC_PREFIX) :].encode()).decode()
+            return self._get_fernet().decrypt(value[len(_ENC_PREFIX) :].encode()).decode()
         except (InvalidToken, ValueError, OSError):
             return None
 
@@ -151,14 +151,14 @@ class YamlToolConfigStore(IToolConfigStore):
     # Persistencia
     # ------------------------------------------------------------------
 
-    def _persistir(self) -> None:
+    def _persist(self) -> None:
         """Reescribe el bloque tool_config de ``store_path`` (preserva comentarios)."""
-        documento: dict[str, Any] = {}
+        document: dict[str, Any] = {}
         if self._store_path.exists():
             with self._store_path.open("r", encoding="utf-8") as f:
-                documento = self._yaml.load(f) or {}
+                document = self._yaml.load(f) or {}
 
-        documento["tool_config"] = {ns: dict(vals) for ns, vals in self._data.items()}
+        document["tool_config"] = {ns: dict(vals) for ns, vals in self._data.items()}
 
         self._store_path.parent.mkdir(parents=True, exist_ok=True)
         # Write atómico: tmp en el mismo dir + os.replace (evita archivos a medias).
@@ -168,7 +168,7 @@ class YamlToolConfigStore(IToolConfigStore):
         tmp = Path(tmp_str)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                self._yaml.dump(documento, f)
+                self._yaml.dump(document, f)
             os.chmod(tmp, 0o600)
             os.replace(tmp, self._store_path)
         except Exception:

@@ -43,7 +43,7 @@ def _cfg(**overrides) -> ResolvedLLMConfig:
 # ---------------------------------------------------------------------------
 
 
-def test_sin_base_url_falla_con_config_error_que_nombra_el_campo() -> None:
+def test_without_base_url_fails_with_config_error_naming_the_field() -> None:
     """Un adapter que se define por su endpoint no puede adivinarlo. Fail-fast
     con el path exacto del YAML, no un connection-refused contra localhost."""
     with pytest.raises(ConfigError) as exc:
@@ -52,7 +52,7 @@ def test_sin_base_url_falla_con_config_error_que_nombra_el_campo() -> None:
     assert "providers.custom.base_url" in str(exc.value)
 
 
-def test_base_url_de_config_arma_el_endpoint() -> None:
+def test_config_base_url_builds_endpoint() -> None:
     provider = CustomProvider(_cfg())
 
     assert provider._chat_url == f"{_BASE_URL}/chat/completions"
@@ -63,7 +63,7 @@ def test_base_url_de_config_arma_el_endpoint() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_construye_sin_api_key() -> None:
+def test_builds_without_api_key() -> None:
     """El caso normal de un server propio: entra pelado, sin secreto inventado.
 
     ``OpenAICompatibleProvider.__init__`` levanta ``LLMError`` si
@@ -74,7 +74,7 @@ def test_construye_sin_api_key() -> None:
     assert provider._cfg.api_key is None
 
 
-def test_sin_api_key_no_manda_authorization() -> None:
+def test_without_api_key_does_not_send_authorization() -> None:
     """El footgun: la base manda ``Bearer {api_key}`` siempre, y sin key eso
     viaja como el literal ``"Bearer None"``. Un server que valida el header
     responde 401 sin explicar nada."""
@@ -84,7 +84,7 @@ def test_sin_api_key_no_manda_authorization() -> None:
     assert provider._headers["Content-Type"] == "application/json"
 
 
-def test_con_api_key_manda_authorization() -> None:
+def test_with_api_key_sends_authorization() -> None:
     """Algunos servers propios sí piden token. Si está, se manda."""
     provider = CustomProvider(_cfg(api_key="secreto-local"))
 
@@ -96,7 +96,7 @@ def test_con_api_key_manda_authorization() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_usa_max_tokens_y_no_max_completion_tokens() -> None:
+def test_uses_max_tokens_and_not_max_completion_tokens() -> None:
     """La clave moderna es de OpenAI. Un server que no la entiende
     o tira 400, o la ignora en silencio y genera hasta agotar el contexto."""
     provider = CustomProvider(_cfg(max_tokens=1234))
@@ -108,7 +108,7 @@ def test_usa_max_tokens_y_no_max_completion_tokens() -> None:
     assert params["temperature"] == 0.7
 
 
-def test_payload_no_filtra_reasoning_effort() -> None:
+def test_payload_does_not_leak_reasoning_effort() -> None:
     """``reasoning_effort`` es de providers cloud; un server propio no lo entiende
     y un campo inesperado puede hacerle rechazar el request."""
     provider = CustomProvider(_cfg(reasoning_effort="high"))
@@ -124,7 +124,7 @@ def test_payload_no_filtra_reasoning_effort() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_complete_postea_a_chat_completions_sin_authorization(monkeypatch) -> None:
+async def test_complete_posts_to_chat_completions_without_authorization(monkeypatch) -> None:
     """End-to-end del adapter: URL, ausencia del header y clave de tokens."""
     captured: dict = {}
 
@@ -166,7 +166,7 @@ async def test_complete_postea_a_chat_completions_sin_authorization(monkeypatch)
 # ---------------------------------------------------------------------------
 
 
-def test_factory_descubre_custom(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_factory_discovers_custom(monkeypatch: pytest.MonkeyPatch) -> None:
     """``PROVIDER_NAME = "custom"`` + clase concreta en el módulo → registro
     automático, sin tocar wiring."""
     monkeypatch.setattr(LLMProviderFactory, "_registry", {})
@@ -175,7 +175,7 @@ def test_factory_descubre_custom(monkeypatch: pytest.MonkeyPatch) -> None:
     assert LLMProviderFactory._registry["custom"] is CustomProvider
 
 
-def test_factory_crea_custom_sin_api_key_en_el_registry() -> None:
+def test_factory_creates_custom_without_api_key_in_registry() -> None:
     """``REQUIRES_CREDENTIALS = False`` → la factory no exige ``api_key``.
 
     Mismo trato que ``ollama``. Sin esto, arrancar contra un server sin auth te

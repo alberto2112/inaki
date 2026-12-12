@@ -32,7 +32,7 @@ class ProviderInfo:
     base_url: str | None
     """URL base override. ``None`` si usa el default del adapter."""
 
-    tiene_api_key: bool
+    has_api_key: bool
     """Indica si el provider tiene ``api_key`` definida."""
 
 
@@ -51,16 +51,16 @@ class ListProvidersUseCase:
         global_data = self._repo.read_layer(LayerName.GLOBAL)
         providers: dict = global_data.get("providers") or {}
 
-        resultado: list[ProviderInfo] = []
+        result: list[ProviderInfo] = []
         for key in sorted(providers):
-            entrada = providers.get(key) or {}
-            resultado.append(
+            entry = providers.get(key) or {}
+            result.append(
                 ProviderInfo(
                     key=key,
-                    type=entrada.get("type"),
-                    base_url=entrada.get("base_url"),
-                    tiene_api_key=bool(entrada.get("api_key")),
+                    type=entry.get("type"),
+                    base_url=entry.get("base_url"),
+                    has_api_key=bool(entry.get("api_key")),
                 )
             )
 
-        return resultado
+        return result

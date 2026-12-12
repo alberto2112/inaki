@@ -2,7 +2,7 @@
 TelegramBot — adaptador inbound para Telegram.
 
 Un bot por agente. Se levanta solo si el agente tiene channels.telegram.token en su config.
-Admisión por contexto (``CompuertaTelegram.admitir``, ANTES de persistir nada):
+Admisión por contexto (``TelegramGate.admit``, ANTES de persistir nada):
 - Privados: el remitente debe estar vinculado a un usuario (``IIdentityGate``); si no,
   "No te conozco" / canje de token. La identidad del turno es ``("user", id)``.
 - Grupos: el chat_id debe estar en allowed_chat_ids (lista vacía = no responde en
@@ -25,11 +25,11 @@ from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.ingress import BroadcastIngress
 from inaki.channels.telegram.broadcast.port import BroadcastEmitter, BroadcastReceiver
 from inaki.channels.telegram.commands import SlashCommands
-from inaki.channels.telegram.compuerta import CompuertaTelegram
+from inaki.channels.telegram.identity_gate import TelegramGate
 from inaki.channels.telegram.group_flow import GroupFlow
 from inaki.channels.telegram.media import MediaHandlers
 from inaki.channels.telegram.message_mapper import (
-    _TIPOS_GRUPO,
+    _GROUP_TYPES,
     format_sender,
     send_caption_or_plain,
     send_html_or_plain,
@@ -70,7 +70,7 @@ class TelegramBot:
     uno recibiendo SOLO lo que usa (grafo acíclico, en orden de construcción):
 
     - ``TelegramAuth`` (``auth.py``) — la autorización de chats (``allowed_chat_ids``).
-    - ``CompuertaTelegram`` (``compuerta.py``) — quién habla: identidad y operador.
+    - ``TelegramGate`` (``compuerta.py``) — quién habla: identidad y operador.
     - ``Reactions`` (``reactions.py``) — 👀/👎 opcionales.
     - ``GroupRateLimit`` (``rate_limit.py``) — la política de rate limit: el único
       estado que ``/ratelimit`` muta en runtime.
@@ -120,28 +120,26 @@ class TelegramBot:
         # broadcast (migración groups-vs-broadcast). Los delays sin declarar caen
         # al default del módulo: la constante es del adapter, así que la resuelve
         # el adapter (el VO los deja en None).
-        grupos = tg_cfg.groups
-        self._behavior: str = grupos.behavior
+        groups = tg_cfg.groups
+        self._behavior: str = groups.behavior
         min_delay = (
-            grupos.min_delay if grupos.min_delay is not None else GROUP_RESPONSE_DELAY_MIN_SEC
+            groups.min_delay if groups.min_delay is not None else GROUP_RESPONSE_DELAY_MIN_SEC
         )
         max_delay = (
-            grupos.max_delay if grupos.max_delay is not None else GROUP_RESPONSE_DELAY_MAX_SEC
+            groups.max_delay if groups.max_delay is not None else GROUP_RESPONSE_DELAY_MAX_SEC
         )
 
         # --- colaboradores, en orden de dependencia ---
         self._auth = TelegramAuth(tg_cfg.allowed_chat_ids)
-        self._compuerta = CompuertaTelegram(
-            gate=ports.identity_gate, auth=self._auth, agent_id=settings.id
-        )
-        self._reactions = Reactions(private=tg_cfg.reactions, groups=grupos.reactions)
+        self._gate = TelegramGate(gate=ports.identity_gate, auth=self._auth, agent_id=settings.id)
+        self._reactions = Reactions(private=tg_cfg.reactions, groups=groups.reactions)
         # La política la construye el ``wiring`` (sabe si el agente es autónomo);
         # el fallback deshabilitado cubre al caller que arma un bot suelto (tests).
         self._rate_limit = rate_limit or GroupRateLimit(
             enabled=False,
             agent_id=settings.id,
-            max_count=grupos.rate_limiter,
-            window_seconds=grupos.rate_limiter_window,
+            max_count=groups.rate_limiter,
+            window_seconds=groups.rate_limiter_window,
         )
         # Emisión al broadcast: UNA política (``BroadcastEgress``) compartida con el
         # outbound del canal. Los handlers solo declaran QUÉ evento corresponde a cada flujo.
@@ -159,7 +157,7 @@ class TelegramBot:
             history=ports.history,
             agent_id=settings.id,
             behavior=self._behavior,
-            bot_username=grupos.bot_username,
+            bot_username=groups.bot_username,
             min_delay=min_delay,
             max_delay=max_delay,
             reactions=self._reactions,
@@ -178,7 +176,7 @@ class TelegramBot:
         self._media = MediaHandlers(
             ports=ports,
             settings=settings,
-            compuerta=self._compuerta,
+            identity_gate=self._gate,
             reactions=self._reactions,
             turns=self._turns,
             groups=self._groups,
@@ -189,7 +187,7 @@ class TelegramBot:
             settings=settings,
             app=self._app,
             auth=self._auth,
-            compuerta=self._compuerta,
+            identity_gate=self._gate,
             rate_limit=self._rate_limit,
             reloader=reloader,
         )
@@ -244,13 +242,13 @@ class TelegramBot:
     async def setup_commands(self) -> None:
         await self._commands.setup_commands()
 
-    async def verificar_bot_username(self) -> None:
+    async def verify_bot_username(self) -> None:
         me = await self._groups.resolve_bot_username(self._app.bot)
         if me is not None:
             # Con el mismo ``get_me()``: el rótulo con el que este bot firma sus
             # ``assistant_response`` en el broadcast (mismo formato que un humano).
-            rotulo = format_sender(me.username, me.first_name, me.last_name)
-            self._egress.fijar_identidad(rotulo or "")
+            label = format_sender(me.username, me.first_name, me.last_name)
+            self._egress.set_identity(label or "")
 
     async def subscribe_broadcast_trigger(self) -> None:
         await self._ingress.subscribe()
@@ -292,8 +290,8 @@ class TelegramBot:
         if user is None or message is None:
             return
         # La compuerta corre ANTES de persistir o disparar nada.
-        admision = await self._compuerta.admitir(update)
-        if admision is None:
+        admission = await self._gate.admit(update)
+        if admission is None:
             return
 
         user_input = telegram_update_to_input(update)
@@ -301,11 +299,11 @@ class TelegramBot:
             return
 
         chat_type = message.chat.type
-        if chat_type in _TIPOS_GRUPO:
+        if chat_type in _GROUP_TYPES:
             await self._groups.handle_message(update, user_input, chat_type)
         else:
             await self._reactions.react(update, "👀")
-            await self._turns.run(update, user_input, admision, chat_type=chat_type)
+            await self._turns.run(update, user_input, admission, chat_type=chat_type)
 
     # --- fachada de salida: el BORDE del transporte ---
 
@@ -323,8 +321,8 @@ class TelegramBot:
         con fallback a texto plano, sin tener que acordarse de nada.
         """
         await send_html_or_plain(
-            lambda texto, pm: self._app.bot.send_message(
-                chat_id=chat_id, text=texto, parse_mode=pm
+            lambda message_text, pm: self._app.bot.send_message(
+                chat_id=chat_id, text=message_text, parse_mode=pm
             ),
             text,
         )
@@ -337,8 +335,8 @@ class TelegramBot:
     ) -> None:
         """Envía una foto a un chat. ``photo`` puede ser URL, path local o file-like."""
         await send_caption_or_plain(
-            lambda texto, pm: self._app.bot.send_photo(
-                chat_id=chat_id, photo=photo, caption=texto, parse_mode=pm
+            lambda message_text, pm: self._app.bot.send_photo(
+                chat_id=chat_id, photo=photo, caption=message_text, parse_mode=pm
             ),
             caption,
             media=photo,
@@ -351,8 +349,8 @@ class TelegramBot:
         caption: str | None = None,
     ) -> None:
         await send_caption_or_plain(
-            lambda texto, pm: self._app.bot.send_audio(
-                chat_id=chat_id, audio=audio, caption=texto, parse_mode=pm
+            lambda message_text, pm: self._app.bot.send_audio(
+                chat_id=chat_id, audio=audio, caption=message_text, parse_mode=pm
             ),
             caption,
             media=audio,
@@ -365,8 +363,8 @@ class TelegramBot:
         caption: str | None = None,
     ) -> None:
         await send_caption_or_plain(
-            lambda texto, pm: self._app.bot.send_video(
-                chat_id=chat_id, video=video, caption=texto, parse_mode=pm
+            lambda message_text, pm: self._app.bot.send_video(
+                chat_id=chat_id, video=video, caption=message_text, parse_mode=pm
             ),
             caption,
             media=video,
@@ -379,8 +377,8 @@ class TelegramBot:
         caption: str | None = None,
     ) -> None:
         await send_caption_or_plain(
-            lambda texto, pm: self._app.bot.send_document(
-                chat_id=chat_id, document=document, caption=texto, parse_mode=pm
+            lambda message_text, pm: self._app.bot.send_document(
+                chat_id=chat_id, document=document, caption=message_text, parse_mode=pm
             ),
             caption,
             media=document,
@@ -432,16 +430,16 @@ class TelegramBot:
 
         # Solo chats PRIVADOS de un usuario vinculado (no revocado) cuyos agentes permitidos
         # incluyen a este: la misma regla que la compuerta, resuelta por el remitente exacto.
-        chats_a_avisar: set[int] = set()
+        chats_to_notify: set[int] = set()
         for upd in pending:
             chat = upd.effective_chat
-            if chat is None or chat.type in _TIPOS_GRUPO:
+            if chat is None or chat.type in _GROUP_TYPES:
                 continue
             user = upd.effective_user
-            if user is None or chat.id in chats_a_avisar:
+            if user is None or chat.id in chats_to_notify:
                 continue
             try:
-                usuario = await self._ports.identity_gate.resolver("telegram", str(user.id))
+                linked_user = await self._ports.identity_gate.resolver("telegram", str(user.id))
             except Exception:
                 # El backlog ya está confirmado: un fallo de identity.db no puede tumbar el
                 # arranque del bot. Ese chat se queda sin aviso; los demás lo reciben.
@@ -451,17 +449,17 @@ class TelegramBot:
                     chat.id,
                 )
                 continue
-            if usuario is None or not usuario.permite(self._settings.id):
+            if linked_user is None or not linked_user.allows(self._settings.id):
                 continue
-            chats_a_avisar.add(chat.id)
+            chats_to_notify.add(chat.id)
 
-        if not chats_a_avisar:
+        if not chats_to_notify:
             return
 
         # Orden determinístico + envío uno a uno, espaciado para respetar el
         # rate limit de Telegram. El sleep va ENTRE envíos (no antes del primero
         # ni después del último): un solo chat no agrega latencia al arranque.
-        chats = sorted(chats_a_avisar)
+        chats = sorted(chats_to_notify)
         logger.info(
             "Backlog de Telegram: %d updates pendientes, aviso 'online' a %d chat(s) privado(s)",
             len(pending),

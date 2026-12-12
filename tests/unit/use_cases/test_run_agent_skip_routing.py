@@ -74,7 +74,7 @@ async def _routing(prev_state: ConversationState, *, skip_routing: bool = True):
     return outcome, embedder
 
 
-async def test_skip_routing_no_embebe_y_hereda_sticky_mas_pinned():
+async def test_skip_routing_does_not_embed_and_inherits_sticky_plus_pinned():
     prev = ConversationState(sticky_skills={"agenda": 2}, sticky_tools={"list_events": 2})
 
     outcome, embedder = await _routing(prev)
@@ -86,7 +86,7 @@ async def test_skip_routing_no_embebe_y_hereda_sticky_mas_pinned():
     assert [s.id for s in outcome.retrieved_skills] == ["agenda"]
 
 
-async def test_skip_routing_no_consume_ttl_ni_marca_estado_sucio():
+async def test_skip_routing_does_not_consume_ttl_or_mark_state_dirty():
     """Igual que el bypass por input corto: no se observó ninguna intención, no hay
     nada con qué decaer los TTL; el sticky queda intacto y no se persiste."""
     prev = ConversationState(sticky_skills={"agenda": 2}, sticky_tools={"list_events": 1})
@@ -98,7 +98,7 @@ async def test_skip_routing_no_consume_ttl_ni_marca_estado_sucio():
     assert outcome.new_sticky_tools == {"list_events": 1}
 
 
-async def test_skip_routing_sin_sticky_expone_solo_pinned_no_todo_el_catalogo():
+async def test_skip_routing_without_sticky_exposes_only_pinned_not_whole_catalog():
     """Sin sticky previo no se cae al catálogo entero (~25 schemas): solo lo pinneado.
     Lo demás se alcanza por page-in."""
     outcome, embedder = await _routing(ConversationState())
@@ -108,7 +108,7 @@ async def test_skip_routing_sin_sticky_expone_solo_pinned_no_todo_el_catalogo():
     assert outcome.retrieved_skills == []
 
 
-async def test_sin_skip_routing_el_routing_corre_normal():
+async def test_without_skip_routing_routing_runs_normally():
     embedder, skills, tools = _ports(["list_events", "delegate"])
     embedder.embed_query = AsyncMock(return_value=[0.1] * 384)
     skills.retrieve = AsyncMock(return_value=[])
@@ -127,7 +127,7 @@ async def test_sin_skip_routing_el_routing_corre_normal():
     embedder.embed_query.assert_awaited_once()
 
 
-async def test_execute_skip_routing_no_embebe_ni_consulta_knowledge(
+async def test_execute_skip_routing_does_not_embed_or_query_knowledge(
     mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """End-to-end del use case: ni embedding ni pre-fetch aunque haya orquestrador."""
@@ -153,11 +153,11 @@ async def test_execute_skip_routing_no_embebe_ni_consulta_knowledge(
         knowledge_orchestrator=knowledge,
     )
 
-    respuesta = await uc.execute("[bg-1] success: " + "x" * 60000, skip_routing=True)
+    response = await uc.execute("[bg-1] success: " + "x" * 60000, skip_routing=True)
 
-    assert respuesta == "ok"
+    assert response == "ok"
     mock_embedder.embed_query.assert_not_called()
     knowledge.retrieve_all.assert_not_called()
-    visibles = _names(mock_llm.complete.call_args.kwargs["tools"])
-    assert set(visibles) == {"list_events", "delegate"}
+    visible = _names(mock_llm.complete.call_args.kwargs["tools"])
+    assert set(visible) == {"list_events", "delegate"}
     mock_history.save_state.assert_not_called()

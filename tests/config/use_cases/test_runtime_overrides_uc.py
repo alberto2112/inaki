@@ -1,8 +1,8 @@
-"""``GestionarOverridesUseCase.set`` — validar, decidir y comprometer un override de runtime.
+"""``ManageOverridesUseCase.set`` — validar, decidir y comprometer un override de runtime.
 
-El use case no conoce el loader ni los adapters: recibe ``validar`` (un callable que
-devuelve la config efectiva del agente como dict anidado, o levanta) y ``paths_fijos``.
-Acá ``validar`` es una simulación fiel del merge: base ⊕ capa global ⊕ capa del agente,
+El use case no conoce el loader ni los adapters: recibe ``validate`` (un callable que
+devuelve la config efectiva del agente como dict anidado, o levanta) y ``fixed_paths``.
+Acá ``validate`` es una simulación fiel del merge: base ⊕ capa global ⊕ capa del agente,
 con el store REAL.
 """
 
@@ -11,17 +11,17 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
-from inaki.config.introspection import paths_fijos_en_runtime
+from inaki.config.introspection import paths_fixed_at_runtime
 from inaki.config.merge import deep_merge
-from inaki.config.runtime_overrides import EntradaOverride, OverridesDeRuntime
+from inaki.config.runtime_overrides import OverrideEntry, RuntimeOverrides
 from inaki.config.use_cases.runtime_overrides import (
-    EstadoSet,
-    GestionarOverridesUseCase,
-    MotivoRechazo,
+    SetStatus,
+    ManageOverridesUseCase,
+    RejectionReason,
 )
 from inaki.shared.errors import ConfigError
 
-AGENTE = "anacleto"
+AGENT = "anacleto"
 
 BASE = {
     "llm": {"model": "a", "temperature": 0.7, "provider": "openai"},
@@ -32,7 +32,7 @@ BASE = {
     "providers": {"openai": {"api_key": "sk-x", "base_url": "https://api.openai.com"}},
 }
 
-FIJOS = frozenset(
+FIXED = frozenset(
     {
         "embedding",
         "embedding.model_dirname",
@@ -46,208 +46,208 @@ FIJOS = frozenset(
 
 
 class FakeReloader:
-    """Cumple ``ISolicitanteDeReload``: registra los pedidos y expone el modo."""
+    """Cumple ``IReloadRequester``: registra los pedidos y expone el modo."""
 
-    def __init__(self, modo=None) -> None:
-        self.modo = modo
-        self.pedidos = 0
+    def __init__(self, mode=None) -> None:
+        self.mode = mode
+        self.requested = 0
 
     def was_triggered(self) -> bool:
-        return self.modo is not None
+        return self.mode is not None
 
-    def request_reload_para_aplicar(self) -> None:
-        self.pedidos += 1
-        if self.modo is None:
-            self.modo = "aplicar"
+    def request_reload_to_apply(self) -> None:
+        self.requested += 1
+        if self.mode is None:
+            self.mode = "aplicar"
 
 
-def _efectivo(candidato: OverridesDeRuntime) -> dict:
-    return deep_merge(deep_merge(BASE, candidato.capa_global()), candidato.capa_agente(AGENTE))
+def _effective(candidate: RuntimeOverrides) -> dict:
+    return deep_merge(deep_merge(BASE, candidate.global_layer()), candidate.agent_layer(AGENT))
 
 
 def _uc(
-    store: OverridesDeRuntime | None = None,
+    store: RuntimeOverrides | None = None,
     reloader: FakeReloader | None = None,
-    validar=_efectivo,
-    fijos: frozenset[str] = FIJOS,
-) -> tuple[GestionarOverridesUseCase, OverridesDeRuntime, FakeReloader]:
-    store = store if store is not None else OverridesDeRuntime()
+    validate=_effective,
+    fixed: frozenset[str] = FIXED,
+) -> tuple[ManageOverridesUseCase, RuntimeOverrides, FakeReloader]:
+    store = store if store is not None else RuntimeOverrides()
     reloader = reloader if reloader is not None else FakeReloader()
-    uc = GestionarOverridesUseCase(
-        agent_id=AGENTE, overrides=store, reloader=reloader, validar=validar, paths_fijos=fijos
+    uc = ManageOverridesUseCase(
+        agent_id=AGENT, overrides=store, reloader=reloader, validate=validate, fixed_paths=fixed
     )
     return uc, store, reloader
 
 
-def _rechazado(resultado, motivo: MotivoRechazo) -> None:
-    assert resultado.estado is EstadoSet.RECHAZADO
-    assert resultado.motivo is motivo
+def _rejected(result, reason: RejectionReason) -> None:
+    assert result.status is SetStatus.REJECTED
+    assert result.reason is reason
 
 
 # -- aceptación ---------------------------------------------------------------
 
 
-def test_set_valido_se_guarda_pide_un_reload_y_reporta_el_valor_anterior():
+def test_valid_set_is_saved_requests_reload_and_reports_previous_value():
     uc, store, reloader = _uc()
 
     r = uc.set("llm.model", "gpt-5-mini")
 
-    assert r.estado is EstadoSet.ACEPTADO
-    assert (r.path, r.valor, r.anterior) == ("llm.model", "gpt-5-mini", "a")
-    assert store.paths_runtime(AGENTE) == {"llm.model"}
-    assert reloader.pedidos == 1
+    assert r.status is SetStatus.ACCEPTED
+    assert (r.path, r.value, r.previous) == ("llm.model", "gpt-5-mini", "a")
+    assert store.paths_runtime(AGENT) == {"llm.model"}
+    assert reloader.requested == 1
 
 
-def test_un_campo_global_only_va_a_la_capa_global_y_queda_registrado():
+def test_global_only_field_goes_to_global_layer_and_is_recorded():
     uc, store, reloader = _uc()
 
     r = uc.set("user.timezone", "America/Montevideo")
 
-    assert r.estado is EstadoSet.ACEPTADO
-    assert store.capa_global() == {"user": {"timezone": "America/Montevideo"}}
-    assert store.capa_agente(AGENTE) == {}
-    assert reloader.pedidos == 1
+    assert r.status is SetStatus.ACCEPTED
+    assert store.global_layer() == {"user": {"timezone": "America/Montevideo"}}
+    assert store.agent_layer(AGENT) == {}
+    assert reloader.requested == 1
 
 
-def test_un_dict_funde_solo_las_claves_dadas_y_una_lista_reemplaza():
+def test_dict_merges_only_given_keys_and_list_replaces():
     uc, store, _ = _uc()
 
     uc.set("memories.consolidation", {"enabled": False})
     uc.set("tools.pinned", ["memory"])
 
-    efectivo = _efectivo(store)
-    assert efectivo["memories"]["consolidation"] == {"enabled": False, "schedule": "0 3 * * *"}
-    assert efectivo["tools"]["pinned"] == ["memory"]
+    effective = _effective(store)
+    assert effective["memories"]["consolidation"] == {"enabled": False, "schedule": "0 3 * * *"}
+    assert effective["tools"]["pinned"] == ["memory"]
 
 
-def test_un_dict_reporta_solo_las_claves_que_pidio_no_el_bloque_entero():
+def test_dict_reports_only_requested_keys_not_whole_block():
     """``/model <provider> <modelo>`` hace ``set llm {provider, model}``: la confirmación
     no arrastra la temperatura que nadie tocó."""
     uc, store, reloader = _uc()
 
     r = uc.set("llm", {"provider": "anthropic", "model": "claude"})
 
-    assert r.estado is EstadoSet.ACEPTADO
-    assert r.valor == {"provider": "anthropic", "model": "claude"}
-    assert r.anterior == {"provider": "openai", "model": "a"}
-    assert _efectivo(store)["llm"] == {
+    assert r.status is SetStatus.ACCEPTED
+    assert r.value == {"provider": "anthropic", "model": "claude"}
+    assert r.previous == {"provider": "openai", "model": "a"}
+    assert _effective(store)["llm"] == {
         "provider": "anthropic",
         "model": "claude",
         "temperature": 0.7,
     }
-    assert reloader.pedidos == 1
+    assert reloader.requested == 1
 
 
-def test_el_valor_reportado_es_el_validado_no_el_pedido():
-    def validar(candidato):
-        efectivo = _efectivo(candidato)
-        efectivo["llm"]["temperature"] = float(efectivo["llm"]["temperature"])  # coerción
-        return efectivo
+def test_reported_value_is_the_validated_not_the_requested():
+    def validate(candidate):
+        effective = _effective(candidate)
+        effective["llm"]["temperature"] = float(effective["llm"]["temperature"])  # coerción
+        return effective
 
-    uc, _, _ = _uc(validar=validar)
+    uc, _, _ = _uc(validate=validate)
 
     r = uc.set("llm.temperature", "0.3")
 
-    assert r.valor == 0.3 and r.anterior == 0.7
+    assert r.value == 0.3 and r.previous == 0.7
 
 
-def test_dos_sets_seguidos_se_apilan_y_piden_el_reload_cada_vez():
+def test_two_consecutive_sets_stack_and_request_reload_each_time():
     uc, store, reloader = _uc()
 
     uc.set("llm.model", "x")
     r = uc.set("llm.temperature", 0.3)
 
-    assert r.estado is EstadoSet.ACEPTADO
-    assert store.paths_runtime(AGENTE) == {"llm.model", "llm.temperature"}
-    assert reloader.pedidos == 2
+    assert r.status is SetStatus.ACCEPTED
+    assert store.paths_runtime(AGENT) == {"llm.model", "llm.temperature"}
+    assert reloader.requested == 2
 
 
 # -- aviso pendiente -----------------------------------------------------------
 
 
-def test_con_chat_de_origen_registra_un_aviso_con_el_cambio():
+def test_with_origin_chat_registers_warning_with_the_change():
     uc, store, _ = _uc()
 
-    uc.set("llm.model", "gpt-5-mini", aviso_a=("telegram", "123"))
+    uc.set("llm.model", "gpt-5-mini", warning_for=("telegram", "123"))
 
-    (aviso,) = store.tomar_avisos()
-    assert (aviso.agent_id, aviso.canal, aviso.chat_id) == (AGENTE, "telegram", "123")
-    assert "llm.model" in aviso.texto and "'gpt-5-mini'" in aviso.texto
+    (warning,) = store.take_warnings()
+    assert (warning.agent_id, warning.channel, warning.chat_id) == (AGENT, "telegram", "123")
+    assert "llm.model" in warning.text and "'gpt-5-mini'" in warning.text
 
 
-def test_sin_chat_de_origen_no_hay_aviso():
+def test_without_origin_chat_there_is_no_warning():
     uc, store, _ = _uc()
 
     uc.set("llm.model", "gpt-5-mini")
 
-    assert store.tomar_avisos() == []
+    assert store.take_warnings() == []
 
 
-def test_dos_sets_del_mismo_chat_dejan_dos_avisos():
+def test_two_sets_from_same_chat_leave_two_warnings():
     uc, store, _ = _uc()
 
-    uc.set("llm.model", "x", aviso_a=("telegram", "123"))
-    uc.set("llm.temperature", 0.3, aviso_a=("telegram", "123"))
+    uc.set("llm.model", "x", warning_for=("telegram", "123"))
+    uc.set("llm.temperature", 0.3, warning_for=("telegram", "123"))
 
-    textos = [a.texto for a in store.tomar_avisos()]
-    assert len(textos) == 2
-    assert "llm.model" in textos[0] and "llm.temperature" in textos[1]
+    texts = [a.text for a in store.take_warnings()]
+    assert len(texts) == 2
+    assert "llm.model" in texts[0] and "llm.temperature" in texts[1]
 
 
 # -- no-op (§5.2) ---------------------------------------------------------------
 
 
-def test_pedir_el_valor_que_ya_corre_es_no_op_sin_reload_ni_aviso():
+def test_requesting_running_value_is_noop_without_reload_or_warning():
     uc, store, reloader = _uc()
 
-    r = uc.set("llm.model", "a", aviso_a=("telegram", "123"))
+    r = uc.set("llm.model", "a", warning_for=("telegram", "123"))
 
-    assert r.estado is EstadoSet.SIN_CAMBIO
-    assert r.valor == "a"
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert store.tomar_avisos() == []
-    assert reloader.pedidos == 0
+    assert r.status is SetStatus.NO_CHANGE
+    assert r.value == "a"
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert store.take_warnings() == []
+    assert reloader.requested == 0
 
 
-def test_no_op_se_decide_sobre_el_valor_validado_no_el_pedido():
-    def validar(candidato):
-        efectivo = _efectivo(candidato)
-        efectivo["llm"]["temperature"] = float(efectivo["llm"]["temperature"])
-        return efectivo
+def test_noop_is_decided_on_validated_value_not_requested():
+    def validate(candidate):
+        effective = _effective(candidate)
+        effective["llm"]["temperature"] = float(effective["llm"]["temperature"])
+        return effective
 
-    uc, _, reloader = _uc(validar=validar)
+    uc, _, reloader = _uc(validate=validate)
 
     r = uc.set("llm.temperature", "0.7")
 
-    assert r.estado is EstadoSet.SIN_CAMBIO
-    assert reloader.pedidos == 0
+    assert r.status is SetStatus.NO_CHANGE
+    assert reloader.requested == 0
 
 
-def test_set_al_valor_de_disco_con_otro_override_activo_si_se_guarda():
+def test_set_to_disk_value_with_other_override_active_is_saved():
     uc, store, reloader = _uc()
     uc.set("llm.temperature", 0.3)
 
     r = uc.set("llm.temperature", 0.7)  # coincide con el disco, pero el efectivo es 0.3
 
-    assert r.estado is EstadoSet.ACEPTADO and r.anterior == 0.3
-    assert reloader.pedidos == 2
-    assert _efectivo(store)["llm"]["temperature"] == 0.7
+    assert r.status is SetStatus.ACCEPTED and r.previous == 0.3
+    assert reloader.requested == 2
+    assert _effective(store)["llm"]["temperature"] == 0.7
 
 
-def test_un_dict_que_no_cambia_nada_es_no_op():
+def test_dict_that_changes_nothing_is_noop():
     uc, _, reloader = _uc()
 
     r = uc.set("memories.consolidation", {"enabled": True})
 
-    assert r.estado is EstadoSet.SIN_CAMBIO
-    assert reloader.pedidos == 0
+    assert r.status is SetStatus.NO_CHANGE
+    assert reloader.requested == 0
 
 
 # -- rechazos: no tocan el store ni piden reload ---------------------------------
 
 
 @pytest.mark.parametrize(
-    "path, valor",
+    "path, value",
     [
         ("embedding.model_dirname", "otro"),  # campo marcado (hoja)
         ("embedding", None),  # ancestro de un fijo
@@ -257,153 +257,153 @@ def test_un_dict_que_no_cambia_nada_es_no_op():
         ("llm", {"model": "x", "api_key": "sk"}),  # hoja con nombre de credencial
     ],
 )
-def test_un_path_fijo_se_rechaza_sin_tocar_nada(path, valor):
+def test_fixed_path_is_rejected_without_touching_anything(path, value):
     uc, store, reloader = _uc()
 
-    r = uc.set(path, valor, aviso_a=("telegram", "123"))
+    r = uc.set(path, value, warning_for=("telegram", "123"))
 
-    _rechazado(r, MotivoRechazo.PATH_FIJO)
-    assert r.detalle == path
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert store.tomar_avisos() == []
-    assert reloader.pedidos == 0
+    _rejected(r, RejectionReason.FIXED_PATH)
+    assert r.detail == path
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert store.take_warnings() == []
+    assert reloader.requested == 0
 
 
 @pytest.mark.parametrize("path", ["llm.temperature", "llm", "tools.pinned", "user.timezone"])
-def test_los_paths_cambiables_no_se_confunden_con_fijos(path):
+def test_changeable_paths_are_not_confused_with_fixed(path):
     uc, _, _ = _uc()
 
-    valor = {"model": "x"} if path == "llm" else "valor-nuevo"
-    assert uc.set(path, valor).estado is EstadoSet.ACEPTADO
+    value = {"model": "x"} if path == "llm" else "valor-nuevo"
+    assert uc.set(path, value).status is SetStatus.ACCEPTED
 
 
-def test_path_desconocido_se_rechaza_con_sugerencias():
+def test_unknown_path_is_rejected_with_suggestions():
     uc, store, reloader = _uc()
 
     r = uc.set("llm.modelo", "x")
 
-    _rechazado(r, MotivoRechazo.PATH_DESCONOCIDO)
-    assert "llm.model" in r.sugerencias
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert reloader.pedidos == 0
+    _rejected(r, RejectionReason.UNKNOWN_PATH)
+    assert "llm.model" in r.suggestions
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert reloader.requested == 0
 
 
-def test_path_con_segmento_vacio_se_rechaza_como_desconocido():
+def test_path_with_empty_segment_is_rejected_as_unknown():
     uc, store, reloader = _uc()
 
     r = uc.set("llm..model", "x")
 
-    _rechazado(r, MotivoRechazo.PATH_DESCONOCIDO)
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert reloader.pedidos == 0
+    _rejected(r, RejectionReason.UNKNOWN_PATH)
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert reloader.requested == 0
 
 
-def test_si_el_loader_rechaza_el_candidato_no_se_guarda_nada():
-    def validar(candidato):
-        if candidato.paths_runtime(AGENTE):
+def test_if_loader_rejects_candidate_nothing_is_saved():
+    def validate(candidate):
+        if candidate.paths_runtime(AGENT):
             raise ConfigError("llm.temperature: debe ser <= 2")
-        return _efectivo(candidato)
+        return _effective(candidate)
 
-    uc, store, reloader = _uc(validar=validar)
+    uc, store, reloader = _uc(validate=validate)
 
     r = uc.set("llm.temperature", 9)
 
-    _rechazado(r, MotivoRechazo.CONFIG_INVALIDA)
-    assert "debe ser <= 2" in r.detalle
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert store.tomar_avisos() == []
-    assert reloader.pedidos == 0
+    _rejected(r, RejectionReason.INVALID_CONFIG)
+    assert "debe ser <= 2" in r.detail
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert store.take_warnings() == []
+    assert reloader.requested == 0
 
 
-def test_un_validation_error_de_pydantic_tambien_es_rechazo_no_excepcion():
-    class _Modelo(BaseModel, extra="forbid"):
+def test_pydantic_validation_error_is_also_rejection_not_exception():
+    class _Model(BaseModel, extra="forbid"):
         model: str
 
-    def validar(candidato):
-        if candidato.paths_runtime(AGENTE):
-            _Modelo.model_validate({"model": "x", "campo_raro": 1})
-        return _efectivo(candidato)
+    def validate(candidate):
+        if candidate.paths_runtime(AGENT):
+            _Model.model_validate({"model": "x", "campo_raro": 1})
+        return _effective(candidate)
 
-    uc, store, reloader = _uc(validar=validar)
+    uc, store, reloader = _uc(validate=validate)
 
     r = uc.set("llm.model", "x")
 
-    _rechazado(r, MotivoRechazo.CONFIG_INVALIDA)
-    assert "campo_raro" in r.detalle
-    assert reloader.pedidos == 0 and store.paths_runtime(AGENTE) == frozenset()
+    _rejected(r, RejectionReason.INVALID_CONFIG)
+    assert "campo_raro" in r.detail
+    assert reloader.requested == 0 and store.paths_runtime(AGENT) == frozenset()
 
 
-def test_si_la_verificacion_de_adapters_rechaza_es_otro_motivo():
-    from inaki.config.use_cases.runtime_overrides import ConstruccionRechazadaError
+def test_if_adapter_verification_rejects_it_is_another_reason():
+    from inaki.config.use_cases.runtime_overrides import ConstructionRejectedError
 
-    def validar(candidato):
-        if candidato.paths_runtime(AGENTE):
-            raise ConstruccionRechazadaError("Proveedor LLM 'foo' no encontrado")
-        return _efectivo(candidato)
+    def validate(candidate):
+        if candidate.paths_runtime(AGENT):
+            raise ConstructionRejectedError("Proveedor LLM 'foo' no encontrado")
+        return _effective(candidate)
 
-    uc, store, reloader = _uc(validar=validar)
+    uc, store, reloader = _uc(validate=validate)
 
     r = uc.set("llm.provider", "foo")
 
-    _rechazado(r, MotivoRechazo.CONSTRUCCION_RECHAZADA)
-    assert "Proveedor LLM 'foo' no encontrado" in r.detalle
-    assert reloader.pedidos == 0 and store.paths_runtime(AGENTE) == frozenset()
+    _rejected(r, RejectionReason.CONSTRUCTION_REJECTED)
+    assert "Proveedor LLM 'foo' no encontrado" in r.detail
+    assert reloader.requested == 0 and store.paths_runtime(AGENT) == frozenset()
 
 
-def test_si_el_disco_no_carga_ni_sin_el_cambio_se_dice_que_es_el_disco():
-    def validar(candidato):
+def test_if_disk_does_not_load_even_without_change_it_says_it_is_the_disk():
+    def validate(candidate):
         raise ConfigError("agents/anacleto.yaml: YAML inválido")
 
-    uc, store, reloader = _uc(validar=validar)
+    uc, store, reloader = _uc(validate=validate)
 
     r = uc.set("llm.model", "x")
 
-    _rechazado(r, MotivoRechazo.DISCO_ROTO)
-    assert "YAML inválido" in r.detalle
-    assert reloader.pedidos == 0 and store.paths_runtime(AGENTE) == frozenset()
+    _rejected(r, RejectionReason.BROKEN_DISK)
+    assert "YAML inválido" in r.detail
+    assert reloader.requested == 0 and store.paths_runtime(AGENT) == frozenset()
 
 
-def test_un_reload_manual_pendiente_rechaza_antes_de_validar():
-    llamadas = []
+def test_pending_manual_reload_rejects_before_validating():
+    calls = []
 
-    def validar(candidato):
-        llamadas.append(candidato)
-        return _efectivo(candidato)
+    def validate(candidate):
+        calls.append(candidate)
+        return _effective(candidate)
 
-    uc, store, reloader = _uc(reloader=FakeReloader(modo="descartar"), validar=validar)
+    uc, store, reloader = _uc(reloader=FakeReloader(mode="descartar"), validate=validate)
 
-    r = uc.set("llm.model", "x", aviso_a=("telegram", "123"))
+    r = uc.set("llm.model", "x", warning_for=("telegram", "123"))
 
-    _rechazado(r, MotivoRechazo.RELOAD_MANUAL)
-    assert llamadas == []
-    assert store.paths_runtime(AGENTE) == frozenset()
-    assert reloader.pedidos == 0
-
-
-def test_un_reload_para_aplicar_pendiente_no_bloquea_otro_set():
-    uc, _, reloader = _uc(reloader=FakeReloader(modo="aplicar"))
-
-    assert uc.set("llm.model", "x").estado is EstadoSet.ACEPTADO
-    assert reloader.pedidos == 1
+    _rejected(r, RejectionReason.RELOAD_MANUAL)
+    assert calls == []
+    assert store.paths_runtime(AGENT) == frozenset()
+    assert reloader.requested == 0
 
 
-def test_un_conflicto_de_forma_contra_lo_ya_apilado_es_rechazo():
-    store = OverridesDeRuntime()
-    store.agregar(EntradaOverride.para(AGENTE, "memories.consolidation", {"enabled": False}), None)
+def test_pending_apply_reload_does_not_block_another_set():
+    uc, _, reloader = _uc(reloader=FakeReloader(mode="aplicar"))
+
+    assert uc.set("llm.model", "x").status is SetStatus.ACCEPTED
+    assert reloader.requested == 1
+
+
+def test_shape_conflict_against_already_stacked_is_rejection():
+    store = RuntimeOverrides()
+    store.add(OverrideEntry.for_target(AGENT, "memories.consolidation", {"enabled": False}), None)
     uc, _, reloader = _uc(store=store)
 
     r = uc.set("memories.consolidation", 5)  # un escalar sobre un dict ya apilado
 
-    _rechazado(r, MotivoRechazo.CONFIG_INVALIDA)
-    assert reloader.pedidos == 0
-    assert store.capa_agente(AGENTE) == {"memories": {"consolidation": {"enabled": False}}}
+    _rejected(r, RejectionReason.INVALID_CONFIG)
+    assert reloader.requested == 0
+    assert store.agent_layer(AGENT) == {"memories": {"consolidation": {"enabled": False}}}
 
 
 # -- integración con la denylist real del schema ---------------------------------
 
 
 @pytest.mark.parametrize(
-    "path, valor",
+    "path, value",
     [
         ("embedding.model", "otro"),
         ("system_prompt", "x"),
@@ -413,8 +413,8 @@ def test_un_conflicto_de_forma_contra_lo_ya_apilado_es_rechazo():
         ("memories.db_filename", "otra.db"),
     ],
 )
-def test_la_denylist_real_del_schema_rechaza(path, valor):
-    efectivo = {
+def test_real_schema_denylist_rejects(path, value):
+    effective = {
         "embedding": {"model": "m"},
         "system_prompt": "p",
         "workspace": {"containment": "strict"},
@@ -422,23 +422,23 @@ def test_la_denylist_real_del_schema_rechaza(path, valor):
         "memories": {"db_filename": "m.db"},
         "channels": {"telegram": {"token": "t"}},
     }
-    uc, store, reloader = _uc(validar=lambda c: efectivo, fijos=paths_fijos_en_runtime())
+    uc, store, reloader = _uc(validate=lambda c: effective, fixed=paths_fixed_at_runtime())
 
-    r = uc.set(path, valor)
+    r = uc.set(path, value)
 
-    _rechazado(r, MotivoRechazo.PATH_FIJO)
-    assert reloader.pedidos == 0 and store.paths_runtime(AGENTE) == frozenset()
+    _rejected(r, RejectionReason.FIXED_PATH)
+    assert reloader.requested == 0 and store.paths_runtime(AGENT) == frozenset()
 
 
-def test_la_denylist_real_deja_cambiar_provider_y_modelo_juntos():
+def test_real_denylist_allows_changing_provider_and_model_together():
     """El ``set`` de ``/model <provider> <modelo>`` no toca ninguna hoja fija del schema."""
-    efectivo = {"llm": {"provider": "openai", "model": "a"}}
+    effective = {"llm": {"provider": "openai", "model": "a"}}
     uc, _, reloader = _uc(
-        validar=lambda c: deep_merge(efectivo, c.capa_agente(AGENTE)),
-        fijos=paths_fijos_en_runtime(),
+        validate=lambda c: deep_merge(effective, c.agent_layer(AGENT)),
+        fixed=paths_fixed_at_runtime(),
     )
 
     r = uc.set("llm", {"provider": "anthropic", "model": "claude"})
 
-    assert r.estado is EstadoSet.ACEPTADO
-    assert reloader.pedidos == 1
+    assert r.status is SetStatus.ACCEPTED
+    assert reloader.requested == 1

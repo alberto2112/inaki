@@ -33,12 +33,12 @@ class ManageKnowledgeUseCase:
         # post-wiring quedan incluidas automáticamente.
         self._sources = sources
 
-    def _indexables(self) -> dict[str, IIndexableKnowledgeSource]:
+    def _indexable(self) -> dict[str, IIndexableKnowledgeSource]:
         """Fuentes gestionables, indexadas por ``source_id``."""
         return {
-            fuente.source_id: fuente
-            for fuente in self._sources
-            if isinstance(fuente, IIndexableKnowledgeSource)
+            source.source_id: source
+            for source in self._sources
+            if isinstance(source, IIndexableKnowledgeSource)
         }
 
     def _resolver(self, source_id: str | None) -> IIndexableKnowledgeSource:
@@ -48,33 +48,33 @@ class ManageKnowledgeUseCase:
         hay varias, exige desambiguar. Lanza ``KnowledgeError`` con un mensaje
         accionable en cualquier caso de error.
         """
-        indexables = self._indexables()
-        if not indexables:
+        indexable = self._indexable()
+        if not indexable:
             raise KnowledgeError(
                 "No hay fuentes de conocimiento indexables configuradas. "
                 "Agregá una source 'type: document' en ~/.inaki/config/global.yaml."
             )
 
         if source_id is None:
-            if len(indexables) == 1:
-                return next(iter(indexables.values()))
+            if len(indexable) == 1:
+                return next(iter(indexable.values()))
             raise KnowledgeError(
                 "Hay varias fuentes indexables — especificá cuál. "
-                f"Disponibles: {sorted(indexables)}."
+                f"Disponibles: {sorted(indexable)}."
             )
 
-        fuente = indexables.get(source_id)
-        if fuente is None:
+        source = indexable.get(source_id)
+        if source is None:
             raise KnowledgeError(
-                f"La fuente indexable '{source_id}' no existe. Disponibles: {sorted(indexables)}."
+                f"La fuente indexable '{source_id}' no existe. Disponibles: {sorted(indexable)}."
             )
-        return fuente
+        return source
 
     def list_sources(self) -> list[dict[str, str]]:
         """Lista las fuentes indexables (id + descripción) para que el caller elija."""
         return [
-            {"source_id": fuente.source_id, "description": fuente.description}
-            for fuente in self._indexables().values()
+            {"source_id": source.source_id, "description": source.description}
+            for source in self._indexable().values()
         ]
 
     async def ingest(
@@ -83,28 +83,28 @@ class ManageKnowledgeUseCase:
         source_id: str | None = None,
     ) -> dict[str, int | str]:
         """Incorpora un archivo a una fuente y lo indexa. Ver ``ingest_file`` del port."""
-        fuente = self._resolver(source_id)
-        result = await fuente.ingest_file(source_path)
-        return {"source_id": fuente.source_id, **result}
+        source = self._resolver(source_id)
+        result = await source.ingest_file(source_path)
+        return {"source_id": source.source_id, **result}
 
     async def reindex(self, source_id: str | None = None) -> dict[str, int | str]:
         """Re-indexa una fuente completa (incremental por mtime)."""
-        fuente = self._resolver(source_id)
-        stats = await fuente.index()
-        return {"source_id": fuente.source_id, **stats}
+        source = self._resolver(source_id)
+        stats = await source.index()
+        return {"source_id": source.source_id, **stats}
 
     async def list_documents(
         self,
         source_id: str | None = None,
     ) -> list[dict[str, int | str | float]]:
         """Lista los archivos indexados de una fuente."""
-        fuente = self._resolver(source_id)
-        return await fuente.list_files()
+        source = self._resolver(source_id)
+        return await source.list_files()
 
     async def stats(self, source_id: str | None = None) -> dict[str, int | str | float | None]:
         """Estadísticas del índice de una fuente."""
-        fuente = self._resolver(source_id)
-        return await fuente.get_stats()
+        source = self._resolver(source_id)
+        return await source.get_stats()
 
     async def delete_document(
         self,
@@ -114,10 +114,14 @@ class ManageKnowledgeUseCase:
         remove_physical: bool = False,
     ) -> dict[str, int | str]:
         """Borra del índice los chunks de un archivo. Devuelve cuántos chunks se borraron."""
-        fuente = self._resolver(source_id)
-        borrados = await fuente.delete_file(file_path, remove_physical=remove_physical)
-        if borrados == 0:
+        source = self._resolver(source_id)
+        deleted_items = await source.delete_file(file_path, remove_physical=remove_physical)
+        if deleted_items == 0:
             raise KnowledgeError(
-                f"No se encontró '{file_path}' en el índice de '{fuente.source_id}'."
+                f"No se encontró '{file_path}' en el índice de '{source.source_id}'."
             )
-        return {"source_id": fuente.source_id, "file_path": file_path, "chunks_borrados": borrados}
+        return {
+            "source_id": source.source_id,
+            "file_path": file_path,
+            "chunks_borrados": deleted_items,
+        }

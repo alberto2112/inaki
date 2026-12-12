@@ -30,10 +30,10 @@ EXIT_CONFIG = 78
 # overrides en memoria (``config set``) que el disco no tiene, y systemd reinicia leyendo
 # disco (``reload-fallido-reinicia``). Si el disco también está roto, el arranque limpio
 # que sigue sale con ``EXIT_CONFIG`` y ahí se para.
-EXIT_REINICIAR = 1
+EXIT_RESTART = 1
 
 
-def errores_del_operador() -> tuple[type[BaseException], ...]:
+def operator_errors() -> tuple[type[BaseException], ...]:
     """Familias de error que significan "tu config está mal", no "hay un bug".
 
     Import diferido: este módulo lo carga el arranque, antes de que valga la pena
@@ -58,12 +58,10 @@ def errores_del_operador() -> tuple[type[BaseException], ...]:
 
 
 @contextmanager
-def borde_de_config(
-    contexto: str | None = None, *, codigo_de_salida: int = EXIT_CONFIG
-) -> Iterator[None]:
-    """Convierte un fallo de config en un mensaje limpio + exit ``codigo_de_salida``.
+def config_boundary(context: str | None = None, *, exit_code: int = EXIT_CONFIG) -> Iterator[None]:
+    """Convierte un fallo de config en un mensaje limpio + exit ``exit_code``.
 
-    ``EXIT_CONFIG`` por defecto; el re-bootstrap de un reload pasa ``EXIT_REINICIAR``.
+    ``EXIT_CONFIG`` por defecto; el re-bootstrap de un reload pasa ``EXIT_RESTART``.
 
     ``contexto`` es el directorio o fichero que se estaba leyendo, y solo se
     imprime si el error no lo dijo ya: los ``ConfigError`` de un agente traen el
@@ -80,7 +78,7 @@ def borde_de_config(
     """
     try:
         yield
-    except errores_del_operador() as exc:
-        detalle = f" en {contexto}" if contexto and contexto not in str(exc) else ""
-        print(f"Error de configuración{detalle}: {exc}", file=sys.stderr)
-        sys.exit(codigo_de_salida)
+    except operator_errors() as exc:
+        detail = f" en {context}" if context and context not in str(exc) else ""
+        print(f"Error de configuración{detail}: {exc}", file=sys.stderr)
+        sys.exit(exit_code)

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from inaki.channels.rest.ports import AdminAgentRuntime
 
 
-def resolver_agente(request: Request, agent_id: str) -> "AdminAgentRuntime":
+def resolve_agent(request: Request, agent_id: str) -> "AdminAgentRuntime":
     """Resuelve el ``AgentRuntime`` para el agent_id dado o levanta 404."""
     app_container = request.app.state.app_container
     if agent_id not in app_container.agents:
@@ -38,8 +38,8 @@ def check_admin_auth(request: Request) -> None:
             status_code=403,
             detail="Admin auth_key no configurada. Agregala en global.yaml.",
         )
-    provista = request.headers.get("X-Admin-Key")
+    provided = request.headers.get("X-Admin-Key")
     # compare_digest: comparación en tiempo constante — un `!=` corta en el
     # primer byte distinto y permite recuperar la key midiendo latencias.
-    if not provista or not hmac.compare_digest(provista, auth_key):
+    if not provided or not hmac.compare_digest(provided, auth_key):
         raise HTTPException(status_code=401, detail="X-Admin-Key inválida o ausente")

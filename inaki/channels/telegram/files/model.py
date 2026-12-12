@@ -43,14 +43,14 @@ class TelegramFileRecord(BaseModel, frozen=True):
 
     @field_validator("agent_id", "channel", "chat_id", "file_id", "file_unique_id", mode="before")
     @classmethod
-    def _no_vacio(cls, v: str) -> str:
+    def _non_empty(cls, v: str) -> str:
         if not isinstance(v, str) or not v.strip():
             raise ValueError("no puede ser vacío")
         return v
 
     @field_validator("received_at", mode="after")
     @classmethod
-    def _debe_ser_utc(cls, v: datetime) -> datetime:
+    def _must_be_utc(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             raise ValueError("received_at debe ser timezone-aware en UTC; recibí naive datetime")
         return v

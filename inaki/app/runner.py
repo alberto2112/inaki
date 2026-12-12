@@ -24,7 +24,7 @@ from contextlib import nullcontext
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Callable
 
-from inaki.extensions import olvidar_modulos_de_extensiones
+from inaki.extensions import forget_extension_modules
 from inaki.observability import startup_event
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ BootstrapFn = Callable[[], tuple["HarnessRuntime", "AgentRegistry"]]
 
 # Hook que corre en CADA iteración, justo después de arrancar los canales (cuando los
 # bots ya están inicializados). Recibe el runtime de esa iteración.
-AlArrancarFn = Callable[["HarnessRuntime"], Awaitable[None]]
+OnStartupFn = Callable[["HarnessRuntime"], Awaitable[None]]
 
 
 async def _run_admin_server(app_container, admin_cfg, servers: list) -> None:
@@ -107,23 +107,23 @@ async def _start_channels(app_container) -> list:
     queda como ``startup.resource`` con ``status=error`` — el daemon sigue con lo
     que sí levantó, y el operador tiene la línea que lo explica.
     """
-    arrancados: list = []
-    for canal in app_container.channels:
+    started: list = []
+    for channel in app_container.channels:
         try:
-            await canal.start()
-            arrancados.append(canal)
+            await channel.start()
+            started.append(channel)
         except Exception as exc:  # noqa: BLE001 — un canal roto no apaga el daemon
-            startup_event(logger, f"channel:{canal.name}", status="error", reason=str(exc))
-            logger.exception("El canal '%s' no arrancó", canal.name)
-    return arrancados
+            startup_event(logger, f"channel:{channel.name}", status="error", reason=str(exc))
+            logger.exception("El canal '%s' no arrancó", channel.name)
+    return started
 
 
-async def _stop_channels(canales: list) -> None:
-    for canal in reversed(canales):
+async def _stop_channels(channels: list) -> None:
+    for channel in reversed(channels):
         try:
-            await canal.stop()
+            await channel.stop()
         except Exception:  # noqa: BLE001
-            logger.exception("Error deteniendo el canal '%s'", canal.name)
+            logger.exception("Error deteniendo el canal '%s'", channel.name)
 
 
 async def _shutdown_iteration(
@@ -132,12 +132,12 @@ async def _shutdown_iteration(
     done: set[asyncio.Task],
     uvicorn_servers: list,
     app_container,
-    canales: list | None = None,
+    channels: list | None = None,
 ) -> None:
     """Cierra una iteración del runner: canales, uvicorn graceful, tasks, app_container.shutdown."""
     # Primero los canales: dejan de recibir mensajes antes de que caiga lo que
     # los atiende (scheduler, cola de background).
-    await _stop_channels(canales or [])
+    await _stop_channels(channels or [])
 
     # Shutdown gracioso de uvicorn: should_exit = True deja que uvicorn
     # haga su propio teardown del lifespan en lugar de recibir un
@@ -168,7 +168,7 @@ async def _shutdown_iteration(
 async def run_daemon(
     bootstrap_fn: BootstrapFn,
     initial: tuple["HarnessRuntime", "AgentRegistry"] | None = None,
-    al_arrancar: AlArrancarFn | None = None,
+    on_startup: OnStartupFn | None = None,
 ) -> None:
     """
     Arranca todos los canales de todos los agentes en paralelo. Loop de reload-aware:
@@ -206,15 +206,15 @@ async def run_daemon(
                 logger.info("Daemon recargando — re-bootstrap (iter %d)", iteration)
                 # Una vez por ciclo, NO por agente: el assembly descubre las extensiones
                 # una vez por agente y todos deben compartir los mismos módulos.
-                olvidados = olvidar_modulos_de_extensiones()
-                logger.info("Reload: %d módulo(s) de extensiones se re-importan", olvidados)
+                forgotten = forget_extension_modules()
+                logger.info("Reload: %d módulo(s) de extensiones se re-importan", forgotten)
             try:
                 app_container, registry = bootstrap_fn()
             except Exception as exc:
                 # Exit 1, NUNCA un ``return``: el ``return`` terminaba el proceso con
                 # exit 0 y la unidad (``Restart=on-failure``) no lo reiniciaba — el
                 # daemon quedaba muerto en silencio después de un ``/reload``. Los
-                # errores del operador no llegan acá: ``borde_de_config`` ya salió con
+                # errores del operador no llegan acá: ``config_boundary`` ya salió con
                 # su mensaje limpio. Lo que llega es un bug, y su traceback ES la pista.
                 startup_event(logger, "reload", status="error", reason=str(exc))
                 logger.exception(
@@ -225,10 +225,10 @@ async def run_daemon(
                 raise SystemExit(1) from exc
 
         await app_container.startup()
-        canales = await _start_channels(app_container)
-        if al_arrancar is not None:
+        channels = await _start_channels(app_container)
+        if on_startup is not None:
             try:
-                await al_arrancar(app_container)
+                await on_startup(app_container)
             except Exception:  # noqa: BLE001 — un aviso fallido no tumba un daemon sano
                 logger.exception("El hook al_arrancar falló — el daemon sigue")
         tasks, uvicorn_servers = _build_channel_tasks(app_container, registry)
@@ -247,7 +247,7 @@ async def run_daemon(
             return_when=asyncio.FIRST_COMPLETED,
         )
 
-        await _shutdown_iteration(tasks, pending, done, uvicorn_servers, app_container, canales)
+        await _shutdown_iteration(tasks, pending, done, uvicorn_servers, app_container, channels)
 
         if app_container.reloader.was_triggered() and not shutdown_event.is_set():
             logger.info("Reload solicitado — recargando config y canales")

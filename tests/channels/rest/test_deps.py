@@ -28,7 +28,7 @@ def _mock_request(header: str | None = None, auth_key: str | None = "clave-secre
     return request
 
 
-def test_rechaza_request_sin_header() -> None:
+def test_rejects_request_without_header() -> None:
     """Sin X-Admin-Key → HTTPException 401."""
     request = _mock_request(header=None)
     with pytest.raises(HTTPException) as exc_info:
@@ -36,7 +36,7 @@ def test_rechaza_request_sin_header() -> None:
     assert exc_info.value.status_code == 401
 
 
-def test_rechaza_header_incorrecto() -> None:
+def test_rejects_incorrect_header() -> None:
     """Header incorrecto → HTTPException 401."""
     request = _mock_request(header="clave-incorrecta")
     with pytest.raises(HTTPException) as exc_info:
@@ -44,7 +44,7 @@ def test_rechaza_header_incorrecto() -> None:
     assert exc_info.value.status_code == 401
 
 
-def test_sin_auth_key_configurada_devuelve_403() -> None:
+def test_without_configured_auth_key_returns_403() -> None:
     """Sin auth_key configurada en server (None) → HTTPException 403 (fail-closed)."""
     request = _mock_request(header="cualquier-cosa", auth_key=None)
     with pytest.raises(HTTPException) as exc_info:
@@ -52,7 +52,7 @@ def test_sin_auth_key_configurada_devuelve_403() -> None:
     assert exc_info.value.status_code == 403
 
 
-def test_acepta_header_correcto() -> None:
+def test_accepts_correct_header() -> None:
     """Header correcto → no levanta excepción. Signature ya declara -> None,
     basta con verificar que no raisea."""
     request = _mock_request(header="clave-secreta", auth_key="clave-secreta")

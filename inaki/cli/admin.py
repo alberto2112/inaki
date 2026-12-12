@@ -49,14 +49,14 @@ def reload(
     client, _ = _common.build_daemon_client(config_dir, remote_url, remote_key)
     _common.require_daemon(client)
 
-    respuesta = _common.handle_daemon_errors(lambda: client.daemon_reload())
+    response = _common.handle_daemon_errors(lambda: client.daemon_reload())
     # El reload manual descarta los cambios de runtime (``config set``): se avisa cuáles
     # antes de reiniciar. Un daemon anterior a la feature no trae el campo.
-    descartados = (respuesta or {}).get("overrides_descartados") or []
-    if descartados:
-        print(f"Se descartan {len(descartados)} cambio(s) de runtime:")
-        for linea in descartados:
-            print(f"  - {linea}")
+    discarded = (response or {}).get("overrides_descartados") or []
+    if discarded:
+        print(f"Se descartan {len(discarded)} cambio(s) de runtime:")
+        for line in discarded:
+            print(f"  - {line}")
     print("Daemon reiniciando...")
 
 
@@ -75,17 +75,17 @@ def gen_docs() -> None:
 
     from inaki.config.docs import generate_config_reference, generate_global_example
 
-    raiz = Path(__file__).resolve().parents[2]
-    artefactos = (
-        (raiz / "docs" / "config-reference.md", generate_config_reference),
-        (raiz / "config" / "global.example.yaml", generate_global_example),
+    root = Path(__file__).resolve().parents[2]
+    artifacts = (
+        (root / "docs" / "config-reference.md", generate_config_reference),
+        (root / "config" / "global.example.yaml", generate_global_example),
     )
-    for destino, generar in artefactos:
-        if not destino.parent.is_dir():
-            typer.echo(f"error: no existe {destino.parent} (¿fuera del repo?)", err=True)
+    for target, generate in artifacts:
+        if not target.parent.is_dir():
+            typer.echo(f"error: no existe {target.parent} (¿fuera del repo?)", err=True)
             raise typer.Exit(1)
-        destino.write_text(generar(), encoding="utf-8")
-        typer.echo(f"✓ regenerado {destino}")
+        target.write_text(generate(), encoding="utf-8")
+        typer.echo(f"✓ regenerado {target}")
 
 
 def consolidate(

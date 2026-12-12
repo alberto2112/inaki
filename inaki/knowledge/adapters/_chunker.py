@@ -15,54 +15,54 @@ import re
 from pathlib import Path
 
 
-def _ventana_deslizante(palabras: list[str], chunk_size: int, chunk_overlap: int) -> list[str]:
+def _sliding_window(words: list[str], chunk_size: int, chunk_overlap: int) -> list[str]:
     """Genera chunks de `chunk_size` palabras con solapamiento de `chunk_overlap`."""
-    if not palabras:
+    if not words:
         return []
 
     stride = max(1, chunk_size - chunk_overlap)
     chunks: list[str] = []
-    inicio = 0
+    start = 0
 
-    while inicio < len(palabras):
-        fin = inicio + chunk_size
-        chunk = " ".join(palabras[inicio:fin])
+    while start < len(words):
+        fin = start + chunk_size
+        chunk = " ".join(words[start:fin])
         if chunk.strip():
             chunks.append(chunk)
-        inicio += stride
+        start += stride
 
     return chunks
 
 
-def _extraer_secciones_markdown(texto: str) -> list[str]:
+def _extract_markdown_sections(text: str) -> list[str]:
     """
     Divide un texto Markdown en secciones por headers (# / ## / ###).
     El texto antes del primer header se trata como sección anónima.
     """
-    patron_header = re.compile(r"^#{1,3} .+", re.MULTILINE)
-    secciones: list[str] = []
+    header_pattern = re.compile(r"^#{1,3} .+", re.MULTILINE)
+    sections: list[str] = []
 
-    posiciones = [m.start() for m in patron_header.finditer(texto)]
+    positions = [m.start() for m in header_pattern.finditer(text)]
 
-    if not posiciones:
-        return [texto]
+    if not positions:
+        return [text]
 
     # Texto antes del primer header
-    if posiciones[0] > 0:
-        pre = texto[: posiciones[0]].strip()
-        if pre:
-            secciones.append(pre)
+    if positions[0] > 0:
+        prefix = text[: positions[0]].strip()
+        if prefix:
+            sections.append(prefix)
 
-    for i, inicio in enumerate(posiciones):
-        fin = posiciones[i + 1] if i + 1 < len(posiciones) else len(texto)
-        seccion = texto[inicio:fin].strip()
-        if seccion:
-            secciones.append(seccion)
+    for i, start in enumerate(positions):
+        fin = positions[i + 1] if i + 1 < len(positions) else len(text)
+        section = text[start:fin].strip()
+        if section:
+            sections.append(section)
 
-    return secciones
+    return sections
 
 
-def _extraer_texto_pdf(path: Path) -> str:
+def _extract_pdf_text(path: Path) -> str:
     """
     Extrae el texto completo de un PDF usando pypdf.PdfReader.
     Las páginas se concatenan con un salto de línea.
@@ -75,16 +75,16 @@ def _extraer_texto_pdf(path: Path) -> str:
         ) from exc
 
     reader = PdfReader(str(path))
-    paginas: list[str] = []
-    for pagina in reader.pages:
-        texto = pagina.extract_text() or ""
-        if texto.strip():
-            paginas.append(texto)
+    pages: list[str] = []
+    for page in reader.pages:
+        text = page.extract_text() or ""
+        if text.strip():
+            pages.append(text)
 
-    return "\n".join(paginas)
+    return "\n".join(pages)
 
 
-def chunkear_archivo(
+def chunk_file(
     path: Path,
     chunk_size: int = 500,
     chunk_overlap: int = 80,
@@ -104,30 +104,30 @@ def chunkear_archivo(
         OSError: Si el archivo no se puede leer.
         ImportError: Si se necesita pypdf y no está instalado.
     """
-    sufijo = path.suffix.lower()
+    suffix = path.suffix.lower()
 
-    if sufijo == ".pdf":
-        texto = _extraer_texto_pdf(path)
-        palabras = texto.split()
-        return _ventana_deslizante(palabras, chunk_size, chunk_overlap)
+    if suffix == ".pdf":
+        text = _extract_pdf_text(path)
+        words = text.split()
+        return _sliding_window(words, chunk_size, chunk_overlap)
 
     # Markdown y texto plano
     try:
-        texto = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         raise
 
-    if not texto.strip():
+    if not text.strip():
         return []
 
-    if sufijo == ".md":
-        secciones = _extraer_secciones_markdown(texto)
+    if suffix == ".md":
+        sections = _extract_markdown_sections(text)
         chunks: list[str] = []
-        for seccion in secciones:
-            palabras = seccion.split()
-            chunks.extend(_ventana_deslizante(palabras, chunk_size, chunk_overlap))
+        for section in sections:
+            words = section.split()
+            chunks.extend(_sliding_window(words, chunk_size, chunk_overlap))
         return chunks
 
     # Texto plano y cualquier otro formato
-    palabras = texto.split()
-    return _ventana_deslizante(palabras, chunk_size, chunk_overlap)
+    words = text.split()
+    return _sliding_window(words, chunk_size, chunk_overlap)

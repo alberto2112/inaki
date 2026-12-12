@@ -18,13 +18,13 @@ from inaki.shared.errors import (
 )
 
 
-def test_transcription_error_hereda_de_Inaki_error() -> None:
+def test_transcription_error_inherits_from_Inaki_error() -> None:
     err = TranscriptionError("boom")
     assert isinstance(err, InakiError)
     assert str(err) == "boom"
 
 
-def test_file_too_large_hereda_de_transcription_error_y_guarda_tamaños() -> None:
+def test_file_too_large_inherits_transcription_error_and_saves_sizes() -> None:
     err = TranscriptionFileTooLargeError(size_bytes=30_000_000, limit_bytes=25_000_000)
 
     assert isinstance(err, TranscriptionError)
@@ -35,7 +35,7 @@ def test_file_too_large_hereda_de_transcription_error_y_guarda_tamaños() -> Non
     assert "25000000" in str(err) or "25_000_000" in str(err) or "25" in str(err)
 
 
-def test_unknown_provider_error_hereda_de_transcription_error() -> None:
+def test_unknown_provider_error_inherits_transcription_error() -> None:
     err = UnknownTranscriptionProviderError("provider 'foo' no registrado")
 
     assert isinstance(err, TranscriptionError)
@@ -43,7 +43,7 @@ def test_unknown_provider_error_hereda_de_transcription_error() -> None:
     assert "foo" in str(err)
 
 
-def test_file_too_large_se_puede_lanzar_y_capturar_como_transcription_error() -> None:
+def test_file_too_large_can_raise_and_catch_as_transcription_error() -> None:
     with pytest.raises(TranscriptionError) as exc_info:
         raise TranscriptionFileTooLargeError(size_bytes=1, limit_bytes=0)
     assert isinstance(exc_info.value, TranscriptionFileTooLargeError)

@@ -39,23 +39,23 @@ def _expand_user_list(v: Any) -> Any:
 
 
 @dataclass(frozen=True)
-class _FijoEnRuntime:
+class _FixedAtRuntime:
     """Marca de metadata: el campo que la lleva NO se cambia en runtime.
 
     Pydantic conserva en ``FieldInfo.metadata`` (o, dentro de ``list[...]`` /
     ``X | None``, en el ``Annotated`` del tipo del ítem) la metadata que no
     reconoce, así que la marca viaja con el TIPO y no con una lista de paths.
-    La lee ``inaki.config.introspection.paths_fijos_en_runtime()``. Un campo de
+    La lee ``inaki.config.introspection.paths_fixed_at_runtime()``. Un campo de
     ruta nuevo queda cubierto con solo usar ``RuntimePath``/``ExpandedPath``.
     """
 
 
-FIJO_EN_RUNTIME = _FijoEnRuntime()
+FIXED_AT_RUNTIME = _FixedAtRuntime()
 """Instancia única de la marca. Va dentro del ``Annotated`` de los tipos de ruta."""
 
 
-ExpandedPath = Annotated[str, BeforeValidator(_expand_user_str), FIJO_EN_RUNTIME]
-ExpandedPathList = Annotated[list[str], BeforeValidator(_expand_user_list), FIJO_EN_RUNTIME]
+ExpandedPath = Annotated[str, BeforeValidator(_expand_user_str), FIXED_AT_RUNTIME]
+ExpandedPathList = Annotated[list[str], BeforeValidator(_expand_user_list), FIXED_AT_RUNTIME]
 
 
 # Valores SQLite especiales que NO deben interpretarse como paths.
@@ -81,7 +81,7 @@ def _resolve_runtime_path(v: Any) -> Any:
     return str(get_inaki_home() / p)
 
 
-RuntimePath = Annotated[str, BeforeValidator(_resolve_runtime_path), FIJO_EN_RUNTIME]
+RuntimePath = Annotated[str, BeforeValidator(_resolve_runtime_path), FIXED_AT_RUNTIME]
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +118,7 @@ class _ConfigBaseModel(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _rechazar_claves_desconocidas(cls, data: Any) -> Any:
+    def _reject_unknown_keys(cls, data: Any) -> Any:
         """Convierte el "Extra inputs are not permitted" de Pydantic en algo accionable.
 
         Corre ANTES de la validación para poder nombrar el bloque, la clave
@@ -129,19 +129,19 @@ class _ConfigBaseModel(BaseModel):
         if not isinstance(data, dict):
             return data
 
-        conocidas = set(cls.model_fields)
-        desconocidas = [k for k in data if isinstance(k, str) and k not in conocidas]
-        if not desconocidas:
+        known = set(cls.model_fields)
+        unknown = [k for k in data if isinstance(k, str) and k not in known]
+        if not unknown:
             return data
 
-        detalles = []
-        for clave in sorted(desconocidas):
-            parecidas = get_close_matches(clave, conocidas, n=1, cutoff=0.6)
-            sugerencia = f" ¿Quisiste decir '{parecidas[0]}'?" if parecidas else ""
-            detalles.append(f"'{clave}'{sugerencia}")
+        details = []
+        for key in sorted(unknown):
+            similar = get_close_matches(key, known, n=1, cutoff=0.6)
+            suggestion = f" ¿Quisiste decir '{similar[0]}'?" if similar else ""
+            details.append(f"'{key}'{suggestion}")
 
-        validas = ", ".join(sorted(conocidas)) or "(ninguna)"
+        valid = ", ".join(sorted(known)) or "(ninguna)"
         raise ValueError(
-            f"{cls.__name__}: clave(s) desconocida(s): {'; '.join(detalles)}. "
-            f"Claves válidas: {validas}."
+            f"{cls.__name__}: clave(s) desconocida(s): {'; '.join(details)}. "
+            f"Claves válidas: {valid}."
         )

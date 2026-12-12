@@ -5,20 +5,20 @@ from __future__ import annotations
 import pytest
 
 from inaki.shared.identity import (
-    CANAL_USUARIO,
+    USER_CHANNEL,
     IdentityScope,
-    normalizar_token,
-    parece_token,
+    normalize_token,
+    looks_like_token,
 )
 
 
-@pytest.mark.parametrize("texto", ["K7QM-2XPA", "k7qm-2xpa", "K7QM2XPA", " k7qm-2xpa "])
-def test_parece_token_acepta_formas_validas(texto: str) -> None:
-    assert parece_token(texto) is True
+@pytest.mark.parametrize("text", ["K7QM-2XPA", "k7qm-2xpa", "K7QM2XPA", " k7qm-2xpa "])
+def test_looks_like_token_accepts_forms_valid(text: str) -> None:
+    assert looks_like_token(text) is True
 
 
 @pytest.mark.parametrize(
-    "texto",
+    "text",
     [
         "",
         "hola",
@@ -30,24 +30,24 @@ def test_parece_token_acepta_formas_validas(texto: str) -> None:
         "K7QM--2XPA",
     ],
 )
-def test_parece_token_rechaza_ruido(texto: str) -> None:
-    assert parece_token(texto) is False
+def test_looks_like_token_rejects_noise(text: str) -> None:
+    assert looks_like_token(text) is False
 
 
-def test_normalizar_token_canonico() -> None:
-    assert normalizar_token(" k7qm-2xpa ") == "K7QM-2XPA"
-    assert normalizar_token("k7qm2xpa") == "K7QM-2XPA"
+def test_normalize_token_canonical() -> None:
+    assert normalize_token(" k7qm-2xpa ") == "K7QM-2XPA"
+    assert normalize_token("k7qm2xpa") == "K7QM-2XPA"
 
 
-def test_identity_scope_es_namedtuple_hashable() -> None:
+def test_identity_scope_is_namedtuple_hashable() -> None:
     a = IdentityScope("user", "alberto")
     assert a == ("user", "alberto")
     assert a.channel == "user"
     assert a.chat_id == "alberto"
     assert {a: 1}[IdentityScope("user", "alberto")] == 1
-    canal, chat = a
-    assert (canal, chat) == ("user", "alberto")
+    channel, chat = a
+    assert (channel, chat) == ("user", "alberto")
 
 
-def test_canal_usuario_es_user() -> None:
-    assert CANAL_USUARIO == "user"
+def test_channel_user_is_user() -> None:
+    assert USER_CHANNEL == "user"

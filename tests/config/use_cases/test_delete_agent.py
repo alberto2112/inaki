@@ -18,7 +18,7 @@ def repo() -> MagicMock:
     return repo
 
 
-def test_elimina_yaml_del_agente(repo: MagicMock) -> None:
+def test_deletes_agent_yaml(repo: MagicMock) -> None:
     """Llama a delete_layer con la capa AGENT."""
     uc = DeleteAgentUseCase(repo)
     uc.execute("dev")
@@ -26,7 +26,7 @@ def test_elimina_yaml_del_agente(repo: MagicMock) -> None:
     repo.delete_layer.assert_called_once_with(LayerName.AGENT, agent_id="dev")
 
 
-def test_elimina_una_sola_capa_con_las_credenciales(repo: MagicMock) -> None:
+def test_deletes_single_layer_with_credentials(repo: MagicMock) -> None:
     """El agente tiene UN solo archivo: borrarlo se lleva sus credenciales.
 
     Ya no queda un ``agents/{id}.secrets.yaml`` huérfano que borrar aparte.
@@ -34,11 +34,11 @@ def test_elimina_una_sola_capa_con_las_credenciales(repo: MagicMock) -> None:
     uc = DeleteAgentUseCase(repo)
     uc.execute("dev")
 
-    capas_eliminadas = [call[0][0] for call in repo.delete_layer.call_args_list]
-    assert capas_eliminadas == [LayerName.AGENT]
+    layers_deleted = [call[0][0] for call in repo.delete_layer.call_args_list]
+    assert layers_deleted == [LayerName.AGENT]
 
 
-def test_agente_inexistente_lanza_error(repo: MagicMock) -> None:
+def test_nonexistent_agent_raises_error(repo: MagicMock) -> None:
     """Si el agente no existe, lanza AgentNotFoundError sin llamar a delete_layer."""
     repo.layer_exists.return_value = False
 
@@ -49,7 +49,7 @@ def test_agente_inexistente_lanza_error(repo: MagicMock) -> None:
     repo.delete_layer.assert_not_called()
 
 
-def test_verifica_existencia_en_la_capa_que_va_a_borrar(repo: MagicMock) -> None:
+def test_checks_existence_in_layer_it_will_delete(repo: MagicMock) -> None:
     """El chequeo de existencia se hace sobre la capa pedida, no sobre otra."""
     uc = DeleteAgentUseCase(repo)
     uc.execute("dev")
@@ -57,7 +57,7 @@ def test_verifica_existencia_en_la_capa_que_va_a_borrar(repo: MagicMock) -> None
     repo.layer_exists.assert_called_once_with(LayerName.AGENT, agent_id="dev")
 
 
-def test_elimina_subagente_en_capa_sub_agent(repo: MagicMock) -> None:
+def test_deletes_sub_agent_in_sub_agent_layer(repo: MagicMock) -> None:
     """Con layer=SUB_AGENT elimina la capa de sub-agente."""
     uc = DeleteAgentUseCase(repo)
     uc.execute("researcher", layer=LayerName.SUB_AGENT)
@@ -65,7 +65,7 @@ def test_elimina_subagente_en_capa_sub_agent(repo: MagicMock) -> None:
     repo.delete_layer.assert_called_once_with(LayerName.SUB_AGENT, agent_id="researcher")
 
 
-def test_subagente_inexistente_lanza_error(repo: MagicMock) -> None:
+def test_nonexistent_sub_agent_raises_error(repo: MagicMock) -> None:
     """El sub-agente inexistente también lanza AgentNotFoundError."""
     repo.layer_exists.return_value = False
 
@@ -77,7 +77,7 @@ def test_subagente_inexistente_lanza_error(repo: MagicMock) -> None:
     repo.delete_layer.assert_not_called()
 
 
-def test_execute_layer_invalida_lanza_error(repo: MagicMock) -> None:
+def test_execute_invalid_layer_raises_error(repo: MagicMock) -> None:
     """Una capa que no sea AGENT/SUB_AGENT en execute lanza ValueError."""
     uc = DeleteAgentUseCase(repo)
     with pytest.raises(ValueError, match="AGENT o SUB_AGENT"):

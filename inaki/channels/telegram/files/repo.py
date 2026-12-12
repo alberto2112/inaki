@@ -242,11 +242,11 @@ class SqliteTelegramFileRepo(IFileRecordRepo):
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(" ".join(sql), params)
-            grupos = await cursor.fetchall()
+            groups = await cursor.fetchall()
 
-            resultado: list[TelegramFileRecord] = []
-            for grupo in grupos:
-                if len(resultado) >= count:
+            result: list[TelegramFileRecord] = []
+            for group in groups:
+                if len(result) >= count:
                     break
                 cursor = await db.execute(
                     """
@@ -255,14 +255,14 @@ class SqliteTelegramFileRepo(IFileRecordRepo):
                       AND content_type='photo' AND media_group_id=?
                     ORDER BY received_at ASC
                     """,
-                    (agent_id, channel, chat_id, grupo["media_group_id"]),
+                    (agent_id, channel, chat_id, group["media_group_id"]),
                 )
-                miembros = await cursor.fetchall()
-                for fila in miembros:
-                    resultado.append(_row_to_record(fila))
-                    if len(resultado) >= count:
+                members = await cursor.fetchall()
+                for row in members:
+                    result.append(_row_to_record(row))
+                    if len(result) >= count:
                         break
-        return resultado
+        return result
 
 
 def _row_to_record(row) -> TelegramFileRecord:

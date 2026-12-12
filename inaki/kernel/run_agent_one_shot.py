@@ -18,7 +18,7 @@ Contratos clave:
              (user inicial, assistant+tool_calls, tool results, respuesta final):
              ``recorder.trace`` es el espejo en memoria y ``recorder.record`` la
              escritura durable. Sin ``recorder`` la llamada al loop es la de siempre.
-- REQ-RES-5: con ``historial_previo`` el hijo REANUDA un transcript pausado: ve lo que ya hizo
+- REQ-RES-5: con ``previous_history`` el hijo REANUDA un transcript pausado: ve lo que ya hizo
              más la respuesta nueva como último ``user``. Ese historial ya está en el
              ``recorder.trace`` reabierto, así que NO se vuelve a anotar ni a grabar.
 - REQ-DG-9: Filtra la tool "delegate" de los schemas antes de pasarlos al loop
@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 # Tools del caller que el hijo NUNCA ve (REQ-DG-9 + bg-stuck-task). `config` NO está acá a
 # propósito: el hijo ve la tool y el kernel le rechaza `set` en la ejecución, porque nunca es
 # turno de operador (`run_tool_loop`); esconderla entera le quitaría también la lectura.
-_TOOLS_EXCLUIDAS_DEL_HIJO = frozenset({"delegate", "background_tasks"})
+_TOOLS_EXCLUDED_FROM_CHILD = frozenset({"delegate", "background_tasks"})
 
 
 class RunAgentOneShotUseCase:
@@ -89,7 +89,7 @@ class RunAgentOneShotUseCase:
         timeout_seconds: int,
         *,
         recorder: IDelegationTranscript | None = None,
-        historial_previo: Sequence[Message] = (),
+        previous_history: Sequence[Message] = (),
     ) -> str:
         """
         Ejecuta el agente sobre `task` y retorna la respuesta final del LLM.
@@ -119,18 +119,18 @@ class RunAgentOneShotUseCase:
         Raises:
             asyncio.TimeoutError: Si la ejecución supera timeout_seconds.
             ToolLoopMaxIterationsError: Si el loop supera max_iterations.
-            ValueError: Si ``historial_previo`` y ``recorder`` no están alineados.
+            ValueError: Si ``previous_history`` y ``recorder`` no están alineados.
         """
         # REQ-RES-5: fail-loud ANTES de tocar nada. Un recorder cuyo trace no es el
         # historial a rehidratar grabaría el tramo nuevo con seq repetidos o con huecos.
         if (
-            historial_previo
+            previous_history
             and recorder is not None
-            and len(recorder.trace) != len(historial_previo)
+            and len(recorder.trace) != len(previous_history)
         ):
             raise ValueError(
                 "historial_previo no coincide con recorder.trace "
-                f"({len(historial_previo)} mensajes contra {len(recorder.trace)}): el "
+                f"({len(previous_history)} mensajes contra {len(recorder.trace)}): el "
                 "recorder debe ser el reabierto de esta misma delegación"
             )
 
@@ -153,7 +153,7 @@ class RunAgentOneShotUseCase:
         tool_schemas = [
             s
             for s in all_schemas
-            if _tool_name(s) not in _TOOLS_EXCLUIDAS_DEL_HIJO
+            if _tool_name(s) not in _TOOLS_EXCLUDED_FROM_CHILD
             and (allowed is None or _tool_name(s) in allowed)
         ]
 
@@ -168,15 +168,15 @@ class RunAgentOneShotUseCase:
 
         # REQ-OS-1: historial limpio — solo el mensaje de la tarea actual. Única excepción:
         # la reanudación de un hijo pausado (REQ-RES-5), que arrastra su propio tramo previo.
-        messages = [*historial_previo, Message(role=Role.USER, content=task)]
+        messages = [*previous_history, Message(role=Role.USER, content=task)]
 
         tool_trace: list[Message] | None = None
         persist_message: Callable[[Message], Awaitable[None]] | None = None
         if recorder is not None:
-            persist_message = _grabar_seguro(recorder)
+            persist_message = _record_safe(recorder)
             # Solo el user nuevo es novedad: el historial previo ya está en el trace
             # reabierto y en las filas persistidas.
-            await _anotar(recorder, persist_message, messages[-1])
+            await _annotate(recorder, persist_message, messages[-1])
             tool_trace = recorder.trace
 
         # REQ-OS-3: timeout + iteraciones.
@@ -205,7 +205,7 @@ class RunAgentOneShotUseCase:
             # Lo último que dijo el hijo es parte del rastro; el error sigue su camino.
             if persist_message is not None and exc.last_response.strip():
                 assert recorder is not None
-                await _anotar(
+                await _annotate(
                     recorder,
                     persist_message,
                     Message(role=Role.ASSISTANT, content=exc.last_response),
@@ -214,26 +214,28 @@ class RunAgentOneShotUseCase:
 
         if persist_message is not None:
             assert recorder is not None
-            await _anotar(recorder, persist_message, Message(role=Role.ASSISTANT, content=response))
+            await _annotate(
+                recorder, persist_message, Message(role=Role.ASSISTANT, content=response)
+            )
         return response
 
 
-async def _anotar(
+async def _annotate(
     recorder: IDelegationTranscript,
-    grabar: Callable[[Message], Awaitable[None]],
+    record: Callable[[Message], Awaitable[None]],
     message: Message,
 ) -> None:
     """Agrega ``message`` al espejo en memoria y lo manda a grabar.
 
     El ``append`` va primero y es síncrono: aunque la escritura durable falle (o
-    la cancele un timeout), el trace en memoria ya lo tiene. ``grabar`` es el
+    la cancele un timeout), el trace en memoria ya lo tiene. ``record`` es el
     wrapper seguro del turno (uno por ejecución, para avisar una sola vez).
     """
     recorder.trace.append(message)
-    await grabar(message)
+    await record(message)
 
 
-def _grabar_seguro(
+def _record_safe(
     recorder: IDelegationTranscript,
 ) -> Callable[[Message], Awaitable[None]]:
     """Envuelve ``recorder.record`` para que un fallo nunca mate el turno del hijo.
@@ -243,15 +245,15 @@ def _grabar_seguro(
     por turno (un disco lleno fallaría en cada mensaje y llenaría el log).
     ``CancelledError`` no es ``Exception``: el timeout sigue cortando limpio.
     """
-    avisado = False
+    warned = False
 
-    async def _grabar(message: Message) -> None:
-        nonlocal avisado
+    async def _record(message: Message) -> None:
+        nonlocal warned
         try:
             await recorder.record(message)
         except Exception as exc:  # noqa: BLE001
-            if not avisado:
-                avisado = True
+            if not warned:
+                warned = True
                 logger.warning(
                     "RunAgentOneShotUseCase: el recorder falló (%s: %s); el transcript durable "
                     "de esta delegación queda incompleto, el turno continúa",
@@ -259,4 +261,4 @@ def _grabar_seguro(
                     exc,
                 )
 
-    return _grabar
+    return _record

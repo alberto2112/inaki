@@ -55,7 +55,9 @@ def _make_uc(mock_llm, mock_memory, mock_embedder) -> ReconcileMemoryUseCase:
 # ---------------------------------------------------------------------------
 
 
-async def test_sin_seeds_retorna_mensaje_sin_operar(mock_llm, mock_memory, mock_embedder):
+async def test_without_seeds_returns_message_without_operating(
+    mock_llm, mock_memory, mock_embedder
+):
     mock_memory.load_unreconciled.return_value = []
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
 
@@ -71,7 +73,7 @@ async def test_sin_seeds_retorna_mensaje_sin_operar(mock_llm, mock_memory, mock_
 # ---------------------------------------------------------------------------
 
 
-async def test_seed_sin_vecinos_marca_reconciliado_sin_llamar_llm(
+async def test_seed_without_neighbors_marks_reconciled_without_calling_llm(
     mock_llm, mock_memory, mock_embedder
 ):
     seed = _entry("seed-1", "me gusta el café")
@@ -86,14 +88,14 @@ async def test_seed_sin_vecinos_marca_reconciliado_sin_llamar_llm(
     mock_llm.complete.assert_not_called()
 
 
-async def test_seed_sin_vecinos_sobre_umbral_marca_reconciliado(
+async def test_seed_without_neighbors_above_threshold_marks_reconciled(
     mock_llm, mock_memory, mock_embedder
 ):
     seed = _entry("seed-1", "me gusta el café")
-    vecino = _entry("vecino-1", "algo no relacionado")
+    neighbor = _entry("vecino-1", "algo no relacionado")
     mock_memory.load_unreconciled.return_value = [seed]
     # score < 0.80 → no entra al cluster
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.5)]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.5)]
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
     await uc.execute()
@@ -107,14 +109,14 @@ async def test_seed_sin_vecinos_sobre_umbral_marca_reconciliado(
 # ---------------------------------------------------------------------------
 
 
-async def test_merge_crea_nuevo_entry_con_reconciled_true(mock_llm, mock_memory, mock_embedder):
+async def test_merge_creates_new_entry_with_reconciled_true(mock_llm, mock_memory, mock_embedder):
     seed = _entry("seed-1", "estoy enfermo con gripe")
-    vecino = _entry("vecino-1", "ya me recuperé de la gripe")
+    neighbor = _entry("vecino-1", "ya me recuperé de la gripe")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.92)]
-    mock_memory.delete.return_value = vecino  # simula borrado exitoso
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.92)]
+    mock_memory.delete.return_value = neighbor  # simula borrado exitoso
 
-    accion = {
+    action = {
         "action": "merge",
         "target_ids": ["vecino-1"],
         "new_content": "Tuvo gripe en enero; recuperado en febrero, ya sin tratamiento",
@@ -123,7 +125,7 @@ async def test_merge_crea_nuevo_entry_con_reconciled_true(mock_llm, mock_memory,
     }
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
@@ -136,30 +138,30 @@ async def test_merge_crea_nuevo_entry_con_reconciled_true(mock_llm, mock_memory,
 
     # El nuevo MemoryEntry se persiste con reconciled=True (anti-loop)
     mock_memory.store.assert_called_once()
-    nuevo = mock_memory.store.call_args.args[0]
-    assert nuevo.reconciled is True
-    assert nuevo.content == "Tuvo gripe en enero; recuperado en febrero, ya sin tratamiento"
-    assert nuevo.relevance == 0.9
-    assert nuevo.tags == ["salud"]
-    assert nuevo.agent_id == "test"
-    assert nuevo.channel == "telegram"
-    assert nuevo.chat_id == "100"
+    new_value = mock_memory.store.call_args.args[0]
+    assert new_value.reconciled is True
+    assert new_value.content == "Tuvo gripe en enero; recuperado en febrero, ya sin tratamiento"
+    assert new_value.relevance == 0.9
+    assert new_value.tags == ["salud"]
+    assert new_value.agent_id == "test"
+    assert new_value.channel == "telegram"
+    assert new_value.chat_id == "100"
 
     # Los target_ids se soft-deletean
     mock_memory.delete.assert_called_once_with("vecino-1")
 
 
-async def test_merge_incluye_target_en_ids_borrados_no_reconciliados(
+async def test_merge_includes_target_in_deleted_ids_not_reconciled(
     mock_llm, mock_memory, mock_embedder
 ):
     """El id borrado por merge no debe aparecer en mark_reconciled."""
     seed = _entry("seed-1", "estoy enfermo")
-    vecino = _entry("vecino-1", "me recuperé")
+    neighbor = _entry("vecino-1", "me recuperé")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.90)]
-    mock_memory.delete.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.90)]
+    mock_memory.delete.return_value = neighbor
 
-    accion = {
+    action = {
         "action": "merge",
         "target_ids": ["vecino-1"],
         "new_content": "Tuvo gripe y se recuperó",
@@ -168,7 +170,7 @@ async def test_merge_incluye_target_en_ids_borrados_no_reconciliados(
     }
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
@@ -176,9 +178,9 @@ async def test_merge_incluye_target_en_ids_borrados_no_reconciliados(
 
     # mark_reconciled debe incluir seed-1 (no borrado) pero NO vecino-1 (borrado)
     calls = mock_memory.mark_reconciled.call_args_list
-    ids_reconciliados = [arg for call in calls for arg in call.args[0]]
-    assert "seed-1" in ids_reconciliados
-    assert "vecino-1" not in ids_reconciliados
+    reconciled_ids = [arg for call in calls for arg in call.args[0]]
+    assert "seed-1" in reconciled_ids
+    assert "vecino-1" not in reconciled_ids
 
 
 # ---------------------------------------------------------------------------
@@ -186,17 +188,17 @@ async def test_merge_incluye_target_en_ids_borrados_no_reconciliados(
 # ---------------------------------------------------------------------------
 
 
-async def test_supersede_borra_target_ids(mock_llm, mock_memory, mock_embedder):
+async def test_supersedes_deletes_target_ids(mock_llm, mock_memory, mock_embedder):
     seed = _entry("seed-1", "tomo ibuprofeno")
-    vecino = _entry("vecino-1", "ya no tomo ibuprofeno")
+    neighbor = _entry("vecino-1", "ya no tomo ibuprofeno")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.88)]
-    mock_memory.delete.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.88)]
+    mock_memory.delete.return_value = neighbor
 
-    accion = {"action": "supersede", "target_ids": ["vecino-1"]}
+    action = {"action": "supersede", "target_ids": ["vecino-1"]}
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
     await uc.execute()
@@ -210,17 +212,17 @@ async def test_supersede_borra_target_ids(mock_llm, mock_memory, mock_embedder):
 # ---------------------------------------------------------------------------
 
 
-async def test_downweight_actualiza_relevance(mock_llm, mock_memory, mock_embedder):
+async def test_downweight_updates_relevance(mock_llm, mock_memory, mock_embedder):
     seed = _entry("seed-1", "algo nuevo importante")
-    vecino = _entry("vecino-1", "algo viejo quizás obsoleto", relevance=0.8)
+    neighbor = _entry("vecino-1", "algo viejo quizás obsoleto", relevance=0.8)
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.85)]
-    mock_memory.update.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.85)]
+    mock_memory.update.return_value = neighbor
 
-    accion = {"action": "downweight", "target_ids": ["vecino-1"], "new_relevance": 0.2}
+    action = {"action": "downweight", "target_ids": ["vecino-1"], "new_relevance": 0.2}
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
     await uc.execute()
@@ -235,13 +237,13 @@ async def test_downweight_actualiza_relevance(mock_llm, mock_memory, mock_embedd
 # ---------------------------------------------------------------------------
 
 
-async def test_keep_no_modifica_entries_pero_marca_reconciliados(
+async def test_keep_does_not_modify_entries_but_marks_reconciled(
     mock_llm, mock_memory, mock_embedder
 ):
     seed = _entry("seed-1", "prefiero café")
-    vecino = _entry("vecino-1", "siempre toma café")
+    neighbor = _entry("vecino-1", "siempre toma café")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.91)]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.91)]
 
     from inaki.kernel.domain.llm_response import LLMResponse
 
@@ -256,9 +258,9 @@ async def test_keep_no_modifica_entries_pero_marca_reconciliados(
 
     # Ambos ids deben quedar marcados como reconciliados
     calls = mock_memory.mark_reconciled.call_args_list
-    ids_reconciliados = [arg for call in calls for arg in call.args[0]]
-    assert "seed-1" in ids_reconciliados
-    assert "vecino-1" in ids_reconciliados
+    reconciled_ids = [arg for call in calls for arg in call.args[0]]
+    assert "seed-1" in reconciled_ids
+    assert "vecino-1" in reconciled_ids
 
 
 # ---------------------------------------------------------------------------
@@ -266,20 +268,20 @@ async def test_keep_no_modifica_entries_pero_marca_reconciliados(
 # ---------------------------------------------------------------------------
 
 
-async def test_vecino_de_otro_scope_no_entra_al_cluster(mock_llm, mock_memory, mock_embedder):
+async def test_neighbor_of_other_scope_does_not_enter_cluster(mock_llm, mock_memory, mock_embedder):
     seed = _entry("seed-1", "algo", channel="telegram", chat_id="100")
-    vecino_mismo = _entry("vec-ok", "similar", channel="telegram", chat_id="100")
-    vecino_otro_canal = _entry("vec-canal", "similar", channel="cli", chat_id="100")
-    vecino_otro_chat = _entry("vec-chat", "similar", channel="telegram", chat_id="999")
-    vecino_sin_scope = _entry("vec-none", "similar", channel=None, chat_id=None)
+    neighbor_same = _entry("vec-ok", "similar", channel="telegram", chat_id="100")
+    neighbor_other_channel = _entry("vec-canal", "similar", channel="cli", chat_id="100")
+    neighbor_other_chat = _entry("vec-chat", "similar", channel="telegram", chat_id="999")
+    neighbor_without_scope = _entry("vec-none", "similar", channel=None, chat_id=None)
 
     mock_memory.load_unreconciled.return_value = [seed]
     mock_memory.search_with_scores.return_value = [
         (seed, 0.99),
-        (vecino_mismo, 0.90),
-        (vecino_otro_canal, 0.95),  # score alto pero scope distinto
-        (vecino_otro_chat, 0.93),  # scope distinto
-        (vecino_sin_scope, 0.91),  # scope distinto (None != "telegram")
+        (neighbor_same, 0.90),
+        (neighbor_other_channel, 0.95),  # score alto pero scope distinto
+        (neighbor_other_chat, 0.93),  # scope distinto
+        (neighbor_without_scope, 0.91),  # scope distinto (None != "telegram")
     ]
 
     from inaki.kernel.domain.llm_response import LLMResponse
@@ -308,12 +310,14 @@ async def test_vecino_de_otro_scope_no_entra_al_cluster(mock_llm, mock_memory, m
 # ---------------------------------------------------------------------------
 
 
-async def test_vecino_bajo_umbral_no_entra_al_cluster(mock_llm, mock_memory, mock_embedder):
+async def test_neighbor_below_threshold_does_not_enter_cluster(
+    mock_llm, mock_memory, mock_embedder
+):
     seed = _entry("seed-1", "algo")
-    vecino_bajo = _entry("vec-bajo", "similar", relevance=0.5)
+    neighbor_below = _entry("vec-bajo", "similar", relevance=0.5)
     mock_memory.load_unreconciled.return_value = [seed]
     # score=0.79 < threshold=0.80 → excluido
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino_bajo, 0.79)]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor_below, 0.79)]
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
     await uc.execute()
@@ -328,15 +332,15 @@ async def test_vecino_bajo_umbral_no_entra_al_cluster(mock_llm, mock_memory, moc
 # ---------------------------------------------------------------------------
 
 
-async def test_nuevo_entry_de_merge_tiene_reconciled_true(mock_llm, mock_memory, mock_embedder):
+async def test_new_merge_entry_has_reconciled_true(mock_llm, mock_memory, mock_embedder):
     """Garantía explícita del anti-loop: el nuevo recuerdo no re-entra como seed."""
     seed = _entry("s1", "contenido A")
-    vecino = _entry("v1", "contenido B")
+    neighbor = _entry("v1", "contenido B")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.90)]
-    mock_memory.delete.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.90)]
+    mock_memory.delete.return_value = neighbor
 
-    accion = {
+    action = {
         "action": "merge",
         "target_ids": ["v1"],
         "new_content": "contenido fusionado",
@@ -345,7 +349,7 @@ async def test_nuevo_entry_de_merge_tiene_reconciled_true(mock_llm, mock_memory,
     }
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
@@ -360,12 +364,12 @@ async def test_nuevo_entry_de_merge_tiene_reconciled_true(mock_llm, mock_memory,
 # ---------------------------------------------------------------------------
 
 
-async def test_llm_devuelve_json_con_preamble_se_parsea(mock_llm, mock_memory, mock_embedder):
+async def test_llm_returns_json_with_preamble_is_parsed(mock_llm, mock_memory, mock_embedder):
     seed = _entry("s1", "algo")
-    vecino = _entry("v1", "similar")
+    neighbor = _entry("v1", "similar")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.85)]
-    mock_memory.delete.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.85)]
+    mock_memory.delete.return_value = neighbor
 
     # El LLM agrega texto alrededor del JSON
     raw = (
@@ -389,9 +393,11 @@ async def test_llm_devuelve_json_con_preamble_se_parsea(mock_llm, mock_memory, m
 # ---------------------------------------------------------------------------
 
 
-async def test_llm_devuelve_basura_saltea_cluster_y_sigue(mock_llm, mock_memory, mock_embedder):
+async def test_llm_returns_garbage_skips_cluster_and_continues(
+    mock_llm, mock_memory, mock_embedder
+):
     seed1 = _entry("s1", "algo")
-    vecino1 = _entry("v1", "similar")
+    neighbor1 = _entry("v1", "similar")
     seed2 = _entry("s2", "otro tema", channel="telegram", chat_id="200")
     # seed2 no tiene vecinos → se marca directamente
     mock_memory.load_unreconciled.return_value = [seed1, seed2]
@@ -400,7 +406,7 @@ async def test_llm_devuelve_basura_saltea_cluster_y_sigue(mock_llm, mock_memory,
         # Para seed1: devuelve vecino1 también
         # Para seed2: devuelve solo seed2 (sin vecinos)
         if embedding == seed1.embedding:
-            return [(seed1, 0.99), (vecino1, 0.90)]
+            return [(seed1, 0.99), (neighbor1, 0.90)]
         return [(seed2, 0.99)]
 
     mock_memory.search_with_scores.side_effect = fake_search
@@ -415,9 +421,9 @@ async def test_llm_devuelve_basura_saltea_cluster_y_sigue(mock_llm, mock_memory,
     # seed1 se marca reconciliado (aunque el LLM falló, best-effort)
     # seed2 se marca reconciliado (sin vecinos, path directo)
     calls = mock_memory.mark_reconciled.call_args_list
-    todos_los_ids = [arg for call in calls for arg in call.args[0]]
-    assert "s1" in todos_los_ids
-    assert "s2" in todos_los_ids
+    all_ids = [arg for call in calls for arg in call.args[0]]
+    assert "s1" in all_ids
+    assert "s2" in all_ids
 
 
 # ---------------------------------------------------------------------------
@@ -425,11 +431,11 @@ async def test_llm_devuelve_basura_saltea_cluster_y_sigue(mock_llm, mock_memory,
 # ---------------------------------------------------------------------------
 
 
-async def test_set_reconciler_usa_one_shot_en_vez_de_llm(mock_llm, mock_memory, mock_embedder):
+async def test_set_reconciler_uses_one_shot_instead_of_llm(mock_llm, mock_memory, mock_embedder):
     seed = _entry("s1", "algo")
-    vecino = _entry("v1", "similar")
+    neighbor = _entry("v1", "similar")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.90)]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.90)]
 
     mock_one_shot = AsyncMock()
     mock_one_shot.execute.return_value = "[]"
@@ -451,14 +457,14 @@ async def test_set_reconciler_usa_one_shot_en_vez_de_llm(mock_llm, mock_memory, 
     assert call_kwargs.get("timeout_seconds") == 60
 
 
-async def test_set_reconciler_con_override_usa_prompt_del_subagente(
+async def test_set_reconciler_with_override_uses_subagent_prompt(
     mock_llm, mock_memory, mock_embedder
 ):
     """Si el sub-agente declara system_prompt propio, sobreescribe el default."""
     seed = _entry("s1", "algo")
-    vecino = _entry("v1", "similar")
+    neighbor = _entry("v1", "similar")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.90)]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.90)]
 
     mock_one_shot = AsyncMock()
     mock_one_shot.execute.return_value = "[]"
@@ -478,7 +484,7 @@ async def test_set_reconciler_con_override_usa_prompt_del_subagente(
 # ---------------------------------------------------------------------------
 
 
-async def test_id_procesado_no_se_reprocesa(mock_llm, mock_memory, mock_embedder):
+async def test_processed_id_is_not_reprocessed(mock_llm, mock_memory, mock_embedder):
     """Si un id aparece como seed Y como vecino de otro seed anterior, se saltea."""
     seed1 = _entry("s1", "algo A")
     seed2 = _entry("s2", "algo B")  # también es vecino de s1
@@ -493,7 +499,7 @@ async def test_id_procesado_no_se_reprocesa(mock_llm, mock_memory, mock_embedder
     mock_memory.search_with_scores.side_effect = fake_search
     mock_memory.delete.return_value = seed2
 
-    accion = {
+    action = {
         "action": "merge",
         "target_ids": ["s2"],
         "new_content": "fusionado",
@@ -502,7 +508,7 @@ async def test_id_procesado_no_se_reprocesa(mock_llm, mock_memory, mock_embedder
     }
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
@@ -520,14 +526,14 @@ async def test_id_procesado_no_se_reprocesa(mock_llm, mock_memory, mock_embedder
 # ---------------------------------------------------------------------------
 
 
-async def test_resumen_contiene_contadores(mock_llm, mock_memory, mock_embedder):
+async def test_summary_contains_counters(mock_llm, mock_memory, mock_embedder):
     seed = _entry("s1", "algo")
-    vecino = _entry("v1", "similar")
+    neighbor = _entry("v1", "similar")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.88)]
-    mock_memory.delete.return_value = vecino
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.88)]
+    mock_memory.delete.return_value = neighbor
 
-    accion = {
+    action = {
         "action": "merge",
         "target_ids": ["v1"],
         "new_content": "fusionado",
@@ -536,7 +542,7 @@ async def test_resumen_contiene_contadores(mock_llm, mock_memory, mock_embedder)
     }
     from inaki.kernel.domain.llm_response import LLMResponse
 
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
@@ -551,7 +557,7 @@ async def test_resumen_contiene_contadores(mock_llm, mock_memory, mock_embedder)
 # ---------------------------------------------------------------------------
 
 
-async def test_reconcilia_recuerdos_de_scope_user(mock_llm, mock_memory, mock_embedder):
+async def test_reconciles_memories_of_user_scope(mock_llm, mock_memory, mock_embedder):
     """El scope ``("user", slug)`` es un scope como cualquier otro: no hace falta cambio.
 
     Reconcilia dentro del mismo scope, ignora vecinos de otro scope y el recuerdo nuevo
@@ -560,24 +566,24 @@ async def test_reconcilia_recuerdos_de_scope_user(mock_llm, mock_memory, mock_em
     from inaki.kernel.domain.llm_response import LLMResponse
 
     seed = _entry("seed-1", "estoy enfermo", channel="user", chat_id="alberto")
-    vecino = _entry("vecino-1", "me recuperé", channel="user", chat_id="alberto")
-    ajeno = _entry("ajeno-1", "me recuperé", channel="telegram", chat_id="100")
+    neighbor = _entry("vecino-1", "me recuperé", channel="user", chat_id="alberto")
+    foreign = _entry("ajeno-1", "me recuperé", channel="telegram", chat_id="100")
     mock_memory.load_unreconciled.return_value = [seed]
-    mock_memory.search_with_scores.return_value = [(seed, 0.99), (vecino, 0.92), (ajeno, 0.95)]
-    mock_memory.delete.return_value = vecino
-    accion = {
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (neighbor, 0.92), (foreign, 0.95)]
+    mock_memory.delete.return_value = neighbor
+    action = {
         "action": "merge",
         "target_ids": ["vecino-1"],
         "new_content": "Tuvo gripe y se recuperó",
         "new_relevance": 0.9,
         "new_tags": [],
     }
-    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([accion]))
+    mock_llm.complete.return_value = LLMResponse.of_text(json.dumps([action]))
     mock_embedder.embed_passage.return_value = [0.2] * 384
 
     uc = _make_uc(mock_llm, mock_memory, mock_embedder)
     await uc.execute()
 
-    nuevo = mock_memory.store.call_args.args[0]
-    assert (nuevo.channel, nuevo.chat_id) == ("user", "alberto")
+    new_value = mock_memory.store.call_args.args[0]
+    assert (new_value.channel, new_value.chat_id) == ("user", "alberto")
     mock_memory.delete.assert_called_once_with("vecino-1")

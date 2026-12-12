@@ -23,19 +23,19 @@ from inaki.shared.channel_context import ChannelContext
 from .conftest import AGENT_ID, USER_ID, FakeLLM
 
 
-class GuionLLM(FakeLLM):
+class ScriptedLLM(FakeLLM):
     """Responde con las respuestas del guion en orden; agotado, texto plano."""
 
-    def __init__(self, guion: list[LLMResponse] | None = None) -> None:
+    def __init__(self, script: list[LLMResponse] | None = None) -> None:
         super().__init__("(fin del guion)")
-        self.guion = list(guion or [])
+        self.script = list(script or [])
 
     async def complete(self, messages, system_prompt, tools=None):
-        respuesta = await super().complete(messages, system_prompt, tools)
-        return self.guion.pop(0) if self.guion else respuesta
+        response = await super().complete(messages, system_prompt, tools)
+        return self.script.pop(0) if self.script else response
 
 
-def pedir_config_set(path: str, value: object) -> LLMResponse:
+def request_config_set(path: str, value: object) -> LLMResponse:
     return LLMResponse(
         tool_calls=[
             {
@@ -51,52 +51,52 @@ def pedir_config_set(path: str, value: object) -> LLMResponse:
 
 
 @pytest.fixture
-def fake_llm() -> GuionLLM:
-    return GuionLLM()
+def fake_llm() -> ScriptedLLM:
+    return ScriptedLLM()
 
 
 @pytest.fixture
 def store():
-    from inaki.config.runtime_overrides import OverridesDeRuntime
+    from inaki.config.runtime_overrides import RuntimeOverrides
 
-    return OverridesDeRuntime()
+    return RuntimeOverrides()
 
 
-def _ensamblar(config_files, store):
-    from inaki.app.assembly import ensamblar
+def _assemble(config_files, store):
+    from inaki.app.assembly import assemble
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
 
     config_dir, agents_dir = config_files
     ensure_user_config(config_dir, agents_dir)
     global_config, global_raw = load_global_config(config_dir)
     registry = AgentRegistry(agents_dir, global_raw)
-    return ensamblar(global_config, registry, config_dir=config_dir, overrides=store)
+    return assemble(global_config, registry, config_dir=config_dir, overrides=store)
 
 
 @pytest.fixture
-def harness(config_files, bordes_externos, store):
+def harness(config_files, external_edges, store):
     """El composition root REAL con el store del proceso, como ``run_daemon_mode``."""
-    return _ensamblar(config_files, store)
+    return _assemble(config_files, store)
 
 
 def _rebootstrap(config_files, store):
     """Lo que hace ``bootstrap_fn`` tras un reload: bootstrap con el store + ensamblar."""
-    from inaki.app.assembly import ensamblar
+    from inaki.app.assembly import assemble
     from inaki.app.bootstrap import bootstrap
 
     config_dir, agents_dir = config_files
     global_config, registry = bootstrap(config_dir, agents_dir, overrides=store)
-    return ensamblar(global_config, registry, config_dir=config_dir, overrides=store)
+    return assemble(global_config, registry, config_dir=config_dir, overrides=store)
 
 
-def _update_privado(texto: str) -> MagicMock:
+def _private_update(text: str) -> MagicMock:
     update = MagicMock()
     update.effective_user.id = int(USER_ID)
     update.effective_chat.id = int(USER_ID)
     update.effective_chat.type = "private"
     update.message.chat.id = int(USER_ID)
     update.message.chat.type = "private"
-    update.message.text = texto
+    update.message.text = text
     update.message.location = None
     update.message.from_user.id = int(USER_ID)
     update.message.from_user.username = "alberto"
@@ -111,148 +111,146 @@ def _update_privado(texto: str) -> MagicMock:
 def bot(harness):
     from inaki.channels.telegram.bot import TelegramBot
     from inaki.channels.telegram.wiring import build_telegram_bot_ports, build_telegram_bot_settings
-    from tests.channels.telegram.conftest import GateAbierto
+    from tests.channels.telegram.conftest import OpenGate
 
-    agente = harness.get_agent(AGENT_ID)
+    agent = harness.get_agent(AGENT_ID)
     with patch("inaki.channels.telegram.bot.Application"):
         return TelegramBot(
-            build_telegram_bot_settings(agente.agent_config),
-            build_telegram_bot_ports(agente, GateAbierto(operadores=(USER_ID,))),
+            build_telegram_bot_settings(agent.agent_config),
+            build_telegram_bot_ports(agent, OpenGate(operators=(USER_ID,))),
         )
 
 
 async def _config_get(runtime, path: str) -> str:
-    resultado = await runtime.get_agent(AGENT_ID).tools.execute(
-        "config", operation="get", path=path
-    )
-    return resultado.output
+    result = await runtime.get_agent(AGENT_ID).tools.execute("config", operation="get", path=path)
+    return result.output
 
 
-async def test_privado_del_operador_acepta_pide_reload_y_el_reinicio_lo_aplica(
-    config_files, harness, store, bot, fake_llm: GuionLLM
+async def test_operator_private_accepts_requests_reload_and_restart_applies_it(
+    config_files, harness, store, bot, fake_llm: ScriptedLLM
 ) -> None:
-    fake_llm.guion = [
-        pedir_config_set("llm.model", "modelo-nuevo"),
+    fake_llm.script = [
+        request_config_set("llm.model", "modelo-nuevo"),
         LLMResponse.of_text("Listo, me reinicio con modelo-nuevo."),
     ]
-    update = _update_privado("cambiá tu modelo a modelo-nuevo")
+    update = _private_update("cambiá tu modelo a modelo-nuevo")
 
     await bot._handle_message(update, context=None)
 
     # La respuesta del turno SE ENTREGÓ, y el reload ya estaba pedido en modo "aplicar".
     assert "me reinicio con modelo-nuevo" in update.message.reply_text.await_args.args[0]
     assert harness.reloader.was_triggered()
-    assert harness.reloader.modo == "aplicar"
+    assert harness.reloader.mode == "aplicar"
     assert store.paths_runtime(AGENT_ID) == {"llm.model"}
 
     # El re-bootstrap (mismo camino que `bootstrap_fn`) corre con el valor nuevo.
-    nuevo = _rebootstrap(config_files, store)
-    assert nuevo.get_agent(AGENT_ID).agent_config.llm.model == "modelo-nuevo"
-    leido = await _config_get(nuevo, "llm.model")
-    assert "'modelo-nuevo'" in leido and "[runtime]" in leido
+    new_value = _rebootstrap(config_files, store)
+    assert new_value.get_agent(AGENT_ID).agent_config.llm.model == "modelo-nuevo"
+    read_mark = await _config_get(new_value, "llm.model")
+    assert "'modelo-nuevo'" in read_mark and "[runtime]" in read_mark
 
     # Con los canales arriba, el hook de arranque avisa al chat que lo pidió (una vez).
-    from inaki.app.bootstrap import avisos_post_arranque
+    from inaki.app.bootstrap import post_startup_warnings
     from inaki.kernel.domain.outbound_kind import OutboundKind
 
     telegram = MagicMock()
     telegram.channel_name = "telegram"
     telegram.capabilities.return_value = {OutboundKind.TEXT}
     telegram.send = AsyncMock()
-    nuevo.get_agent(AGENT_ID).channel_outbound_registry.register(telegram)
+    new_value.get_agent(AGENT_ID).channel_outbound_registry.register(telegram)
 
-    await avisos_post_arranque(store)(nuevo)
-    await avisos_post_arranque(store)(nuevo)
+    await post_startup_warnings(store)(new_value)
+    await post_startup_warnings(store)(new_value)
 
     telegram.send.assert_awaited_once()
     assert telegram.send.await_args is not None
-    enviado = telegram.send.await_args.kwargs
-    assert (enviado["chat_id"], enviado["kind"]) == (USER_ID, OutboundKind.TEXT)
-    assert "llm.model = 'modelo-nuevo'" in enviado["text"]
+    sent = telegram.send.await_args.kwargs
+    assert (sent["chat_id"], sent["kind"]) == (USER_ID, OutboundKind.TEXT)
+    assert "llm.model = 'modelo-nuevo'" in sent["text"]
 
 
-async def test_el_reload_manual_devuelve_al_disco_y_avisa_que_descarto(
-    config_files, harness, store, bot, fake_llm: GuionLLM
+async def test_manual_reload_returns_to_disk_and_warns_what_it_discarded(
+    config_files, harness, store, bot, fake_llm: ScriptedLLM
 ) -> None:
-    fake_llm.guion = [pedir_config_set("llm.model", "modelo-nuevo"), LLMResponse.of_text("ok")]
-    await bot._handle_message(_update_privado("cambiá tu modelo"), context=None)
-    nuevo = _rebootstrap(config_files, store)
-    assert nuevo.get_agent(AGENT_ID).agent_config.llm.model == "modelo-nuevo"
+    fake_llm.script = [request_config_set("llm.model", "modelo-nuevo"), LLMResponse.of_text("ok")]
+    await bot._handle_message(_private_update("cambiá tu modelo"), context=None)
+    new_value = _rebootstrap(config_files, store)
+    assert new_value.get_agent(AGENT_ID).agent_config.llm.model == "modelo-nuevo"
 
-    descartados = nuevo.reloader.request_reload()
+    discarded = new_value.reloader.request_reload()
 
-    assert descartados == [f"{AGENT_ID}: llm.model = 'modelo-nuevo'"]
-    assert store.tomar_avisos() == []  # el aviso de éxito tampoco corresponde: no se aplicó
-    assert nuevo.reloader.modo == "descartar"
-    vuelto = _rebootstrap(config_files, store)
-    assert vuelto.get_agent(AGENT_ID).agent_config.llm.model == "modelo-falso"
-    assert "[runtime]" not in await _config_get(vuelto, "llm.model")
+    assert discarded == [f"{AGENT_ID}: llm.model = 'modelo-nuevo'"]
+    assert store.take_warnings() == []  # el aviso de éxito tampoco corresponde: no se aplicó
+    assert new_value.reloader.mode == "descartar"
+    returned = _rebootstrap(config_files, store)
+    assert returned.get_agent(AGENT_ID).agent_config.llm.model == "modelo-falso"
+    assert "[runtime]" not in await _config_get(returned, "llm.model")
 
 
-async def test_en_un_grupo_se_rechaza_sin_tocar_el_store_ni_pedir_reload(
-    harness, store, fake_llm: GuionLLM
+async def test_in_a_group_is_rejected_without_touching_store_or_requesting_reload(
+    harness, store, fake_llm: ScriptedLLM
 ) -> None:
-    fake_llm.guion = [
-        pedir_config_set("llm.model", "modelo-nuevo"),
+    fake_llm.script = [
+        request_config_set("llm.model", "modelo-nuevo"),
         LLMResponse.of_text("no puedo"),
     ]
-    grupo = ChannelContext(channel_type="telegram", user_id=AGENT_ID, chat_id="-1001")
+    group = ChannelContext(channel_type="telegram", user_id=AGENT_ID, chat_id="-1001")
 
-    respuesta = await harness.get_agent(AGENT_ID).run_agent.execute(
-        "cambiá tu modelo", ctx=grupo, es_operador=False
+    response = await harness.get_agent(AGENT_ID).run_agent.execute(
+        "cambiá tu modelo", ctx=group, is_operator=False
     )
 
-    assert respuesta == "no puedo"
+    assert response == "no puedo"
     assert store.paths_runtime(AGENT_ID) == frozenset()
     assert not harness.reloader.was_triggered()
-    visto_por_el_llm = " ".join(str(m.content) for m in fake_llm.llamadas[1]["messages"])
-    assert "Accepted" not in visto_por_el_llm
+    seen_by_llm = " ".join(str(m.content) for m in fake_llm.calls[1]["messages"])
+    assert "Accepted" not in seen_by_llm
 
 
-async def test_un_provider_inexistente_lo_rechaza_la_verificacion_de_adapters(
-    harness, store, fake_llm: GuionLLM
+async def test_missing_provider_is_rejected_by_adapter_verification(
+    harness, store, fake_llm: ScriptedLLM
 ) -> None:
-    fake_llm.guion = [
-        pedir_config_set("llm.provider", "inexistente"),
+    fake_llm.script = [
+        request_config_set("llm.provider", "inexistente"),
         LLMResponse.of_text("no se pudo"),
     ]
-    operador = ChannelContext(channel_type="telegram", user_id=USER_ID, chat_id=USER_ID)
+    operator = ChannelContext(channel_type="telegram", user_id=USER_ID, chat_id=USER_ID)
 
     await harness.get_agent(AGENT_ID).run_agent.execute(
-        "usá otro proveedor", ctx=operador, es_operador=True
+        "usá otro proveedor", ctx=operator, is_operator=True
     )
 
-    visto_por_el_llm = " ".join(str(m.content) for m in fake_llm.llamadas[1]["messages"])
-    assert "Rejected, nothing was changed" in visto_por_el_llm
-    assert "inexistente" in visto_por_el_llm
+    seen_by_llm = " ".join(str(m.content) for m in fake_llm.calls[1]["messages"])
+    assert "Rejected, nothing was changed" in seen_by_llm
+    assert "inexistente" in seen_by_llm
     assert store.paths_runtime(AGENT_ID) == frozenset()
     assert not harness.reloader.was_triggered()
 
 
-async def test_un_secreto_no_se_cambia_ni_en_un_turno_de_operador(
-    harness, store, fake_llm: GuionLLM
+async def test_secret_is_not_changed_even_in_an_operator_turn(
+    harness, store, fake_llm: ScriptedLLM
 ) -> None:
-    fake_llm.guion = [
-        pedir_config_set("providers.openrouter.api_key", "sk-robada"),
+    fake_llm.script = [
+        request_config_set("providers.openrouter.api_key", "sk-robada"),
         LLMResponse.of_text("no"),
     ]
-    operador = ChannelContext(channel_type="telegram", user_id=USER_ID, chat_id=USER_ID)
+    operator = ChannelContext(channel_type="telegram", user_id=USER_ID, chat_id=USER_ID)
 
     await harness.get_agent(AGENT_ID).run_agent.execute(
-        "cambiá tu api key", ctx=operador, es_operador=True
+        "cambiá tu api key", ctx=operator, is_operator=True
     )
 
-    visto_por_el_llm = " ".join(str(m.content) for m in fake_llm.llamadas[1]["messages"])
-    assert "cannot be changed at runtime" in visto_por_el_llm
+    seen_by_llm = " ".join(str(m.content) for m in fake_llm.calls[1]["messages"])
+    assert "cannot be changed at runtime" in seen_by_llm
     assert store.paths_runtime(AGENT_ID) == frozenset()
     assert not harness.reloader.was_triggered()
 
 
-async def test_en_un_grupo_la_lectura_de_config_corre_y_set_no(
-    harness, store, fake_llm: GuionLLM
+async def test_in_a_group_config_read_runs_and_set_does_not(
+    harness, store, fake_llm: ScriptedLLM
 ) -> None:
     """Privilegio por operación con las piezas reales: la MISMA tool, dos veredictos."""
-    lectura = LLMResponse(
+    reading = LLMResponse(
         tool_calls=[
             {
                 "id": "call_get",
@@ -264,20 +262,20 @@ async def test_en_un_grupo_la_lectura_de_config_corre_y_set_no(
             }
         ]
     )
-    fake_llm.guion = [
-        lectura,
-        pedir_config_set("llm.model", "modelo-nuevo"),
+    fake_llm.script = [
+        reading,
+        request_config_set("llm.model", "modelo-nuevo"),
         LLMResponse.of_text("fin"),
     ]
-    grupo = ChannelContext(channel_type="telegram", user_id=AGENT_ID, chat_id="-1001")
+    group = ChannelContext(channel_type="telegram", user_id=AGENT_ID, chat_id="-1001")
 
     await harness.get_agent(AGENT_ID).run_agent.execute(
-        "qué modelo usás y cambialo", ctx=grupo, es_operador=False
+        "qué modelo usás y cambialo", ctx=group, is_operator=False
     )
 
-    tras_get = " ".join(str(m.content) for m in fake_llm.llamadas[1]["messages"])
-    assert "llm.model = 'modelo-falso'" in tras_get
-    tras_set = " ".join(str(m.content) for m in fake_llm.llamadas[2]["messages"])
-    assert "la operación 'set' de la tool 'config'" in tras_set
+    after_get = " ".join(str(m.content) for m in fake_llm.calls[1]["messages"])
+    assert "llm.model = 'modelo-falso'" in after_get
+    after_set = " ".join(str(m.content) for m in fake_llm.calls[2]["messages"])
+    assert "la operación 'set' de la tool 'config'" in after_set
     assert store.paths_runtime(AGENT_ID) == frozenset()
     assert not harness.reloader.was_triggered()

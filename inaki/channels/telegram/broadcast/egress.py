@@ -22,7 +22,7 @@ from inaki.channels.telegram.ports import TelegramEmitFlags
 logger = logging.getLogger(__name__)
 
 
-def es_chat_de_grupo(chat_id: str) -> bool:
+def is_group_chat(chat_id: str) -> bool:
     """En Telegram los grupos y supergrupos tienen ``chat_id`` negativo."""
     return chat_id.startswith("-")
 
@@ -45,17 +45,17 @@ class BroadcastEgress:
         # Rótulo del propio bot en Telegram (``@username (Nombre)``). Lo fija el
         # canal al arrancar, tras ``get_me()``; vacío si no se pudo resolver, y
         # entonces los receptores caen al ``agent_id``.
-        self._identidad = ""
+        self._identity = ""
 
-    def fijar_identidad(self, rotulo: str) -> None:
+    def set_identity(self, label: str) -> None:
         """Fija el rótulo con el que este bot firma sus ``assistant_response``."""
-        self._identidad = rotulo
+        self._identity = label
 
     @property
-    def activo(self) -> bool:
+    def active(self) -> bool:
         return self._emitter is not None
 
-    def permite(self, event_type: EventType) -> bool:
+    def allows(self, event_type: EventType) -> bool:
         return bool(getattr(self._flags, event_type, False))
 
     async def emit(
@@ -72,10 +72,10 @@ class BroadcastEgress:
         ``sender``, viaja su identidad de Telegram para que los demás agentes lo
         rotulen igual que a un humano (``@username (Nombre) said: ...``).
         """
-        if self._emitter is None or not self.permite(event_type) or not content.strip():
+        if self._emitter is None or not self.allows(event_type) or not content.strip():
             return
         if event_type == "assistant_response" and not sender:
-            sender = self._identidad
+            sender = self._identity
         msg = BroadcastMessage(
             timestamp=time.time(),
             agent_id=self._agent_id,

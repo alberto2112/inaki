@@ -17,7 +17,7 @@ def _cfg(**kwargs) -> TelegramChannelConfig:
     return TelegramChannelConfig(token="T", **kwargs)
 
 
-def test_sin_canal_devuelve_defaults() -> None:
+def test_without_channel_returns_defaults() -> None:
     vo = build_telegram_channel_settings(None)
 
     assert vo.token == ""
@@ -25,33 +25,33 @@ def test_sin_canal_devuelve_defaults() -> None:
     assert vo.emit.assistant_response is True
 
 
-def test_los_chats_se_normalizan_a_tuplas_de_str() -> None:
+def test_chats_are_normalized_to_str_tuples() -> None:
     """El YAML trae ints; el bot siempre comparó strings."""
     vo = build_telegram_channel_settings(_cfg(allowed_chat_ids=[-1001]))
 
     assert vo.allowed_chat_ids == ("-1001",)
 
 
-def test_groups_ausente_hereda_reactions_del_canal() -> None:
+def test_missing_groups_inherits_channel_reactions() -> None:
     vo = build_telegram_channel_settings(_cfg(reactions=True))
 
     assert vo.groups.reactions is True, "sin bloque groups, reactions hereda del canal"
     assert vo.groups.behavior == "mention"
 
 
-def test_groups_reactions_none_hereda_y_false_explicito_pisa() -> None:
+def test_groups_reactions_none_inherits_and_explicit_false_overrides() -> None:
     """La trampa: ``None`` es "heredar", ``False`` explícito es un override.
 
     Un chequeo falsy en vez de ``is None`` los confundiría — era la semántica
     exacta del ``__init__`` viejo del bot."""
-    hereda = build_telegram_channel_settings(_cfg(reactions=True, groups={"reactions": None}))
-    pisa = build_telegram_channel_settings(_cfg(reactions=True, groups={"reactions": False}))
+    inherits = build_telegram_channel_settings(_cfg(reactions=True, groups={"reactions": None}))
+    overrides = build_telegram_channel_settings(_cfg(reactions=True, groups={"reactions": False}))
 
-    assert hereda.groups.reactions is True
-    assert pisa.groups.reactions is False
+    assert inherits.groups.reactions is True
+    assert overrides.groups.reactions is False
 
 
-def test_delays_sin_declarar_quedan_none_para_el_default_del_modulo() -> None:
+def test_undeclared_delays_stay_none_for_module_default() -> None:
     """La constante del delay es del adapter: el VO NO la duplica."""
     vo = build_telegram_channel_settings(_cfg(groups={"behavior": "autonomous"}))
 
@@ -59,14 +59,14 @@ def test_delays_sin_declarar_quedan_none_para_el_default_del_modulo() -> None:
     assert vo.groups.behavior == "autonomous"
 
 
-def test_emit_sin_broadcast_usa_los_defaults() -> None:
+def test_emit_without_broadcast_uses_defaults() -> None:
     vo = build_telegram_channel_settings(_cfg())
 
     assert vo.emit.assistant_response is True
     assert vo.emit.user_input_voice is False
 
 
-def test_emit_declarado_viaja_al_vo() -> None:
+def test_declared_emit_travels_to_vo() -> None:
     vo = build_telegram_channel_settings(
         _cfg(
             broadcast={
@@ -82,7 +82,7 @@ def test_emit_declarado_viaja_al_vo() -> None:
     assert vo.emit.user_input_voice is True
 
 
-def test_rate_limiter_y_window_viajan_enteros() -> None:
+def test_rate_limiter_and_window_travel_intact() -> None:
     vo = build_telegram_channel_settings(
         _cfg(groups={"rate_limiter": 3, "rate_limiter_window": 300})
     )

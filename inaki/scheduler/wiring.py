@@ -26,7 +26,7 @@ from inaki.scheduler.adapters.dispatch import (
     HttpCallerAdapter,
     ReconcileDispatchAdapter,
     ShellExecAdapter,
-    _Ejecutable,
+    _Executable,
 )
 from inaki.scheduler.adapters.sqlite_repo import SQLiteSchedulerRepo
 from inaki.scheduler.ports.dispatch import SchedulerDispatchPorts
@@ -52,8 +52,8 @@ def build_dispatch_ports(
     *,
     channel_sender: IChannelSender,
     llm_dispatcher: ILLMDispatcher,
-    consolidate_all: _Ejecutable,
-    reconcilers: Mapping[str, _Ejecutable],
+    consolidate_all: _Executable,
+    reconcilers: Mapping[str, _Executable],
 ) -> SchedulerDispatchPorts:
     """Los puertos de despacho. El router y el dispatcher se COMPARTEN con la cola
     de delegación en background: el mismo dict de locks por scope garantiza que
@@ -113,11 +113,11 @@ def build_scheduler_tool(
     )
 
 
-async def reconciliar_builtins(
+async def reconcile_builtins(
     bundle: SchedulerBundle,
     *,
     consolidation_schedule: str,
-    reconciliaciones: Sequence[tuple[str, str]],
+    reconciliations: Sequence[tuple[str, str]],
     face_dedup: tuple[str, str] | None,
 ) -> None:
     """Siembra/actualiza las tareas builtin contra la config actual (al arrancar).
@@ -131,7 +131,7 @@ async def reconciliar_builtins(
     await bundle.reconciler.reconcile_builtin_task(
         build_consolidate_memory_task(consolidation_schedule)
     )
-    for idx, (agent_id, schedule) in enumerate(reconciliaciones):
+    for idx, (agent_id, schedule) in enumerate(reconciliations):
         task_id = _RECONCILE_MEMORY_BASE_ID + idx
         await bundle.reconciler.reconcile_builtin_task(
             build_reconcile_memory_task(schedule=schedule, agent_id=agent_id, task_id=task_id)

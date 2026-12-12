@@ -18,7 +18,7 @@ class IDaemonClient(Protocol):
         """Pide al daemon que recargue la caché del scheduler. Retorna True si OK."""
         ...
 
-    def inspect(self, agent_id: str, mensaje: str) -> dict[str, Any]:
+    def inspect(self, agent_id: str, message: str) -> dict[str, Any]:
         """Ejecuta inspect del pipeline RAG en el daemon."""
         ...
 
@@ -26,7 +26,7 @@ class IDaemonClient(Protocol):
         """Ejecuta consolidación de memoria en el daemon."""
         ...
 
-    def chat_turn(self, agent_id: str, session_id: str, mensaje: str) -> ChatTurnResult:
+    def chat_turn(self, agent_id: str, session_id: str, message: str) -> ChatTurnResult:
         """Envía un turno de chat al daemon y retorna el resultado completo.
 
         Incluye la respuesta final y los bloques intermedios que el LLM
@@ -44,7 +44,7 @@ class IDaemonClient(Protocol):
     def task_turn(
         self,
         agent_id: str,
-        mensaje: str,
+        message: str,
         channel: str | None = None,
         chat_id: str | None = None,
     ) -> ChatTurnResult:

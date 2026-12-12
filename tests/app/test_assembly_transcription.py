@@ -1,4 +1,4 @@
-"""Tests de la decisión de transcribir del ensamblador (``resolver_transcripcion``).
+"""Tests de la decisión de transcribir del ensamblador (``resolve_transcription``).
 
 La decide el bloque ``transcription`` del agente (o el global que hereda), igual que
 ``photos.enabled`` o ``knowledge.enabled``; los canales no opinan:
@@ -22,7 +22,7 @@ from inaki.config import (
     TranscriptionConfig,
 )
 from inaki.perception.ports.transcription import ITranscriptionProvider
-from inaki.app.assembly import resolver_transcripcion
+from inaki.app.assembly import resolve_transcription
 
 
 def _default_providers() -> dict[str, ProviderConfig]:
@@ -54,46 +54,46 @@ def _mk_cfg(
     )
 
 
-def test_sin_transcription_no_crea_provider() -> None:
-    assert resolver_transcripcion(_mk_cfg(channels={"telegram": {"token": "t"}})) is None
+def test_without_transcription_does_not_create_provider() -> None:
+    assert resolve_transcription(_mk_cfg(channels={"telegram": {"token": "t"}})) is None
 
 
-def test_transcription_activa_crea_provider_sin_importar_los_canales() -> None:
+def test_transcription_active_creates_provider_without_import_channels() -> None:
     for channels in ({}, {"telegram": {"token": "t"}}):
         cfg = _mk_cfg(
             channels=channels,
             transcription=TranscriptionConfig(provider="groq", model="m", enabled=True),
         )
-        assert isinstance(resolver_transcripcion(cfg), ITranscriptionProvider), channels
+        assert isinstance(resolve_transcription(cfg), ITranscriptionProvider), channels
 
 
-def test_enabled_es_false_por_defecto() -> None:
+def test_enabled_is_false_by_default() -> None:
     assert TranscriptionConfig().enabled is False
 
 
-def test_bloque_sin_enabled_no_crea_provider() -> None:
+def test_block_without_enabled_does_not_create_provider() -> None:
     cfg = _mk_cfg(transcription=TranscriptionConfig(provider="groq", model="m"))
-    assert resolver_transcripcion(cfg) is None
+    assert resolve_transcription(cfg) is None
 
 
-def test_transcription_con_enabled_false_no_crea_provider() -> None:
+def test_transcription_with_enabled_false_does_not_create_provider() -> None:
     cfg = _mk_cfg(
         channels={"telegram": {"token": "t"}},
         transcription=TranscriptionConfig(provider="groq", model="m", enabled=False),
     )
-    assert resolver_transcripcion(cfg) is None
+    assert resolve_transcription(cfg) is None
 
 
-def test_los_canales_ya_no_aceptan_voice_enabled() -> None:
+def test_channels_already_no_longer_accept_voice_enabled() -> None:
     """El interruptor se mudó a ``transcription.enabled``: en un canal es un typo."""
     from pydantic import ValidationError
 
     from inaki.channels.gateway.config import GatewayAgentConfig
     from inaki.channels.telegram.config import TelegramChannelConfig
 
-    for modelo in (TelegramChannelConfig, GatewayAgentConfig):
+    for model in (TelegramChannelConfig, GatewayAgentConfig):
         try:
-            modelo.model_validate({"voice_enabled": False})
+            model.model_validate({"voice_enabled": False})
         except ValidationError:
             continue
-        raise AssertionError(f"{modelo.__name__} todavía acepta voice_enabled")
+        raise AssertionError(f"{model.__name__} todavía acepta voice_enabled")

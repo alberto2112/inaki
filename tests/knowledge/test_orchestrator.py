@@ -67,24 +67,24 @@ _VEC = [0.1] * 384
 
 
 async def test_chunks_sorted_by_score_descending() -> None:
-    fuente = _StaticSource(
+    source = _StaticSource(
         "mem",
         [_chunk("mem", 0.3), _chunk("mem", 0.9), _chunk("mem", 0.6)],
     )
-    orq = KnowledgeOrchestrator(sources=[fuente], max_total_chunks=10)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    orch = KnowledgeOrchestrator(sources=[source], max_total_chunks=10)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    scores = [c.score for c in resultado]
+    scores = [c.score for c in result]
     assert scores == sorted(scores, reverse=True)
 
 
 async def test_chunks_from_multiple_sources_sorted_together() -> None:
     a = _StaticSource("a", [_chunk("a", 0.8), _chunk("a", 0.4)])
     b = _StaticSource("b", [_chunk("b", 0.95), _chunk("b", 0.2)])
-    orq = KnowledgeOrchestrator(sources=[a, b], max_total_chunks=10)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    orch = KnowledgeOrchestrator(sources=[a, b], max_total_chunks=10)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    scores = [c.score for c in resultado]
+    scores = [c.score for c in result]
     assert scores == sorted(scores, reverse=True)
     assert scores[0] == pytest.approx(0.95)
 
@@ -95,35 +95,35 @@ async def test_chunks_from_multiple_sources_sorted_together() -> None:
 
 
 async def test_cap_limits_total_chunks() -> None:
-    fuente = _StaticSource(
+    source = _StaticSource(
         "mem",
         [_chunk("mem", float(i) / 10) for i in range(10)],  # 10 chunks
     )
-    orq = KnowledgeOrchestrator(sources=[fuente], max_total_chunks=3)
-    resultado = await orq.retrieve_all(_VEC, top_k=10, min_score=0.0)
+    orch = KnowledgeOrchestrator(sources=[source], max_total_chunks=3)
+    result = await orch.retrieve_all(_VEC, top_k=10, min_score=0.0)
 
-    assert len(resultado) == 3
+    assert len(result) == 3
 
 
 async def test_cap_keeps_highest_scores() -> None:
-    fuente = _StaticSource(
+    source = _StaticSource(
         "mem",
         [_chunk("mem", 0.1), _chunk("mem", 0.9), _chunk("mem", 0.5)],
     )
-    orq = KnowledgeOrchestrator(sources=[fuente], max_total_chunks=2)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    orch = KnowledgeOrchestrator(sources=[source], max_total_chunks=2)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    assert len(resultado) == 2
-    assert resultado[0].score == pytest.approx(0.9)
-    assert resultado[1].score == pytest.approx(0.5)
+    assert len(result) == 2
+    assert result[0].score == pytest.approx(0.9)
+    assert result[1].score == pytest.approx(0.5)
 
 
 async def test_cap_larger_than_total_returns_all() -> None:
-    fuente = _StaticSource("mem", [_chunk("mem", 0.5), _chunk("mem", 0.7)])
-    orq = KnowledgeOrchestrator(sources=[fuente], max_total_chunks=100)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    source = _StaticSource("mem", [_chunk("mem", 0.5), _chunk("mem", 0.7)])
+    orch = KnowledgeOrchestrator(sources=[source], max_total_chunks=100)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    assert len(resultado) == 2
+    assert len(result) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -132,36 +132,36 @@ async def test_cap_larger_than_total_returns_all() -> None:
 
 
 async def test_failing_source_does_not_crash_orchestrator() -> None:
-    buena = _StaticSource("buena", [_chunk("buena", 0.8)])
-    falla = _FailingSource("mala")
-    orq = KnowledgeOrchestrator(sources=[buena, falla], max_total_chunks=10)
+    good = _StaticSource("buena", [_chunk("buena", 0.8)])
+    failure = _FailingSource("mala")
+    orch = KnowledgeOrchestrator(sources=[good, failure], max_total_chunks=10)
 
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
     # La fuente buena sigue devolviendo su chunk
-    assert len(resultado) == 1
-    assert resultado[0].source_id == "buena"
+    assert len(result) == 1
+    assert result[0].source_id == "buena"
 
 
 async def test_all_failing_sources_returns_empty() -> None:
-    orq = KnowledgeOrchestrator(
+    orch = KnowledgeOrchestrator(
         sources=[_FailingSource("a"), _FailingSource("b")],
         max_total_chunks=10,
     )
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    assert resultado == []
+    assert result == []
 
 
 async def test_partial_failure_isolates_bad_source() -> None:
     a = _StaticSource("a", [_chunk("a", 0.9)])
     b = _FailingSource("b")
     c = _StaticSource("c", [_chunk("c", 0.5)])
-    orq = KnowledgeOrchestrator(sources=[a, b, c], max_total_chunks=10)
+    orch = KnowledgeOrchestrator(sources=[a, b, c], max_total_chunks=10)
 
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
 
-    ids = {r.source_id for r in resultado}
+    ids = {r.source_id for r in result}
     assert "a" in ids
     assert "c" in ids
     assert "b" not in ids
@@ -173,9 +173,9 @@ async def test_partial_failure_isolates_bad_source() -> None:
 
 
 async def test_no_sources_returns_empty() -> None:
-    orq = KnowledgeOrchestrator(sources=[], max_total_chunks=10)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
-    assert resultado == []
+    orch = KnowledgeOrchestrator(sources=[], max_total_chunks=10)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    assert result == []
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +184,7 @@ async def test_no_sources_returns_empty() -> None:
 
 
 async def test_cap_zero_returns_empty() -> None:
-    fuente = _StaticSource("mem", [_chunk("mem", 0.8)])
-    orq = KnowledgeOrchestrator(sources=[fuente], max_total_chunks=0)
-    resultado = await orq.retrieve_all(_VEC, top_k=5, min_score=0.0)
-    assert resultado == []
+    source = _StaticSource("mem", [_chunk("mem", 0.8)])
+    orch = KnowledgeOrchestrator(sources=[source], max_total_chunks=0)
+    result = await orch.retrieve_all(_VEC, top_k=5, min_score=0.0)
+    assert result == []

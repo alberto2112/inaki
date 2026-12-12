@@ -119,15 +119,15 @@ class BroadcastIngress:
             if msg.event_type.startswith("user_input_"):
                 self._rate_limit.reset(msg.chat_id)
 
-            enfriando = self._rate_limit.cooldown(msg.chat_id)
-            if enfriando is not None:
+            cooling_down = self._rate_limit.cooldown(msg.chat_id)
+            if cooling_down is not None:
                 logger.info(
                     "broadcast.trigger.skip.cooldown agent=%s chat_id=%s consecutivas=%d "
                     "retry_in=%.1fs",
                     self._agent_id,
                     msg.chat_id,
-                    enfriando.consecutive,
-                    enfriando.retry_in,
+                    cooling_down.consecutive,
+                    cooling_down.retry_in,
                 )
                 return
 

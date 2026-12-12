@@ -19,34 +19,34 @@ import pytest
 from inaki.kernel.ports.tool_port import ToolResult
 from tests.channels.telegram.conftest import ALBERTO, ANA
 
-NO_VINCULADO, INVITADO, OPERADOR = 1, 2, 3
-_CHAT_GRUPO = -100
+UNLINKED, GUEST, OPERATOR = 1, 2, 3
+_GROUP_CHAT = -100
 
 # comando -> (args, roles que actúan en privado, roles que actúan en grupo)
-_TABLA = {
-    "cmd_help": ([], {INVITADO, OPERADOR}, {INVITADO, OPERADOR}),
-    "cmd_chatid": ([], {INVITADO, OPERADOR}, {INVITADO, OPERADOR}),
-    "cmd_stop": ([], {INVITADO, OPERADOR}, {OPERADOR}),
-    "cmd_clear": ([], {INVITADO, OPERADOR}, {OPERADOR}),
-    "cmd_new": ([], {INVITADO, OPERADOR}, {OPERADOR}),
-    "cmd_consolidate": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_reconcile": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_reload": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_scheduler": (["list"], {OPERADOR}, {OPERADOR}),
-    "cmd_ratelimit": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_model": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_effort": ([], {OPERADOR}, {OPERADOR}),
-    "cmd_temperature": ([], {OPERADOR}, {OPERADOR}),
+_TABLE = {
+    "cmd_help": ([], {GUEST, OPERATOR}, {GUEST, OPERATOR}),
+    "cmd_chatid": ([], {GUEST, OPERATOR}, {GUEST, OPERATOR}),
+    "cmd_stop": ([], {GUEST, OPERATOR}, {OPERATOR}),
+    "cmd_clear": ([], {GUEST, OPERATOR}, {OPERATOR}),
+    "cmd_new": ([], {GUEST, OPERATOR}, {OPERATOR}),
+    "cmd_consolidate": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_reconcile": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_reload": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_scheduler": (["list"], {OPERATOR}, {OPERATOR}),
+    "cmd_ratelimit": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_model": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_effort": ([], {OPERATOR}, {OPERATOR}),
+    "cmd_temperature": ([], {OPERATOR}, {OPERATOR}),
 }
 
 
-def _update(user_id: int, *, grupo: bool, chat_id: int | None = None) -> MagicMock:
+def _update(user_id: int, *, group: bool, chat_id: int | None = None) -> MagicMock:
     update = MagicMock()
     update.effective_user.id = user_id
     update.effective_chat.id = (
-        chat_id if chat_id is not None else (_CHAT_GRUPO if grupo else user_id)
+        chat_id if chat_id is not None else (_GROUP_CHAT if group else user_id)
     )
-    update.effective_chat.type = "supergroup" if grupo else "private"
+    update.effective_chat.type = "supergroup" if group else "private"
     update.message.reply_text = AsyncMock()
     return update
 
@@ -59,8 +59,8 @@ def _context(*args: str) -> MagicMock:
 
 @pytest.fixture
 def bot(make_bot, fake_identity_gate):
-    fake_identity_gate.registrar("telegram", str(INVITADO), ANA)
-    fake_identity_gate.registrar("telegram", str(OPERADOR), ALBERTO)
+    fake_identity_gate.register("telegram", str(GUEST), ANA)
+    fake_identity_gate.register("telegram", str(OPERATOR), ALBERTO)
     bot, ports = make_bot()
     ports.consolidate_memory.execute = AsyncMock(return_value="ok")
     ports.reconcile_memory.execute = AsyncMock(return_value="ok")
@@ -76,35 +76,35 @@ def bot(make_bot, fake_identity_gate):
     return bot
 
 
-def _casos() -> list[tuple[str, int, bool, bool]]:
-    casos = []
-    for comando, (_args, privado, grupo) in _TABLA.items():
-        for rol in (NO_VINCULADO, INVITADO, OPERADOR):
-            casos.append((comando, rol, False, rol in privado))
-            casos.append((comando, rol, True, rol in grupo))
-    return casos
+def _cases() -> list[tuple[str, int, bool, bool]]:
+    cases = []
+    for command, (_args, private, group) in _TABLE.items():
+        for role in (UNLINKED, GUEST, OPERATOR):
+            cases.append((command, role, False, role in private))
+            cases.append((command, role, True, role in group))
+    return cases
 
 
-@pytest.mark.parametrize(("comando", "rol", "en_grupo", "debe_actuar"), _casos())
-async def test_tabla_completa(bot, comando, rol, en_grupo, debe_actuar) -> None:
-    args = _TABLA[comando][0]
-    update = _update(rol, grupo=en_grupo)
+@pytest.mark.parametrize(("command", "role", "in_group", "should_act"), _cases())
+async def test_full_table(bot, command, role, in_group, should_act) -> None:
+    args = _TABLE[command][0]
+    update = _update(role, group=in_group)
 
-    await getattr(bot._commands, comando)(update, _context(*args))
+    await getattr(bot._commands, command)(update, _context(*args))
 
-    assert (update.message.reply_text.await_count > 0) is debe_actuar
+    assert (update.message.reply_text.await_count > 0) is should_act
 
 
-async def test_chatid_en_grupo_salta_allowed_chat_ids(bot) -> None:
-    update = _update(INVITADO, grupo=True, chat_id=-999)  # -999 no está en allowed_chat_ids
+async def test_chatid_in_group_skips_allowed_chat_ids(bot) -> None:
+    update = _update(GUEST, group=True, chat_id=-999)  # -999 no está en allowed_chat_ids
 
     await bot._commands.cmd_chatid(update, _context())
 
     update.message.reply_text.assert_awaited_once_with("-999")
 
 
-async def test_el_resto_en_grupo_respeta_allowed_chat_ids(bot) -> None:
-    update = _update(OPERADOR, grupo=True, chat_id=-999)
+async def test_rest_in_group_respects_allowed_chat_ids(bot) -> None:
+    update = _update(OPERATOR, group=True, chat_id=-999)
 
     await bot._commands.cmd_clear(update, _context())
 
@@ -112,58 +112,58 @@ async def test_el_resto_en_grupo_respeta_allowed_chat_ids(bot) -> None:
     bot.ports.history.clear_history.assert_not_awaited()
 
 
-@pytest.mark.parametrize("comando", ["cmd_model", "cmd_effort", "cmd_temperature"])
-async def test_set_modelo_solo_operador_privado(bot, comando) -> None:
-    valor = "1" if comando == "cmd_temperature" else "x"
+@pytest.mark.parametrize("command", ["cmd_model", "cmd_effort", "cmd_temperature"])
+async def test_set_model_only_private_operator(bot, command) -> None:
+    value = "1" if command == "cmd_temperature" else "x"
     tools = bot.ports.tools
 
     # Operador en privado: aplica el set.
-    await getattr(bot._commands, comando)(_update(OPERADOR, grupo=False), _context(valor))
+    await getattr(bot._commands, command)(_update(OPERATOR, group=False), _context(value))
     sets = [c for c in tools.execute.await_args_list if c.kwargs.get("operation") == "set"]
     assert len(sets) == 1
 
     # Operador en grupo: se le dice que es solo por privado, sin tocar la tool.
     tools.execute.reset_mock()
-    grupo = _update(OPERADOR, grupo=True)
-    await getattr(bot._commands, comando)(grupo, _context(valor))
+    group = _update(OPERATOR, group=True)
+    await getattr(bot._commands, command)(group, _context(value))
     tools.execute.assert_not_awaited()
-    assert "por privado" in grupo.message.reply_text.await_args.args[0]
+    assert "por privado" in group.message.reply_text.await_args.args[0]
 
     # Invitado y no vinculado: silencio, sin tocar la tool.
-    for rol in (INVITADO, NO_VINCULADO):
-        update = _update(rol, grupo=False)
-        await getattr(bot._commands, comando)(update, _context(valor))
+    for role in (GUEST, UNLINKED):
+        update = _update(role, group=False)
+        await getattr(bot._commands, command)(update, _context(value))
         update.message.reply_text.assert_not_awaited()
     tools.execute.assert_not_awaited()
 
 
-async def test_revocado_silencio(bot, fake_identity_gate) -> None:
-    fake_identity_gate._puertas.pop(("telegram", str(OPERADOR)))  # revocado: el gate ya no lo ve
+async def test_revoked_silence(bot, fake_identity_gate) -> None:
+    fake_identity_gate._gates.pop(("telegram", str(OPERATOR)))  # revocado: el gate ya no lo ve
 
-    for comando, (args, _p, _g) in _TABLA.items():
-        update = _update(OPERADOR, grupo=False)
-        await getattr(bot._commands, comando)(update, _context(*args))
-        assert update.message.reply_text.await_count == 0, comando
+    for command, (args, _p, _g) in _TABLE.items():
+        update = _update(OPERATOR, group=False)
+        await getattr(bot._commands, command)(update, _context(*args))
+        assert update.message.reply_text.await_count == 0, command
 
 
-async def test_el_rol_sale_del_remitente_exacto(bot, fake_identity_gate) -> None:
+async def test_role_comes_from_exact_sender(bot, fake_identity_gate) -> None:
     """Un operador en el chat no eleva a otro: se resuelve el ``user.id`` de cada update."""
-    update = _update(INVITADO, grupo=True)
+    update = _update(GUEST, group=True)
 
     await bot._commands.cmd_consolidate(update, _context())
 
     update.message.reply_text.assert_not_awaited()
-    assert ("telegram", str(INVITADO)) in fake_identity_gate.consultas
+    assert ("telegram", str(GUEST)) in fake_identity_gate.queries
 
 
-async def test_vinculado_sin_este_agente_silencio(bot, fake_identity_gate) -> None:
+async def test_linked_without_this_agent_silence(bot, fake_identity_gate) -> None:
     """Un vinculado restringido a OTROS agentes no usa los slash de este bot: el mismo
-    criterio que la compuerta del turno (``UsuarioResuelto.permite``)."""
-    restringido = ALBERTO.model_copy(update={"agentes": ("otro-agente",)})
-    fake_identity_gate.registrar("telegram", str(OPERADOR), restringido)
+    criterio que la compuerta del turno (``ResolvedUser.permite``)."""
+    restricted = ALBERTO.model_copy(update={"agents": ("otro-agente",)})
+    fake_identity_gate.register("telegram", str(OPERATOR), restricted)
 
-    for comando, (args, _p, _g) in _TABLA.items():
-        for en_grupo in (False, True):
-            update = _update(OPERADOR, grupo=en_grupo)
-            await getattr(bot._commands, comando)(update, _context(*args))
-            assert update.message.reply_text.await_count == 0, (comando, en_grupo)
+    for command, (args, _p, _g) in _TABLE.items():
+        for in_group in (False, True):
+            update = _update(OPERATOR, group=in_group)
+            await getattr(bot._commands, command)(update, _context(*args))
+            assert update.message.reply_text.await_count == 0, (command, in_group)

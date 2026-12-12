@@ -19,7 +19,7 @@ def _agent_cfg(agent_id: str, channels: dict[str, dict]) -> SimpleNamespace:
     return SimpleNamespace(id=agent_id, channels=channels)
 
 
-def test_crea_un_dir_por_canal(tmp_path: Path) -> None:
+def test_creates_one_dir_per_channel(tmp_path: Path) -> None:
     """Por cada key en ``channels`` aparece ``users/{key}/``."""
     cfgs = [_agent_cfg("dev", {"telegram": {}, "cli": {}})]
 
@@ -29,7 +29,7 @@ def test_crea_un_dir_por_canal(tmp_path: Path) -> None:
     assert (tmp_path / "users" / "cli").is_dir()
 
 
-def test_deduplica_canales_entre_agentes(tmp_path: Path) -> None:
+def test_deduplicates_channels_across_agents(tmp_path: Path) -> None:
     """Si varios agentes declaran el mismo canal, se crea UN solo dir (set)."""
     cfgs = [
         _agent_cfg("dev", {"telegram": {}}),
@@ -44,7 +44,7 @@ def test_deduplica_canales_entre_agentes(tmp_path: Path) -> None:
     ]
 
 
-def test_es_idempotente(tmp_path: Path) -> None:
+def test_is_idempotent(tmp_path: Path) -> None:
     """Llamadas repetidas no fallan ni borran archivos previos del operador."""
     cfgs = [_agent_cfg("dev", {"telegram": {}})]
     ensure_user_channel_dirs(tmp_path, cfgs)
@@ -58,7 +58,7 @@ def test_es_idempotente(tmp_path: Path) -> None:
     assert user_file.read_text(encoding="utf-8") == "contexto previo"
 
 
-def test_sin_canales_no_crea_subdirs(tmp_path: Path) -> None:
+def test_without_channels_creates_no_subdirs(tmp_path: Path) -> None:
     """Agente sin ``channels`` configurado → no aparecen subdirs (root tampoco)."""
     cfgs = [_agent_cfg("dev", {})]
     ensure_user_channel_dirs(tmp_path, cfgs)
@@ -68,13 +68,13 @@ def test_sin_canales_no_crea_subdirs(tmp_path: Path) -> None:
     assert not users_root.exists() or list(users_root.iterdir()) == []
 
 
-def test_iterable_vacio(tmp_path: Path) -> None:
+def test_empty_iterable(tmp_path: Path) -> None:
     """Lista de agentes vacía → no-op, sin errores."""
     ensure_user_channel_dirs(tmp_path, [])
     assert not (tmp_path / "users").exists()
 
 
-def test_no_falla_si_no_puede_crear(tmp_path: Path, monkeypatch, caplog) -> None:
+def test_does_not_fail_if_cannot_create(tmp_path: Path, monkeypatch, caplog) -> None:
     """Error de OS al crear un dir → log warning, no aborta el arranque.
 
     El resto de canales del listado SÍ deben crearse (un canal roto no debe

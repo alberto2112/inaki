@@ -56,12 +56,12 @@ def parse_target(target: str) -> tuple[str, str]:
     Raises:
         ValueError: si el target no tiene prefijo ``canal:``.
     """
-    canal, sep, resto = target.partition(":")
-    if not sep or not canal:
+    channel, sep, rest = target.partition(":")
+    if not sep or not channel:
         raise ValueError(f"Target sin prefix de canal: '{target}'")
-    if canal == "file":
-        resto = resto.removeprefix("//")
-    return canal, resto
+    if channel == "file":
+        rest = rest.removeprefix("//")
+    return channel, rest
 
 
 class FileOutbound(IChannelOutbound):
@@ -89,11 +89,11 @@ class FileOutbound(IChannelOutbound):
     ) -> None:
         if kind is not OutboundKind.TEXT:
             raise ValueError(f"El destino 'file' solo acepta kind=text (recibió {kind.value!r})")
-        ruta = Path(chat_id)
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        marca = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with ruta.open("a", encoding="utf-8") as fh:
-            fh.write(f"{marca} | {text or ''}\n")
+        path = Path(chat_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        mark = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{mark} | {text or ''}\n")
 
 
 class NullOutbound(IChannelOutbound):
@@ -152,8 +152,8 @@ class ChannelRouter:
         resultado de una delegación en background se entrega o se queda en el
         historial.
         """
-        registro = self._resolve_outbounds(agent_id)
-        return registro is not None and channel in registro.list_channels()
+        registry = self._resolve_outbounds(agent_id)
+        return registry is not None and channel in registry.list_channels()
 
     # ------------------------------------------------------------------
     # Egress
@@ -201,32 +201,32 @@ class ChannelRouter:
 
     def _resolve(self, target: str, agent_id: str | None) -> tuple[str, IChannelOutbound, str]:
         """Devuelve ``(resolved_target, outbound, chat_id)`` aplicando la cascada."""
-        canal, _chat = parse_target(target)
-        directo = self._lookup(target, agent_id)
-        if directo is not None:
-            return directo
-        for candidato in (
-            self._fallback.overrides.get(canal),
+        channel, _chat = parse_target(target)
+        direct = self._lookup(target, agent_id)
+        if direct is not None:
+            return direct
+        for candidate in (
+            self._fallback.overrides.get(channel),
             self._fallback.default,
             self._hardcoded,
         ):
-            if candidato is None:
+            if candidate is None:
                 continue
-            resuelto = self._lookup(candidato, agent_id)
-            if resuelto is not None:
-                return resuelto
+            resolved_value = self._lookup(candidate, agent_id)
+            if resolved_value is not None:
+                return resolved_value
         raise ValueError(
-            f"Ningún destino resuelve '{target}' (canal '{canal}' sin outbound, "
+            f"Ningún destino resuelve '{target}' (canal '{channel}' sin outbound, "
             f"sin override ni default utilizables, y el fallback '{self._hardcoded}' tampoco)."
         )
 
     def _lookup(
         self, target: str, agent_id: str | None
     ) -> tuple[str, IChannelOutbound, str] | None:
-        canal, chat_id = parse_target(target)
-        if canal in self._kernel:
-            return target, self._kernel[canal], chat_id
-        registro = self._resolve_outbounds(agent_id)
-        if registro is not None and canal in registro.list_channels():
-            return target, registro.get(canal), chat_id
+        channel, chat_id = parse_target(target)
+        if channel in self._kernel:
+            return target, self._kernel[channel], chat_id
+        registry = self._resolve_outbounds(agent_id)
+        if registry is not None and channel in registry.list_channels():
+            return target, registry.get(channel), chat_id
         return None

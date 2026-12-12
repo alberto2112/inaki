@@ -398,7 +398,7 @@ async def test_req_dg9_delegate_tool_excluded_from_child_schemas():
         )
 
 
-async def test_background_tasks_tool_excluida_del_hijo():
+async def test_background_tasks_tool_excluded_from_child():
     """bg-stuck-task: el hijo recibe las tools del caller, pero ``background_tasks``
     opera sobre las delegaciones del PADRE — un hijo que la viera podría
     cancelarse a sí mismo o a sus hermanos."""
@@ -728,7 +728,7 @@ async def test_agent_id_passed_to_loop():
 # ---------------------------------------------------------------------------
 
 
-async def test_one_shot_no_pasa_turno_de_operador_al_loop():
+async def test_one_shot_does_not_pass_operator_turn_to_loop():
     """
     El one-shot (delegación sync/async) llama a ``run_tool_loop`` sin la señal de
     operador: el hijo queda en el default ``False`` aunque el padre sea un turno
@@ -745,7 +745,7 @@ async def test_one_shot_no_pasa_turno_de_operador_al_loop():
     assert "turno_de_operador" not in mock_loop.call_args.kwargs
 
 
-async def test_one_shot_no_ejecuta_una_operacion_privilegiada():
+async def test_one_shot_does_not_execute_privileged_operation():
     """Comportamiento de punta a punta: el LLM del hijo pide `config` con `set` y el
     loop real la rechaza sin ejecutarla (el hijo nunca es turno de operador)."""
     llm = AsyncMock()
@@ -766,20 +766,20 @@ async def test_one_shot_no_ejecuta_una_operacion_privilegiada():
         LLMResponse.of_text("no pude"),
     ]
     tools = _make_tools()
-    tools.requires_operator.side_effect = lambda nombre, kwargs: (
-        nombre == "config" and kwargs.get("operation") == "set"
+    tools.requires_operator.side_effect = lambda name, kwargs: (
+        name == "config" and kwargs.get("operation") == "set"
     )
     uc = RunAgentOneShotUseCase(llm=llm, tools=tools, settings=_make_settings())
 
-    respuesta = await uc.execute(
+    response = await uc.execute(
         task="cambiá tu modelo", system_prompt=None, max_iterations=4, timeout_seconds=10
     )
 
-    assert respuesta == "no pude"
+    assert response == "no pude"
     tools.execute.assert_not_called()
 
 
-async def test_one_shot_ejecuta_la_lectura_de_config():
+async def test_one_shot_executes_config_read():
     """La misma tool `config`, con una operación desbloqueada, SÍ corre en el hijo."""
     llm = AsyncMock()
     llm.thinking_active = False
@@ -799,23 +799,23 @@ async def test_one_shot_ejecuta_la_lectura_de_config():
         LLMResponse.of_text("uso tal modelo"),
     ]
     tools = _make_tools()
-    tools.requires_operator.side_effect = lambda nombre, kwargs: (
-        nombre == "config" and kwargs.get("operation") == "set"
+    tools.requires_operator.side_effect = lambda name, kwargs: (
+        name == "config" and kwargs.get("operation") == "set"
     )
     tools.execute.return_value = ToolResult(
         tool_name="config", output="llm.model = 'm'", success=True
     )
     uc = RunAgentOneShotUseCase(llm=llm, tools=tools, settings=_make_settings())
 
-    respuesta = await uc.execute(
+    response = await uc.execute(
         task="qué modelo usás", system_prompt=None, max_iterations=4, timeout_seconds=10
     )
 
-    assert respuesta == "uso tal modelo"
+    assert response == "uso tal modelo"
     tools.execute.assert_awaited_once_with("config", operation="get", path="llm.model")
 
 
-async def test_config_ya_no_se_excluye_del_hijo():
+async def test_config_no_longer_excluded_from_child():
     """El hijo ve `config`: el kernel le rechaza `set` en la ejecución (nunca es turno de
     operador), así que esconder la tool entera le quitaría también la lectura."""
     schema_config = {
@@ -845,19 +845,19 @@ async def test_config_ya_no_se_excluye_del_hijo():
 # ---------------------------------------------------------------------------
 
 
-async def test_null_transcript_trace_arranca_vacio_y_record_no_guarda_nada():
+async def test_null_transcript_trace_starts_empty_and_record_saves_nothing():
     """Modo degradado: el recorder nulo no persiste, pero ``trace`` sigue siendo una
     lista usable — el reporte de fallo honesto no depende del disco."""
-    nulo = NullDelegationTranscript()
-    assert nulo.trace == []
+    null = NullDelegationTranscript()
+    assert null.trace == []
 
-    await nulo.record(Message(role=Role.USER, content="hola"))
+    await null.record(Message(role=Role.USER, content="hola"))
 
     # record es un no-op: ni lanza ni toca el espejo en memoria.
-    assert nulo.trace == []
+    assert null.trace == []
 
 
-async def test_null_transcript_trace_es_una_lista_mutable_propia_de_cada_instancia():
+async def test_null_transcript_trace_is_own_mutable_list_per_instance():
     """Quien consume ``trace`` (el tool loop) le hace append: no puede compartirse."""
     a, b = NullDelegationTranscript(), NullDelegationTranscript()
 
@@ -875,28 +875,28 @@ async def test_null_transcript_trace_es_una_lista_mutable_propia_de_cada_instanc
 class _RecorderFake:
     """Recorder de prueba: ``trace`` en memoria + ``record`` que apunta lo recibido."""
 
-    def __init__(self, *, falla: bool = False) -> None:
+    def __init__(self, *, failure: bool = False) -> None:
         self.trace: list[Message] = []
-        self.grabados: list[Message] = []
-        self._falla = falla
+        self.recorded: list[Message] = []
+        self._fails = failure
 
     async def record(self, message: Message) -> None:
-        if self._falla:
+        if self._fails:
             raise OSError("disco lleno")
-        self.grabados.append(message)
+        self.recorded.append(message)
 
 
 def _tool_call(call_id: str, name: str) -> dict:
     return {"id": call_id, "function": {"name": name, "arguments": "{}"}}
 
 
-def _uc_sin_delay(**kwargs) -> RunAgentOneShotUseCase:
+def _uc_without_delay(**kwargs) -> RunAgentOneShotUseCase:
     """Use case con ``request_delay_seconds=0`` (el default espacia 2 s cada llamada al LLM)."""
     cfg = _make_settings().model_copy(update={"request_delay_seconds": 0.0})
     return _make_use_case(settings=cfg, **kwargs)
 
 
-def _llm_con_una_tool(final: str = "listo") -> AsyncMock:
+def _llm_with_one_tool(final: str = "listo") -> AsyncMock:
     llm = AsyncMock()
     llm.complete.side_effect = [
         LLMResponse(text_blocks=["voy a mirar"], tool_calls=[_tool_call("c1", "shell_exec")]),
@@ -905,9 +905,9 @@ def _llm_con_una_tool(final: str = "listo") -> AsyncMock:
     return llm
 
 
-async def test_recorder_recibe_user_assistant_tool_y_final_en_orden():
+async def test_recorder_receives_user_assistant_tool_and_final_in_order():
     recorder = _RecorderFake()
-    uc = _uc_sin_delay(llm=_llm_con_una_tool("terminé"))
+    uc = _uc_without_delay(llm=_llm_with_one_tool("terminé"))
 
     result = await uc.execute(
         task="investigá X",
@@ -918,33 +918,33 @@ async def test_recorder_recibe_user_assistant_tool_y_final_en_orden():
     )
 
     assert result == "terminé"
-    assert [m.role for m in recorder.grabados] == [
+    assert [m.role for m in recorder.recorded] == [
         Role.USER,
         Role.ASSISTANT,
         Role.TOOL,
         Role.ASSISTANT,
     ]
-    assert recorder.grabados[0].content == "investigá X"
-    assert recorder.grabados[1].tool_calls == [_tool_call("c1", "shell_exec")]
-    assert recorder.grabados[2].tool_call_id == "c1"
-    assert recorder.grabados[3].content == "terminé"
-    assert recorder.grabados[3].tool_calls is None
+    assert recorder.recorded[0].content == "investigá X"
+    assert recorder.recorded[1].tool_calls == [_tool_call("c1", "shell_exec")]
+    assert recorder.recorded[2].tool_call_id == "c1"
+    assert recorder.recorded[3].content == "terminé"
+    assert recorder.recorded[3].tool_calls is None
     # El espejo en memoria tiene EXACTAMENTE lo mismo, en el mismo orden.
-    assert recorder.trace == recorder.grabados
+    assert recorder.trace == recorder.recorded
 
 
-async def test_timeout_a_mitad_de_tool_deja_el_tool_call_sin_par_en_el_trace():
+async def test_timeout_mid_tool_leaves_unpaired_tool_call_in_trace():
     """REQ-BGP-2 S2: el assistant con tool_call ``c1`` figura SIN su tool result."""
     recorder = _RecorderFake()
     llm = AsyncMock()
     llm.complete.return_value = LLMResponse(tool_calls=[_tool_call("c1", "shell_exec")])
     tools = _make_tools()
 
-    async def _tool_colgada(*_a, **_k):
+    async def _hung_tool(*_a, **_k):
         await asyncio.sleep(30)
 
-    tools.execute = AsyncMock(side_effect=_tool_colgada)
-    uc = _uc_sin_delay(llm=llm, tools=tools)
+    tools.execute = AsyncMock(side_effect=_hung_tool)
+    uc = _uc_without_delay(llm=llm, tools=tools)
 
     with pytest.raises(asyncio.TimeoutError):
         await uc.execute(
@@ -953,10 +953,10 @@ async def test_timeout_a_mitad_de_tool_deja_el_tool_call_sin_par_en_el_trace():
 
     assert [m.role for m in recorder.trace] == [Role.USER, Role.ASSISTANT]
     assert recorder.trace[1].tool_calls == [_tool_call("c1", "shell_exec")]
-    assert recorder.grabados == recorder.trace
+    assert recorder.recorded == recorder.trace
 
 
-async def test_max_iterations_anota_la_ultima_respuesta_y_relanza():
+async def test_max_iterations_annotates_last_response_and_reraises():
     """REQ-OS-3 intacto: el error se propaga igual; solo se agrega el último texto."""
     recorder = _RecorderFake()
     uc = _make_use_case()
@@ -972,11 +972,11 @@ async def test_max_iterations_anota_la_ultima_respuesta_y_relanza():
             )
 
     assert exc_info.value.last_response == "me quedé a medias"
-    assert [m.role for m in recorder.grabados] == [Role.USER, Role.ASSISTANT]
-    assert recorder.grabados[1].content == "me quedé a medias"
+    assert [m.role for m in recorder.recorded] == [Role.USER, Role.ASSISTANT]
+    assert recorder.recorded[1].content == "me quedé a medias"
 
 
-async def test_max_iterations_con_ultima_respuesta_vacia_no_anota_un_assistant_vacio():
+async def test_max_iterations_with_empty_last_response_does_not_annotate_empty_assistant():
     recorder = _RecorderFake()
     uc = _make_use_case()
 
@@ -990,13 +990,13 @@ async def test_max_iterations_con_ultima_respuesta_vacia_no_anota_un_assistant_v
                 task="t", system_prompt="p", max_iterations=3, timeout_seconds=30, recorder=recorder
             )
 
-    assert [m.role for m in recorder.grabados] == [Role.USER]
+    assert [m.role for m in recorder.recorded] == [Role.USER]
 
 
-async def test_recorder_que_lanza_no_mata_el_turno_y_avisa_una_sola_vez(caplog):
+async def test_recorder_that_raises_does_not_kill_turn_and_warns_once(caplog):
     """REQ-BGP-8 S2: el hijo sigue y entrega; el trace en memoria sigue completo."""
-    recorder = _RecorderFake(falla=True)
-    uc = _uc_sin_delay(llm=_llm_con_una_tool("terminé igual"))
+    recorder = _RecorderFake(failure=True)
+    uc = _uc_without_delay(llm=_llm_with_one_tool("terminé igual"))
 
     with caplog.at_level(logging.WARNING, logger="inaki.kernel.run_agent_one_shot"):
         result = await uc.execute(
@@ -1010,16 +1010,16 @@ async def test_recorder_que_lanza_no_mata_el_turno_y_avisa_una_sola_vez(caplog):
         Role.TOOL,
         Role.ASSISTANT,
     ]
-    avisos = [
+    warnings = [
         r
         for r in caplog.records
         if r.levelno == logging.WARNING and r.name == "inaki.kernel.run_agent_one_shot"
     ]
-    assert len(avisos) == 1
-    assert "disco lleno" in avisos[0].getMessage()
+    assert len(warnings) == 1
+    assert "disco lleno" in warnings[0].getMessage()
 
 
-async def test_sin_recorder_el_loop_no_recibe_hooks():
+async def test_without_recorder_loop_receives_no_hooks():
     """Camino sync sin cambios: ``tool_trace`` y ``persist_message`` quedan en None."""
     uc = _make_use_case()
 
@@ -1034,7 +1034,7 @@ async def test_sin_recorder_el_loop_no_recibe_hooks():
         assert kwargs.get("persist_message") is None
 
 
-async def test_con_recorder_el_loop_recibe_el_trace_del_recorder_y_un_persist():
+async def test_with_recorder_loop_receives_recorder_trace_and_a_persist():
     recorder = _RecorderFake()
     uc = _make_use_case()
 
@@ -1056,7 +1056,7 @@ async def test_con_recorder_el_loop_recibe_el_trace_del_recorder_y_un_persist():
 # ---------------------------------------------------------------------------
 
 
-def _historial_pausado() -> list[Message]:
+def _paused_history() -> list[Message]:
     """Lo que un hijo dejó al pausar: user, assistant+tool_calls, tool result, pregunta final."""
     return [
         Message(role=Role.USER, content="investigá X"),
@@ -1066,9 +1066,9 @@ def _historial_pausado() -> list[Message]:
     ]
 
 
-async def test_historial_previo_llega_al_llm_en_orden_seguido_del_user_nuevo():
+async def test_prior_history_reaches_llm_in_order_followed_by_new_user():
     """REQ-RES-5: el hijo ve lo que ya había hecho y, al final, la respuesta recibida."""
-    previo = _historial_pausado()
+    previous = _paused_history()
     uc = _make_use_case()
 
     with patch(
@@ -1080,21 +1080,21 @@ async def test_historial_previo_llega_al_llm_en_orden_seguido_del_user_nuevo():
             system_prompt="p",
             max_iterations=5,
             timeout_seconds=30,
-            historial_previo=previo,
+            previous_history=previous,
         )
 
         _, kwargs = mock_loop.call_args
-        enviados: list[Message] = kwargs["messages"]
+        sent: list[Message] = kwargs["messages"]
 
-    assert enviados[:-1] == previo
-    assert enviados[-1].role == Role.USER
-    assert enviados[-1].content == "el formato A"
-    assert len(enviados) == len(previo) + 1
+    assert sent[:-1] == previous
+    assert sent[-1].role == Role.USER
+    assert sent[-1].content == "el formato A"
+    assert len(sent) == len(previous) + 1
 
 
-async def test_historial_previo_no_muta_la_secuencia_del_caller():
-    previo = _historial_pausado()
-    copia = list(previo)
+async def test_prior_history_does_not_mutate_caller_sequence():
+    previous = _paused_history()
+    copy = list(previous)
     uc = _make_use_case()
 
     with patch(
@@ -1106,19 +1106,19 @@ async def test_historial_previo_no_muta_la_secuencia_del_caller():
             system_prompt="p",
             max_iterations=5,
             timeout_seconds=30,
-            historial_previo=previo,
+            previous_history=previous,
         )
 
-    assert previo == copia
+    assert previous == copy
 
 
-async def test_con_historial_previo_solo_el_user_nuevo_se_anota():
+async def test_with_prior_history_only_new_user_is_annotated():
     """El historial rehidratado ya vive en el trace del recorder reabierto: ni se graba
     de nuevo ni se duplica en ``trace``."""
-    previo = _historial_pausado()
+    previous = _paused_history()
     recorder = _RecorderFake()
-    recorder.trace.extend(previo)
-    uc = _uc_sin_delay(llm=_llm_con_una_tool("terminé"))
+    recorder.trace.extend(previous)
+    uc = _uc_without_delay(llm=_llm_with_one_tool("terminé"))
 
     result = await uc.execute(
         task="el formato A",
@@ -1126,30 +1126,30 @@ async def test_con_historial_previo_solo_el_user_nuevo_se_anota():
         max_iterations=5,
         timeout_seconds=30,
         recorder=recorder,
-        historial_previo=previo,
+        previous_history=previous,
     )
 
     assert result == "terminé"
     # Solo lo NUEVO se grabó: el user de la respuesta + assistant/tool/final del tramo.
-    assert [m.role for m in recorder.grabados] == [
+    assert [m.role for m in recorder.recorded] == [
         Role.USER,
         Role.ASSISTANT,
         Role.TOOL,
         Role.ASSISTANT,
     ]
-    assert recorder.grabados[0].content == "el formato A"
+    assert recorder.recorded[0].content == "el formato A"
     # El espejo es el historial intacto (mismos objetos, mismo orden) + lo nuevo, sin repetidos.
-    assert recorder.trace[: len(previo)] == previo
-    assert recorder.trace[len(previo) :] == recorder.grabados
-    assert len(recorder.trace) == len(previo) + len(recorder.grabados)
+    assert recorder.trace[: len(previous)] == previous
+    assert recorder.trace[len(previous) :] == recorder.recorded
+    assert len(recorder.trace) == len(previous) + len(recorder.recorded)
 
 
-async def test_con_historial_previo_el_llm_ve_el_historial_completo_en_la_primera_llamada():
-    previo = _historial_pausado()
+async def test_with_prior_history_llm_sees_full_history_on_first_call():
+    previous = _paused_history()
     recorder = _RecorderFake()
-    recorder.trace.extend(previo)
+    recorder.trace.extend(previous)
     llm = _make_llm("fin")
-    uc = _uc_sin_delay(llm=llm)
+    uc = _uc_without_delay(llm=llm)
 
     await uc.execute(
         task="el formato A",
@@ -1157,21 +1157,21 @@ async def test_con_historial_previo_el_llm_ve_el_historial_completo_en_la_primer
         max_iterations=5,
         timeout_seconds=30,
         recorder=recorder,
-        historial_previo=previo,
+        previous_history=previous,
     )
 
-    mensajes_al_llm = llm.complete.call_args.args[0]
-    assert [m.content for m in mensajes_al_llm[:-1]] == [m.content for m in previo]
-    assert mensajes_al_llm[-1].content == "el formato A"
+    messages_to_llm = llm.complete.call_args.args[0]
+    assert [m.content for m in messages_to_llm[:-1]] == [m.content for m in previous]
+    assert messages_to_llm[-1].content == "el formato A"
 
 
-async def test_recorder_con_trace_distinto_del_historial_previo_falla_ruidoso():
+async def test_recorder_with_trace_different_from_prior_history_fails_loudly():
     """Un recorder que no es el reabierto de ESTE historial contaminaría el transcript
     durable (seq repetidos o saltos): se corta ANTES de llamar al LLM ni grabar nada."""
-    previo = _historial_pausado()
+    previous = _paused_history()
     recorder = _RecorderFake()  # trace vacío: no coincide con los 4 mensajes
     llm = _make_llm("no debería llamarse")
-    uc = _uc_sin_delay(llm=llm)
+    uc = _uc_without_delay(llm=llm)
 
     with pytest.raises(ValueError, match="historial_previo"):
         await uc.execute(
@@ -1180,31 +1180,31 @@ async def test_recorder_con_trace_distinto_del_historial_previo_falla_ruidoso():
             max_iterations=5,
             timeout_seconds=30,
             recorder=recorder,
-            historial_previo=previo,
+            previous_history=previous,
         )
 
     llm.complete.assert_not_called()
-    assert recorder.grabados == []
+    assert recorder.recorded == []
     assert recorder.trace == []
 
 
-async def test_historial_previo_sin_recorder_no_dispara_el_guard():
+async def test_prior_history_without_recorder_does_not_trigger_guard():
     """Sin recorder no hay transcript que desalinear: el guard no aplica."""
-    previo = _historial_pausado()
+    previous = _paused_history()
     llm = _make_llm("fin")
-    uc = _uc_sin_delay(llm=llm)
+    uc = _uc_without_delay(llm=llm)
 
     result = await uc.execute(
-        task="r", system_prompt="p", max_iterations=5, timeout_seconds=30, historial_previo=previo
+        task="r", system_prompt="p", max_iterations=5, timeout_seconds=30, previous_history=previous
     )
 
     assert result == "fin"
-    assert len(llm.complete.call_args.args[0]) == len(previo) + 1
+    assert len(llm.complete.call_args.args[0]) == len(previous) + 1
 
 
-async def test_historial_previo_vacio_se_comporta_como_sin_historial():
+async def test_empty_prior_history_behaves_as_without_history():
     recorder = _RecorderFake()
-    uc = _uc_sin_delay(llm=_llm_con_una_tool("terminé"))
+    uc = _uc_without_delay(llm=_llm_with_one_tool("terminé"))
 
     await uc.execute(
         task="t",
@@ -1212,7 +1212,7 @@ async def test_historial_previo_vacio_se_comporta_como_sin_historial():
         max_iterations=5,
         timeout_seconds=30,
         recorder=recorder,
-        historial_previo=(),
+        previous_history=(),
     )
 
     assert [m.role for m in recorder.trace] == [
@@ -1221,4 +1221,4 @@ async def test_historial_previo_vacio_se_comporta_como_sin_historial():
         Role.TOOL,
         Role.ASSISTANT,
     ]
-    assert recorder.trace == recorder.grabados
+    assert recorder.trace == recorder.recorded

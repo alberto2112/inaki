@@ -3,7 +3,7 @@ ConsolidateMemoryUseCase — extrae recuerdos del historial y lo trunca.
 
 Flujo:
   1. Cargar los lotes pendientes (`infused = 0`) agrupados por IDENTIDAD
-     (`IHistoryStore.load_uninfused_por_identidad`): la identidad guardada de la
+     (`IHistoryStore.load_uninfused_by_identity`): la identidad guardada de la
      conversación o, si no hay, la propia conversación ``(channel, chat_id)``.
   2. Si no hay pendientes → no-op idempotente (sin trim, sin nada)
   3. Cada lote es un grupo distinto: el LLM extractor no mezcla contextos no
@@ -53,7 +53,7 @@ from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
 from inaki.memory.policy import MEMORY_POLICY
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.shared.errors import ConsolidationError
-from inaki.shared.identity import CANAL_USUARIO, IdentityScope
+from inaki.shared.identity import USER_CHANNEL, IdentityScope
 from inaki.shared.message import Message, Role
 
 logger = logging.getLogger(__name__)
@@ -165,23 +165,23 @@ class ConsolidateMemoryUseCase:
         self._extractor_max_iterations = max_iterations
         self._extractor_timeout_seconds = timeout_seconds
 
-    def _canales_infused(self) -> list[str] | None:
+    def _channels_infused(self) -> list[str] | None:
         # tuple inmutable del VO → list para el contrato del port de history.
         cfg_channels = self._memory_cfg.consolidation.channels_infused
         return list(cfg_channels) if cfg_channels else None
 
-    async def pendientes(self, conversacion: IdentityScope) -> int:
+    async def pending(self, conversation: IdentityScope) -> int:
         """Mensajes de ``conversacion`` que una consolidación aprendería hoy.
 
         Respeta ``channels_infused``: si el canal no se consolida por config, no hay
         nada que aprender y devuelve 0 (borrar esa conversación no pregunta).
         """
-        canales = self._canales_infused()
-        if canales is not None and conversacion.channel not in canales:
+        channels = self._channels_infused()
+        if channels is not None and conversation.channel not in channels:
             return 0
-        return await self._history.count_uninfused(self._agent_id, conversacion)
+        return await self._history.count_uninfused(self._agent_id, conversation)
 
-    async def execute(self, conversacion: IdentityScope | None = None) -> str:
+    async def execute(self, conversation: IdentityScope | None = None) -> str:
         """
         Ejecuta la consolidación completa o la de UNA conversación.
         Retorna un mensaje descriptivo del resultado.
@@ -197,10 +197,10 @@ class ConsolidateMemoryUseCase:
         # la consolidación solo incluya mensajes de esos canales (p. ej. solo
         # "telegram" y no mensajes de CLI o daemon que no aportan recuerdos relevantes).
         # tuple inmutable del VO → list para el contrato del port de history.
-        lotes = await self._history.load_uninfused_por_identidad(
-            self._agent_id, channels=self._canales_infused(), conversacion=conversacion
+        batches = await self._history.load_uninfused_by_identity(
+            self._agent_id, channels=self._channels_infused(), conversation=conversation
         )
-        if not lotes:
+        if not batches:
             return "No hay mensajes nuevos para consolidar."
 
         # 2. Cada lote ya viene agrupado por IDENTIDAD efectiva (la guardada de la
@@ -208,19 +208,19 @@ class ConsolidateMemoryUseCase:
         # Dos conversaciones de un mismo usuario son UN lote y UNA extracción. Se
         # extrae solo de lo conversacional (user/assistant); el rastro `tool` viaja
         # en `ids` para marcarse junto con el resto del lote.
-        lotes = [
-            lote
-            for lote in lotes
-            if any(m.role in (Role.USER, Role.ASSISTANT) for m in lote.mensajes)
+        batches = [
+            batch
+            for batch in batches
+            if any(m.role in (Role.USER, Role.ASSISTANT) for m in batch.messages)
         ]
-        if not lotes:
+        if not batches:
             return "No hay mensajes user/assistant para consolidar."
 
         logger.info(
             "Consolidación '%s': %d mensaje(s) repartidos en %d identidad(es)",
             self._agent_id,
-            sum(len(lote.ids) for lote in lotes),
-            len(lotes),
+            sum(len(batch.ids) for batch in batches),
+            len(batches),
         )
 
         # 3. Procesar cada lote. Si UNO falla, abortamos sin truncar. Los lotes
@@ -228,10 +228,10 @@ class ConsolidateMemoryUseCase:
         # loop — no se reprocesan. El lote fallido y los siguientes conservan
         # infused=0 y se reintentarán en la próxima corrida.
         total_stored = 0
-        for idx, lote in enumerate(lotes):
-            identidad = lote.identidad
-            dialogo = [m for m in lote.mensajes if m.role in (Role.USER, Role.ASSISTANT)]
-            stored = await self._consolidate_scope(identidad.channel, identidad.chat_id, dialogo)
+        for idx, batch in enumerate(batches):
+            identity = batch.identity
+            dialogue = [m for m in batch.messages if m.role in (Role.USER, Role.ASSISTANT)]
+            stored = await self._consolidate_scope(identity.channel, identity.chat_id, dialogue)
             total_stored += stored
 
             # Marcar por IDS de fila (no por scope): un lote de identidad cruza
@@ -239,14 +239,14 @@ class ConsolidateMemoryUseCase:
             # no está en `lote.ids`, así que queda pendiente. Si falla, abortamos
             # con ConsolidationError — el trim no corre.
             try:
-                await self._history.mark_infused_ids(self._agent_id, lote.ids)
+                await self._history.mark_infused_ids(self._agent_id, batch.ids)
             except Exception as exc:
                 raise ConsolidationError(
-                    f"Error marcando mensajes como infused (identidad={tuple(identidad)!r}): {exc}"
+                    f"Error marcando mensajes como infused (identidad={tuple(identity)!r}): {exc}"
                 ) from exc
 
             # Delay entre lotes (no antes del primero, no después del último).
-            is_last = idx == len(lotes) - 1
+            is_last = idx == len(batches) - 1
             if not is_last and self._delay_seconds > 0:
                 logger.debug(
                     "Consolidación '%s': esperando %ds antes del siguiente lote",
@@ -255,10 +255,10 @@ class ConsolidateMemoryUseCase:
                 )
                 await asyncio.sleep(self._delay_seconds)
 
-        if conversacion is not None:
+        if conversation is not None:
             logger.info(
                 "Consolidación de %r para '%s': %d recuerdo(s) extraído(s), sin truncar",
-                tuple(conversacion),
+                tuple(conversation),
                 self._agent_id,
                 total_stored,
             )
@@ -276,11 +276,11 @@ class ConsolidateMemoryUseCase:
             "en %d scope(s), últimos %d mensaje(s) preservados",
             self._agent_id,
             total_stored,
-            len(lotes),
+            len(batches),
             keep_last,
         )
         return (
-            f"✓ {total_stored} recuerdo(s) extraído(s) en {len(lotes)} scope(s). "
+            f"✓ {total_stored} recuerdo(s) extraído(s) en {len(batches)} scope(s). "
             f"Historial truncado (últimos {keep_last} mensajes preservados)."
         )
 
@@ -385,7 +385,7 @@ class ConsolidateMemoryUseCase:
         # un usuario (reetiquetado), los recuerdos van a la identidad NUEVA. Si no, el
         # reetiquetado ya corrió y estos quedarían varados en el scope viejo, que
         # ningún turno lee. Solo aplica a un lote que todavía es una conversación.
-        if channel is not None and chat_id is not None and channel != CANAL_USUARIO:
+        if channel is not None and chat_id is not None and channel != USER_CHANNEL:
             actual = await self._history.load_identity(self._agent_id, channel, chat_id)
             if actual is not None:
                 channel, chat_id = actual.channel, actual.chat_id

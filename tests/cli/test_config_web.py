@@ -11,51 +11,51 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from typer.testing import CliRunner
 
-from inaki.channels import registrar_canales_instalados
+from inaki.channels import register_installed_channels
 from inaki.cli import app
-from inaki.cli.config_web import construir_app, es_loopback
+from inaki.cli.config_web import build_app, is_loopback
 from inaki.config.home import set_inaki_home
-from tests.agentes_en_disco import escribir_agente
+from tests.agents_on_disk import write_agent
 
 
 @pytest.fixture
 def home(tmp_path: Path) -> Iterator[Path]:
-    registrar_canales_instalados()
+    register_installed_channels()
     h = tmp_path / "home"
     (h / "config").mkdir(parents=True)
     (h / "agents").mkdir()
     (h / "config" / "global.yaml").write_text("app:\n  default_agent: dev\n")
-    escribir_agente(h / "agents", "dev", "id: dev\nname: Dev\ndescription: d\n")
+    write_agent(h / "agents", "dev", "id: dev\nname: Dev\ndescription: d\n")
     set_inaki_home(h)
     yield h
     set_inaki_home(None)
     os.environ.pop("INAKI_HOME", None)
 
 
-def test_loopback_es_solo_localhost() -> None:
-    assert es_loopback("127.0.0.1") and es_loopback("localhost") and es_loopback("::1")
-    assert not es_loopback("0.0.0.0") and not es_loopback("192.168.1.10")
+def test_loopback_is_localhost_only() -> None:
+    assert is_loopback("127.0.0.1") and is_loopback("localhost") and is_loopback("::1")
+    assert not is_loopback("0.0.0.0") and not is_loopback("192.168.1.10")
 
 
-async def test_en_loopback_no_pide_key(home: Path) -> None:
-    web = construir_app(host="127.0.0.1", auth_key=None)
+async def test_on_loopback_does_not_require_key(home: Path) -> None:
+    web = build_app(host="127.0.0.1", auth_key=None)
     async with AsyncClient(transport=ASGITransport(app=web), base_url="http://t") as ac:
         r = await ac.get("/admin/config/agents")
     assert r.status_code == 200 and r.json()["agents"] == ["dev"]
 
 
-async def test_fuera_de_loopback_exige_la_key_del_admin(home: Path) -> None:
-    web = construir_app(host="0.0.0.0", auth_key="k-lan")
+async def test_outside_loopback_requires_admin_key(home: Path) -> None:
+    web = build_app(host="0.0.0.0", auth_key="k-lan")
     async with AsyncClient(transport=ASGITransport(app=web), base_url="http://t") as ac:
-        sin = await ac.get("/admin/config/agents")
-        con = await ac.get("/admin/config/agents", headers={"X-Admin-Key": "k-lan"})
-    assert sin.status_code == 401
-    assert con.status_code == 200
+        without = await ac.get("/admin/config/agents")
+        with_ = await ac.get("/admin/config/agents", headers={"X-Admin-Key": "k-lan"})
+    assert without.status_code == 401
+    assert with_.status_code == 200
 
 
-def test_fuera_de_loopback_sin_key_configurada_no_arranca(home: Path) -> None:
+def test_outside_loopback_without_configured_key_does_not_start(home: Path) -> None:
     with pytest.raises(ValueError, match="admin.auth_key"):
-        construir_app(host="0.0.0.0", auth_key=None)
+        build_app(host="0.0.0.0", auth_key=None)
 
     with patch("uvicorn.run") as run:
         result = CliRunner().invoke(
@@ -66,7 +66,7 @@ def test_fuera_de_loopback_sin_key_configurada_no_arranca(home: Path) -> None:
     run.assert_not_called()
 
 
-def test_fuera_de_loopback_con_key_en_global_arranca(home: Path) -> None:
+def test_outside_loopback_with_key_in_global_starts(home: Path) -> None:
     (home / "config" / "global.yaml").write_text(
         "app:\n  default_agent: dev\nadmin:\n  auth_key: k-lan\n"
     )

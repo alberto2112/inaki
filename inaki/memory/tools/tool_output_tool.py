@@ -113,8 +113,8 @@ class ToolOutputTool(ITool):
             )
 
         fin = min(offset + _PAGE_CHARS, total)
-        cabecera = f"Full output of ref '{ref}': chars {offset}-{fin} of {total}."
-        partes = [cabecera, content[offset:fin]]
+        header = f"Full output of ref '{ref}': chars {offset}-{fin} of {total}."
+        parts = [header, content[offset:fin]]
         if fin < total:
-            partes.append(f'[continues: call tool_output with ref="{ref}" and offset={fin}]')
-        return ToolResult(tool_name=self.name, output="\n".join(partes), success=True)
+            parts.append(f'[continues: call tool_output with ref="{ref}" and offset={fin}]')
+        return ToolResult(tool_name=self.name, output="\n".join(parts), success=True)

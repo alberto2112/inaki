@@ -48,33 +48,33 @@ class SqliteMemoryKnowledgeSource(IKnowledgeSource):
         Returns:
             Lista de KnowledgeChunk filtrada por min_score, ordenada por score desc.
         """
-        pares = await self._memory.search_with_scores(query_vec, top_k=top_k)
+        pairs = await self._memory.search_with_scores(query_vec, top_k=top_k)
 
-        fragmentos: list[KnowledgeChunk] = []
-        for entrada, score in pares:
+        fragments: list[KnowledgeChunk] = []
+        for entry, score in pairs:
             # Clamp negatives a 0 para la comparación con min_score
-            score_efectivo = max(0.0, score)
-            if score_efectivo < min_score:
+            effective_score = max(0.0, score)
+            if effective_score < min_score:
                 logger.debug(
                     "SqliteMemoryKnowledgeSource: descartando fragmento (score=%.4f < min_score=%.4f) id=%s",
                     score,
                     min_score,
-                    entrada.id,
+                    entry.id,
                 )
                 continue
 
-            fragmentos.append(
+            fragments.append(
                 KnowledgeChunk(
                     source_id=self.source_id,
-                    content=entrada.content,
+                    content=entry.content,
                     score=score,
                     metadata={
-                        "id": entrada.id,
-                        "relevance": entrada.relevance,
-                        "tags": entrada.tags,
-                        "created_at": entrada.created_at.isoformat(),
+                        "id": entry.id,
+                        "relevance": entry.relevance,
+                        "tags": entry.tags,
+                        "created_at": entry.created_at.isoformat(),
                     },
                 )
             )
 
-        return fragmentos
+        return fragments

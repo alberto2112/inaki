@@ -38,17 +38,17 @@ from difflib import get_close_matches
 from typing import Any
 
 from inaki.config.use_cases.show_effective import (
-    REDACTADO,
-    SIN_CONFIGURAR,
-    aplanar,
-    es_path_secreto,
+    REDACTED,
+    UNCONFIGURED,
+    flatten,
+    is_secret_path,
 )
 
-ORIGEN_RUNTIME = "runtime"
+ORIGIN_RUNTIME = "runtime"
 """Origen de un valor pisado en memoria por ``config set``. Se pierde en un
 ``/reload`` manual, un reinicio del servicio o un reload fallido."""
 
-ORIGEN_DESCONOCIDO = "desconocido"
+ORIGIN_UNKNOWN = "desconocido"
 """Origen de un valor cuyo mapa de capas no se pudo construir.
 
 Preferimos decir "no sé de dónde sale" antes que afirmar ``default``: un origen
@@ -57,19 +57,19 @@ inventado es indistinguible de uno real justo cuando se está diagnosticando.
 
 
 @dataclass(frozen=True)
-class CampoRuntime:
+class RuntimeField:
     """Un parámetro tal como el proceso lo tiene cargado."""
 
     path: str
     """Ruta punteada. Ej: ``llm.model``."""
 
-    valor: Any
+    value: Any
     """Valor en memoria. Redactado si el campo es una credencial."""
 
-    origen: str
+    source: str
     """Capa que aportó el valor: ``default`` | ``global`` | ``agent`` | ``runtime`` | ``desconocido``."""
 
-    es_secreto: bool = False
+    is_secret: bool = False
     """Si el schema lo marca como credencial."""
 
 
@@ -81,87 +81,85 @@ class RuntimeConfigUseCase:
             (típicamente ``global_config`` ⊕ ``agent_config`` dumpeados). Es la
             fuente de los VALORES.
         origenes: Mapa ``path -> capa`` de la vista de disco al arrancar. Los
-            paths ausentes quedan en ``ORIGEN_DESCONOCIDO``.
+            paths ausentes quedan en ``ORIGIN_UNKNOWN``.
         paths_secretos: Rutas marcadas como credenciales en el schema, con
             comodín ``*`` por segmento (``providers.*.api_key``).
         paths_runtime: Hojas pisadas por ``config set`` (la capa de overrides en
             memoria). Un path igual a uno de ellos, o debajo de uno, lleva
             ``origen="runtime"``, que pisa el de disco. El VALOR no cambia de
-            fuente: ``config_en_memoria`` ya trae los overrides aplicados.
+            fuente: ``in_memory_config`` ya trae los overrides aplicados.
     """
 
     def __init__(
         self,
-        config_en_memoria: dict[str, Any],
-        origenes: dict[str, str] | None = None,
-        paths_secretos: frozenset[str] = frozenset(),
+        in_memory_config: dict[str, Any],
+        sources: dict[str, str] | None = None,
+        secret_paths: frozenset[str] = frozenset(),
         paths_runtime: frozenset[str] = frozenset(),
     ) -> None:
-        origenes = origenes or {}
-        self._campos: dict[str, CampoRuntime] = {}
-        for path, valor in sorted(aplanar(config_en_memoria).items()):
-            origen = (
-                ORIGEN_RUNTIME
-                if _es_runtime(path, paths_runtime)
-                else origenes.get(path, ORIGEN_DESCONOCIDO)
+        sources = sources or {}
+        self._fields: dict[str, RuntimeField] = {}
+        for path, value in sorted(flatten(in_memory_config).items()):
+            source = (
+                ORIGIN_RUNTIME
+                if _is_runtime(path, paths_runtime)
+                else sources.get(path, ORIGIN_UNKNOWN)
             )
-            self._campos[path] = self._construir(path, valor, origen, paths_secretos)
+            self._fields[path] = self._build(path, value, source, secret_paths)
 
     @staticmethod
-    def _construir(
-        path: str, valor: Any, origen: str, paths_secretos: frozenset[str]
-    ) -> CampoRuntime:
-        if not es_path_secreto(path, paths_secretos):
-            return CampoRuntime(path=path, valor=valor, origen=origen)
+    def _build(path: str, value: Any, source: str, secret_paths: frozenset[str]) -> RuntimeField:
+        if not is_secret_path(path, secret_paths):
+            return RuntimeField(path=path, value=value, source=source)
 
         # El valor real se descarta acá y nunca entra al snapshot. Lo que sí se
         # conserva es lo único que se puede contestar sin filtrar: si está
         # puesto o si falta.
-        configurado = valor not in (None, "", [], {})
-        return CampoRuntime(
+        configured = value not in (None, "", [], {})
+        return RuntimeField(
             path=path,
-            valor=REDACTADO if configurado else SIN_CONFIGURAR,
-            origen=origen,
-            es_secreto=True,
+            value=REDACTED if configured else UNCONFIGURED,
+            source=source,
+            is_secret=True,
         )
 
-    def get(self, path: str) -> CampoRuntime | None:
+    def get(self, path: str) -> RuntimeField | None:
         """El parámetro en ``path``, o ``None`` si no existe en la config.
 
         ``None`` significa "ese parámetro no existe", no "no lo encontré": el
         snapshot incluye los defaults del schema, así que todo campo declarado
         está presente aunque nadie lo haya escrito en un YAML.
         """
-        return self._campos.get(path)
+        return self._fields.get(path)
 
-    def listar(self, prefix: str | None = None) -> list[CampoRuntime]:
+    def list_items(self, prefix: str | None = None) -> list[RuntimeField]:
         """Los parámetros bajo ``prefix`` (o todos si es ``None``), ordenados.
 
         Un ``prefix`` que nombra una hoja (``llm.model``) devuelve ese único
         campo: pedir un subárbol de algo que no lo es no es un error.
         """
         if not prefix:
-            return list(self._campos.values())
+            return list(self._fields.values())
         return [
-            campo
-            for path, campo in self._campos.items()
+            field
+            for path, field in self._fields.items()
             if path == prefix or path.startswith(f"{prefix}.")
         ]
 
-    def sugerencias(self, path: str, limite: int = 5) -> list[str]:
+    def suggestions(self, path: str, limit: int = 5) -> list[str]:
         """Paths parecidos a ``path``. Para que un fallo diga por dónde seguir.
 
         Primero los que comparten prefijo (el caso real: el LLM pidió
         ``llm.modelo`` o se quedó en ``llm``), y si no hay, los tipográficamente
         cercanos.
         """
-        prefijo = path.rsplit(".", 1)[0] if "." in path else path
-        hermanos = [p for p in self._campos if p.startswith(f"{prefijo}.")]
-        if hermanos:
-            return sorted(hermanos)[:limite]
-        return get_close_matches(path, list(self._campos), n=limite, cutoff=0.5)
+        prefix = path.rsplit(".", 1)[0] if "." in path else path
+        siblings = [p for p in self._fields if p.startswith(f"{prefix}.")]
+        if siblings:
+            return sorted(siblings)[:limit]
+        return get_close_matches(path, list(self._fields), n=limit, cutoff=0.5)
 
 
-def _es_runtime(path: str, paths_runtime: frozenset[str]) -> bool:
+def _is_runtime(path: str, paths_runtime: frozenset[str]) -> bool:
     """``path`` es una hoja pisada en runtime, o cuelga de una (``a.b`` bajo ``a.b``)."""
     return any(path == p or path.startswith(f"{p}.") for p in paths_runtime)

@@ -44,14 +44,14 @@ async def test_end_to_end_async_delegation() -> None:
     dispatcher), REQ-DG-11 (marker).
     """
     # ----- Setup: agente caller real + agente target (one_shot mockeado) -----
-    historial_persistido: list[tuple[Role, str]] = []
+    persisted_history: list[tuple[Role, str]] = []
 
     async def caller_execute(prompt, **_kw) -> str:
         """Stub del ``run_agent.execute`` del padre: registra el prompt como USER
         en el historial y devuelve un acuse. Simula el efecto de inyectar el
         resultado del bg-task de vuelta a la conversación.
         """
-        historial_persistido.append((Role.USER, prompt))
+        persisted_history.append((Role.USER, prompt))
         return "acuse"
 
     caller = MagicMock()
@@ -100,7 +100,7 @@ async def test_end_to_end_async_delegation() -> None:
         # El padre puede seguir su turno inmediatamente; la cola hace el resto
         # en background. Le damos al consumer tiempo para completar.
         await asyncio.wait_for(
-            _wait_until(lambda: len(historial_persistido) == 1, timeout=5.0),
+            _wait_until(lambda: len(persisted_history) == 1, timeout=5.0),
             timeout=5.0,
         )
     finally:
@@ -123,7 +123,7 @@ async def test_end_to_end_async_delegation() -> None:
     assert dispatched_kwargs["chat_id"] == "42"
 
     # El "historial" recibió el mensaje como Role.USER (REQ-DG-11)
-    assert historial_persistido == [(Role.USER, "[bg-m1] success: Saldo $5.420")]
+    assert persisted_history == [(Role.USER, "[bg-m1] success: Saldo $5.420")]
 
 
 async def test_end_to_end_dispatch_uses_lock_per_scope() -> None:
@@ -131,14 +131,14 @@ async def test_end_to_end_dispatch_uses_lock_per_scope() -> None:
     padre se serializan en orden FIFO — el lock-per-scope (REQ-BGD-6)
     garantiza que sus appends al historial no se intercalan.
     """
-    historial_persistido: list[str] = []
+    persisted_history: list[str] = []
 
     async def caller_execute(prompt, **_kw) -> str:
         # Sleep dentro del lock — sin lock, dos dispatches concurrentes
         # intercalarían las appends.
-        historial_persistido.append(f"start:{prompt}")
+        persisted_history.append(f"start:{prompt}")
         await asyncio.sleep(0.02)
-        historial_persistido.append(f"end:{prompt}")
+        persisted_history.append(f"end:{prompt}")
         return "ok"
 
     caller = MagicMock()
@@ -178,20 +178,20 @@ async def test_end_to_end_dispatch_uses_lock_per_scope() -> None:
             timeout_seconds=10,
         )
         await asyncio.wait_for(
-            _wait_until(lambda: len(historial_persistido) == 4, timeout=5.0),
+            _wait_until(lambda: len(persisted_history) == 4, timeout=5.0),
             timeout=5.0,
         )
     finally:
         await queue.stop()
 
     # Cada par (start, end) corresponde al mismo prompt — no hay intercalado.
-    primer_prompt = historial_persistido[0].split(":", 1)[1]
-    segundo_prompt = historial_persistido[2].split(":", 1)[1]
-    assert historial_persistido[0] == f"start:{primer_prompt}"
-    assert historial_persistido[1] == f"end:{primer_prompt}"
-    assert historial_persistido[2] == f"start:{segundo_prompt}"
-    assert historial_persistido[3] == f"end:{segundo_prompt}"
-    assert primer_prompt != segundo_prompt
+    primer_prompt = persisted_history[0].split(":", 1)[1]
+    second_prompt = persisted_history[2].split(":", 1)[1]
+    assert persisted_history[0] == f"start:{primer_prompt}"
+    assert persisted_history[1] == f"end:{primer_prompt}"
+    assert persisted_history[2] == f"start:{second_prompt}"
+    assert persisted_history[3] == f"end:{second_prompt}"
+    assert primer_prompt != second_prompt
 
 
 async def _wait_until(predicate, *, timeout: float, interval: float = 0.02) -> None:
@@ -205,7 +205,7 @@ async def _wait_until(predicate, *, timeout: float, interval: float = 0.02) -> N
     raise AssertionError(f"_wait_until timed out después de {timeout}s")
 
 
-async def test_el_hijo_de_una_delegacion_background_no_ve_delegate_ni_background_tasks() -> None:
+async def test_child_of_background_delegation_does_not_see_delegate_or_background_tasks() -> None:
     """REQ-BGI-5: con el one-shot REAL y las tools del padre en el registro, el schema que
     recibe el LLM del hijo no trae ``delegate`` ni ``background_tasks`` (incluida su acción
     ``inspect``): el hijo no puede mirar ni lanzar delegaciones, solo el padre.
@@ -218,21 +218,21 @@ async def test_el_hijo_de_una_delegacion_background_no_ve_delegate_ni_background
     from inaki.kernel.domain.llm_response import LLMResponse
     from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
 
-    herramienta_real = BackgroundTasksTool(queue=MagicMock(), caller_agent_id="inaki")
-    schemas_del_padre = [
+    real_tool = BackgroundTasksTool(queue=MagicMock(), caller_agent_id="inaki")
+    parent_schemas = [
         {"type": "function", "function": {"name": "read_file", "description": "lee"}},
         {"type": "function", "function": {"name": "delegate", "description": "delega"}},
         {
             "type": "function",
             "function": {
-                "name": herramienta_real.name,
-                "description": herramienta_real.description,
-                "parameters": herramienta_real.parameters_schema,
+                "name": real_tool.name,
+                "description": real_tool.description,
+                "parameters": real_tool.parameters_schema,
             },
         },
     ]
     tools = MagicMock()
-    tools.get_schemas.return_value = schemas_del_padre
+    tools.get_schemas.return_value = parent_schemas
     tools.requires_operator.return_value = False
 
     llm = AsyncMock()
@@ -271,42 +271,42 @@ async def test_el_hijo_de_una_delegacion_background_no_ve_delegate_ni_background
     finally:
         await queue.stop()
 
-    visto_por_el_hijo = [
+    seen_by_child = [
         s["function"]["name"]
         for s in llm.complete.await_args.kwargs["tools"]  # type: ignore[union-attr]
     ]
-    assert visto_por_el_hijo == ["read_file"]
+    assert seen_by_child == ["read_file"]
     # Precondición: el schema que se le ofrecía al padre SÍ tenía ambas, con ``inspect``.
-    acciones = herramienta_real.parameters_schema["properties"]["action"]["enum"]
-    assert "inspect" in acciones
-    nombres_del_padre = {s["function"]["name"] for s in schemas_del_padre}  # type: ignore[index]
-    assert {"delegate", "background_tasks"} <= nombres_del_padre
+    actions = real_tool.parameters_schema["properties"]["action"]["enum"]
+    assert "inspect" in actions
+    parent_names = {s["function"]["name"] for s in parent_schemas}  # type: ignore[index]
+    assert {"delegate", "background_tasks"} <= parent_names
 
 
 # ---------------------------------------------------------------------------
 # delegation-resume 6.1 — pausa → resume → success por la cadena REAL
 #
 # DelegateTool real → cola real → RunAgentOneShotUseCase real (tool loop incluido) → store
-# SQLite real en ``tmp_path``. Lo único guionado es el LLM del hijo (``LLMGuionado``) y el
-# dispatcher hacia el padre (``PadreRegistrador``). Los tests de la tool mockean la cola y los
+# SQLite real en ``tmp_path``. Lo único guionado es el LLM del hijo (``ScriptedLLM``) y el
+# dispatcher hacia el padre (``RecordingParent``). Los tests de la tool mockean la cola y los
 # de la cola no pasan por la tool: este es el único lugar donde se tocan las dos.
 # ---------------------------------------------------------------------------
 
-_PREGUNTA = "¿Con qué cuenta hago el cobro?"
-_RESPUESTA = "Con la cuenta B."
-_SALIDA_ENORME = "linea de salida\n" * 1_250  # 20.000 chars: pasa el cap de 12.450 por mensaje
+_QUESTION = "¿Con qué cuenta hago el cobro?"
+_ANSWER = "Con la cuenta B."
+_HUGE_OUTPUT = "linea de salida\n" * 1_250  # 20.000 chars: pasa el cap de 12.450 por mensaje
 
 
-class LLMGuionado(ILLMProvider):
+class ScriptedLLM(ILLMProvider):
     """LLM del hijo: devuelve las respuestas en orden y guarda lo que recibió en cada llamada.
 
     La lista que le pasa el tool loop se MUTA después de cada llamada, así que se guarda una
     copia: lo que se asserta es lo que el modelo vio en ESE momento.
     """
 
-    def __init__(self, *respuestas: LLMResponse) -> None:
-        self._respuestas = list(respuestas)
-        self.llamadas: list[list[Message]] = []
+    def __init__(self, *answers: LLMResponse) -> None:
+        self._answers = list(answers)
+        self.calls: list[list[Message]] = []
 
     async def complete(
         self,
@@ -314,334 +314,334 @@ class LLMGuionado(ILLMProvider):
         system_prompt: str,
         tools: list[dict] | None = None,
     ) -> LLMResponse:
-        self.llamadas.append(list(messages))
-        assert self._respuestas, "el LLM guionado se quedó sin respuestas"
-        return self._respuestas.pop(0)
+        self.calls.append(list(messages))
+        assert self._answers, "el LLM guionado se quedó sin respuestas"
+        return self._answers.pop(0)
 
     async def stream(self, messages: list[Message], system_prompt: str) -> AsyncIterator[str]:
         raise NotImplementedError
         yield ""  # pragma: no cover
 
 
-class PadreRegistrador:
+class RecordingParent:
     """Dispatcher falso del padre: registra cada ``[bg-N] ...`` y avisa por evento."""
 
     def __init__(self) -> None:
-        self.llamadas: list[dict] = []
-        self._llegadas = [asyncio.Event() for _ in range(8)]
+        self.calls: list[dict] = []
+        self._arrivals = [asyncio.Event() for _ in range(8)]
 
     async def dispatch(self, **kw) -> str:
-        self.llamadas.append(kw)
-        self._llegadas[len(self.llamadas) - 1].set()
+        self.calls.append(kw)
+        self._arrivals[len(self.calls) - 1].set()
         return ""
 
-    async def llego(self, n: int) -> None:
+    async def arrived(self, n: int) -> None:
         """Espera (con tope) a que haya al menos ``n`` mensajes entregados al padre."""
-        await asyncio.wait_for(self._llegadas[n - 1].wait(), timeout=5.0)
+        await asyncio.wait_for(self._arrivals[n - 1].wait(), timeout=5.0)
 
     @property
     def prompts(self) -> list[str]:
-        return [kw["prompt"] for kw in self.llamadas]
+        return [kw["prompt"] for kw in self.calls]
 
 
-def _llamada_a_tool(call_id: str) -> dict:
+def _tool_call(call_id: str) -> dict:
     return {"id": call_id, "function": {"name": "shell_exec", "arguments": '{"command": "ls"}'}}
 
 
-def _ir_a_la_tool(call_id: str) -> LLMResponse:
-    return LLMResponse(text_blocks=[], tool_calls=[_llamada_a_tool(call_id)])
+def _go_to_tool(call_id: str) -> LLMResponse:
+    return LLMResponse(text_blocks=[], tool_calls=[_tool_call(call_id)])
 
 
-def _cierre(status: str, resumen: str, *, pregunta: str | None = None) -> LLMResponse:
-    bloque = {
+def _closing(status: str, summary: str, *, question: str | None = None) -> LLMResponse:
+    block = {
         "status": status,
-        "summary": resumen,
+        "summary": summary,
         "details": None,
         "reason": None,
-        "question": pregunta,
+        "question": question,
     }
-    return LLMResponse.of_text("```json\n" + json.dumps(bloque, ensure_ascii=False) + "\n```")
+    return LLMResponse.of_text("```json\n" + json.dumps(block, ensure_ascii=False) + "\n```")
 
 
-def _pausa(pregunta: str = _PREGUNTA) -> LLMResponse:
-    return _cierre("needs_input", "Necesito un dato", pregunta=pregunta)
+def _pause(question: str = _QUESTION) -> LLMResponse:
+    return _closing("needs_input", "Necesito un dato", question=question)
 
 
 @dataclass
-class Montaje:
+class Setup:
     queue: BackgroundDelegationQueueAdapter
     tool: DelegateTool
-    padre: PadreRegistrador
-    llm: LLMGuionado
+    parent: RecordingParent
+    llm: ScriptedLLM
     store: SQLiteBackgroundTaskStore
-    ejecutor: MagicMock
+    executor: MagicMock
 
 
-def _montar(
-    db: Path, llm: LLMGuionado, *, max_iterations: int = 10, salida_tool: str = _SALIDA_ENORME
-) -> Montaje:
+def _setup(
+    db: Path, llm: ScriptedLLM, *, max_iterations: int = 10, tool_output: str = _HUGE_OUTPUT
+) -> Setup:
     """Arma la cadena completa sobre ``db``. Llamarla otra vez con la misma ruta = un reinicio."""
-    ejecutor = MagicMock()
-    ejecutor.get_schemas.return_value = []
-    ejecutor.requires_operator.return_value = False
-    ejecutor.execute = AsyncMock(
-        return_value=ToolResult(tool_name="shell_exec", output=salida_tool, success=True)
+    executor = MagicMock()
+    executor.get_schemas.return_value = []
+    executor.requires_operator.return_value = False
+    executor.execute = AsyncMock(
+        return_value=ToolResult(tool_name="shell_exec", output=tool_output, success=True)
     )
-    hijo = RunAgentOneShotUseCase(
+    child = RunAgentOneShotUseCase(
         llm=llm,
-        tools=ejecutor,
+        tools=executor,
         settings=OneShotSettings(
             agent_id="r", system_prompt="Sos el hijo.", request_delay_seconds=0.0
         ),
     )
     store = SQLiteBackgroundTaskStore(db)
-    padre = PadreRegistrador()
+    parent = RecordingParent()
     queue = BackgroundDelegationQueueAdapter(
-        dispatcher=padre,  # type: ignore[arg-type]
-        one_shot_resolver=lambda _caller, target: hijo if target == "r" else None,
+        dispatcher=parent,  # type: ignore[arg-type]
+        one_shot_resolver=lambda _caller, target: child if target == "r" else None,
         max_concurrent=2,
         store=store,
     )
-    contenedor = MagicMock()
-    contenedor.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
+    container = MagicMock()
+    container.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
     tool = DelegateTool(
         allowed_targets=["r"],
         build_child=MagicMock(return_value=None),
         max_iterations_per_sub=max_iterations,
         timeout_seconds=30,
         caller_agent_id="inaki",
-        caller_container=contenedor,
+        caller_container=container,
         queue=queue,
     )
-    return Montaje(queue, tool, padre, llm, store, ejecutor)
+    return Setup(queue, tool, parent, llm, store, executor)
 
 
-async def _delegar(m: Montaje) -> str:
+async def _delegate(m: Setup) -> str:
     """``delegate(wait=false)`` como lo haría el padre: devuelve el ``bg-N`` encolado."""
     r = await m.tool.execute(agent_id="r", task="cobrá la factura 77", wait=False)
     assert r.success, r.output
     return json.loads(r.output)["details"].splitlines()[0]
 
 
-async def _reanudar(m: Montaje, task_id: str, respuesta: str = _RESPUESTA) -> dict:
-    r = await m.tool.execute(resume=task_id, task=respuesta)
+async def _resume(m: Setup, task_id: str, response: str = _ANSWER) -> dict:
+    r = await m.tool.execute(resume=task_id, task=response)
     return json.loads(r.output)
 
 
-async def _fila(m: Montaje, task_id: str) -> BackgroundTask:
+async def _row(m: Setup, task_id: str) -> BackgroundTask:
     """La fila durable de ``task_id`` (el test falla si no existe)."""
-    fila = await m.store.get(task_id, "inaki")
-    assert fila is not None, f"{task_id} no está en el store"
-    return fila
+    row = await m.store.get(task_id, "inaki")
+    assert row is not None, f"{task_id} no está en el store"
+    return row
 
 
-async def _hasta_terminada(m: Montaje) -> None:
+async def _until_finished(m: Setup) -> None:
     """Espera a que la cola no tenga nada vivo del caller (terminal: ``delivered``)."""
     await _wait_until(lambda: not m.queue.snapshot_inflight("inaki"), timeout=5.0)
 
 
-async def _hasta_notificada(m: Montaje, task_id: str) -> None:
+async def _until_notified(m: Setup, task_id: str) -> None:
     """Espera a que el aviso de la pausa se haya entregado Y marcado (``notified``)."""
     for _ in range(500):
-        if (await _fila(m, task_id)).notified:
+        if (await _row(m, task_id)).notified:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("la pausa nunca quedó marcada como notificada")
 
 
-def _roles(mensajes: list[Message]) -> list[Role]:
-    return [msg.role for msg in mensajes]
+def _roles(messages: list[Message]) -> list[Role]:
+    return [msg.role for msg in messages]
 
 
-async def test_e2e_pausa_resume_y_success_con_el_transcript_completo(tmp_path: Path) -> None:
+async def test_e2e_pause_resume_and_success_with_full_transcript(tmp_path: Path) -> None:
     """Success Criteria 1: el hijo pausa, el padre contesta con ``delegate(resume=)`` y el hijo
     continúa viendo TODO lo que había hecho, incluida una salida de tool más larga que el cap."""
-    llm = LLMGuionado(
-        _ir_a_la_tool("c1"),
-        _pausa(),
-        _cierre("success", "Cobrado con la cuenta B."),
+    llm = ScriptedLLM(
+        _go_to_tool("c1"),
+        _pause(),
+        _closing("success", "Cobrado con la cuenta B."),
     )
-    m = _montar(tmp_path / "bg.db", llm)
+    m = _setup(tmp_path / "bg.db", llm)
     await m.queue.start()
     try:
-        task_id = await _delegar(m)
-        await m.padre.llego(1)
-        await _hasta_notificada(m, task_id)
+        task_id = await _delegate(m)
+        await m.parent.arrived(1)
+        await _until_notified(m, task_id)
 
         # El padre recibió la pregunta, con las dos vías de continuar (REQ-RES-15).
-        assert m.padre.prompts[0].startswith(f"[{task_id}] needs_input: {_PREGUNTA}")
-        assert f'delegate(resume="{task_id}"' in m.padre.prompts[0]
-        pausada = await _fila(m, task_id)
-        assert pausada.status == "awaiting_input" and pausada.notified is True
+        assert m.parent.prompts[0].startswith(f"[{task_id}] needs_input: {_QUESTION}")
+        assert f'delegate(resume="{task_id}"' in m.parent.prompts[0]
+        paused = await _row(m, task_id)
+        assert paused.status == "awaiting_input" and paused.notified is True
 
-        resultado = await _reanudar(m, task_id)
-        assert resultado["status"] == "success" and "Delegation resumed" in resultado["summary"]
-        assert resultado["details"].startswith(f"{task_id} continues")
-        assert "8 iterations left" in resultado["details"]  # max 10 - 2 usadas en el tramo 1
+        result = await _resume(m, task_id)
+        assert result["status"] == "success" and "Delegation resumed" in result["summary"]
+        assert result["details"].startswith(f"{task_id} continues")
+        assert "8 iterations left" in result["details"]  # max 10 - 2 usadas en el tramo 1
 
-        await m.padre.llego(2)
-        await _hasta_terminada(m)
-        final = await _fila(m, task_id)
+        await m.parent.arrived(2)
+        await _until_finished(m)
+        final = await _row(m, task_id)
     finally:
         await m.queue.stop()
 
     # El tramo 2 vio el historial entero + la respuesta como último USER (3ª llamada al LLM).
-    assert len(llm.llamadas) == 3
-    visto = llm.llamadas[2]
-    assert _roles(visto) == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT, Role.USER]
-    assert visto[0].content == "cobrá la factura 77"
-    assert visto[1].tool_calls and visto[1].tool_calls[0]["id"] == "c1"
+    assert len(llm.calls) == 3
+    seen = llm.calls[2]
+    assert _roles(seen) == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT, Role.USER]
+    assert seen[0].content == "cobrá la factura 77"
+    assert seen[1].tool_calls and seen[1].tool_calls[0]["id"] == "c1"
     # La salida de 20.000 chars llega ENTERA, no recortada a 12.450: la reparó el snapshot.
-    assert visto[2].tool_call_id == "c1" and visto[2].content == _SALIDA_ENORME
-    assert '"status": "needs_input"' in visto[3].content
-    assert visto[4].content == _RESPUESTA
+    assert seen[2].tool_call_id == "c1" and seen[2].content == _HUGE_OUTPUT
+    assert '"status": "needs_input"' in seen[3].content
+    assert seen[4].content == _ANSWER
 
     # Misma fila, mismo id: ahora entregada con el resultado del tramo 2.
     assert final.id == task_id and final.status == "delivered"
-    assert m.padre.prompts[1].startswith(f"[{task_id}] success")
-    assert "Cobrado con la cuenta B." in m.padre.prompts[1]
+    assert m.parent.prompts[1].startswith(f"[{task_id}] success")
+    assert "Cobrado con la cuenta B." in m.parent.prompts[1]
     # El tool se ejecutó una sola vez: el tramo 2 no repite el trabajo del tramo 1.
-    assert m.ejecutor.execute.await_count == 1
+    assert m.executor.execute.await_count == 1
 
     # El transcript durable es append-only y continuo: 4 del tramo 1 + 2 del tramo 2.
     store2 = SQLiteBackgroundTaskStore(tmp_path / "bg.db")
     await store2.open()
     try:
-        pasos, total = await store2.messages(task_id, last_n=50)
+        steps, total = await store2.messages(task_id, last_n=50)
     finally:
         await store2.close()
-    assert total == 6 and [p.seq for p in pasos] == [1, 2, 3, 4, 5, 6]
-    assert pasos[2].content == _SALIDA_ENORME and pasos[2].original_chars is None
-    assert pasos[4].role is Role.USER and pasos[4].content == _RESPUESTA
+    assert total == 6 and [p.seq for p in steps] == [1, 2, 3, 4, 5, 6]
+    assert steps[2].content == _HUGE_OUTPUT and steps[2].original_chars is None
+    assert steps[4].role is Role.USER and steps[4].content == _ANSWER
     assert final.iterations_used == 3  # tool + pausa + cierre del tramo 2
 
 
-async def test_e2e_el_resume_funciona_despues_de_un_reinicio(tmp_path: Path) -> None:
+async def test_e2e_resume_works_after_restart(tmp_path: Path) -> None:
     """La pausa vive en el disco: tras ``stop()`` y una cola NUEVA sobre la misma DB, la fila se
     rehidrata con su pregunta, no se re-avisa (ya estaba notificada) y el resume sigue andando."""
     db = tmp_path / "bg.db"
-    vida1 = _montar(db, LLMGuionado(_ir_a_la_tool("c1"), _pausa()))
-    await vida1.queue.start()
+    life1 = _setup(db, ScriptedLLM(_go_to_tool("c1"), _pause()))
+    await life1.queue.start()
     try:
-        task_id = await _delegar(vida1)
-        await vida1.padre.llego(1)
-        await _hasta_notificada(vida1, task_id)
+        task_id = await _delegate(life1)
+        await life1.parent.arrived(1)
+        await _until_notified(life1, task_id)
     finally:
-        await vida1.queue.stop()
+        await life1.queue.stop()
 
-    llm2 = LLMGuionado(_cierre("success", "Cobrado tras el reinicio."))
-    vida2 = _montar(db, llm2)
-    await vida2.queue.start()
+    llm2 = ScriptedLLM(_closing("success", "Cobrado tras el reinicio."))
+    life2 = _setup(db, llm2)
+    await life2.queue.start()
     try:
         # Rehidratada: sigue pausada y con su pregunta a la vista del padre (REQ-RES-4 S1).
-        vistas = vida2.queue.snapshot_inflight("inaki")
-        assert [(v.id, v.status, v.question_preview) for v in vistas] == [
-            (task_id, "awaiting_input", _PREGUNTA)
+        views = life2.queue.snapshot_inflight("inaki")
+        assert [(v.id, v.status, v.question_preview) for v in views] == [
+            (task_id, "awaiting_input", _QUESTION)
         ]
-        vida2.queue.programar_avisos_post_arranque()
-        assert vida2.queue._aviso_task is not None
-        await asyncio.wait_for(asyncio.shield(vida2.queue._aviso_task), timeout=5.0)
-        assert vida2.padre.llamadas == []  # ya estaba notificada: sin re-aviso
+        life2.queue.schedule_post_startup_warnings()
+        assert life2.queue._warning_task is not None
+        await asyncio.wait_for(asyncio.shield(life2.queue._warning_task), timeout=5.0)
+        assert life2.parent.calls == []  # ya estaba notificada: sin re-aviso
 
-        resultado = await _reanudar(vida2, task_id)
-        assert resultado["status"] == "success", resultado
-        await vida2.padre.llego(1)
-        await _hasta_terminada(vida2)
-        final = await _fila(vida2, task_id)
+        result = await _resume(life2, task_id)
+        assert result["status"] == "success", result
+        await life2.parent.arrived(1)
+        await _until_finished(life2)
+        final = await _row(life2, task_id)
     finally:
-        await vida2.queue.stop()
+        await life2.queue.stop()
 
     # El hijo de la vida 2 vio el transcript de la vida 1 más la respuesta, con la salida
     # grande intacta.
-    visto = llm2.llamadas[0]
-    assert _roles(visto) == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT, Role.USER]
-    assert visto[2].content == _SALIDA_ENORME and visto[4].content == _RESPUESTA
-    assert vida2.padre.prompts[0].startswith(f"[{task_id}] success")
+    seen = llm2.calls[0]
+    assert _roles(seen) == [Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT, Role.USER]
+    assert seen[2].content == _HUGE_OUTPUT and seen[4].content == _ANSWER
+    assert life2.parent.prompts[0].startswith(f"[{task_id}] success")
     assert final.status == "delivered"
 
 
-async def test_e2e_una_segunda_pausa_en_el_tramo_2_se_vuelve_a_reanudar(tmp_path: Path) -> None:
+async def test_e2e_second_pause_in_segment_2_resumes_again(tmp_path: Path) -> None:
     """Tres tramos: pausa, resume, nueva pausa (con otra salida enorme), resume, success. El
     snapshot del tramo 2 repara SOLO sus filas y el tramo 3 ve los dos tramos completos."""
-    llm = LLMGuionado(
-        _ir_a_la_tool("c1"),
-        _pausa("¿Qué cuenta?"),
-        _ir_a_la_tool("c2"),
-        _pausa("¿Y qué monto?"),
-        _cierre("success", "Cobrado 500 con la cuenta B."),
+    llm = ScriptedLLM(
+        _go_to_tool("c1"),
+        _pause("¿Qué cuenta?"),
+        _go_to_tool("c2"),
+        _pause("¿Y qué monto?"),
+        _closing("success", "Cobrado 500 con la cuenta B."),
     )
-    m = _montar(tmp_path / "bg.db", llm)
+    m = _setup(tmp_path / "bg.db", llm)
     await m.queue.start()
     try:
-        task_id = await _delegar(m)
-        await m.padre.llego(1)
-        await _hasta_notificada(m, task_id)
-        assert (await _reanudar(m, task_id, "La B."))["status"] == "success"
+        task_id = await _delegate(m)
+        await m.parent.arrived(1)
+        await _until_notified(m, task_id)
+        assert (await _resume(m, task_id, "La B."))["status"] == "success"
 
         # Segunda pausa: otro mensaje al padre y la misma fila de vuelta en awaiting_input.
-        await m.padre.llego(2)
-        await _hasta_notificada(m, task_id)
-        assert m.padre.prompts[1].startswith(f"[{task_id}] needs_input: ¿Y qué monto?")
-        segunda = await _fila(m, task_id)
-        assert segunda.status == "awaiting_input" and segunda.iterations_used == 4
+        await m.parent.arrived(2)
+        await _until_notified(m, task_id)
+        assert m.parent.prompts[1].startswith(f"[{task_id}] needs_input: ¿Y qué monto?")
+        second = await _row(m, task_id)
+        assert second.status == "awaiting_input" and second.iterations_used == 4
 
-        assert (await _reanudar(m, task_id, "500."))["status"] == "success"
-        await m.padre.llego(3)
-        await _hasta_terminada(m)
-        final = await _fila(m, task_id)
+        assert (await _resume(m, task_id, "500."))["status"] == "success"
+        await m.parent.arrived(3)
+        await _until_finished(m)
+        final = await _row(m, task_id)
     finally:
         await m.queue.stop()
 
     # Tramo 3: los dos tramos previos completos (USER, A+T+A, USER, A+T+A) + la respuesta.
-    visto = llm.llamadas[4]
-    assert _roles(visto) == [
+    seen = llm.calls[4]
+    assert _roles(seen) == [
         Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT,
         Role.USER, Role.ASSISTANT, Role.TOOL, Role.ASSISTANT,
         Role.USER,
     ]  # fmt: skip
-    assert visto[2].content == _SALIDA_ENORME and visto[6].content == _SALIDA_ENORME
-    assert [visto[4].content, visto[8].content] == ["La B.", "500."]
-    assert m.padre.prompts[2].startswith(f"[{task_id}] success")
+    assert seen[2].content == _HUGE_OUTPUT and seen[6].content == _HUGE_OUTPUT
+    assert [seen[4].content, seen[8].content] == ["La B.", "500."]
+    assert m.parent.prompts[2].startswith(f"[{task_id}] success")
     assert final.status == "delivered" and final.iterations_used == 5
 
     store2 = SQLiteBackgroundTaskStore(tmp_path / "bg.db")
     await store2.open()
     try:
-        pasos, total = await store2.messages(task_id, last_n=50)
+        steps, total = await store2.messages(task_id, last_n=50)
     finally:
         await store2.close()
-    assert total == 10 and [p.seq for p in pasos] == list(range(1, 11))
-    assert all(p.original_chars is None for p in pasos)
+    assert total == 10 and [p.seq for p in steps] == list(range(1, 11))
+    assert all(p.original_chars is None for p in steps)
 
 
-async def test_e2e_el_presupuesto_es_acumulado_y_agotado_no_se_puede_pausar_otra_vez(
+async def test_e2e_budget_is_cumulative_and_exhausted_cannot_pause_again(
     tmp_path: Path,
 ) -> None:
     """Techo de iteraciones: con ``max_iterations=3`` el tramo 1 gasta 2 (tool + pausa), el
     tramo 2 recibe 1 y su cierre ``needs_input`` ya no encuentra presupuesto: la task termina
     ``delivered`` no reanudable. En total el modelo habló 3 veces, nunca más que sin pausas."""
-    llm = LLMGuionado(
-        _ir_a_la_tool("c1"),
-        _pausa("¿Qué cuenta?"),
-        _pausa("¿Y ahora qué monto?"),
+    llm = ScriptedLLM(
+        _go_to_tool("c1"),
+        _pause("¿Qué cuenta?"),
+        _pause("¿Y ahora qué monto?"),
     )
-    m = _montar(tmp_path / "bg.db", llm, max_iterations=3)
+    m = _setup(tmp_path / "bg.db", llm, max_iterations=3)
     await m.queue.start()
     try:
-        task_id = await _delegar(m)
-        await m.padre.llego(1)
-        await _hasta_notificada(m, task_id)
-        assert (await _reanudar(m, task_id))["status"] == "success"
+        task_id = await _delegate(m)
+        await m.parent.arrived(1)
+        await _until_notified(m, task_id)
+        assert (await _resume(m, task_id))["status"] == "success"
 
-        await m.padre.llego(2)
-        await _hasta_terminada(m)
-        final = await _fila(m, task_id)
-        intento = await _reanudar(m, task_id, "otra vez")
+        await m.parent.arrived(2)
+        await _until_finished(m)
+        final = await _row(m, task_id)
+        attempt = await _resume(m, task_id, "otra vez")
     finally:
         await m.queue.stop()
 
     assert final.status == "delivered" and final.result_status == "needs_input"
-    assert "NOT resumable" in m.padre.prompts[1] and "¿Y ahora qué monto?" in m.padre.prompts[1]
-    assert len(llm.llamadas) == 3  # techo total = max_iterations (3), sin llamadas de más
+    assert "NOT resumable" in m.parent.prompts[1] and "¿Y ahora qué monto?" in m.parent.prompts[1]
+    assert len(llm.calls) == 3  # techo total = max_iterations (3), sin llamadas de más
     # Y el padre no puede reanudar lo que no está pausado.
-    assert intento["status"] == "failed" and intento["reason"] == "not_awaiting"
+    assert attempt["status"] == "failed" and attempt["reason"] == "not_awaiting"

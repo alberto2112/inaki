@@ -361,7 +361,7 @@ async def test_list_logs_returns_last_n_newest_first(repo: SQLiteSchedulerRepo) 
     assert result[1].started_at.minute == 3
 
 
-async def test_list_logs_offset_pagination_antepenultima(repo: SQLiteSchedulerRepo) -> None:
+async def test_list_logs_offset_pagination_third_to_last(repo: SQLiteSchedulerRepo) -> None:
     """Scenario 'Offset pagination': limit=1, offset=2 devuelve la 3ra más reciente."""
     task = await repo.save_task(_make_task("t"))
     await _seed_logs(repo, task.id, count=5)
@@ -545,7 +545,7 @@ async def test_get_log_preserves_metadata_and_error(repo: SQLiteSchedulerRepo) -
 # ---------------------------------------------------------------------------
 
 
-async def test_deleted_task_id_no_se_reusa_si_dejo_logs(repo: SQLiteSchedulerRepo) -> None:
+async def test_deleted_task_id_no_reuses_if_left_logs(repo: SQLiteSchedulerRepo) -> None:
     """Borrar la task de id más alto y crear otra NO debe reusar el id si esa
     task dejó logs: los task_logs viejos apuntarían a la task nueva."""
     first = await repo.save_task(_make_task("first"))
@@ -570,7 +570,7 @@ async def test_deleted_task_id_no_se_reusa_si_dejo_logs(repo: SQLiteSchedulerRep
 # ---------------------------------------------------------------------------
 
 
-async def test_oneshot_schedule_invalido_lanza_invalid_schedule_error(
+async def test_oneshot_schedule_invalid_raises_invalid_schedule_error(
     repo: SQLiteSchedulerRepo,
 ) -> None:
     from inaki.shared.errors import InvalidScheduleError
@@ -587,7 +587,7 @@ async def test_oneshot_schedule_invalido_lanza_invalid_schedule_error(
 # ---------------------------------------------------------------------------
 
 
-async def test_get_next_due_ignora_next_run_null(repo: SQLiteSchedulerRepo) -> None:
+async def test_get_next_due_ignores_next_run_null(repo: SQLiteSchedulerRepo) -> None:
     import aiosqlite
 
     # Inyectar una fila legacy con next_run NULL directamente (el repo ya no
@@ -605,7 +605,7 @@ async def test_get_next_due_ignora_next_run_null(repo: SQLiteSchedulerRepo) -> N
 # ---------------------------------------------------------------------------
 
 
-async def test_list_running_devuelve_solo_running(repo: SQLiteSchedulerRepo) -> None:
+async def test_list_running_returns_only_running(repo: SQLiteSchedulerRepo) -> None:
     from inaki.scheduler.domain.task import TaskStatus
 
     a = await repo.save_task(_make_task("a"))

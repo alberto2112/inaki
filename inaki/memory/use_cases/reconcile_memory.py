@@ -192,28 +192,28 @@ class ReconcileMemoryUseCase:
         if not seeds:
             return "No hay recuerdos nuevos para reconciliar."
 
-        procesados: set[str] = set()  # ids borrados o reconciliados en esta corrida
+        processed: set[str] = set()  # ids borrados o reconciliados en esta corrida
         total_merges = 0
         total_supersedes = 0
         total_downweights = 0
-        clusters_procesados = 0
+        processed_clusters = 0
 
         threshold = self._memory_cfg.reconciliation.similarity_threshold
         top_k = self._memory_cfg.reconciliation.top_k
 
         for seed in seeds:
-            if seed.id in procesados:
+            if seed.id in processed:
                 continue
 
             # Vecinos por similitud coseno — search_with_scores no filtra por
             # scope (limitación V1 documentada en el módulo). Filtramos manualmente.
-            vecinos_scored = await self._memory.search_with_scores(seed.embedding, top_k=top_k)
+            scored_neighbors = await self._memory.search_with_scores(seed.embedding, top_k=top_k)
             cluster = [
                 m
-                for m, score in vecinos_scored
+                for m, score in scored_neighbors
                 if score >= threshold
                 and m.id != seed.id
-                and m.id not in procesados
+                and m.id not in processed
                 and m.channel == seed.channel
                 and m.chat_id == seed.chat_id
             ]
@@ -221,12 +221,12 @@ class ReconcileMemoryUseCase:
             if not cluster:
                 # Sin vecinos → marcar seed reconciliado y seguir
                 await self._memory.mark_reconciled([seed.id])
-                procesados.add(seed.id)
+                processed.add(seed.id)
                 continue
 
             # Invocar al LLM / sub-agente para este cluster
             try:
-                decisiones = await self._reconcile_cluster(seed, cluster)
+                decisions = await self._reconcile_cluster(seed, cluster)
             except Exception as exc:  # noqa: BLE001 — best-effort por cluster
                 logger.warning(
                     "ReconcileMemoryUseCase: error en cluster seed=%r: %s — se saltea",
@@ -235,38 +235,38 @@ class ReconcileMemoryUseCase:
                 )
                 # Marcar seed reconciliado para evitar re-proceso indefinido
                 await self._memory.mark_reconciled([seed.id])
-                procesados.add(seed.id)
+                processed.add(seed.id)
                 continue
 
             # Aplicar acciones y acumular contadores
-            merges, supersedes, downweights, ids_borrados = await self._aplicar(
-                decisiones, seed, cluster
+            merges, supersedes, downweights, deleted_ids = await self._apply(
+                decisions, seed, cluster
             )
             total_merges += merges
             total_supersedes += supersedes
             total_downweights += downweights
-            clusters_procesados += 1
+            processed_clusters += 1
 
             # Marcar reconciliados todos los ids del cluster + seed que NO fueron borrados
             ids_cluster = [seed.id] + [m.id for m in cluster]
-            ids_a_reconciliar = [i for i in ids_cluster if i not in ids_borrados]
-            if ids_a_reconciliar:
-                await self._memory.mark_reconciled(ids_a_reconciliar)
+            ids_to_reconcile = [i for i in ids_cluster if i not in deleted_ids]
+            if ids_to_reconcile:
+                await self._memory.mark_reconciled(ids_to_reconcile)
 
-            procesados.update(ids_cluster)
+            processed.update(ids_cluster)
 
         logger.info(
             "Reconciliación completada para '%s': %d cluster(s) procesado(s), "
             "%d merge(s), %d supersede(s), %d downweight(s)",
             self._agent_id,
-            clusters_procesados,
+            processed_clusters,
             total_merges,
             total_supersedes,
             total_downweights,
         )
 
         return (
-            f"✓ Reconciliación completada: {clusters_procesados} cluster(s) procesado(s). "
+            f"✓ Reconciliación completada: {processed_clusters} cluster(s) procesado(s). "
             f"Merges: {total_merges}, supersedes: {total_supersedes}, "
             f"downweights: {total_downweights}."
         )
@@ -278,14 +278,14 @@ class ReconcileMemoryUseCase:
         Devuelve lista vacía si el LLM no devuelve JSON válido (best-effort).
         """
         # Formatear el cluster para el LLM: seed primero, luego el resto
-        todas = [seed] + cluster
-        entradas = []
-        for m in todas:
+        all_items = [seed] + cluster
+        entries = []
+        for m in all_items:
             ts = (m.created_at or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            entradas.append(
+            entries.append(
                 f"id: {m.id}\ncreated_at: {ts}\nrelevance: {m.relevance:.2f}\ncontent: {m.content}"
             )
-        cluster_text = "\n\n---\n\n".join(entradas)
+        cluster_text = "\n\n---\n\n".join(entries)
         now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         task_text = f"Current date/time (UTC): {now_ts}\n\nReconcile the following memory cluster:\n\n{cluster_text}"
 
@@ -315,9 +315,9 @@ class ReconcileMemoryUseCase:
             raw_json[:500],
         )
 
-        return self._parsear_acciones(raw_json, seed.id)
+        return self._parse_actions(raw_json, seed.id)
 
-    def _parsear_acciones(self, raw: str, seed_id: str) -> list[dict]:
+    def _parse_actions(self, raw: str, seed_id: str) -> list[dict]:
         """Parsea el JSON de acciones del LLM. Devuelve [] si no es válido."""
         raw = raw.strip()
 
@@ -355,25 +355,25 @@ class ReconcileMemoryUseCase:
             return []
 
         # Validar que cada item sea dict con acción reconocida
-        acciones_validas = {"merge", "supersede", "downweight", "keep"}
-        validadas = []
+        valid_actions = {"merge", "supersede", "downweight", "keep"}
+        validated = []
         for item in data:
             if not isinstance(item, dict):
                 continue
-            if item.get("action") not in acciones_validas:
+            if item.get("action") not in valid_actions:
                 logger.warning(
                     "ReconcileMemoryUseCase: seed=%r — acción desconocida ignorada: %r",
                     seed_id,
                     item.get("action"),
                 )
                 continue
-            validadas.append(item)
+            validated.append(item)
 
-        return validadas
+        return validated
 
-    async def _aplicar(
+    async def _apply(
         self,
-        decisiones: list[dict],
+        decisions: list[dict],
         seed: MemoryEntry,
         cluster: list[MemoryEntry],
     ) -> tuple[int, int, int, set[str]]:
@@ -386,17 +386,17 @@ class ReconcileMemoryUseCase:
         merges = 0
         supersedes = 0
         downweights = 0
-        ids_borrados: set[str] = set()
+        deleted_ids: set[str] = set()
 
-        for accion in decisiones:
-            tipo = accion.get("action")
+        for action in decisions:
+            kind = action.get("action")
 
             try:
-                if tipo == "merge":
-                    new_content = accion.get("new_content", "")
-                    new_relevance = float(accion.get("new_relevance", 0.5))
-                    new_tags = accion.get("new_tags", [])
-                    target_ids: list[str] = accion.get("target_ids", [])
+                if kind == "merge":
+                    new_content = action.get("new_content", "")
+                    new_relevance = float(action.get("new_relevance", 0.5))
+                    new_tags = action.get("new_tags", [])
+                    target_ids: list[str] = action.get("target_ids", [])
 
                     if not new_content:
                         logger.warning(
@@ -405,7 +405,7 @@ class ReconcileMemoryUseCase:
                         continue
 
                     embedding = await self._embedder.embed_passage(new_content)
-                    nuevo = MemoryEntry(
+                    new_value = MemoryEntry(
                         content=new_content,
                         embedding=embedding,
                         relevance=new_relevance,
@@ -416,38 +416,38 @@ class ReconcileMemoryUseCase:
                         created_at=datetime.now(timezone.utc),
                         reconciled=True,  # anti-loop: no re-entra en próxima corrida
                     )
-                    await self._memory.store(nuevo)
+                    await self._memory.store(new_value)
 
                     for mid in target_ids:
                         result = await self._memory.delete(mid)
                         if result is not None:
-                            ids_borrados.add(mid)
+                            deleted_ids.add(mid)
 
                     merges += 1
 
-                elif tipo == "supersede":
-                    target_ids = accion.get("target_ids", [])
+                elif kind == "supersede":
+                    target_ids = action.get("target_ids", [])
                     for mid in target_ids:
                         result = await self._memory.delete(mid)
                         if result is not None:
-                            ids_borrados.add(mid)
+                            deleted_ids.add(mid)
                     supersedes += 1
 
-                elif tipo == "downweight":
-                    target_ids = accion.get("target_ids", [])
-                    new_relevance = float(accion.get("new_relevance", 0.1))
+                elif kind == "downweight":
+                    target_ids = action.get("target_ids", [])
+                    new_relevance = float(action.get("new_relevance", 0.1))
                     for mid in target_ids:
                         await self._memory.update(mid, relevance=new_relevance)
                     downweights += 1
 
-                elif tipo == "keep":
+                elif kind == "keep":
                     pass  # no-op explícito
 
             except Exception as exc:  # noqa: BLE001 — best-effort por acción
                 logger.warning(
                     "ReconcileMemoryUseCase: error aplicando acción %r: %s — se continúa",
-                    tipo,
+                    kind,
                     exc,
                 )
 
-        return merges, supersedes, downweights, ids_borrados
+        return merges, supersedes, downweights, deleted_ids

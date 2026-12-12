@@ -80,6 +80,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`identificadores-en-ingles`](#identificadores-en-ingles) | Las trazas de `inaki --debug daemon` (`<home>/debug/turns/`) llaman `is_operator` al campo que se llamaba `es_operador`. Las extensiones que importen nombres internos de `inaki.*` en español los encuentran en inglés (p. ej. `Rol` → `UserRole`) |
 | [`logs-sin-contenido`](#logs-sin-contenido) | Los logs INFO ya no llevan fragmentos del texto del usuario ni del modelo (args y salida de tools, respuestas de los providers): pasaron a DEBUG, y se ven con `inaki --debug daemon`. Afecta a TODOS los canales |
 | [`kernel-para-turnos-sin-historia`](#kernel-para-turnos-sin-historia) | Sin cambios de comportamiento para los canales existentes: el kernel suma `execute_inyectado`, `ITool.trace_operations`/`leaves_trace`, `IIntermediateSink.tool_started/tool_finished`, `ChannelContext.reply_to`, `IHistoryStore.load_page`/`count_uninfused` y la consolidación de UNA conversación |
 | [`photos-scene-por-agente`](#photos-scene-por-agente) | `photos.scene` se puede pisar en `agents/{id}.yaml` (antes abortaba la carga como "config de nivel GLOBAL"); `photos.faces`/`dedup`/`enabled` en un agente siguen abortando, ahora nombrando el campo. `photos.enrollment_chats` pasa a `photos.faces.enrollment_chats`: el arranque lo migra solo en `global.yaml` |
@@ -167,6 +168,28 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `identificadores-en-ingles`
+
+*2026-12-12.* La convención decía que las variables iban en español, y el código
+mezclaba los dos idiomas en los identificadores. Se renombraron a inglés las variables,
+funciones, métodos, clases, parámetros, atributos, constantes y módulos de `inaki/` y
+`tests/` (94 ficheros movidos, p. ej. `gateway/efimeros.py` → `gateway/ephemerals.py`,
+`identity/domain/usuario.py` → `identity/domain/user.py`). La clase `Rol` pasó a
+`UserRole` y no a `Role`, porque `Role` ya era el rol de los mensajes
+(`inaki.shared.message`) y nueve ficheros importaban los dos.
+
+Lo que es contrato no se tocó: columnas y tablas de las DB, valores de enum guardados,
+claves de config (los campos del schema Pydantic), campos JSON de la API HTTP y del
+gateway, flags del CLI y parámetros de las tools que ve el LLM. Donde un nombre de
+Python era a la vez nombre en el cable se mantuvo el del cable: el query param
+`consolidar` de `DELETE /v1/sessions/{id}` pasó a declararse con `alias`, y la tool
+`users` dejó de volcar el modelo de dominio tal cual (`model_dump`) y mapea sus claves
+de salida (`nombre`, `rol`, `agentes`, `creado_en`, …), que un test fija.
+
+Lo único observable que cambió fue el campo `es_operador` de las trazas de turno de
+`--debug`, que salía del nombre del kwarg y pasó a `is_operator`. No hubo migración de
+datos.
 
 ### `roles-en-ingles`
 

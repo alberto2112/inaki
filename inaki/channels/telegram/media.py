@@ -23,11 +23,11 @@ from telegram.ext import ContextTypes
 
 from inaki.kernel.turn_dispatch import INFLIGHT_ACK
 from inaki.channels.telegram.files.model import FileContentType, TelegramFileRecord
-from inaki.channels.telegram.compuerta import Admision, CompuertaTelegram
+from inaki.channels.telegram.identity_gate import Admission, TelegramGate
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.group_flow import GroupFlow
 from inaki.channels.telegram.message_mapper import (
-    _TIPOS_GRUPO,
+    _GROUP_TYPES,
     extract_audio_payload,
     extract_photo_payload,
     extract_sender_name,
@@ -87,7 +87,7 @@ class _AlbumBuffer:
 
     update: Update
     chat_type: str
-    admision: Admision
+    admission: Admission
     caption: str = ""
     task: asyncio.Task | None = None
     # True si este álbum (privado) tomó el slot del scope al crearse. El flush
@@ -106,7 +106,7 @@ class MediaHandlers:
         *,
         ports: TelegramBotPorts,
         settings: TelegramBotSettings,
-        compuerta: CompuertaTelegram,
+        identity_gate: TelegramGate,
         reactions: Reactions,
         turns: TurnRunner,
         groups: GroupFlow,
@@ -114,7 +114,7 @@ class MediaHandlers:
     ) -> None:
         self._ports = ports
         self._settings = settings
-        self._compuerta = compuerta
+        self._gate = identity_gate
         self._reactions = reactions
         self._turns = turns
         self._groups = groups
@@ -148,8 +148,8 @@ class MediaHandlers:
         if user is None or chat is None or message is None:
             return
         # La compuerta corre ANTES de persistir, descargar o analizar nada.
-        admision = await self._compuerta.admitir(update)
-        if admision is None:
+        admission = await self._gate.admit(update)
+        if admission is None:
             return
 
         # Álbumes: persisten file_id (sin face/scene) y entran al debounce.
@@ -164,20 +164,20 @@ class MediaHandlers:
                 # Persistencia simétrica igual — rastro @photo sin re-turno.
                 await self._record_straggler(update, str(chat.id))
                 return
-            await self._debounce_album(media_group_id, update, chat.type, caption_msg, admision)
+            await self._debounce_album(media_group_id, update, chat.type, caption_msg, admission)
             return
 
         chat_type = chat.type
         chat_id = str(chat.id)
-        es_grupo = chat_type in _TIPOS_GRUPO
+        is_group = chat_type in _GROUP_TYPES
 
         # Grupos: mismo gate que el texto (``GroupFlow``). Lo dirigido a otro se
         # descarta; el resto se analiza y persiste SIEMPRE, pero solo dispara
         # turno —y solo entonces reacciona o le habla al chat— si corresponde
         # por behavior/mención.
-        if es_grupo and self._groups.es_para_otro(message):
+        if is_group and self._groups.is_for_other(message):
             return
-        dispara = not es_grupo or self._groups.dispara_turno(message)
+        triggers = not is_group or self._groups.triggers_turn(message)
 
         # Feature check: si photos no está wired, avisar y salir.
         # En grupos hacemos return silencioso para no inundar el chat con el aviso
@@ -185,7 +185,7 @@ class MediaHandlers:
         # y los demás simplemente no participan.
         process_photo_uc = self._ports.process_photo
         if process_photo_uc is None:
-            if chat_type not in _TIPOS_GRUPO:
+            if chat_type not in _GROUP_TYPES:
                 await message.reply_text("La función de reconocimiento visual no está habilitada.")
             return
 
@@ -199,14 +199,14 @@ class MediaHandlers:
         # "!transcribí este texto" → prompt override para el scene describer. Es
         # una orden al bot con respuesta directa: sin turno no aplica, y el
         # caption queda como texto común.
-        if dispara and caption_raw.startswith("!"):
+        if triggers and caption_raw.startswith("!"):
             scene_prompt = caption_raw[1:].strip()
             caption = ""
         else:
             scene_prompt = None
             caption = caption_raw
 
-        if dispara:
+        if triggers:
             await self._reactions.react(update, "👀")
 
         # Los bytes ya están en memoria → al workspace sin segunda descarga.
@@ -233,7 +233,7 @@ class MediaHandlers:
         agent_id = self._ports.run_agent.get_agent_info().id
         scope = (agent_id, "telegram", chat_id)
         slot_acquired = False
-        if chat_type not in _TIPOS_GRUPO:
+        if chat_type not in _GROUP_TYPES:
             slot_acquired = await self._ports.scope_registry.try_mark_busy(scope)
 
         try:
@@ -263,7 +263,7 @@ class MediaHandlers:
                 )
             except Exception as exc:
                 logger.exception("Error procesando foto Telegram para '%s'", self._settings.id)
-                if dispara:
+                if triggers:
                     await message.reply_text(f"Error al procesar la foto: {exc}")
                     await self._reactions.react(update, "👎")
                 return
@@ -278,7 +278,7 @@ class MediaHandlers:
             # El bloque @photo ya quedó persistido arriba: el depósito deja rastro
             # aunque la visión esté apagada.
             if result.should_skip_run_agent:
-                if chat_type not in _TIPOS_GRUPO:
+                if chat_type not in _GROUP_TYPES:
                     await message.reply_text(
                         "La función de reconocimiento visual no está habilitada."
                     )
@@ -301,7 +301,7 @@ class MediaHandlers:
                 )
                 # Emitir user_input_photo solo si es chat grupal — sin assistant_response
                 # porque este modo no pasa por LLM. Gated por flag.
-                if chat_type in _TIPOS_GRUPO:
+                if chat_type in _GROUP_TYPES:
                     asyncio.ensure_future(
                         self._egress.emit(
                             event_type="user_input_photo",
@@ -316,7 +316,7 @@ class MediaHandlers:
             # En grupos antepone el prefijo "{sender} (foto):" para mantener simetría
             # con los audios y con `_format_history_prefix` de los broadcasts entrantes.
             enriched_content = format_attachment(att, analysis=result.text_context, caption=caption)
-            if chat_type in _TIPOS_GRUPO:
+            if chat_type in _GROUP_TYPES:
                 sender = extract_sender_name(message)
                 enriched_content = f"{sender} (foto):\n{enriched_content}"
 
@@ -335,7 +335,7 @@ class MediaHandlers:
             # Sin análisis no hay segunda fila: el placeholder ya lleva el path
             # —el token accionable— y el caption. ACK rápido y volvemos sin
             # disparar otro execute().
-            if not slot_acquired and chat_type not in _TIPOS_GRUPO:
+            if not slot_acquired and chat_type not in _GROUP_TYPES:
                 if result.text_context:
                     await self._ports.history.record_user_message(
                         format_analysis_delta(att, result.text_context),
@@ -353,7 +353,7 @@ class MediaHandlers:
 
             # Emitir user_input_photo (solo grupos) ANTES de correr el pipeline, para que
             # otros agentes vean la descripción antes que la respuesta del LLM.
-            if chat_type in _TIPOS_GRUPO and result.text_context:
+            if chat_type in _GROUP_TYPES and result.text_context:
                 asyncio.ensure_future(
                     self._egress.emit(
                         event_type="user_input_photo",
@@ -371,11 +371,11 @@ class MediaHandlers:
             #   ya quedó persistida como contexto y no hay nada más que hacer.
             # - Privado con slot adquirido: turno history-derived (la query
             #   del turno se deriva del trailing role=user que acabamos de actualizar).
-            if es_grupo:
-                if dispara:
-                    await self._groups.disparar(update, chat_type, consulta=enriched_content)
+            if is_group:
+                if triggers:
+                    await self._groups.fire(update, chat_type, query=enriched_content)
             else:
-                await self._turns.run(update, None, admision, chat_type=chat_type)
+                await self._turns.run(update, None, admission, chat_type=chat_type)
         finally:
             # Liberar el slot SIEMPRE que lo hayamos adquirido, incluso si algún
             # camino lanzó excepción. Sin esto un fallo dejaría el scope busy
@@ -416,7 +416,7 @@ class MediaHandlers:
         update: Update,
         chat_type: str,
         caption: str,
-        admision: Admision,
+        admission: Admission,
     ) -> None:
         """Registra un miembro del álbum y reinicia el timer de cierre.
 
@@ -441,7 +441,7 @@ class MediaHandlers:
         buf = self.album_buffers.get(media_group_id)
         is_new = buf is None
         if buf is None:
-            buf = _AlbumBuffer(update=update, chat_type=chat_type, admision=admision)
+            buf = _AlbumBuffer(update=update, chat_type=chat_type, admission=admission)
             # Guardar SINCRÓNICAMENTE (sin await antes) para cerrar la ventana de
             # carrera: a partir de acá, un miembro concurrente ve este buffer.
             self.album_buffers[media_group_id] = buf
@@ -454,7 +454,7 @@ class MediaHandlers:
             buf.caption = caption
             buf.update = update
         # Solo el creador adquiere el slot (privado), ya con el buffer guardado.
-        if is_new and chat_type not in _TIPOS_GRUPO:
+        if is_new and chat_type not in _GROUP_TYPES:
             chat = update.effective_chat
             if chat is not None:
                 scope = (self._ports.run_agent.get_agent_info().id, "telegram", str(chat.id))
@@ -506,7 +506,7 @@ class MediaHandlers:
             caption = caption_db or buf.caption
             user_input = format_album(members, caption=caption)
 
-            if buf.chat_type in _TIPOS_GRUPO:
+            if buf.chat_type in _GROUP_TYPES:
                 await self._groups.handle_message(
                     update, user_input, buf.chat_type, preformatted=True
                 )
@@ -519,7 +519,7 @@ class MediaHandlers:
                     user_input, channel="telegram", chat_id=chat_id_str
                 )
                 await self._reactions.react(update, "👀")
-                await self._turns.run(update, None, buf.admision, chat_type=buf.chat_type)
+                await self._turns.run(update, None, buf.admission, chat_type=buf.chat_type)
             else:
                 # Había un turno corriendo cuando llegó el álbum: solo dejamos el
                 # bloque persistido para que ese turno lo drene entre iteraciones.
@@ -756,8 +756,8 @@ class MediaHandlers:
         user = update.effective_user
         if user is None:
             return
-        admision = await self._compuerta.admitir(update)
-        if admision is None:
+        admission = await self._gate.admit(update)
+        if admission is None:
             return
 
         message = update.message
@@ -772,7 +772,7 @@ class MediaHandlers:
         # Audio disfrazado de documento → pipeline de voz completo (persiste
         # su propio record y su bloque @audio, con o sin transcripción).
         if content_type == "audio":
-            await self._procesar_voz(update, admision)
+            await self._process_voice(update, admission)
             return
 
         await self._persist_incoming_file(update)
@@ -789,7 +789,7 @@ class MediaHandlers:
             if media_group_id in self.albums_flushed:
                 await self._record_straggler(update, chat_id_str)
                 return
-            await self._debounce_album(media_group_id, update, chat_type, caption, admision)
+            await self._debounce_album(media_group_id, update, chat_type, caption, admission)
             return
 
         # Pre-descargar al workspace para entregar un path concreto al LLM —
@@ -813,7 +813,7 @@ class MediaHandlers:
             # Depósito sin instrucción: rastro en el historial, sin turno ni
             # tokens. El próximo turno del usuario ve el bloque en su contexto.
             block = format_attachment(att)
-            if chat_type in _TIPOS_GRUPO:
+            if chat_type in _GROUP_TYPES:
                 block = f"{extract_sender_name(message)} sent:\n{block}"
             await self._ports.history.record_user_message(
                 block, channel="telegram", chat_id=chat_id_str
@@ -821,11 +821,11 @@ class MediaHandlers:
             return
 
         user_input = format_attachment(att, caption=caption)
-        if chat_type in _TIPOS_GRUPO:
+        if chat_type in _GROUP_TYPES:
             await self._groups.handle_message(update, user_input, chat_type, preformatted=True)
         else:
             await self._reactions.react(update, "👀")
-            await self._turns.run(update, user_input, admision, chat_type=chat_type)
+            await self._turns.run(update, user_input, admission, chat_type=chat_type)
 
     async def handle_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handler único para ``voice``, ``audio``, ``video_note`` y document-audio.
@@ -844,12 +844,12 @@ class MediaHandlers:
         message = update.message
         if user is None or message is None:
             return
-        admision = await self._compuerta.admitir(update)
-        if admision is None:
+        admission = await self._gate.admit(update)
+        if admission is None:
             return
-        await self._procesar_voz(update, admision)
+        await self._process_voice(update, admission)
 
-    async def _procesar_voz(self, update: Update, admision: Admision) -> None:
+    async def _process_voice(self, update: Update, admission: Admission) -> None:
         """Pipeline de voz de un update YA admitido por la compuerta."""
         message = update.message
         if message is None:
@@ -868,17 +868,17 @@ class MediaHandlers:
         chat = update.effective_chat
         chat_id_str = str(chat.id) if chat is not None else ""
         chat_type = message.chat.type if message.chat else "private"
-        es_grupo = chat_type in _TIPOS_GRUPO
+        is_group = chat_type in _GROUP_TYPES
 
         # Grupos: mismo gate que el texto (``GroupFlow``). Lo dirigido a otro se
         # descarta; el resto se transcribe y persiste SIEMPRE, pero solo dispara
         # turno —y solo entonces reacciona o le avisa errores al chat— si
         # corresponde por behavior/mención.
-        if es_grupo and self._groups.es_para_otro(message):
+        if is_group and self._groups.is_for_other(message):
             return
-        dispara = not es_grupo or self._groups.dispara_turno(message)
+        triggers = not is_group or self._groups.triggers_turn(message)
 
-        async def _persistir_marcador(local_path: Path | None) -> None:
+        async def _persist_marker(local_path: Path | None) -> None:
             """Deja el bloque @ en el historial sin disparar turno (salidas tempranas)."""
             att = IncomingAttachment(
                 type=content_type,
@@ -888,7 +888,7 @@ class MediaHandlers:
                 file_ref=payload.file_unique_id,
             )
             block = format_attachment(att)
-            if chat_type in _TIPOS_GRUPO:
+            if chat_type in _GROUP_TYPES:
                 block = f"{extract_sender_name(message)} sent:\n{block}"
             await self._ports.history.record_user_message(
                 block, channel="telegram", chat_id=chat_id_str
@@ -900,7 +900,7 @@ class MediaHandlers:
         if transcribe is None:
             # El agente no transcribe (``transcription`` ausente o apagado):
             # depósito con rastro, sin reply.
-            await _persistir_marcador(
+            await _persist_marker(
                 await self._pre_download_media(
                     file_id=payload.file_id,
                     file_unique_id=payload.file_unique_id,
@@ -934,8 +934,8 @@ class MediaHandlers:
                 exc.size_bytes,
                 exc.limit_bytes,
             )
-            await _persistir_marcador(local_path)
-            if dispara:
+            await _persist_marker(local_path)
+            if triggers:
                 await self._reactions.react(update, "👎")
                 await message.reply_text(
                     f"El audio es demasiado grande ({exc.size_bytes // (1024 * 1024)} MB). "
@@ -943,7 +943,7 @@ class MediaHandlers:
                 )
             return
 
-        if dispara:
+        if triggers:
             await self._reactions.react(update, "👀")
 
         # Errores del provider se reportan al usuario pero NO corren el pipeline
@@ -951,15 +951,15 @@ class MediaHandlers:
         try:
             transcribed = await transcribe.execute(audio_bytes, mime, declared_size=effective_size)
         except EmptyTranscriptionError:
-            await _persistir_marcador(local_path)
-            if dispara:
+            await _persist_marker(local_path)
+            if triggers:
                 await message.reply_text("La transcripción vino vacía.")
                 await self._reactions.react(update, "👎")
             return
         except TranscriptionError as exc:
             logger.warning("Transcripción fallida para agente '%s': %s", self._settings.id, exc)
-            await _persistir_marcador(local_path)
-            if dispara:
+            await _persist_marker(local_path)
+            if triggers:
                 await message.reply_text(f"No pude transcribir el audio: {exc}")
                 await self._reactions.react(update, "👎")
             return
@@ -970,7 +970,7 @@ class MediaHandlers:
         # a chats grupales — en privado no hay otros agentes que reciban el evento.
         # El content del broadcast sigue siendo la transcripción cruda (wire
         # format sin cambios — los otros bots aplican su propio prefijo).
-        if chat_type in _TIPOS_GRUPO and chat is not None:
+        if chat_type in _GROUP_TYPES and chat is not None:
             asyncio.ensure_future(
                 self._egress.emit(
                     event_type="user_input_voice",
@@ -990,8 +990,8 @@ class MediaHandlers:
         block = format_attachment(att, transcription=transcribed)
         # En grupos, el bot originante antepone el sender — misma estructura
         # que `_format_history_prefix` aplica a los broadcasts entrantes.
-        if not es_grupo:
-            await self._turns.run(update, block, admision, chat_type=chat_type)
+        if not is_group:
+            await self._turns.run(update, block, admission, chat_type=chat_type)
             return
         # Grupo: persistir acá (sin turno de por medio que lo haga) y, si
         # corresponde, sumarse al buffer-flush como cualquier otro mensaje.
@@ -999,5 +999,5 @@ class MediaHandlers:
         await self._ports.history.record_user_message(
             user_input, channel="telegram", chat_id=chat_id_str
         )
-        if dispara:
-            await self._groups.disparar(update, chat_type, consulta=user_input)
+        if triggers:
+            await self._groups.fire(update, chat_type, query=user_input)

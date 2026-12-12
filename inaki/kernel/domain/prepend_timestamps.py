@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from inaki.shared.message import Message, Role
 
-_FORMATO_TS = "%Y-%m-%d %H:%M:%S %Z"
+_TS_FORMAT = "%Y-%m-%d %H:%M:%S %Z"
 
 
 def prepend_timestamps(messages: list[Message]) -> list[Message]:
@@ -37,7 +37,7 @@ def prepend_timestamps(messages: list[Message]) -> list[Message]:
     out: list[Message] = []
     for m in messages:
         if m.role == Role.USER and m.timestamp is not None and m.content:
-            ts = m.timestamp.astimezone().strftime(_FORMATO_TS)
+            ts = m.timestamp.astimezone().strftime(_TS_FORMAT)
             out.append(m.model_copy(update={"content": f"[{ts}] {m.content}"}))
         else:
             out.append(m)

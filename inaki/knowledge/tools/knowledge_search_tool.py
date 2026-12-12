@@ -101,11 +101,11 @@ class KnowledgeSearchTool(ITool):
 
         # Filtrar por fuente si se especificó
         if source_filter is not None:
-            fuentes_disponibles = set(self._orchestrator.source_ids)
-            if source_filter not in fuentes_disponibles:
+            available_sources = set(self._orchestrator.source_ids)
+            if source_filter not in available_sources:
                 return ToolResult(
                     tool_name=self.name,
-                    output=f"Unknown source '{source_filter}'. Available sources: {sorted(fuentes_disponibles)}.",
+                    output=f"Unknown source '{source_filter}'. Available sources: {sorted(available_sources)}.",
                     success=False,
                     error=f"unknown source: {source_filter}",
                     retryable=False,

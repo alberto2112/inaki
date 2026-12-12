@@ -14,8 +14,8 @@ from inaki.kernel.ports.channel_port import IChannelOutbound
 
 
 class _FakeAdapter(IChannelOutbound):
-    def __init__(self, nombre: str, kinds: set[OutboundKind]) -> None:
-        self.channel_name = nombre
+    def __init__(self, name: str, kinds: set[OutboundKind]) -> None:
+        self.channel_name = name
         self._kinds = kinds
 
     def capabilities(self) -> set[OutboundKind]:
@@ -27,12 +27,12 @@ class _FakeAdapter(IChannelOutbound):
         pass  # pragma: no cover
 
 
-def _text_adapter(nombre: str = "canal-a") -> _FakeAdapter:
-    return _FakeAdapter(nombre, {OutboundKind.TEXT})
+def _text_adapter(name: str = "canal-a") -> _FakeAdapter:
+    return _FakeAdapter(name, {OutboundKind.TEXT})
 
 
-def _full_adapter(nombre: str = "canal-b") -> _FakeAdapter:
-    return _FakeAdapter(nombre, {OutboundKind.TEXT, OutboundKind.PHOTO, OutboundKind.ALBUM})
+def _full_adapter(name: str = "canal-b") -> _FakeAdapter:
+    return _FakeAdapter(name, {OutboundKind.TEXT, OutboundKind.PHOTO, OutboundKind.ALBUM})
 
 
 # ---------------------------------------------------------------------------
@@ -40,17 +40,17 @@ def _full_adapter(nombre: str = "canal-b") -> _FakeAdapter:
 # ---------------------------------------------------------------------------
 
 
-def test_register_y_get_devuelve_el_adapter():
+def test_register_and_get_returns_adapter():
     registry = ChannelOutboundRegistry()
     adapter = _text_adapter("telegram")
     registry.register(adapter)
 
-    resultado = registry.get("telegram")
+    result = registry.get("telegram")
 
-    assert resultado is adapter
+    assert result is adapter
 
 
-def test_get_canal_desconocido_lanza_key_error():
+def test_get_channel_unknown_raises_key_error():
     registry = ChannelOutboundRegistry()
     registry.register(_text_adapter("telegram"))
 
@@ -58,7 +58,7 @@ def test_get_canal_desconocido_lanza_key_error():
         registry.get("slack")
 
 
-def test_get_mensaje_de_error_lista_canales_disponibles():
+def test_get_message_error_list_channels_available():
     registry = ChannelOutboundRegistry()
     registry.register(_text_adapter("telegram"))
     registry.register(_full_adapter("discord"))
@@ -67,12 +67,12 @@ def test_get_mensaje_de_error_lista_canales_disponibles():
         registry.get("slack")
 
     # El mensaje debe mencionar los canales registrados
-    mensaje = str(exc_info.value)
-    assert "discord" in mensaje
-    assert "telegram" in mensaje
+    message = str(exc_info.value)
+    assert "discord" in message
+    assert "telegram" in message
 
 
-def test_get_sin_adapters_registrados_lanza_key_error():
+def test_get_without_adapters_registered_raises_key_error():
     registry = ChannelOutboundRegistry()
 
     with pytest.raises(KeyError, match="ninguno"):
@@ -84,21 +84,21 @@ def test_get_sin_adapters_registrados_lanza_key_error():
 # ---------------------------------------------------------------------------
 
 
-def test_supports_devuelve_true_cuando_canal_y_kind_coinciden():
+def test_supports_returns_true_when_channel_and_kind_match():
     registry = ChannelOutboundRegistry()
     registry.register(_full_adapter("telegram"))
 
     assert registry.supports("telegram", OutboundKind.PHOTO) is True
 
 
-def test_supports_devuelve_false_cuando_kind_no_soportado():
+def test_supports_returns_false_when_kind_no_supported():
     registry = ChannelOutboundRegistry()
     registry.register(_text_adapter("telegram"))  # solo TEXT
 
     assert registry.supports("telegram", OutboundKind.PHOTO) is False
 
 
-def test_supports_devuelve_false_cuando_canal_no_registrado():
+def test_supports_returns_false_when_channel_no_registered():
     registry = ChannelOutboundRegistry()
 
     assert registry.supports("inexistente", OutboundKind.TEXT) is False
@@ -109,20 +109,20 @@ def test_supports_devuelve_false_cuando_canal_no_registrado():
 # ---------------------------------------------------------------------------
 
 
-def test_list_channels_devuelve_lista_vacia_inicial():
+def test_list_channels_returns_list_empty_initial():
     registry = ChannelOutboundRegistry()
 
     assert registry.list_channels() == []
 
 
-def test_list_channels_devuelve_canales_en_orden_insercion():
+def test_list_channels_returns_channels_order_insertion():
     registry = ChannelOutboundRegistry()
     registry.register(_text_adapter("telegram"))
     registry.register(_full_adapter("discord"))
 
-    canales = registry.list_channels()
+    channels = registry.list_channels()
 
-    assert canales == ["telegram", "discord"]
+    assert channels == ["telegram", "discord"]
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +130,7 @@ def test_list_channels_devuelve_canales_en_orden_insercion():
 # ---------------------------------------------------------------------------
 
 
-def test_register_sobreescribe_adapter_existente(caplog):
+def test_register_overwrites_adapter_existing(caplog):
     import logging
 
     registry = ChannelOutboundRegistry()

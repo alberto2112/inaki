@@ -32,11 +32,11 @@ def _cfg(**kwargs) -> ResolvedTranscriptionConfig:
     return ResolvedTranscriptionConfig(**base)
 
 
-def test_provider_name_expuesto() -> None:
+def test_provider_name_exposed() -> None:
     assert PROVIDER_NAME == "openai"
 
 
-def test_init_requiere_api_key() -> None:
+def test_init_requires_api_key() -> None:
     cfg = ResolvedTranscriptionConfig(provider="openai", model="whisper-1", api_key=None)
     with pytest.raises(TranscriptionError) as exc_info:
         OpenAITranscriptionProvider(cfg)
@@ -44,7 +44,7 @@ def test_init_requiere_api_key() -> None:
 
 
 @respx.mock
-async def test_transcribe_pega_al_endpoint_default_de_openai() -> None:
+async def test_transcribe_hits_openai_default_endpoint() -> None:
     route = respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="hola mundo"))
     provider = OpenAITranscriptionProvider(_cfg())
 
@@ -60,7 +60,7 @@ async def test_transcribe_pega_al_endpoint_default_de_openai() -> None:
 
 
 @respx.mock
-async def test_error_menciona_openai_no_groq() -> None:
+async def test_error_mentions_openai_not_groq() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(400, text="bad audio"))
     provider = OpenAITranscriptionProvider(_cfg())
 
@@ -70,7 +70,7 @@ async def test_error_menciona_openai_no_groq() -> None:
 
 
 @respx.mock
-async def test_base_url_custom_sobreescribe_default() -> None:
+async def test_base_url_custom_overrides_default() -> None:
     custom = "https://mi-proxy.internal/v1/audio/transcriptions"
     route = respx.post(custom).mock(return_value=httpx.Response(200, text="ok"))
     provider = OpenAITranscriptionProvider(_cfg(base_url="https://mi-proxy.internal/v1"))

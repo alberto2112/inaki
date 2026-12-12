@@ -32,8 +32,8 @@ class DeleteProviderUseCase:
 
         Nota: si el provider no existe, es no-op (idempotente).
         """
-        datos_globales = self._repo.read_layer(LayerName.GLOBAL)
-        providers_globales: dict = dict(datos_globales.get("providers") or {})
-        providers_globales.pop(key, None)
-        datos_globales["providers"] = providers_globales
-        self._repo.write_layer(LayerName.GLOBAL, datos_globales)
+        global_data = self._repo.read_layer(LayerName.GLOBAL)
+        global_providers: dict = dict(global_data.get("providers") or {})
+        global_providers.pop(key, None)
+        global_data["providers"] = global_providers
+        self._repo.write_layer(LayerName.GLOBAL, global_data)

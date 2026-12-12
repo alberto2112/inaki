@@ -37,14 +37,14 @@ def test_string_numeric_is_coerced() -> None:
 
 
 @pytest.mark.parametrize("value", [0, -1, -100])
-def test_zero_or_negative_es_error(value: int) -> None:
+def test_zero_or_negative_is_error(value: int) -> None:
     """Un timeout de 0 o negativo no tiene semántica: es un dedazo."""
     with pytest.raises(ValidationError, match="timeout_seconds"):
         LLMConfig(timeout_seconds=value)
 
 
 @pytest.mark.parametrize("value", ["abc", "", "  ", None, [], {}])
-def test_malformed_es_error(value: object) -> None:
+def test_malformed_is_error(value: object) -> None:
     """Antes caía a 60 en silencio; ahora nombra el campo culpable."""
     with pytest.raises(ValidationError, match="timeout_seconds"):
         LLMConfig(timeout_seconds=value)  # type: ignore[arg-type]

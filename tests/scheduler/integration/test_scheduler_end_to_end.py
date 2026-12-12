@@ -214,7 +214,7 @@ async def test_agent_send_no_output_channel_stores_output(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_agent_send_with_output_channel_propaga_bucket(
+async def test_agent_send_with_output_channel_propagates_bucket(
     service: SchedulerService,
     repo: SQLiteSchedulerRepo,
     dispatch: MagicMock,
@@ -255,7 +255,7 @@ async def test_agent_send_with_output_channel_propaga_bucket(
 
 
 @freeze_time("2025-06-01 12:00:00")
-async def test_agent_send_skip_marker_suprime_envio(
+async def test_agent_send_skip_marker_suppresses_send(
     service: SchedulerService,
     repo: SQLiteSchedulerRepo,
     dispatch: MagicMock,

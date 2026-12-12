@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Protocol
 
 from inaki.kernel.conversation_history import ConversationHistory
-from inaki.kernel.domain.identity import Rol
+from inaki.kernel.domain.identity import UserRole
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.kernel.run_agent import RunAgentUseCase
@@ -19,14 +19,14 @@ from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message
 
 
-class ConfigDeWorkspace(Protocol):
+class WorkspaceConfigView(Protocol):
     """El ``workspace`` del agente: dónde guarda el canal los adjuntos (``<path>/gateway/``)."""
 
     @property
     def path(self) -> str: ...
 
 
-class ConfigDeAgente(Protocol):
+class AgentConfigView(Protocol):
     """Subset de ``AgentConfig`` que el canal expone a la app."""
 
     @property
@@ -39,10 +39,10 @@ class ConfigDeAgente(Protocol):
     def description(self) -> str: ...
 
     @property
-    def workspace(self) -> ConfigDeWorkspace: ...
+    def workspace(self) -> WorkspaceConfigView: ...
 
 
-class Transcriptor(Protocol):
+class Transcriber(Protocol):
     """``TranscribeAudioUseCase``: lo que el canal usa de la transcripción de voz."""
 
     def check_size(self, size_bytes: int) -> None: ...
@@ -52,7 +52,7 @@ class Transcriptor(Protocol):
     ) -> str: ...
 
 
-class ResultadoDeFoto(Protocol):
+class PhotoResult(Protocol):
     """Lo que el canal lee de ``ProcessPhotoResult``."""
 
     @property
@@ -62,7 +62,7 @@ class ResultadoDeFoto(Protocol):
     def should_skip_run_agent(self) -> bool: ...
 
 
-class ProcesadorDeFotos(Protocol):
+class PhotoProcessor(Protocol):
     """``ProcessPhotoUseCase``: reconocimiento facial y descripción de escena."""
 
     async def execute(
@@ -75,25 +75,25 @@ class ProcesadorDeFotos(Protocol):
         chat_type: str,
         analysis_only: bool = False,
         scene_prompt: str | None = None,
-    ) -> ResultadoDeFoto: ...
+    ) -> PhotoResult: ...
 
 
-class Consolidador(Protocol):
+class Consolidator(Protocol):
     """``ConsolidateMemoryUseCase``: lo que el canal usa para "aprender y borrar" una sesión."""
 
-    async def pendientes(self, conversacion: IdentityScope) -> int: ...
+    async def pending(self, conversation: IdentityScope) -> int: ...
 
-    async def execute(self, conversacion: IdentityScope | None = None) -> str: ...
+    async def execute(self, conversation: IdentityScope | None = None) -> str: ...
 
 
-class AgenteAlcanzable(Protocol):
+class ReachableAgent(Protocol):
     """Lo que el canal lee de un ``AgentRuntime`` que declara ``channels.gateway``."""
 
     @property
-    def agent_config(self) -> ConfigDeAgente: ...
+    def agent_config(self) -> AgentConfigView: ...
 
     @property
-    def history_store(self) -> HistorialPaginable: ...
+    def history_store(self) -> PaginableHistory: ...
 
     @property
     def run_agent(self) -> RunAgentUseCase: ...
@@ -110,22 +110,22 @@ class AgenteAlcanzable(Protocol):
     """El LLM del agente: de ahí sale el título automático de una conversación."""
 
     @property
-    def consolidate_memory(self) -> Consolidador | None: ...
+    def consolidate_memory(self) -> Consolidator | None: ...
 
     """``None`` si el agente no consolida memoria: no hay nada que aprender al borrar."""
 
     @property
-    def transcribe_audio(self) -> Transcriptor | None: ...
+    def transcribe_audio(self) -> Transcriber | None: ...
 
     """``None`` si el agente no transcribe (``transcription`` ausente o con ``enabled: false``)."""
 
     @property
-    def process_photo(self) -> ProcesadorDeFotos | None: ...
+    def process_photo(self) -> PhotoProcessor | None: ...
 
     """``None`` si el agente no analiza fotos."""
 
 
-class HistorialPaginable(Protocol):
+class PaginableHistory(Protocol):
     """Lectura paginada del historial de una conversación (``IHistoryStore.load_page``)."""
 
     async def load_page(
@@ -138,24 +138,24 @@ class HistorialPaginable(Protocol):
     ) -> list[tuple[int, Message]]: ...
 
 
-class UsuarioDelDirectorio(Protocol):
-    """Lo que las tools de dispositivo leen de un usuario (``Usuario`` de ``identity``)."""
+class DirectoryUser(Protocol):
+    """Lo que las tools de dispositivo leen de un usuario (``User`` de ``identity``)."""
 
     @property
     def id(self) -> str: ...
 
     @property
-    def nombre(self) -> str: ...
+    def name(self) -> str: ...
 
     @property
-    def rol(self) -> Rol: ...
+    def role(self) -> UserRole: ...
 
     @property
-    def revocado_en(self) -> datetime | None: ...
+    def revoked_at(self) -> datetime | None: ...
 
 
-class DirectorioDeUsuarios(Protocol):
+class UserDirectory(Protocol):
     """Los usuarios del servidor: con él una tool de dispositivo resuelve ``owner`` y el
     rol de quien la pide. El ``IIdentityStore`` real lo satisface por duck-typing."""
 
-    async def listar_usuarios(self) -> Sequence[UsuarioDelDirectorio]: ...
+    async def list_users(self) -> Sequence[DirectoryUser]: ...

@@ -8,18 +8,18 @@ from pathlib import Path
 import pytest
 
 from inaki.identity.adapters.sqlite_identity_store import SqliteIdentityStore
-from inaki.identity.domain.token import OrigenToken, hashear_token
+from inaki.identity.domain.token import TokenOrigin, hash_token
 from inaki.identity.settings import IdentitySettings
 from inaki.identity.use_cases.manage_users import ManageUsersUseCase
-from inaki.kernel.domain.identity import Rol
+from inaki.kernel.domain.identity import UserRole
 from inaki.shared.errors import (
-    TokenInvalidoError,
-    UsuarioNoEncontradoError,
-    UsuarioYaExisteError,
+    InvalidTokenError,
+    UserNotFoundError,
+    UserAlreadyExistsError,
 )
-from inaki.shared.identity import parece_token
+from inaki.shared.identity import looks_like_token
 
-AHORA = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -32,67 +32,67 @@ def uc(store: SqliteIdentityStore) -> ManageUsersUseCase:
     return ManageUsersUseCase(
         store=store,
         settings=IdentitySettings(
-            db_filename="x", token_ttl_invitacion_hours=24, token_ttl_autoservicio_minutes=15
+            db_filename="x", token_ttl_invitation_hours=24, token_ttl_self_service_minutes=15
         ),
-        reloj=lambda: AHORA,
+        clock=lambda: NOW,
     )
 
 
-async def test_add_operador_imprime_token(uc, store) -> None:
-    usuario, token = await uc.add("alberto", operador=True)
+async def test_add_operator_prints_token(uc, store) -> None:
+    user, token = await uc.add("alberto", operator=True)
 
-    assert (usuario.id, usuario.rol, usuario.agentes) == ("alberto", Rol.OPERATOR, None)
-    assert parece_token(token.mostrar())
+    assert (user.id, user.role, user.agents) == ("alberto", UserRole.OPERATOR, None)
+    assert looks_like_token(token.display())
     # El token canjea: el primero sale del CLI y es de invitación (24 h).
-    _, vinculo = await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
-    assert vinculo.usuario_id == "alberto"
+    _, link = await store.redeem_atomic(token.sha256, "telegram", "1", "x", NOW)
+    assert link.user_id == "alberto"
 
 
-async def test_add_duplicado_falla(uc) -> None:
-    await uc.add("alberto", operador=True)
+async def test_add_duplicate_fails(uc) -> None:
+    await uc.add("alberto", operator=True)
 
-    with pytest.raises(UsuarioYaExisteError):
+    with pytest.raises(UserAlreadyExistsError):
         await uc.add("alberto")
 
 
-async def test_add_slug_invalido_falla(uc) -> None:
+async def test_add_invalid_slug_fails(uc) -> None:
     with pytest.raises(ValueError, match="Slug de usuario inválido"):
         await uc.add("A_1")
 
 
-async def test_token_nuevo_invalida_anterior(uc, store) -> None:
-    _, primero = await uc.add("alberto")
-    segundo = await uc.token("alberto")
+async def test_new_token_invalidates_previous(uc, store) -> None:
+    _, first = await uc.add("alberto")
+    second = await uc.token("alberto")
 
-    with pytest.raises(TokenInvalidoError):
-        await store.canjear_atomico(primero.sha256, "telegram", "1", "x", AHORA)
-    await store.canjear_atomico(segundo.sha256, "telegram", "1", "x", AHORA)
+    with pytest.raises(InvalidTokenError):
+        await store.redeem_atomic(first.sha256, "telegram", "1", "x", NOW)
+    await store.redeem_atomic(second.sha256, "telegram", "1", "x", NOW)
 
 
-async def test_token_origen_y_ttl(uc, store, tmp_path) -> None:
+async def test_token_origin_and_ttl(uc, store, tmp_path) -> None:
     await uc.add("alberto")
-    invitacion = await uc.token("alberto")
-    autoservicio = await uc.token("alberto", origen=OrigenToken.AUTOSERVICIO)
+    invitation = await uc.token("alberto")
+    self_service = await uc.token("alberto", source=TokenOrigin.SELF_SERVICE)
 
     # Autoservicio: 15 min. Venció a los 16; la invitación (24 h) seguiría vigente.
-    tarde = AHORA + timedelta(minutes=16)
-    with pytest.raises(TokenInvalidoError):
-        await store.canjear_atomico(autoservicio.sha256, "telegram", "1", "x", tarde)
-    assert hashear_token(invitacion.mostrar()) == invitacion.sha256
+    late = NOW + timedelta(minutes=16)
+    with pytest.raises(InvalidTokenError):
+        await store.redeem_atomic(self_service.sha256, "telegram", "1", "x", late)
+    assert hash_token(invitation.display()) == invitation.sha256
 
 
-async def test_token_de_usuario_inexistente_o_revocado_falla(uc) -> None:
-    with pytest.raises(UsuarioNoEncontradoError):
+async def test_token_of_missing_or_revoked_user_fails(uc) -> None:
+    with pytest.raises(UserNotFoundError):
         await uc.token("nadie")
     await uc.add("alberto")
     await uc.revoke("alberto")
-    with pytest.raises(UsuarioNoEncontradoError, match="revocado"):
+    with pytest.raises(UserNotFoundError, match="revocado"):
         await uc.token("alberto")
 
 
-async def test_revoke_inmediato_resolver_none(uc, store) -> None:
-    _, token = await uc.add("alberto", operador=True)
-    await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
+async def test_revoke_immediate_resolve_none(uc, store) -> None:
+    _, token = await uc.add("alberto", operator=True)
+    await store.redeem_atomic(token.sha256, "telegram", "1", "x", NOW)
     assert await store.resolver("telegram", "1") is not None
 
     await uc.revoke("alberto")
@@ -100,35 +100,35 @@ async def test_revoke_inmediato_resolver_none(uc, store) -> None:
     assert await store.resolver("telegram", "1") is None
 
 
-async def test_revoke_inexistente_falla(uc) -> None:
-    with pytest.raises(UsuarioNoEncontradoError):
+async def test_revoke_missing_fails(uc) -> None:
+    with pytest.raises(UserNotFoundError):
         await uc.revoke("nadie")
 
 
-async def test_remove_borra_usuario_tokens_y_vinculos(uc, store) -> None:
-    _, token = await uc.add("alberto", operador=True)
-    await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
+async def test_remove_deletes_user_tokens_and_links(uc, store) -> None:
+    _, token = await uc.add("alberto", operator=True)
+    await store.redeem_atomic(token.sha256, "telegram", "1", "x", NOW)
     await uc.token("alberto")  # un token pendiente también debe irse
     await uc.revoke("alberto")
 
     await uc.remove("alberto")
 
-    assert await store.obtener_usuario("alberto") is None
+    assert await store.get_user("alberto") is None
     assert await store.resolver("telegram", "1") is None
     # El ID queda libre: se puede volver a crear y la puerta vuelve a poder vincularse.
-    _, nuevo = await uc.add("alberto")
-    await store.canjear_atomico(nuevo.sha256, "telegram", "1", "x", AHORA)
+    _, new_value = await uc.add("alberto")
+    await store.redeem_atomic(new_value.sha256, "telegram", "1", "x", NOW)
     assert await store.resolver("telegram", "1") is not None
 
 
-async def test_remove_inexistente_falla(uc) -> None:
-    with pytest.raises(UsuarioNoEncontradoError):
+async def test_remove_missing_fails(uc) -> None:
+    with pytest.raises(UserNotFoundError):
         await uc.remove("nadie")
 
 
-async def test_unlink_borra_vinculo(uc, store) -> None:
+async def test_unlink_deletes_link(uc, store) -> None:
     _, token = await uc.add("alberto")
-    await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
+    await store.redeem_atomic(token.sha256, "telegram", "1", "x", NOW)
 
     assert await uc.unlink("telegram", "1") is True
 
@@ -140,87 +140,87 @@ async def test_unlink_borra_vinculo(uc, store) -> None:
 async def test_role_y_agents_y_rename(uc) -> None:
     await uc.add("alberto")
 
-    await uc.role("alberto", Rol.OPERATOR)
+    await uc.role("alberto", UserRole.OPERATOR)
     await uc.agents("alberto", ["b", "a"])
     await uc.rename("alberto", "Beto")
 
-    usuario = await uc.show("alberto")
-    assert (usuario.nombre, usuario.rol, usuario.agentes) == (
+    user = await uc.show("alberto")
+    assert (user.name, user.role, user.agents) == (
         "Beto",
-        Rol.OPERATOR,
+        UserRole.OPERATOR,
         frozenset({"a", "b"}),
     )
     await uc.agents("alberto", None)
-    assert (await uc.show("alberto")).agentes is None
+    assert (await uc.show("alberto")).agents is None
 
 
-async def test_show_y_links_de_inexistente_fallan(uc) -> None:
-    with pytest.raises(UsuarioNoEncontradoError):
+async def test_show_and_links_of_missing_fail(uc) -> None:
+    with pytest.raises(UserNotFoundError):
         await uc.show("nadie")
-    with pytest.raises(UsuarioNoEncontradoError):
+    with pytest.raises(UserNotFoundError):
         await uc.links("nadie")
 
 
-async def test_list_devuelve_todos(uc) -> None:
-    await uc.add("alberto", operador=True)
+async def test_list_returns_all(uc) -> None:
+    await uc.add("alberto", operator=True)
     await uc.add("maria")
 
     assert [u.id for u in await uc.list()] == ["alberto", "maria"]
 
 
-async def test_cero_operadores_cuenta(uc) -> None:
-    assert await uc.contar_operadores() == 0
-    await uc.add("alberto", operador=True)
+async def test_zero_operators_counts(uc) -> None:
+    assert await uc.count_operators() == 0
+    await uc.add("alberto", operator=True)
     await uc.add("maria")
-    assert await uc.contar_operadores() == 1
+    assert await uc.count_operators() == 1
 
     # Un operador revocado deja de contar (y de ser operador).
     await uc.revoke("alberto")
 
-    assert await uc.contar_operadores() == 0
+    assert await uc.count_operators() == 0
 
 
-async def test_invalidar_token_lo_deja_inservible(uc, store) -> None:
+async def test_invalidating_token_leaves_it_unusable(uc, store) -> None:
     _, token = await uc.add("alberto")
 
-    await uc.invalidar(token)
+    await uc.invalidate(token)
 
-    with pytest.raises(TokenInvalidoError):
-        await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
+    with pytest.raises(InvalidTokenError):
+        await store.redeem_atomic(token.sha256, "telegram", "1", "x", NOW)
 
 
-async def test_agentes_como_string_se_separan_por_coma(uc) -> None:
+async def test_agents_as_string_split_by_comma(uc) -> None:
     """``"dev,ops"`` (string) son dos agentes, no un set de caracteres."""
-    usuario, _ = await uc.add("ana", agentes="dev, ops")
-    assert usuario.agentes == frozenset({"dev", "ops"})
+    user, _ = await uc.add("ana", agents="dev, ops")
+    assert user.agents == frozenset({"dev", "ops"})
 
     await uc.agents("ana", "general")
-    assert (await uc.show("ana")).agentes == frozenset({"general"})
+    assert (await uc.show("ana")).agents == frozenset({"general"})
 
 
-async def test_agentes_vacio_o_todos_es_todos(uc) -> None:
-    await uc.add("ana", agentes=["dev"])
-    valores: tuple[str | list[str] | None, ...] = (None, "", "todos", "TODOS", [])
-    for valor in valores:
+async def test_agents_empty_or_all_is_all(uc) -> None:
+    await uc.add("ana", agents=["dev"])
+    values: tuple[str | list[str] | None, ...] = (None, "", "todos", "TODOS", [])
+    for value in values:
         await uc.agents("ana", ["dev"])
-        await uc.agents("ana", valor)
-        assert (await uc.show("ana")).agentes is None, valor
+        await uc.agents("ana", value)
+        assert (await uc.show("ana")).agents is None, value
 
 
-async def test_agentes_sin_nombres_es_error(uc) -> None:
+async def test_agents_without_names_is_error(uc) -> None:
     """``","`` o ``[" "]`` son un error de tipeo: ni "todos" ni "ninguno" en silencio."""
     await uc.add("ana")
-    for valor in (",", " , ", [" "], ["dev", 3]):
+    for value in (",", " , ", [" "], ["dev", 3]):
         with pytest.raises(ValueError):
-            await uc.agents("ana", valor)
+            await uc.agents("ana", value)
 
 
-async def test_agentes_lista_con_todos_o_valor_raro(uc) -> None:
+async def test_agents_list_with_all_or_odd_value(uc) -> None:
     """``["todos"]`` también es todos; un valor no iterable es ``ValueError`` (no
     ``TypeError``), que es lo que la tool y el CLI convierten en un error limpio."""
-    await uc.add("ana", agentes=["dev"])
+    await uc.add("ana", agents=["dev"])
     await uc.agents("ana", ["todos"])
-    assert (await uc.show("ana")).agentes is None
+    assert (await uc.show("ana")).agents is None
 
     with pytest.raises(ValueError):
         await uc.agents("ana", 5)  # type: ignore[arg-type]

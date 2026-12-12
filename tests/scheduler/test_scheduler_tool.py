@@ -499,7 +499,7 @@ async def test_update_recurring_with_relative_schedule_is_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_trigger_type_con_payload_cambia_ambos() -> None:
+async def test_update_trigger_type_with_payload_changes_both() -> None:
     """trigger_type + trigger_payload juntos → el payload se valida contra el tipo NUEVO."""
     tool, uc = _make_tool()
     existing = _make_task(task_id=60, trigger_type=TriggerType.CHANNEL_SEND)
@@ -521,7 +521,7 @@ async def test_update_trigger_type_con_payload_cambia_ambos() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_trigger_type_solo_es_error_accionable() -> None:
+async def test_update_trigger_type_only_is_error_actionable() -> None:
     """trigger_type sin trigger_payload → error que NOMBRA el campo faltante."""
     tool, uc = _make_tool()
     uc.get_task.return_value = _make_task(task_id=61, trigger_type=TriggerType.CHANNEL_SEND)
@@ -534,7 +534,7 @@ async def test_update_trigger_type_solo_es_error_accionable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_trigger_type_igual_al_actual_es_no_op() -> None:
+async def test_update_trigger_type_equal_current_is_no_op() -> None:
     """Reenviar el trigger_type vigente no exige payload ni cuenta como cambio.
 
     El LLM suele re-mandar todos los campos que leyó con `get`; eso no debe
@@ -553,7 +553,7 @@ async def test_update_trigger_type_igual_al_actual_es_no_op() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_trigger_type_con_payload_del_tipo_viejo_falla() -> None:
+async def test_update_trigger_type_with_payload_type_old_fails() -> None:
     """El payload se valida contra el tipo NUEVO — un payload del viejo no pasa.
 
     Antes esto validaba contra el trigger_type EXISTENTE: o daba un error que
@@ -575,7 +575,7 @@ async def test_update_trigger_type_con_payload_del_tipo_viejo_falla() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_a_channel_send_sin_target_usa_contexto_actual() -> None:
+async def test_update_channel_send_without_target_uses_context_current() -> None:
     """Al CAMBIAR a channel_send no hay target previo que heredar → contexto del canal."""
     tool, uc = _make_tool()
     uc.get_task.return_value = _make_task(task_id=64, trigger_type=TriggerType.SHELL_EXEC)
@@ -595,7 +595,7 @@ async def test_update_a_channel_send_sin_target_usa_contexto_actual() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_task_kind_con_schedule_cambia_ambos() -> None:
+async def test_update_task_kind_with_schedule_changes_both() -> None:
     """task_kind + schedule juntos → el schedule se interpreta con el kind NUEVO."""
     tool, uc = _make_tool()
     uc.get_task.return_value = _make_task(task_id=65, task_kind=TaskKind.ONESHOT)
@@ -614,7 +614,7 @@ async def test_update_task_kind_con_schedule_cambia_ambos() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_task_kind_solo_es_error_accionable() -> None:
+async def test_update_task_kind_only_is_error_actionable() -> None:
     """task_kind sin schedule → error que NOMBRA el campo faltante."""
     tool, uc = _make_tool()
     uc.get_task.return_value = _make_task(task_id=66, task_kind=TaskKind.ONESHOT)
@@ -627,7 +627,7 @@ async def test_update_task_kind_solo_es_error_accionable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_task_kind_invalido_es_error() -> None:
+async def test_update_task_kind_invalid_is_error() -> None:
     tool, uc = _make_tool()
     uc.get_task.return_value = _make_task(task_id=67)
 
@@ -747,7 +747,7 @@ async def test_create_unknown_operation_is_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_trigger_payload_como_json_string() -> None:
+async def test_create_trigger_payload_as_json_string() -> None:
     """LLM envía trigger_payload como JSON string → se parsea automáticamente."""
     ctx = ChannelContext(channel_type="telegram", user_id="99")
     tool, uc = _make_tool(get_channel_context=lambda: ctx)
@@ -1023,7 +1023,7 @@ async def test_create_maps_recurring_to_domain_recurrent() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_target_auto_inyectado_desde_contexto() -> None:
+async def test_create_channel_send_target_auto_injected_from_context() -> None:
     """channel_send con contexto → target se inyecta desde context.routing_key."""
     ctx = ChannelContext(channel_type="telegram", user_id="999")
     tool, uc = _make_tool(get_channel_context=lambda: ctx)
@@ -1047,7 +1047,7 @@ async def test_create_channel_send_target_auto_inyectado_desde_contexto() -> Non
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_user_id_override_reconstruye_target() -> None:
+async def test_create_channel_send_user_id_override_rebuilds_target() -> None:
     """channel_send con user_id override → target usa channel_type del contexto + user_id del LLM."""
     ctx = ChannelContext(channel_type="telegram", user_id="999")
     tool, uc = _make_tool(get_channel_context=lambda: ctx)
@@ -1072,7 +1072,7 @@ async def test_create_channel_send_user_id_override_reconstruye_target() -> None
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_sin_contexto_retorna_error() -> None:
+async def test_create_channel_send_without_context_returns_error() -> None:
     """channel_send sin contexto de canal → error descriptivo."""
     tool, uc = _make_tool(get_channel_context=lambda: None)
 
@@ -1091,7 +1091,7 @@ async def test_create_channel_send_sin_contexto_retorna_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_agent_send_hereda_output_channel() -> None:
+async def test_create_agent_send_inherits_output_channel() -> None:
     """agent_send sin output_channel → hereda el canal activo vía get_channel_context."""
     ctx = ChannelContext(channel_type="telegram", user_id="42")
     tool, uc = _make_tool(get_channel_context=lambda: ctx)
@@ -1116,7 +1116,7 @@ async def test_create_agent_send_hereda_output_channel() -> None:
     assert call_arg.trigger_payload.output_channel == ctx.routing_key
 
 
-async def test_update_agent_send_hereda_output_channel_como_create() -> None:
+async def test_update_agent_send_inherits_output_channel_as_create() -> None:
     """Un payload nuevo sin output_channel en update hereda el canal activo, igual que create.
 
     Antes update lo dejaba en ``None`` y el resultado del agente iba a los logs
@@ -1143,7 +1143,7 @@ async def test_update_agent_send_hereda_output_channel_como_create() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_target_explicito_se_respeta() -> None:
+async def test_create_channel_send_target_explicit_respects() -> None:
     """LLM envía 'target' explícito 'canal:id' → se RESPETA (enviar a otro chat),
     NO se pisa con el de la conversación. Caso real: programar un aviso a un grupo
     de Telegram distinto del privado donde se habla con el agente."""
@@ -1169,7 +1169,7 @@ async def test_create_channel_send_target_explicito_se_respeta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_target_explicito_no_requiere_contexto() -> None:
+async def test_create_channel_send_target_explicit_no_requires_context() -> None:
     """Con 'target' explícito, channel_send funciona aunque NO haya contexto de
     canal (el destino es autosuficiente)."""
     tool, uc = _make_tool(get_channel_context=lambda: None)
@@ -1192,7 +1192,7 @@ async def test_create_channel_send_target_explicito_no_requiere_contexto() -> No
 
 
 @pytest.mark.asyncio
-async def test_create_channel_send_target_malformado_da_error() -> None:
+async def test_create_channel_send_target_malformed_gives_error() -> None:
     """'target' sin formato 'canal:id' → error accionable (no se inventa un destino)."""
     ctx = ChannelContext(channel_type="telegram", user_id="123")
     tool, uc = _make_tool(get_channel_context=lambda: ctx)
@@ -1217,7 +1217,7 @@ async def test_create_channel_send_target_malformado_da_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_channel_send_inyecta_target_desde_contexto() -> None:
+async def test_update_channel_send_injects_target_from_context() -> None:
     """update trigger_payload de channel_send → target inyectado desde contexto."""
     tool, uc = _make_tool()
     existing = _make_task(task_id=200, trigger_type=TriggerType.CHANNEL_SEND)
@@ -1263,7 +1263,7 @@ async def test_update_channel_send_user_id_override() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_channel_send_sin_contexto_conserva_existente() -> None:
+async def test_update_channel_send_without_context_keeps_existing() -> None:
     """update channel_send de solo-texto sin contexto → conserva el target
     existente (editar el texto de una tarea no requiere estar en conversación)."""
     tool, uc = _make_tool(get_channel_context=lambda: None)
@@ -1285,7 +1285,7 @@ async def test_update_channel_send_sin_contexto_conserva_existente() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_channel_send_target_explicito_se_respeta() -> None:
+async def test_update_channel_send_target_explicit_respects() -> None:
     """update channel_send con 'target' explícito → redirige a otro chat."""
     tool, uc = _make_tool()
     existing = _make_task(task_id=203, trigger_type=TriggerType.CHANNEL_SEND)
@@ -1305,7 +1305,7 @@ async def test_update_channel_send_target_explicito_se_respeta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_channel_send_user_id_sin_contexto_error() -> None:
+async def test_update_channel_send_user_id_without_context_error() -> None:
     """update channel_send con user_id pero sin contexto → error (no se puede
     resolver el channel_type). Con 'target' explícito no haría falta el contexto."""
     tool, uc = _make_tool(get_channel_context=lambda: None)
@@ -1712,7 +1712,7 @@ async def test_log_get_missing_log_id_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_enable_invoca_use_case_y_devuelve_estado() -> None:
+async def test_enable_invokes_use_case_and_returns_state() -> None:
     tool, uc = _make_tool()
     uc.enable_task = AsyncMock()
     enabled_task = _make_task(task_id=42).model_copy(update={"enabled": True})
@@ -1728,7 +1728,7 @@ async def test_enable_invoca_use_case_y_devuelve_estado() -> None:
 
 
 @pytest.mark.asyncio
-async def test_disable_invoca_use_case_y_devuelve_estado() -> None:
+async def test_disable_invokes_use_case_and_returns_state() -> None:
     tool, uc = _make_tool()
     uc.disable_task = AsyncMock()
     disabled_task = _make_task(task_id=42).model_copy(update={"enabled": False})
@@ -1743,7 +1743,7 @@ async def test_disable_invoca_use_case_y_devuelve_estado() -> None:
 
 
 @pytest.mark.asyncio
-async def test_enable_sin_task_id_retorna_error() -> None:
+async def test_enable_without_task_id_returns_error() -> None:
     tool, _ = _make_tool()
     result = await tool.execute(operation="enable")
     assert result.success is False
@@ -1756,7 +1756,7 @@ async def test_enable_sin_task_id_retorna_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_invoca_manual_runner_y_devuelve_resultado() -> None:
+async def test_run_invokes_manual_runner_and_returns_result() -> None:
     """run delega en IManualTaskRunner.run_task_now con el task_id y echo-ea el resultado."""
     runner = MagicMock()
     runner.run_task_now = AsyncMock(
@@ -1779,7 +1779,7 @@ async def test_run_invoca_manual_runner_y_devuelve_resultado() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_acepta_task_id_como_string_numerico() -> None:
+async def test_run_accepts_task_id_as_string_numeric() -> None:
     """El LLM puede mandar el id como '107' — se coacciona a int antes de delegar."""
     runner = MagicMock()
     runner.run_task_now = AsyncMock(
@@ -1794,7 +1794,7 @@ async def test_run_acepta_task_id_como_string_numerico() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_trigger_fallido_es_dato_no_error_de_tool() -> None:
+async def test_run_trigger_failed_is_data_no_error_tool() -> None:
     """Un trigger que ejecuta pero falla → ToolResult.success=True con trigger_success=False.
 
     Mismo criterio que log_get con 'no encontrado': el fallo del trigger es DATO
@@ -1818,7 +1818,7 @@ async def test_run_trigger_fallido_es_dato_no_error_de_tool() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_task_inexistente_es_error_de_tool() -> None:
+async def test_run_task_nonexistent_is_error_tool() -> None:
     """TaskNotFoundError → ToolResult(success=False), igual que get/delete."""
     runner = MagicMock()
     runner.run_task_now = AsyncMock(side_effect=TaskNotFoundError("Task 999 not found"))
@@ -1831,7 +1831,7 @@ async def test_run_task_inexistente_es_error_de_tool() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_sin_task_id_retorna_error() -> None:
+async def test_run_without_task_id_returns_error() -> None:
     runner = MagicMock()
     runner.run_task_now = AsyncMock()
     tool, _ = _make_tool(runner=runner)
@@ -1844,7 +1844,7 @@ async def test_run_sin_task_id_retorna_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_task_id_invalido_retorna_error() -> None:
+async def test_run_task_id_invalid_returns_error() -> None:
     runner = MagicMock()
     runner.run_task_now = AsyncMock()
     tool, _ = _make_tool(runner=runner)
@@ -1857,7 +1857,7 @@ async def test_run_task_id_invalido_retorna_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_ya_no_acepta_status() -> None:
+async def test_update_already_no_accepts_status() -> None:
     """El status runtime no es mutable desde el LLM — setear 'running' a mano
     brickeaba la task (el loop solo levanta 'pending')."""
     tool, uc = _make_tool()
@@ -1875,7 +1875,7 @@ async def test_update_ya_no_acepta_status() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_one_shot_en_el_pasado_retorna_error() -> None:
+async def test_create_one_shot_past_returns_error() -> None:
     """Un typo de fecha no debe disparar la task inmediatamente."""
     tool, uc = _make_tool()
 
@@ -1894,7 +1894,7 @@ async def test_create_one_shot_en_el_pasado_retorna_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_schedule_en_el_pasado_retorna_error() -> None:
+async def test_update_schedule_past_returns_error() -> None:
     tool, uc = _make_tool()
     existing = _make_task(task_id=200)
     uc.get_task.return_value = existing

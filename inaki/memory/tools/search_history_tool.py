@@ -32,7 +32,7 @@ _MAX_LIMIT = 100
 # instrucciones empujan a admitir fallos convierte esa falsa ausencia en una
 # confesión ("te dije que lo hice y no lo hice") que no puede sostener.
 _HORIZON_TEMPLATE = (
-    "SCOPE OF THIS RECORD: this search only has COMPLETE coverage from {desde} "
+    "SCOPE OF THIS RECORD: this search only has COMPLETE coverage from {from_value} "
     "onwards. Older messages were DELETED by memory consolidation — they are not "
     "searchable and their absence here proves NOTHING. If the user refers to "
     "something from before that timestamp, the honest answer is 'I have no record "
@@ -161,26 +161,26 @@ class SearchHistoryTool(ITool):
                 retryable=True,
             )
 
-        horizonte = await self._horizonte(channel, chat_id)
+        horizon = await self._horizon(channel, chat_id)
 
         if not messages:
-            detalle = f" matching '{query}'" if query else ""
+            detail = f" matching '{query}'" if query else ""
             return ToolResult(
                 tool_name=self.name,
-                output=f"No messages found{detalle} for the given filters.\n{horizonte}",
+                output=f"No messages found{detail} for the given filters.\n{horizon}",
                 success=True,
             )
 
         lines = [f"Found {len(messages)} message(s) (most recent first):"]
         lines.extend(self._format(msg) for msg in messages)
-        lines.append(horizonte)
+        lines.append(horizon)
         return ToolResult(
             tool_name=self.name,
             output="\n".join(lines),
             success=True,
         )
 
-    async def _horizonte(self, channel: str | None, chat_id: str | None) -> str:
+    async def _horizon(self, channel: str | None, chat_id: str | None) -> str:
         """Frase que acota el alcance del registro consultado.
 
         El historial NO es el pasado completo: la consolidación llama ``trim()``,
@@ -189,7 +189,7 @@ class SearchHistoryTool(ITool):
         termina afirmando (o confesando) cosas que no puede saber.
         """
         try:
-            desde = await self._history.retention_horizon(
+            from_value = await self._history.retention_horizon(
                 self._agent_id,
                 channel=channel,
                 chat_id=chat_id,
@@ -198,9 +198,9 @@ class SearchHistoryTool(ITool):
             logger.exception("SearchHistoryTool: error resolviendo el horizonte de retención")
             return _HORIZON_UNKNOWN
 
-        if desde is None:
+        if from_value is None:
             return _HORIZON_EMPTY
-        return _HORIZON_TEMPLATE.format(desde=desde.isoformat())
+        return _HORIZON_TEMPLATE.format(from_value=from_value.isoformat())
 
     @staticmethod
     def _clean(value: object) -> str | None:

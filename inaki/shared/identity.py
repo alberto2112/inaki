@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 # Canal reservado: una identidad ``("user", slug)`` agrupa conversaciones de
 # canales distintos bajo un mismo usuario. Ningún canal real puede llamarse así.
-CANAL_USUARIO = "user"
+USER_CHANNEL = "user"
 
 _TOKEN_RE = re.compile(r"^[A-Z2-7]{8}$")
 
@@ -27,17 +27,17 @@ class IdentityScope(NamedTuple):
     chat_id: str
 
 
-def parece_token(texto: str) -> bool:
+def looks_like_token(text: str) -> bool:
     """``True`` si el texto tiene forma de token de registro (8 base32, guion opcional)."""
-    limpio = texto.strip().upper()
-    if limpio.count("-") > 1:
+    clean = text.strip().upper()
+    if clean.count("-") > 1:
         return False
-    if "-" in limpio and limpio.index("-") != 4:
+    if "-" in clean and clean.index("-") != 4:
         return False
-    return bool(_TOKEN_RE.match(limpio.replace("-", "")))
+    return bool(_TOKEN_RE.match(clean.replace("-", "")))
 
 
-def normalizar_token(texto: str) -> str:
+def normalize_token(text: str) -> str:
     """Forma canónica ``XXXX-XXXX`` en mayúsculas. Asume ``parece_token(texto)``."""
-    plano = texto.strip().upper().replace("-", "")
-    return f"{plano[:4]}-{plano[4:]}"
+    flat = text.strip().upper().replace("-", "")
+    return f"{flat[:4]}-{flat[4:]}"

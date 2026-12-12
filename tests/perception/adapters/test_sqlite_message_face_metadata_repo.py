@@ -52,7 +52,7 @@ def _make_face_match(face_ref: str, status: MatchStatus = MatchStatus.UNKNOWN) -
         bbox=BBox(x=10, y=20, w=50, h=60),
         candidates=[],
         status=status,
-        categoria=None,
+        category=None,
     )
 
 
@@ -117,7 +117,7 @@ async def test_save_y_get_by_history_id(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_get_by_history_id_inexistente_retorna_none(repo):
+async def test_get_by_history_id_nonexistent_returns_none(repo):
     result = await repo.get_by_history_id(9999)
     assert result is None
 
@@ -127,7 +127,7 @@ async def test_get_by_history_id_inexistente_retorna_none(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_save_duplicado_upsert(repo):
+async def test_save_duplicate_upsert(repo):
     meta_v1 = _make_metadata(history_id=10, n_faces=1, seed=0)
     meta_v2 = _make_metadata(history_id=10, n_faces=2, seed=10)
 
@@ -145,7 +145,7 @@ async def test_save_duplicado_upsert(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_find_recent_for_thread_ordena_desc(repo):
+async def test_find_recent_for_thread_sorts_desc(repo):
     # Guardar 3 metadatas con history_ids distintos
     for hid in [100, 101, 102]:
         await repo.save(_make_metadata(history_id=hid))
@@ -165,7 +165,7 @@ async def test_find_recent_for_thread_ordena_desc(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_find_recent_for_thread_sin_resultados(repo):
+async def test_find_recent_for_thread_without_results(repo):
     results = await repo.find_recent_for_thread(
         agent_id="agente1", channel="telegram", chat_id="chat_nada", limit=5
     )
@@ -177,7 +177,7 @@ async def test_find_recent_for_thread_sin_resultados(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_find_recent_for_thread_respeta_scope(repo):
+async def test_find_recent_for_thread_respects_scope(repo):
     # Metadata en chat A
     await repo.save(_make_metadata(history_id=200, chat_id="chat_A"))
     # Metadata en chat B (mismo agente, mismo canal)
@@ -201,7 +201,7 @@ async def test_find_recent_for_thread_respeta_scope(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_resolve_face_ref_valido(repo):
+async def test_resolve_face_ref_valid(repo):
     meta = _make_metadata(history_id=300, n_faces=2)
     await repo.save(meta)
 
@@ -210,8 +210,8 @@ async def test_resolve_face_ref_valido(repo):
     )
 
     assert result is not None
-    recuperada_meta, face_idx = result
-    assert recuperada_meta.history_id == 300
+    recovered_meta, face_idx = result
+    assert recovered_meta.history_id == 300
     assert face_idx == 1
 
 
@@ -220,7 +220,7 @@ async def test_resolve_face_ref_valido(repo):
 # ---------------------------------------------------------------------------
 
 
-async def test_resolve_face_ref_history_inexistente(repo):
+async def test_resolve_face_ref_history_nonexistent(repo):
     result = await repo.resolve_face_ref(
         agent_id="agente1", channel="telegram", chat_id="chat_123", face_ref="9999#0"
     )

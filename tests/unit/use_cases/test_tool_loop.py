@@ -149,9 +149,7 @@ async def test_tool_schemas_sent_sorted_by_name():
     """El routing entrega por score: el mismo set puede venir en otro orden.
     El loop lo normaliza por nombre para que el prefijo cacheable no cambie."""
     llm = _make_llm("ok")
-    schemas = [
-        {"type": "function", "function": {"name": nombre}} for nombre in ("zeta", "alfa", "mu")
-    ]
+    schemas = [{"type": "function", "function": {"name": name}} for name in ("zeta", "alfa", "mu")]
 
     await run_tool_loop(
         llm=llm,
@@ -164,8 +162,8 @@ async def test_tool_schemas_sent_sorted_by_name():
         agent_id="test-agent",
     )
 
-    enviados = llm.complete.call_args.kwargs["tools"]
-    assert [s["function"]["name"] for s in enviados] == ["alfa", "mu", "zeta"]
+    sent = llm.complete.call_args.kwargs["tools"]
+    assert [s["function"]["name"] for s in sent] == ["alfa", "mu", "zeta"]
     # La lista del caller queda intacta.
     assert [s["function"]["name"] for s in schemas] == ["zeta", "alfa", "mu"]
 
@@ -621,7 +619,7 @@ async def test_intermediate_sink_skips_empty_text_blocks():
 # ---------------------------------------------------------------------------
 
 
-class _RecordingSinkConThinking(_RecordingSink):
+class _RecordingSinkWithThinking(_RecordingSink):
     """Sink que SÍ muestra el indicador (como un outbound con ``shows_thinking``)."""
 
     async def thinking(self) -> None:
@@ -640,7 +638,7 @@ async def test_thinking_indicator_emitted_once_when_thinking_active():
     final = LLMResponse(text_blocks=["listo"], tool_calls=[], thinking="cerrando", raw="")
     llm = _make_llm(tool_call, final, thinking_active=True)
     tools = _make_tools()
-    sink = _RecordingSinkConThinking()
+    sink = _RecordingSinkWithThinking()
 
     result = await run_tool_loop(
         llm=llm,
@@ -857,7 +855,7 @@ def _openai_schema(name: str) -> dict:
     return {"type": "function", "function": {"name": name, "description": f"{name} desc"}}
 
 
-async def test_page_in_agrega_schema_para_iteraciones_siguientes():
+async def test_page_in_adds_schema_for_following_iterations():
     """El LLM llama `delegate` (no visible); el schema entra al set y la
     siguiente llamada al LLM lo ve — el fallo de página se resuelve."""
     llm = _make_llm(
@@ -888,7 +886,7 @@ async def test_page_in_agrega_schema_para_iteraciones_siguientes():
     assert names == ["web_search", "delegate"]
 
 
-async def test_page_in_no_muta_la_lista_del_caller():
+async def test_page_in_does_not_mutate_caller_list():
     """El loop trabaja sobre una copia: la lista de schemas del caller (que
     puede ser la del RoutingOutcome) queda intacta tras un page-in."""
     llm = _make_llm(
@@ -914,7 +912,7 @@ async def test_page_in_no_muta_la_lista_del_caller():
     assert [sch["function"]["name"] for sch in visible] == ["web_search"]
 
 
-async def test_page_in_deshabilitado_sin_catalogo():
+async def test_page_in_disabled_without_catalog():
     """Sin `page_in_schemas` (one-shot / legacy) el set visible no cambia
     aunque el LLM llame una tool desconocida."""
     llm = _make_llm(
@@ -939,7 +937,7 @@ async def test_page_in_deshabilitado_sin_catalogo():
     assert [sch["function"]["name"] for sch in second_call_tools] == ["web_search"]
 
 
-async def test_page_in_ignora_tool_inexistente_en_catalogo():
+async def test_page_in_ignores_nonexistent_tool_in_catalog():
     """Una tool que no existe ni en el catálogo no se pagina: el set visible
     queda igual y la ejecución sigue su curso normal (el registry devuelve
     su error de 'tool no registrada')."""

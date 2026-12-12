@@ -8,7 +8,7 @@ import pytest
 
 from inaki.config.ports import IConfigRepository, LayerName
 from inaki.config.use_cases.create_agent import CreateAgentUseCase
-from inaki.shared.errors import AgentYaExisteError
+from inaki.shared.errors import AgentAlreadyExistsError
 
 
 @pytest.fixture()
@@ -18,31 +18,31 @@ def repo() -> MagicMock:
     return repo
 
 
-def test_crea_agente_nuevo(repo: MagicMock) -> None:
+def test_creates_new_agent(repo: MagicMock) -> None:
     """Si el id no existe, crea agents/{id}.yaml con los datos básicos."""
     uc = CreateAgentUseCase(repo)
-    uc.execute("nuevo", nombre="Nuevo Agente")
+    uc.execute("nuevo", name="Nuevo Agente")
 
     repo.write_layer.assert_called_once()
-    layer, datos, *resto = repo.write_layer.call_args[0]
+    layer, data, *rest = repo.write_layer.call_args[0]
     assert layer == LayerName.AGENT
-    assert datos["id"] == "nuevo"
-    assert datos["name"] == "Nuevo Agente"
+    assert data["id"] == "nuevo"
+    assert data["name"] == "Nuevo Agente"
 
 
-def test_agent_ya_existe_lanza_error(repo: MagicMock) -> None:
+def test_agent_already_exists_raises_error(repo: MagicMock) -> None:
     """Si el id ya existe, lanza AgentYaExisteError sin escribir ningún archivo."""
     repo.layer_exists.return_value = True
 
     uc = CreateAgentUseCase(repo)
-    with pytest.raises(AgentYaExisteError) as exc_info:
-        uc.execute("existente", nombre="X")
+    with pytest.raises(AgentAlreadyExistsError) as exc_info:
+        uc.execute("existente", name="X")
 
     assert exc_info.value.agent_id == "existente"
     repo.write_layer.assert_not_called()
 
 
-def test_crea_un_solo_archivo_con_las_credenciales(repo: MagicMock) -> None:
+def test_creates_single_file_with_credentials(repo: MagicMock) -> None:
     """El agente vive en UN archivo: las credenciales van al mismo YAML.
 
     Ya no existe un ``agents/{id}.secrets.yaml`` que crear aparte.
@@ -50,63 +50,63 @@ def test_crea_un_solo_archivo_con_las_credenciales(repo: MagicMock) -> None:
     uc = CreateAgentUseCase(repo)
     uc.execute(
         "nuevo",
-        nombre="Nuevo",
+        name="Nuevo",
         template_extra={"channels": {"telegram": {"token": "T"}}},
     )
 
-    capas_escritas = [call[0][0] for call in repo.write_layer.call_args_list]
-    assert capas_escritas == [LayerName.AGENT]
+    layers_written = [call[0][0] for call in repo.write_layer.call_args_list]
+    assert layers_written == [LayerName.AGENT]
 
-    datos = repo.write_layer.call_args[0][1]
-    assert datos["channels"]["telegram"]["token"] == "T"
+    data = repo.write_layer.call_args[0][1]
+    assert data["channels"]["telegram"]["token"] == "T"
 
 
-def test_template_extra_se_mezcla(repo: MagicMock) -> None:
+def test_extra_template_is_merged(repo: MagicMock) -> None:
     """Los campos del template_extra se incluyen en el YAML generado."""
     uc = CreateAgentUseCase(repo)
     uc.execute(
         "dev",
-        nombre="Dev",
+        name="Dev",
         template_extra={"llm": {"model": "claude-haiku"}},
     )
 
-    datos = repo.write_layer.call_args[0][1]
-    assert datos.get("llm", {}).get("model") == "claude-haiku"
+    data = repo.write_layer.call_args[0][1]
+    assert data.get("llm", {}).get("model") == "claude-haiku"
 
 
 def test_system_prompt_custom(repo: MagicMock) -> None:
     """El system_prompt custom se usa en vez del template base."""
     uc = CreateAgentUseCase(repo)
-    uc.execute("dev", nombre="Dev", system_prompt="Mi prompt personalizado.")
+    uc.execute("dev", name="Dev", system_prompt="Mi prompt personalizado.")
 
-    datos = repo.write_layer.call_args[0][1]
-    assert datos["system_prompt"] == "Mi prompt personalizado."
+    data = repo.write_layer.call_args[0][1]
+    assert data["system_prompt"] == "Mi prompt personalizado."
 
 
-def test_layer_exists_verifica_capa_agent(repo: MagicMock) -> None:
+def test_layer_exists_checks_agent_layer(repo: MagicMock) -> None:
     """Verifica la existencia en la capa AGENT, que es la única del agente."""
     uc = CreateAgentUseCase(repo)
-    uc.execute("nuevo", nombre="Nuevo")
+    uc.execute("nuevo", name="Nuevo")
 
-    layer_chequeada = repo.layer_exists.call_args[0][0]
-    assert layer_chequeada == LayerName.AGENT
+    layer_checked = repo.layer_exists.call_args[0][0]
+    assert layer_checked == LayerName.AGENT
 
 
-def test_crea_subagente_en_capa_sub_agent(repo: MagicMock) -> None:
+def test_creates_sub_agent_in_sub_agent_layer(repo: MagicMock) -> None:
     """Con layer=SUB_AGENT escribe y chequea existencia en la capa de sub-agente."""
     uc = CreateAgentUseCase(repo)
-    uc.execute("researcher", nombre="Researcher", layer=LayerName.SUB_AGENT)
+    uc.execute("researcher", name="Researcher", layer=LayerName.SUB_AGENT)
 
     assert repo.layer_exists.call_args[0][0] == LayerName.SUB_AGENT
-    layer, datos, *_ = repo.write_layer.call_args[0]
+    layer, data, *_ = repo.write_layer.call_args[0]
     assert layer == LayerName.SUB_AGENT
-    assert datos["id"] == "researcher"
+    assert data["id"] == "researcher"
 
 
-def test_layer_invalida_lanza_error(repo: MagicMock) -> None:
+def test_invalid_layer_raises_error(repo: MagicMock) -> None:
     """Una capa que no sea AGENT/SUB_AGENT lanza ValueError sin escribir."""
     uc = CreateAgentUseCase(repo)
     with pytest.raises(ValueError, match="AGENT o SUB_AGENT"):
-        uc.execute("x", nombre="X", layer=LayerName.GLOBAL)
+        uc.execute("x", name="X", layer=LayerName.GLOBAL)
 
     repo.write_layer.assert_not_called()

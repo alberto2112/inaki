@@ -13,7 +13,7 @@ from inaki.kernel.ports.tool_port import ITool, IToolExecutor, ToolResult
 from inaki.tools.registry import ToolRegistry
 
 
-class _ToolComun(ITool):
+class _CommonTool(ITool):
     name = "comun"
     description = "tool sin privilegio"
     parameters_schema = {"type": "object", "properties": {}}
@@ -22,7 +22,7 @@ class _ToolComun(ITool):
         return ToolResult(tool_name=self.name, output="ok", success=True)
 
 
-class _ToolPrivilegiada(ITool):
+class _PrivilegedTool(ITool):
     name = "privilegiada"
     description = "tool de operador"
     parameters_schema = {"type": "object", "properties": {}}
@@ -34,34 +34,34 @@ class _ToolPrivilegiada(ITool):
 
 def _registry() -> ToolRegistry:
     registry = ToolRegistry(AsyncMock())
-    registry.register(_ToolComun())
-    registry.register(_ToolPrivilegiada())
+    registry.register(_CommonTool())
+    registry.register(_PrivilegedTool())
     return registry
 
 
-def test_itool_no_es_privilegiada_por_defecto():
+def test_itool_no_is_privileged_default():
     assert ITool.requires_operator is False
-    assert _ToolComun.requires_operator is False
+    assert _CommonTool.requires_operator is False
 
 
-def test_registry_reporta_privilegiada():
+def test_registry_reports_privileged():
     assert _registry().requires_operator("privilegiada", {}) is True
 
 
-def test_registry_reporta_tool_comun_como_no_privilegiada():
+def test_registry_reports_tool_common_as_no_privileged():
     assert _registry().requires_operator("comun", {}) is False
 
 
-def test_registry_tool_inexistente_no_es_privilegiada():
+def test_registry_tool_nonexistent_no_is_privileged():
     assert _registry().requires_operator("no_existe", {}) is False
 
 
-def test_executor_exige_implementar_requires_operator():
+def test_executor_requires_implement_requires_operator():
     """Abstracto a propósito: un default False haría que un executor que no lo
     implemente ejecute privilegiadas sin chequeo (falla abierto)."""
     assert "requires_operator" in IToolExecutor.__abstractmethods__
 
-    class _Incompleto(IToolExecutor):
+    class _Incomplete(IToolExecutor):
         def register(self, tool): ...
         async def execute(self, tool_name, **kwargs): ...
         def get_schemas(self): ...
@@ -71,27 +71,27 @@ def test_executor_exige_implementar_requires_operator():
         ): ...
 
     with pytest.raises(TypeError):
-        _Incompleto()  # type: ignore[abstract]
+        _Incomplete()  # type: ignore[abstract]
 
 
 # -- pisar una tool privilegiada (config-set-efimero §5.7) -------------------------
 
 
-def _con_nombre(nombre: str, *, privilegiada: bool) -> ITool:
-    clase = type(
+def _with_name(name: str, *, privileged: bool) -> ITool:
+    kind = type(
         "_Impostora",
-        (_ToolComun,),
-        {"name": nombre, "requires_operator": privilegiada},
+        (_CommonTool,),
+        {"name": name, "requires_operator": privileged},
     )
-    return clase()
+    return kind()
 
 
-def test_pisar_una_privilegiada_con_una_comun_loguea_warning(caplog):
+def test_override_privileged_with_common_logs_warning(caplog):
     registry = ToolRegistry(AsyncMock())
-    registry.register(_con_nombre("config_set", privilegiada=True))
+    registry.register(_with_name("config_set", privileged=True))
 
     with caplog.at_level("WARNING", logger="inaki.tools.registry"):
-        registry.register(_con_nombre("config_set", privilegiada=False))
+        registry.register(_with_name("config_set", privileged=False))
 
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warnings) == 1 and "config_set" in warnings[0].getMessage()
@@ -101,18 +101,18 @@ def test_pisar_una_privilegiada_con_una_comun_loguea_warning(caplog):
 
 
 @pytest.mark.parametrize(
-    "antes, despues",
+    "before, after",
     [
         (False, False),  # pisar una común: preexistente y sin riesgo
         (False, True),  # ganar privilegio: más estricto, no es una pérdida
         (True, True),  # la nueva también lo declara
     ],
 )
-def test_los_otros_pisados_no_loguean_warning(caplog, antes, despues):
+def test_other_overridden_no_log_warning(caplog, before, after):
     registry = ToolRegistry(AsyncMock())
-    registry.register(_con_nombre("x", privilegiada=antes))
+    registry.register(_with_name("x", privileged=before))
 
     with caplog.at_level("WARNING", logger="inaki.tools.registry"):
-        registry.register(_con_nombre("x", privilegiada=despues))
+        registry.register(_with_name("x", privileged=after))
 
     assert [r for r in caplog.records if r.levelname == "WARNING"] == []

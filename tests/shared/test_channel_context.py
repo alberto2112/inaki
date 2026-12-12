@@ -12,7 +12,7 @@ from inaki.shared.channel_context import ChannelContext
 # ---------------------------------------------------------------------------
 
 
-def test_construccion_valida_produce_routing_key_correcto() -> None:
+def test_construction_valid_produces_routing_key_correct() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="123456")
     assert ctx.routing_key == "telegram:123456"
 
@@ -32,7 +32,7 @@ def test_channel_type_daemon_routing_key() -> None:
     assert ctx.routing_key == "daemon:system"
 
 
-def test_routing_key_formato_tipo_colon_usuario() -> None:
+def test_routing_key_format_type_colon_user() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="999")
     assert ctx.routing_key == f"{ctx.channel_type}:{ctx.user_id}"
 
@@ -42,13 +42,13 @@ def test_routing_key_formato_tipo_colon_usuario() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_no_se_puede_mutar_channel_type() -> None:
+def test_no_can_mutate_channel_type() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="123")
     with pytest.raises((ValidationError, TypeError)):
         ctx.channel_type = "cli"  # type: ignore[misc]
 
 
-def test_no_se_puede_mutar_user_id() -> None:
+def test_no_can_mutate_user_id() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="123")
     with pytest.raises((ValidationError, TypeError)):
         ctx.user_id = "999"  # type: ignore[misc]
@@ -59,17 +59,17 @@ def test_no_se_puede_mutar_user_id() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_channel_type_vacio_lanza_error() -> None:
+def test_channel_type_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="", user_id="123")
 
 
-def test_channel_type_solo_espacios_lanza_error() -> None:
+def test_channel_type_only_spaces_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="   ", user_id="123")
 
 
-def test_channel_type_solo_tabs_lanza_error() -> None:
+def test_channel_type_only_tabs_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="\t\n", user_id="123")
 
@@ -79,17 +79,17 @@ def test_channel_type_solo_tabs_lanza_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_user_id_vacio_lanza_error() -> None:
+def test_user_id_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="")
 
 
-def test_user_id_solo_espacios_lanza_error() -> None:
+def test_user_id_only_spaces_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="   ")
 
 
-def test_user_id_solo_tabs_lanza_error() -> None:
+def test_user_id_only_tabs_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="\t\n")
 
@@ -99,7 +99,7 @@ def test_user_id_solo_tabs_lanza_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_ambos_campos_vacios_lanza_error() -> None:
+def test_both_fields_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="", user_id="")
 
@@ -109,27 +109,27 @@ def test_ambos_campos_vacios_lanza_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_id_opcional_default_none() -> None:
+def test_chat_id_optional_default_none() -> None:
     ctx = ChannelContext(channel_type="cli", user_id="local")
     assert ctx.chat_id is None
 
 
-def test_chat_id_explicito_se_preserva() -> None:
+def test_chat_id_explicit_preserves() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-1001234")
     assert ctx.chat_id == "-1001234"
 
 
-def test_chat_id_no_afecta_routing_key() -> None:
+def test_chat_id_no_affect_routing_key() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-99")
     assert ctx.routing_key == "telegram:42"
 
 
-def test_chat_id_vacio_lanza_error() -> None:
+def test_chat_id_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", chat_id="")
 
 
-def test_chat_id_solo_espacios_lanza_error() -> None:
+def test_chat_id_only_spaces_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", chat_id="   ")
 
@@ -148,7 +148,7 @@ def test_sender_fields_default_none() -> None:
     assert ctx.last_name is None
 
 
-def test_sender_fields_explicitos_se_preservan() -> None:
+def test_sender_fields_explicit_preserve() -> None:
     ctx = ChannelContext(
         channel_type="telegram",
         user_id="42",
@@ -163,32 +163,32 @@ def test_sender_fields_explicitos_se_preservan() -> None:
     assert ctx.last_name == "Pérez"
 
 
-def test_sender_name_vacio_lanza_error() -> None:
+def test_sender_name_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", sender_name="")
 
 
-def test_sender_name_solo_espacios_lanza_error() -> None:
+def test_sender_name_only_spaces_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", sender_name="   ")
 
 
-def test_username_vacio_lanza_error() -> None:
+def test_username_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", username="")
 
 
-def test_first_name_vacio_lanza_error() -> None:
+def test_first_name_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", first_name="")
 
 
-def test_last_name_vacio_lanza_error() -> None:
+def test_last_name_empty_raises_error() -> None:
     with pytest.raises(ValidationError):
         ChannelContext(channel_type="telegram", user_id="42", last_name="")
 
 
-def test_sender_fields_independientes() -> None:
+def test_sender_fields_independent() -> None:
     """Cada campo puede setearse de forma independiente — caso real: usuario sin last_name."""
     ctx = ChannelContext(
         channel_type="telegram",
@@ -202,7 +202,7 @@ def test_sender_fields_independientes() -> None:
     assert ctx.last_name is None
 
 
-def test_sender_fields_no_afectan_routing_key() -> None:
+def test_sender_fields_no_affect_routing_key() -> None:
     ctx = ChannelContext(
         channel_type="telegram",
         user_id="42",
@@ -217,52 +217,52 @@ def test_sender_fields_no_afectan_routing_key() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_context_id_usa_chat_id_si_esta_presente() -> None:
+def test_context_id_uses_chat_id_if_present() -> None:
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100123")
     assert ctx.context_id == "-100123"
 
 
-def test_context_id_cae_a_user_id_sin_chat_id() -> None:
+def test_context_id_falls_user_id_without_chat_id() -> None:
     """Sin ``chat_id`` (CLI/REST/daemon) la clave cae a ``user_id``."""
     ctx = ChannelContext(channel_type="cli", user_id="local")
     assert ctx.context_id == "local"
 
 
-def test_context_id_grupo_y_privado_resuelven_por_chat_id() -> None:
+def test_context_id_group_and_private_resolve_chat_id() -> None:
     """Objetivo del diseño: privado y grupo usan la MISMA resolución (chat_id)."""
-    grupo = ChannelContext(channel_type="telegram", user_id="inaki", chat_id="-100")
-    privado = ChannelContext(channel_type="telegram", user_id="555", chat_id="555")
-    assert grupo.context_id == "-100"
-    assert privado.context_id == "555"
+    group = ChannelContext(channel_type="telegram", user_id="inaki", chat_id="-100")
+    private = ChannelContext(channel_type="telegram", user_id="555", chat_id="555")
+    assert group.context_id == "-100"
+    assert private.context_id == "555"
 
 
-def test_context_id_ignora_username() -> None:
+def test_context_id_ignores_username() -> None:
     """La clave es la conversación, no la persona: ``username`` no participa."""
     ctx = ChannelContext(channel_type="telegram", user_id="99", chat_id="123", username="alberto")
     assert ctx.context_id == "123"
 
 
-def test_context_id_nunca_vacio() -> None:
+def test_context_id_never_empty() -> None:
     """``user_id`` nunca es vacío (validador) → ``context_id`` siempre resuelve."""
     ctx = ChannelContext(channel_type="telegram", user_id="99")
     assert ctx.context_id == "99"
 
 
-def test_turnscope_clave_default_es_conversacion() -> None:
+def test_turnscope_key_default_is_conversation() -> None:
     from inaki.shared.channel_context import TurnScope
     from inaki.shared.identity import IdentityScope
 
     scope = TurnScope("telegram", "42")
-    assert scope.identidad is None
-    assert scope.clave_de_identidad == IdentityScope("telegram", "42")
+    assert scope.identity is None
+    assert scope.identity_key == IdentityScope("telegram", "42")
 
 
-def test_turnscope_clave_con_identidad() -> None:
+def test_turnscope_key_with_identity() -> None:
     from inaki.shared.channel_context import TurnScope
     from inaki.shared.identity import IdentityScope
 
     scope = TurnScope("telegram", "42", IdentityScope("user", "ana"))
-    assert scope.clave_de_identidad == IdentityScope("user", "ana")
+    assert scope.identity_key == IdentityScope("user", "ana")
 
 
 # ---------------------------------------------------------------------------
@@ -270,20 +270,20 @@ def test_turnscope_clave_con_identidad() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_reply_to_cambia_el_routing_key():
+def test_reply_to_changes_routing_key():
     """Gateway: un recordatorio agendado desde una sesión vuelve a ESA sesión,
     no a la Bandeja del usuario."""
     ctx = ChannelContext(channel_type="gateway", user_id="alberto", reply_to="alberto/s1")
     assert ctx.routing_key == "gateway:alberto/s1"
 
 
-def test_sin_reply_to_el_routing_key_no_cambia():
+def test_without_reply_to_routing_key_no_changes():
     """Telegram no lo fija: su comportamiento sigue igual (en grupos, al privado)."""
     ctx = ChannelContext(channel_type="telegram", user_id="42", chat_id="-100")
     assert ctx.reply_to is None
     assert ctx.routing_key == "telegram:42"
 
 
-def test_reply_to_vacio_se_rechaza():
+def test_reply_to_empty_rejects():
     with pytest.raises(ValueError):
         ChannelContext(channel_type="gateway", user_id="alberto", reply_to="  ")

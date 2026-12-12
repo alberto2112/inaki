@@ -8,9 +8,9 @@ import pytest
 from pydantic import ValidationError
 
 from inaki.channels.gateway.config import GatewayAgentConfig, GatewayListenerConfig
-from inaki.config.channels import canal_registrado
+from inaki.config.channels import registered_channel
 from inaki.config.home import set_inaki_home
-from inaki.shared.channel_capacidades import ConTimestamp
+from inaki.shared.channel_capabilities import WithTimestamp
 
 
 @pytest.fixture(autouse=True)
@@ -20,20 +20,20 @@ def _home(tmp_path: Path):
     set_inaki_home(None)
 
 
-def test_registrado_con_modelo_global() -> None:
-    reg = canal_registrado("gateway")
+def test_registered_with_model_global() -> None:
+    reg = registered_channel("gateway")
     assert reg is not None
-    assert reg.modelo is GatewayAgentConfig
-    assert reg.modelo_global is GatewayListenerConfig
+    assert reg.model is GatewayAgentConfig
+    assert reg.global_model is GatewayListenerConfig
 
 
-def test_defaults_del_agente_y_capacidades() -> None:
+def test_defaults_agent_and_capabilities() -> None:
     cfg = GatewayAgentConfig()
     assert cfg.add_llm_timestamp is False
-    assert isinstance(cfg, ConTimestamp)
+    assert isinstance(cfg, WithTimestamp)
 
 
-def test_defaults_del_listener(tmp_path: Path) -> None:
+def test_defaults_listener(tmp_path: Path) -> None:
     cfg = GatewayListenerConfig()
     # 6497 es el admin, 6498 `inaki config web` y 6499 el ejemplo documentado del
     # broadcast de Telegram: el listener no choca con ninguno.
@@ -48,13 +48,13 @@ def test_defaults_del_listener(tmp_path: Path) -> None:
     assert "public_url" not in GatewayListenerConfig.model_fields
 
 
-@pytest.mark.parametrize("modelo", [GatewayAgentConfig, GatewayListenerConfig])
-def test_campo_desconocido_falla(modelo: type) -> None:
+@pytest.mark.parametrize("model", [GatewayAgentConfig, GatewayListenerConfig])
+def test_field_unknown_fails(model: type) -> None:
     with pytest.raises(ValidationError):
-        modelo(campo_inventado=1)
+        model(campo_inventado=1)
 
 
-def test_enabled_y_public_url_no_existen() -> None:
+def test_enabled_and_public_url_do_not_exist() -> None:
     with pytest.raises(ValidationError):
         GatewayListenerConfig.model_validate({"enabled": True})
     with pytest.raises(ValidationError):
@@ -78,11 +78,11 @@ def test_listeners_gateway_en_global_config(tmp_path: Path) -> None:
 
     cfg, _raw = load_global_config(cfg_dir)
 
-    bloque = cfg.listener("gateway", GatewayListenerConfig)
-    assert bloque is not None and bloque.port == 7000
+    block = cfg.listener("gateway", GatewayListenerConfig)
+    assert block is not None and block.port == 7000
 
 
-def test_listeners_gateway_con_campo_desconocido_aborta_la_carga(tmp_path: Path) -> None:
+def test_listeners_gateway_with_field_unknown_abort_load(tmp_path: Path) -> None:
     from inaki.config.loader import load_global_config
     from inaki.shared.errors import ConfigError
 
@@ -102,6 +102,6 @@ def test_listeners_gateway_con_campo_desconocido_aborta_la_carga(tmp_path: Path)
         load_global_config(cfg_dir)
 
 
-def test_puerto_fuera_de_rango_falla() -> None:
+def test_port_outside_range_fails() -> None:
     with pytest.raises(ValidationError):
         GatewayListenerConfig(port=70000)

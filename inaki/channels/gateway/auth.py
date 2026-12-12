@@ -12,14 +12,14 @@ import hmac
 import secrets
 from dataclasses import dataclass
 
-from inaki.channels.gateway.store import Dispositivo, SqliteDispositivos
-from inaki.kernel.domain.identity import UsuarioResuelto
+from inaki.channels.gateway.store import Device, SqliteDevices
+from inaki.kernel.domain.identity import ResolvedUser
 from inaki.kernel.ports.identity_port import IIdentityGate
 
-CANAL = "gateway"
+CHANNEL = "gateway"
 
 
-class NoAutenticadoError(Exception):
+class UnauthenticatedError(Exception):
     """Token ausente, desconocido o sin vínculo vigente. Responde 401."""
 
 
@@ -27,49 +27,49 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def generar_token_dispositivo() -> str:
+def generate_device_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def generar_device_id() -> str:
+def generate_device_id() -> str:
     return secrets.token_hex(8)
 
 
-def extraer_bearer(cabecera: str | None) -> str | None:
+def extract_bearer(header: str | None) -> str | None:
     """El token de ``Authorization: Bearer <token>``, o ``None`` si no hay uno usable."""
-    if not cabecera:
+    if not header:
         return None
-    esquema, _, valor = cabecera.partition(" ")
-    valor = valor.strip()
-    if esquema.lower() != "bearer" or not valor:
+    schema, _, value = header.partition(" ")
+    value = value.strip()
+    if schema.lower() != "bearer" or not value:
         return None
-    return valor
+    return value
 
 
 @dataclass(frozen=True)
-class Autenticado:
-    dispositivo: Dispositivo
-    usuario: UsuarioResuelto
+class Authenticated:
+    device: Device
+    user: ResolvedUser
 
 
-class Autenticador:
-    def __init__(self, store: SqliteDispositivos, identity_gate: IIdentityGate) -> None:
+class Authenticator:
+    def __init__(self, store: SqliteDevices, identity_gate: IIdentityGate) -> None:
         self._store = store
         self._gate = identity_gate
 
-    async def autenticar(self, cabecera: str | None) -> Autenticado:
-        token = extraer_bearer(cabecera)
+    async def authenticate(self, header: str | None) -> Authenticated:
+        token = extract_bearer(header)
         if token is None:
-            raise NoAutenticadoError("Falta el token de dispositivo (Authorization: Bearer).")
+            raise UnauthenticatedError("Falta el token de dispositivo (Authorization: Bearer).")
         digest = hash_token(token)
-        dispositivo = await self._store.buscar_por_hash(digest)
-        if dispositivo is None or not hmac.compare_digest(dispositivo.token_sha256, digest):
-            raise NoAutenticadoError("Token de dispositivo desconocido.")
-        usuario = await self._gate.resolver(CANAL, dispositivo.device_id)
-        if usuario is None:
+        device = await self._store.find_by_hash(digest)
+        if device is None or not hmac.compare_digest(device.token_sha256, digest):
+            raise UnauthenticatedError("Token de dispositivo desconocido.")
+        user = await self._gate.resolver(CHANNEL, device.device_id)
+        if user is None:
             # Desvincular y revocar no tienen vuelta atrás: la fila se purga para que el
             # token no reviva si alguien re-vincula a mano el mismo ``device_id``.
-            await self._store.borrar(dispositivo.device_id)
-            raise NoAutenticadoError("El dispositivo ya no está vinculado a un usuario.")
-        await self._store.tocar(dispositivo.device_id)
-        return Autenticado(dispositivo=dispositivo, usuario=usuario)
+            await self._store.delete(device.device_id)
+            raise UnauthenticatedError("El dispositivo ya no está vinculado a un usuario.")
+        await self._store.touch(device.device_id)
+        return Authenticated(device=device, user=user)

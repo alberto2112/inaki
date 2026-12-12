@@ -40,11 +40,11 @@ def _cfg(**kwargs) -> ResolvedTranscriptionConfig:
     return ResolvedTranscriptionConfig(**base)
 
 
-def test_provider_name_expuesto() -> None:
+def test_provider_name_exposed() -> None:
     assert PROVIDER_NAME == "groq"
 
 
-def test_init_requiere_api_key() -> None:
+def test_init_requires_api_key() -> None:
     # Sin creds resueltas (provider sin entry en el registry) → adapter falla.
     cfg = ResolvedTranscriptionConfig(provider="groq", model="whisper-large-v3-turbo", api_key=None)
     with pytest.raises(TranscriptionError) as exc_info:
@@ -73,7 +73,7 @@ async def test_transcribe_happy_path() -> None:
 
 
 @respx.mock
-async def test_transcribe_con_language_explicito_tiene_prioridad() -> None:
+async def test_transcribe_explicit_language_takes_priority() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="ok"))
     provider = GroqTranscriptionProvider(_cfg(language="en"))
 
@@ -86,7 +86,7 @@ async def test_transcribe_con_language_explicito_tiene_prioridad() -> None:
 
 
 @respx.mock
-async def test_transcribe_usa_language_del_cfg_si_caller_no_da() -> None:
+async def test_transcribe_uses_cfg_language_if_caller_gives_none() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="ok"))
     provider = GroqTranscriptionProvider(_cfg(language="es"))
 
@@ -98,7 +98,7 @@ async def test_transcribe_usa_language_del_cfg_si_caller_no_da() -> None:
 
 
 @respx.mock
-async def test_transcribe_sin_language_en_ningun_lado_no_manda_campo() -> None:
+async def test_transcribe_without_language_anywhere_sends_no_field() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="ok"))
     provider = GroqTranscriptionProvider(_cfg())
 
@@ -109,7 +109,7 @@ async def test_transcribe_sin_language_en_ningun_lado_no_manda_campo() -> None:
 
 
 @respx.mock
-async def test_transcribe_4xx_lanza_transcription_error() -> None:
+async def test_transcribe_4xx_raises_transcription_error() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(
         return_value=httpx.Response(400, json={"error": {"message": "bad audio"}})
     )
@@ -120,7 +120,7 @@ async def test_transcribe_4xx_lanza_transcription_error() -> None:
 
 
 @respx.mock
-async def test_transcribe_5xx_lanza_transcription_error() -> None:
+async def test_transcribe_5xx_raises_transcription_error() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(503))
     provider = GroqTranscriptionProvider(_cfg())
 
@@ -129,7 +129,7 @@ async def test_transcribe_5xx_lanza_transcription_error() -> None:
 
 
 @respx.mock
-async def test_transcribe_texto_vacio_lanza_transcription_error() -> None:
+async def test_transcribe_empty_text_raises_transcription_error() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text=""))
     provider = GroqTranscriptionProvider(_cfg())
 
@@ -139,7 +139,7 @@ async def test_transcribe_texto_vacio_lanza_transcription_error() -> None:
 
 
 @respx.mock
-async def test_transcribe_texto_solo_whitespace_lanza_transcription_error() -> None:
+async def test_transcribe_whitespace_only_text_raises_transcription_error() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="   \n  "))
     provider = GroqTranscriptionProvider(_cfg())
 
@@ -148,7 +148,7 @@ async def test_transcribe_texto_solo_whitespace_lanza_transcription_error() -> N
 
 
 @respx.mock
-async def test_base_url_custom_sobreescribe_default() -> None:
+async def test_base_url_custom_overrides_default() -> None:
     custom_endpoint = "https://mi-proxy.internal/openai/v1/audio/transcriptions"
     route = respx.post(custom_endpoint).mock(return_value=httpx.Response(200, text="ok"))
     provider = GroqTranscriptionProvider(_cfg(base_url="https://mi-proxy.internal/openai/v1"))
@@ -165,7 +165,7 @@ async def test_base_url_custom_sobreescribe_default() -> None:
 
 
 @respx.mock
-async def test_audio_mayor_al_limite_lanza_file_too_large_sin_hacer_request() -> None:
+async def test_audio_above_limit_raises_file_too_large_without_making_request() -> None:
     """Si `len(audio) > max_audio_mb * 1024 * 1024` el adapter NO debe pegar al endpoint."""
     route = respx.post(DEFAULT_ENDPOINT).mock(return_value=httpx.Response(200, text="unused"))
     audio = b"x" * (1 * 1024 * 1024 + 1)  # 1 MB + 1 byte
@@ -179,7 +179,7 @@ async def test_audio_mayor_al_limite_lanza_file_too_large_sin_hacer_request() ->
     assert not route.called
 
 
-async def test_audio_mayor_al_limite_reporta_ambos_bytes() -> None:
+async def test_audio_above_limit_reports_both_byte_counts() -> None:
     audio = b"x" * (2 * 1024 * 1024 + 7)  # 2 MB + 7 bytes, límite 1 MB
     provider = GroqTranscriptionProvider(_cfg(max_audio_mb=1))
 
@@ -190,7 +190,7 @@ async def test_audio_mayor_al_limite_reporta_ambos_bytes() -> None:
     assert exc_info.value.limit_bytes == 1 * 1024 * 1024
 
 
-async def test_audio_en_el_limite_exacto_pasa_el_guard() -> None:
+async def test_audio_at_exact_limit_passes_guard() -> None:
     """audio == max_audio_mb * 1024 * 1024 bytes cae dentro del límite (guard es estricto >)."""
     import respx as _respx
 
@@ -210,7 +210,7 @@ async def test_audio_en_el_limite_exacto_pasa_el_guard() -> None:
 
 
 @respx.mock
-async def test_timeout_del_provider_lanza_transcription_error_con_causa() -> None:
+async def test_provider_timeout_raises_transcription_error_with_cause() -> None:
     respx.post(DEFAULT_ENDPOINT).mock(side_effect=httpx.TimeoutException("slow"))
     provider = GroqTranscriptionProvider(_cfg())
 

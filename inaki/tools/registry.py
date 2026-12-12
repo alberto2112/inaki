@@ -34,10 +34,10 @@ class ToolRegistry(IToolExecutor):
 
     def register(self, tool: ITool) -> None:
         # Ruidoso y al registrar: una declaración incoherente no puede llegar a ejecutarse.
-        _validar_privilegio(tool)
-        _validar_rastro(tool)
-        previa = self._tools.get(tool.name)
-        if previa is not None and previa.requires_operator:
+        _validate_privilege(tool)
+        _validate_trace(tool)
+        previous = self._tools.get(tool.name)
+        if previous is not None and previous.requires_operator:
             # Una extensión (se registran DESPUÉS de los builtins) puede pisar por nombre.
             # Perder el privilegio en silencio es justo lo que las invariantes prohíben.
             if not tool.requires_operator:
@@ -47,13 +47,13 @@ class ToolRegistry(IToolExecutor):
                     tool.name,
                 )
             else:
-                desbloqueadas = tool.unlocked_operations - previa.unlocked_operations
-                if desbloqueadas:
+                unlocked = tool.unlocked_operations - previous.unlocked_operations
+                if unlocked:
                     logger.warning(
                         "Tool '%s' pisada por otra que desbloquea operaciones que la anterior "
                         "protegía (%s): se pierde ese privilegio de operador",
                         tool.name,
-                        ", ".join(sorted(desbloqueadas)),
+                        ", ".join(sorted(unlocked)),
                     )
         self._tools[tool.name] = tool
         self._embeddings_ready = False  # invalidar cache si se registran más tools
@@ -134,24 +134,24 @@ class ToolRegistry(IToolExecutor):
         # —el contrato que le advertimos al LLM— y devolvemos un error claro y
         # RETRYABLE para que reintente con los campos que faltan, en vez de
         # tripear el circuit breaker con un fallo que el modelo puede arreglar.
-        faltantes = _missing_required_args(tool, kwargs)
-        if faltantes:
+        missing = _missing_required_args(tool, kwargs)
+        if missing:
             logger.warning(
                 "Tool '%s' invocada sin argumentos obligatorios %s (recibidos: %s)",
                 tool_name,
-                faltantes,
+                missing,
                 list(kwargs.keys()),
             )
             return ToolResult(
                 tool_name=tool_name,
                 output=(
                     f"Faltan argumentos obligatorios para '{tool_name}': "
-                    f"{', '.join(faltantes)}. Argumentos esperados: "
+                    f"{', '.join(missing)}. Argumentos esperados: "
                     f"{_format_expected_args(tool)}. Reintentá la llamada "
-                    f"incluyendo {', '.join(faltantes)}."
+                    f"incluyendo {', '.join(missing)}."
                 ),
                 success=False,
-                error=f"missing_required_args: {', '.join(faltantes)}",
+                error=f"missing_required_args: {', '.join(missing)}",
                 retryable=True,
             )
 
@@ -224,65 +224,65 @@ class ToolRegistry(IToolExecutor):
         return [self._schema_dict(tool) for tool in self._tools.values() if tool.name in top_names]
 
 
-def _validar_privilegio(tool: ITool) -> None:
+def _validate_privilege(tool: ITool) -> None:
     """Rechaza al REGISTRAR una declaración de ``unlocked_operations`` incoherente.
 
     Una operación desbloqueada que no se puede despachar (o una tool no privilegiada con
     desbloqueos) es un error de quien escribió la tool; fallar acá, con el nombre de la
     tool, evita descubrirlo en un turno.
     """
-    desbloqueadas = tool.unlocked_operations
-    if not desbloqueadas:
+    unlocked = tool.unlocked_operations
+    if not unlocked:
         return
-    nombradas = ", ".join(sorted(desbloqueadas))
+    named = ", ".join(sorted(unlocked))
     if not tool.requires_operator:
         raise ValueError(
-            f"Tool '{tool.name}': declara unlocked_operations ({nombradas}) pero "
+            f"Tool '{tool.name}': declara unlocked_operations ({named}) pero "
             "requires_operator es False. Las operaciones desbloqueadas solo tienen sentido "
             "sobre una tool privilegiada."
         )
     param = tool.operation_param
     if param is None:
         raise ValueError(
-            f"Tool '{tool.name}': declara unlocked_operations ({nombradas}) pero "
+            f"Tool '{tool.name}': declara unlocked_operations ({named}) pero "
             "operation_param es None. Sin el nombre del parámetro que despacha no hay "
             "operación que desbloquear."
         )
-    propiedades = (tool.parameters_schema or {}).get("properties", {})
-    declaradas = (propiedades.get(param) or {}).get("enum") or []
-    sobrantes = sorted(desbloqueadas - set(declaradas))
-    if sobrantes:
+    properties = (tool.parameters_schema or {}).get("properties", {})
+    declared = (properties.get(param) or {}).get("enum") or []
+    extras = sorted(unlocked - set(declared))
+    if extras:
         raise ValueError(
-            f"Tool '{tool.name}': unlocked_operations incluye {', '.join(sobrantes)}, que no "
+            f"Tool '{tool.name}': unlocked_operations incluye {', '.join(extras)}, que no "
             f"está en el enum del parámetro '{param}' de parameters_schema "
-            f"({', '.join(map(str, declaradas)) or 'sin enum'})."
+            f"({', '.join(map(str, declared)) or 'sin enum'})."
         )
 
 
-def _validar_rastro(tool: ITool) -> None:
+def _validate_trace(tool: ITool) -> None:
     """Rechaza al REGISTRAR una declaración de ``trace_operations`` incoherente.
 
     Mismas reglas que ``unlocked_operations``: sin ``operation_param`` no hay operación
     que leer, y una operación fuera del ``enum`` nunca se despacharía.
     """
-    con_rastro = tool.trace_operations
-    if not con_rastro:
+    with_trace = tool.trace_operations
+    if not with_trace:
         return
-    nombradas = ", ".join(sorted(con_rastro))
+    named = ", ".join(sorted(with_trace))
     param = tool.operation_param
     if param is None:
         raise ValueError(
-            f"Tool '{tool.name}': declara trace_operations ({nombradas}) pero "
+            f"Tool '{tool.name}': declara trace_operations ({named}) pero "
             "operation_param es None. Sin el parámetro que despacha no hay operación que leer."
         )
-    propiedades = (tool.parameters_schema or {}).get("properties", {})
-    declaradas = (propiedades.get(param) or {}).get("enum") or []
-    sobrantes = sorted(con_rastro - set(declaradas))
-    if sobrantes:
+    properties = (tool.parameters_schema or {}).get("properties", {})
+    declared = (properties.get(param) or {}).get("enum") or []
+    extras = sorted(with_trace - set(declared))
+    if extras:
         raise ValueError(
-            f"Tool '{tool.name}': trace_operations incluye {', '.join(sobrantes)}, que no "
+            f"Tool '{tool.name}': trace_operations incluye {', '.join(extras)}, que no "
             f"está en el enum del parámetro '{param}' de parameters_schema "
-            f"({', '.join(map(str, declaradas)) or 'sin enum'})."
+            f"({', '.join(map(str, declared)) or 'sin enum'})."
         )
 
 
@@ -315,7 +315,7 @@ def _format_expected_args(tool: ITool) -> str:
     )
 
 
-def instanciar_tool(tool_cls: type[ITool], *, config_store: IToolConfigStore) -> ITool:
+def instantiate_tool(tool_cls: type[ITool], *, config_store: IToolConfigStore) -> ITool:
     """Construye una tool respetando el Tool Config Protocol.
 
     Una clase que declara ``config_namespace`` recibe el store compartido como

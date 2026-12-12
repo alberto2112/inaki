@@ -22,17 +22,17 @@ from typing import IO, Literal
 LogFormat = Literal["console", "json"]
 
 # Atributos que trae todo LogRecord: lo que NO esté acá es un ``extra`` del caller.
-_CAMPOS_STDLIB = frozenset(
+_STDLIB_FIELDS = frozenset(
     vars(logging.LogRecord("", 0, "", 0, "", (), None)).keys() | {"message", "asctime"}
 )
-_MARCA_HANDLER = "_inaki_handler"
+_HANDLER_MARK = "_inaki_handler"
 
 
 def _extras(record: logging.LogRecord) -> dict[str, object]:
     return {
         k: v
         for k, v in record.__dict__.items()
-        if k not in _CAMPOS_STDLIB and not k.startswith("_")
+        if k not in _STDLIB_FIELDS and not k.startswith("_")
     }
 
 
@@ -86,11 +86,11 @@ def setup_logging(
 
     handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(formatter)
-    setattr(handler, _MARCA_HANDLER, True)
+    setattr(handler, _HANDLER_MARK, True)
 
     root = logging.getLogger()
-    for existente in list(root.handlers):
-        if getattr(existente, _MARCA_HANDLER, False):
-            root.removeHandler(existente)
+    for existing in list(root.handlers):
+        if getattr(existing, _HANDLER_MARK, False):
+            root.removeHandler(existing)
     root.addHandler(handler)
     root.setLevel(level)

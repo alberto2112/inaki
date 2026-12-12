@@ -92,12 +92,12 @@ class KnowledgeAdminTool(ITool):
     def __init__(self, manage_knowledge: ManageKnowledgeUseCase) -> None:
         self._uc = manage_knowledge
 
-    def _fail(self, mensaje: str, *, retryable: bool = False) -> ToolResult:
+    def _fail(self, message: str, *, retryable: bool = False) -> ToolResult:
         return ToolResult(
             tool_name=self.name,
-            output=mensaje,
+            output=message,
             success=False,
-            error=mensaje,
+            error=message,
             retryable=retryable,
         )
 
@@ -177,15 +177,15 @@ class KnowledgeAdminTool(ITool):
                 )
 
             if operation == "sources":
-                fuentes = self._uc.list_sources()
-                if not fuentes:
+                sources = self._uc.list_sources()
+                if not sources:
                     return ToolResult(
                         tool_name=self.name,
                         output="No indexable knowledge sources configured.",
                         success=True,
                     )
                 lines = ["Indexable sources:"]
-                for s in fuentes:
+                for s in sources:
                     lines.append(f"- {s['source_id']}: {s['description']}")
                 return ToolResult(tool_name=self.name, output="\n".join(lines), success=True)
 

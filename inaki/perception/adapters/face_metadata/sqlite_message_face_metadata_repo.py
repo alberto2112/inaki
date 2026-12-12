@@ -68,16 +68,16 @@ def _face_match_to_dict(fm: FaceMatch) -> dict:
     Al deserializar reconstruimos un dict (no Person completo) — el repo no
     necesita el objeto completo, solo la referencia.
     """
-    candidatos = []
+    candidates = []
     for persona, score in fm.candidates:
-        candidatos.append(
+        candidates.append(
             {
                 "person": {
                     "id": persona.id,
-                    "nombre": persona.nombre,
-                    "apellido": persona.apellido,
-                    "relacion": persona.relacion,
-                    "categoria": persona.categoria,
+                    "nombre": persona.name,
+                    "apellido": persona.last_name,
+                    "relacion": persona.relationship,
+                    "categoria": persona.category,
                     "embeddings_count": persona.embeddings_count,
                 },
                 "score": score,
@@ -86,9 +86,9 @@ def _face_match_to_dict(fm: FaceMatch) -> dict:
     return {
         "face_ref": fm.face_ref,
         "bbox": {"x": fm.bbox.x, "y": fm.bbox.y, "w": fm.bbox.w, "h": fm.bbox.h},
-        "candidates": candidatos,
+        "candidates": candidates,
         "status": fm.status.value,
-        "categoria": fm.categoria,
+        "categoria": fm.category,
     }
 
 
@@ -96,26 +96,26 @@ def _dict_to_face_match(d: dict) -> FaceMatch:
     """Deserializa un dict JSON a FaceMatch (con Person simplificada)."""
     from inaki.perception.domain.face import Person  # importación local para evitar ciclos
 
-    candidatos = []
+    candidates = []
     for c in d.get("candidates", []):
         pd = c["person"]
         persona = Person(
             id=pd["id"],
-            nombre=pd.get("nombre"),
-            apellido=pd.get("apellido"),
-            relacion=pd.get("relacion"),
-            categoria=pd.get("categoria"),
+            name=pd.get("nombre"),
+            last_name=pd.get("apellido"),
+            relationship=pd.get("relacion"),
+            category=pd.get("categoria"),
             embeddings_count=pd.get("embeddings_count", 0),
         )
-        candidatos.append((persona, c["score"]))
+        candidates.append((persona, c["score"]))
 
     bbox_d = d["bbox"]
     return FaceMatch(
         face_ref=d["face_ref"],
         bbox=BBox(x=bbox_d["x"], y=bbox_d["y"], w=bbox_d["w"], h=bbox_d["h"]),
-        candidates=candidatos,
+        candidates=candidates,
         status=MatchStatus(d["status"]),
-        categoria=d.get("categoria"),
+        category=d.get("categoria"),
     )
 
 
@@ -256,15 +256,15 @@ class SqliteMessageFaceMetadataRepo(IMessageFaceMetadataRepo):
         El face_ref tiene formato '{history_id}#{face_idx}'.
         """
         # Parsear face_ref
-        partes = face_ref.split("#", 1)
-        if len(partes) != 2:
+        parts = face_ref.split("#", 1)
+        if len(parts) != 2:
             raise FaceRegistryError(
                 f"face_ref inválido: '{face_ref}'. Formato esperado: '{{history_id}}#{{face_idx}}'"
             )
 
         try:
-            history_id = int(partes[0])
-            face_idx = int(partes[1])
+            history_id = int(parts[0])
+            face_idx = int(parts[1])
         except ValueError:
             raise FaceRegistryError(
                 f"face_ref inválido: '{face_ref}'. history_id y face_idx deben ser enteros."

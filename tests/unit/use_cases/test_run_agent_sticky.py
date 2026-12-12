@@ -277,9 +277,9 @@ async def test_sticky_union_passes_sticky_skill_to_llm_context(
     AgentContext que se usa para construir el system prompt.
     """
     s_agenda = Skill(id="agenda", name="agenda", description="Consulta agenda")
-    s_poema = Skill(id="poema", name="poema", description="Escribe poemas")
-    mock_skills.list_all.return_value = [s_agenda, s_poema]
-    mock_skills.retrieve.return_value = [s_poema]  # routing elige poema ahora
+    s_poem = Skill(id="poema", name="poema", description="Escribe poemas")
+    mock_skills.list_all.return_value = [s_agenda, s_poem]
+    mock_skills.retrieve.return_value = [s_poem]  # routing elige poema ahora
     mock_tools.get_schemas.return_value = []
     mock_llm.complete.return_value = LLMResponse.of_text("ok")
 

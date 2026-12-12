@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 # ----------------------------------------------------------------------
 
 
-async def _resolver_embedding_de_face_ref(
+async def _resolve_embedding_from_face_ref(
     face_ref: str,
     *,
     agent_id: str,
@@ -58,36 +58,36 @@ async def _resolver_embedding_de_face_ref(
     Raises:
         ValueError: Si el formato del face_ref es inválido.
     """
-    resultado = await metadata_repo.resolve_face_ref(
+    result = await metadata_repo.resolve_face_ref(
         agent_id=agent_id,
         channel=channel,
         chat_id=chat_id,
         face_ref=face_ref,
     )
-    if resultado is None:
+    if result is None:
         return None
 
-    metadata, face_idx = resultado
+    metadata, face_idx = result
     if not metadata.embeddings_blob:
         return None
 
     # Deserializar el blob (numpy savez_compressed)
     buffer = io.BytesIO(metadata.embeddings_blob)
-    archivo = np.load(buffer)
-    clave = str(face_idx)
-    if clave not in archivo:
+    file_path = np.load(buffer)
+    key = str(face_idx)
+    if key not in file_path:
         return None
-    return archivo[clave], metadata.history_id
+    return file_path[key], metadata.history_id
 
 
-def _formatear_persona_breve(p: Person) -> str:
+def _format_person_brief(p: Person) -> str:
     """Formatea una persona para mostrar al LLM. Marca [ignorada] si aplica."""
-    if p.categoria == "ignorada":
+    if p.category == "ignorada":
         return f"{p.id} [ignorada]"
-    nombre = p.nombre or "(sin nombre)"
-    apellido = f" {p.apellido}" if p.apellido else ""
-    relacion = f" — {p.relacion}" if p.relacion else ""
-    return f"{p.id}: {nombre}{apellido}{relacion}"
+    name = p.name or "(sin nombre)"
+    last_name = f" {p.last_name}" if p.last_name else ""
+    relationship = f" — {p.relationship}" if p.relationship else ""
+    return f"{p.id}: {name}{last_name}{relationship}"
 
 
 def _resolver_chat_context(
@@ -125,18 +125,18 @@ async def _resolver_person(registry: IFaceRegistryPort, persona_ref: str) -> Per
     if persona:
         return persona
 
-    todas = await registry.list_persons(incluir_ignoradas=True)
+    all_items = await registry.list_persons(include_ignored=True)
     ref_lower = persona_ref.lower()
-    candidatas = [
+    candidates = [
         p
-        for p in todas
-        if (p.nombre or "").lower() == ref_lower
-        or (p.apellido or "").lower() == ref_lower
-        or f"{p.nombre or ''} {p.apellido or ''}".strip().lower() == ref_lower
+        for p in all_items
+        if (p.name or "").lower() == ref_lower
+        or (p.last_name or "").lower() == ref_lower
+        or f"{p.name or ''} {p.last_name or ''}".strip().lower() == ref_lower
     ]
-    if len(candidatas) == 1:
-        return candidatas[0]
-    if len(candidatas) > 1:
+    if len(candidates) == 1:
+        return candidates[0]
+    if len(candidates) > 1:
         raise FaceRegistryError(
             f"Múltiples personas con el nombre '{persona_ref}'. Usá el UUID exacto."
         )
@@ -194,8 +194,8 @@ class RegisterFaceTool(ITool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         face_ref = str(kwargs.get("face_ref") or "").strip()
-        nombre = str(kwargs.get("nombre") or "").strip()
-        if not face_ref or not nombre:
+        name = str(kwargs.get("nombre") or "").strip()
+        if not face_ref or not name:
             return ToolResult(
                 tool_name=self.name,
                 output="Both 'face_ref' and 'nombre' are required.",
@@ -214,7 +214,7 @@ class RegisterFaceTool(ITool):
                 retryable=False,
             )
 
-        resolved = await _resolver_embedding_de_face_ref(
+        resolved = await _resolve_embedding_from_face_ref(
             face_ref,
             agent_id=self._agent_id,
             channel=ctx.channel_type,
@@ -234,16 +234,16 @@ class RegisterFaceTool(ITool):
 
         try:
             persona = await self._registry.register_person(
-                nombre=nombre,
-                apellido=kwargs.get("apellido") or None,
-                fecha_nacimiento=kwargs.get("fecha_nacimiento") or None,
-                relacion=kwargs.get("relacion") or None,
+                name=name,
+                last_name=kwargs.get("apellido") or None,
+                birth_date=kwargs.get("fecha_nacimiento") or None,
+                relationship=kwargs.get("relacion") or None,
                 embedding=embedding,
                 source_history_id=source_history_id,
                 source_face_ref=face_ref,
             )
         except Exception as exc:
-            logger.exception("RegisterFaceTool: error registrando %s", nombre)
+            logger.exception("RegisterFaceTool: error registrando %s", name)
             return ToolResult(
                 tool_name=self.name,
                 output=f"Error registering person: {exc}",
@@ -254,7 +254,7 @@ class RegisterFaceTool(ITool):
 
         return ToolResult(
             tool_name=self.name,
-            output=f"Person '{nombre}' registered with id={persona.id}.",
+            output=f"Person '{name}' registered with id={persona.id}.",
             success=True,
         )
 
@@ -331,7 +331,7 @@ class AddPhotoToPersonTool(ITool):
                 retryable=False,
             )
 
-        resolved = await _resolver_embedding_de_face_ref(
+        resolved = await _resolve_embedding_from_face_ref(
             face_ref,
             agent_id=self._agent_id,
             channel=ctx.channel_type,
@@ -426,8 +426,8 @@ class UpdatePersonMetadataTool(ITool):
                 retryable=False,
             )
 
-        campos = {k: v for k, v in kwargs.items() if k != "person_id" and v is not None}
-        if not campos:
+        fields = {k: v for k, v in kwargs.items() if k != "person_id" and v is not None}
+        if not fields:
             return ToolResult(
                 tool_name=self.name,
                 output="No fields to update.",
@@ -437,7 +437,7 @@ class UpdatePersonMetadataTool(ITool):
             )
 
         try:
-            persona = await self._registry.update_person_metadata(persona.id, **campos)
+            persona = await self._registry.update_person_metadata(persona.id, **fields)
         except Exception as exc:
             logger.exception("UpdatePersonMetadataTool: error con %s", person_ref)
             return ToolResult(
@@ -450,7 +450,7 @@ class UpdatePersonMetadataTool(ITool):
 
         return ToolResult(
             tool_name=self.name,
-            output=f"Updated person: {_formatear_persona_breve(persona)}.",
+            output=f"Updated person: {_format_person_brief(persona)}.",
             success=True,
         )
 
@@ -480,9 +480,9 @@ class ListKnownPersonsTool(ITool):
         self._registry = face_registry
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        incluir = bool(kwargs.get("incluir_ignoradas", False))
+        include = bool(kwargs.get("incluir_ignoradas", False))
         try:
-            personas = await self._registry.list_persons(incluir_ignoradas=incluir)
+            people = await self._registry.list_persons(include_ignored=include)
         except Exception as exc:
             logger.exception("ListKnownPersonsTool: error listando personas")
             return ToolResult(
@@ -493,19 +493,19 @@ class ListKnownPersonsTool(ITool):
                 retryable=True,
             )
 
-        if not personas:
+        if not people:
             return ToolResult(
                 tool_name=self.name,
                 output="No known persons in the registry.",
                 success=True,
             )
 
-        lineas = [f"Found {len(personas)} known person(s):"]
-        for p in personas:
-            lineas.append(f"- {_formatear_persona_breve(p)}")
+        lines = [f"Found {len(people)} known person(s):"]
+        for p in people:
+            lines.append(f"- {_format_person_brief(p)}")
         return ToolResult(
             tool_name=self.name,
-            output="\n".join(lineas),
+            output="\n".join(lines),
             success=True,
         )
 
@@ -618,7 +618,7 @@ class SkipFaceTool(ITool):
                 retryable=False,
             )
 
-        resolved = await _resolver_embedding_de_face_ref(
+        resolved = await _resolve_embedding_from_face_ref(
             face_ref,
             agent_id=self._agent_id,
             channel=ctx.channel_type,
@@ -638,14 +638,14 @@ class SkipFaceTool(ITool):
 
         try:
             persona = await self._registry.register_person(
-                nombre=None,
-                apellido=None,
-                fecha_nacimiento=None,
-                relacion=None,
+                name=None,
+                last_name=None,
+                birth_date=None,
+                relationship=None,
                 embedding=embedding,
                 source_history_id=source_history_id,
                 source_face_ref=face_ref,
-                categoria="ignorada",
+                category="ignorada",
             )
         except Exception as exc:
             logger.exception("SkipFaceTool: error marcando %s como ignorada", face_ref)
@@ -724,7 +724,7 @@ class MergePersonsTool(ITool):
         return ToolResult(
             tool_name=self.name,
             output=(
-                f"Merged. Resulting person: {_formatear_persona_breve(persona)} "
+                f"Merged. Resulting person: {_format_person_brief(persona)} "
                 f"with {persona.embeddings_count} total embeddings."
             ),
             success=True,
@@ -768,7 +768,7 @@ class FindDuplicatePersonsTool(ITool):
         threshold = float(kwargs.get("similarity_threshold", self._default_threshold))
 
         try:
-            personas = await self._registry.list_persons(incluir_ignoradas=False)
+            people = await self._registry.list_persons(include_ignored=False)
         except Exception as exc:
             logger.exception("FindDuplicatePersonsTool: error listando personas")
             return ToolResult(
@@ -779,7 +779,7 @@ class FindDuplicatePersonsTool(ITool):
                 retryable=True,
             )
 
-        if len(personas) < 2:
+        if len(people) < 2:
             return ToolResult(
                 tool_name=self.name,
                 output="Less than 2 persons in registry — nothing to dedup.",
@@ -787,42 +787,42 @@ class FindDuplicatePersonsTool(ITool):
             )
 
         # Recolectar centroides
-        centroides: dict[str, np.ndarray] = {}
-        for p in personas:
+        centroids: dict[str, np.ndarray] = {}
+        for p in people:
             try:
-                centroide = await self._registry.get_centroid(p.id)
+                centroid = await self._registry.get_centroid(p.id)
             except Exception:  # noqa: BLE001
-                centroide = None
-            if centroide is not None:
-                centroides[p.id] = centroide
+                centroid = None
+            if centroid is not None:
+                centroids[p.id] = centroid
 
         # Pairwise cosine similarity
-        ids = list(centroides.keys())
-        candidatos: list[tuple[str, str, float]] = []
+        ids = list(centroids.keys())
+        candidates: list[tuple[str, str, float]] = []
         for i, id_a in enumerate(ids):
             for id_b in ids[i + 1 :]:
-                vec_a = centroides[id_a]
-                vec_b = centroides[id_b]
-                norma = float(np.linalg.norm(vec_a) * np.linalg.norm(vec_b))
-                if norma == 0:
+                vec_a = centroids[id_a]
+                vec_b = centroids[id_b]
+                norm = float(np.linalg.norm(vec_a) * np.linalg.norm(vec_b))
+                if norm == 0:
                     continue
-                sim = float(np.dot(vec_a, vec_b) / norma)
+                sim = float(np.dot(vec_a, vec_b) / norm)
                 if sim >= threshold:
-                    candidatos.append((id_a, id_b, sim))
+                    candidates.append((id_a, id_b, sim))
 
-        if not candidatos:
+        if not candidates:
             return ToolResult(
                 tool_name=self.name,
                 output=f"No duplicate candidates found (threshold={threshold:.2f}).",
                 success=True,
             )
 
-        candidatos.sort(key=lambda t: t[2], reverse=True)
-        lineas = [f"Found {len(candidatos)} duplicate candidate(s) (threshold={threshold:.2f}):"]
-        for id_a, id_b, sim in candidatos:
-            lineas.append(f"- {id_a} ↔ {id_b} (similitud {sim:.3f})")
+        candidates.sort(key=lambda t: t[2], reverse=True)
+        lines = [f"Found {len(candidates)} duplicate candidate(s) (threshold={threshold:.2f}):"]
+        for id_a, id_b, sim in candidates:
+            lines.append(f"- {id_a} ↔ {id_b} (similitud {sim:.3f})")
         return ToolResult(
             tool_name=self.name,
-            output="\n".join(lineas),
+            output="\n".join(lines),
             success=True,
         )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from inaki.config.channels import registrar_canal
+from inaki.config.channels import register_channel
 from inaki.config.schema._base import _ConfigBaseModel
 
 
@@ -21,6 +21,6 @@ class CliChannelConfig(_ConfigBaseModel):
     (UUID efímero por proceso, sin fichero pre-escribible)."""
 
 
-def registrar() -> None:
+def register() -> None:
     """Registra la sección ``channels.cli`` en el módulo de config."""
-    registrar_canal("cli", CliChannelConfig)
+    register_channel("cli", CliChannelConfig)

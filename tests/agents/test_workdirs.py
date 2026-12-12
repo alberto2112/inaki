@@ -1,9 +1,9 @@
-"""Tests de ``GestorDeWorkdirs`` (filesystem real en ``tmp_path``).
+"""Tests de ``WorkdirManager`` (filesystem real en ``tmp_path``).
 
 Cubre REQ-BGW-2 (creación con ``secrets`` y colisiones), REQ-BGW-6 (borrado con la
-compuerta de seguridad), REQ-BGW-7 (barrido de huérfanos), REQ-BGW-9 (``describir``) y
+compuerta de seguridad), REQ-BGW-7 (barrido de huérfanos), REQ-BGW-9 (``describe``) y
 REQ-BGW-4 (texto para el hijo). La preparación de ``input_files`` (REQ-BGW-12/13) vive en
-``TestPreparar``.
+``TestPrepare``.
 """
 
 from __future__ import annotations
@@ -18,41 +18,41 @@ import pytest
 from inaki.agents.delegation import workdirs
 from inaki.kernel.domain.background_task import InputFilesRejected
 from inaki.agents.delegation.workdirs import (
-    MAX_ENTRADAS,
+    MAX_ENTRIES,
     MAX_INPUT_BYTES,
     MAX_INPUT_FILES,
-    MAX_INTENTOS,
-    NOMBRE_RE,
-    GestorDeWorkdirs,
-    instruccion_para_el_hijo,
-    ruta_relativa,
+    MAX_ATTEMPTS,
+    NAME_RE,
+    WorkdirManager,
+    instruction_for_child,
+    relative_path,
 )
 
 _LOGGER = "inaki.agents.delegation.workdirs"
 
 
 @pytest.fixture
-def raiz(tmp_path: Path) -> Path:
+def root(tmp_path: Path) -> Path:
     ws = tmp_path / "ws"
     ws.mkdir()
     return ws
 
 
 @pytest.fixture
-def gestor(raiz: Path) -> GestorDeWorkdirs:
-    return GestorDeWorkdirs(workspaces={"ana": raiz}, con_workdir=["ana"])
+def manager(root: Path) -> WorkdirManager:
+    return WorkdirManager(workspaces={"ana": root}, with_workdir=["ana"])
 
 
-def _forzar_nombres(monkeypatch: pytest.MonkeyPatch, *nombres: str) -> list[int]:
+def _force_names(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[int]:
     """Hace que el generador de nombres devuelva ``nombres`` en orden (y repita el último)."""
-    llamadas: list[int] = []
+    calls: list[int] = []
 
-    def falso() -> str:
-        llamadas.append(1)
-        return nombres[min(len(llamadas), len(nombres)) - 1]
+    def fake() -> str:
+        calls.append(1)
+        return names[min(len(calls), len(names)) - 1]
 
-    monkeypatch.setattr(workdirs, "_nombre_aleatorio", falso)
-    return llamadas
+    monkeypatch.setattr(workdirs, "_random_name", fake)
+    return calls
 
 
 # ---------------------------------------------------------------------------
@@ -60,92 +60,92 @@ def _forzar_nombres(monkeypatch: pytest.MonkeyPatch, *nombres: str) -> list[int]
 # ---------------------------------------------------------------------------
 
 
-class TestCrear:
-    def test_con_el_flag_crea_dwss_nombre_dentro_de_la_raiz(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+class TestCreate:
+    def test_with_flag_creates_dwss_name_inside_root(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
-        ruta = gestor.crear("ana")
+        path = manager.create("ana")
 
-        assert ruta is not None
-        assert ruta.is_dir()
-        assert ruta.is_absolute()
-        assert ruta.parent == raiz / "dwss"
-        assert NOMBRE_RE.fullmatch(ruta.name)
+        assert path is not None
+        assert path.is_dir()
+        assert path.is_absolute()
+        assert path.parent == root / "dwss"
+        assert NAME_RE.fullmatch(path.name)
 
-    def test_sin_el_flag_no_crea_nada_y_devuelve_none(self, raiz: Path) -> None:
-        gestor = GestorDeWorkdirs(workspaces={"ana": raiz, "bob": raiz}, con_workdir=["ana"])
+    def test_without_flag_creates_nothing_and_returns_none(self, root: Path) -> None:
+        manager = WorkdirManager(workspaces={"ana": root, "bob": root}, with_workdir=["ana"])
 
-        assert gestor.crear("bob") is None
-        assert not (raiz / "dwss").exists()
+        assert manager.create("bob") is None
+        assert not (root / "dwss").exists()
 
-    def test_un_caller_desconocido_devuelve_none(self, gestor: GestorDeWorkdirs) -> None:
-        assert gestor.crear("nadie") is None
+    def test_unknown_caller_returns_none(self, manager: WorkdirManager) -> None:
+        assert manager.create("nadie") is None
 
-    def test_tiene_workdir_exige_el_flag_y_un_workspace(self, raiz: Path) -> None:
-        gestor = GestorDeWorkdirs(
-            workspaces={"ana": raiz, "bob": raiz}, con_workdir=["ana", "fantasma"]
+    def test_has_workdir_requires_flag_and_a_workspace(self, root: Path) -> None:
+        manager = WorkdirManager(
+            workspaces={"ana": root, "bob": root}, with_workdir=["ana", "fantasma"]
         )
 
-        assert gestor.tiene_workdir("ana") is True
-        assert gestor.tiene_workdir("bob") is False  # tiene workspace pero no el flag
-        assert gestor.tiene_workdir("fantasma") is False  # tiene el flag pero no workspace
+        assert manager.has_workdir("ana") is True
+        assert manager.has_workdir("bob") is False  # tiene workspace pero no el flag
+        assert manager.has_workdir("fantasma") is False  # tiene el flag pero no workspace
 
-    def test_dos_creaciones_dan_directorios_distintos(self, gestor: GestorDeWorkdirs) -> None:
-        a, b = gestor.crear("ana"), gestor.crear("ana")
+    def test_two_creations_give_different_directories(self, manager: WorkdirManager) -> None:
+        a, b = manager.create("ana"), manager.create("ana")
 
         assert a is not None and b is not None
         assert a != b
 
-    def test_el_nombre_sale_del_alfabeto_a_z_0_9(self, gestor: GestorDeWorkdirs) -> None:
+    def test_name_comes_from_alphabet_a_z_0_9(self, manager: WorkdirManager) -> None:
         for _ in range(30):
-            ruta = gestor.crear("ana")
-            assert ruta is not None
-            assert re.fullmatch(r"[a-z0-9]{8}", ruta.name)
+            path = manager.create("ana")
+            assert path is not None
+            assert re.fullmatch(r"[a-z0-9]{8}", path.name)
 
-    def test_una_colision_reintenta_con_otro_nombre_y_deja_intacto_el_existente(
-        self, gestor: GestorDeWorkdirs, raiz: Path, monkeypatch: pytest.MonkeyPatch
+    def test_collision_retries_with_other_name_and_leaves_existing_intact(
+        self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """REQ-BGW-2 S2."""
-        existente = raiz / "dwss" / "aaaaaaaa"
-        existente.mkdir(parents=True)
-        (existente / "mio.txt").write_text("no me toques")
-        llamadas = _forzar_nombres(monkeypatch, "aaaaaaaa", "aaaaaaaa", "bbbbbbbb")
+        existing = root / "dwss" / "aaaaaaaa"
+        existing.mkdir(parents=True)
+        (existing / "mio.txt").write_text("no me toques")
+        calls = _force_names(monkeypatch, "aaaaaaaa", "aaaaaaaa", "bbbbbbbb")
 
-        ruta = gestor.crear("ana")
+        path = manager.create("ana")
 
-        assert ruta == raiz / "dwss" / "bbbbbbbb"
-        assert len(llamadas) == 3
-        assert (existente / "mio.txt").read_text() == "no me toques"
+        assert path == root / "dwss" / "bbbbbbbb"
+        assert len(calls) == 3
+        assert (existing / "mio.txt").read_text() == "no me toques"
 
-    def test_intentos_agotados_lanza_oserror(
-        self, gestor: GestorDeWorkdirs, raiz: Path, monkeypatch: pytest.MonkeyPatch
+    def test_exhausted_attempts_raises_oserror(
+        self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (raiz / "dwss" / "aaaaaaaa").mkdir(parents=True)
-        llamadas = _forzar_nombres(monkeypatch, "aaaaaaaa")
+        (root / "dwss" / "aaaaaaaa").mkdir(parents=True)
+        calls = _force_names(monkeypatch, "aaaaaaaa")
 
         with pytest.raises(OSError, match="aaaaaaaa|intentos"):
-            gestor.crear("ana")
+            manager.create("ana")
 
-        assert len(llamadas) == MAX_INTENTOS
+        assert len(calls) == MAX_ATTEMPTS
 
-    def test_dwss_no_escribible_lanza_oserror(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
+    def test_unwritable_dwss_raises_oserror(self, manager: WorkdirManager, root: Path) -> None:
         """REQ-BGW-2 S4 (la cola lo degrada): ``dwss`` existe pero es un fichero."""
-        (raiz / "dwss").write_text("no soy un directorio")
+        (root / "dwss").write_text("no soy un directorio")
 
         with pytest.raises(OSError):
-            gestor.crear("ana")
+            manager.create("ana")
 
-    def test_dwss_symlink_lanza_oserror_y_no_crea_nada_en_el_destino(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path
+    def test_dwss_symlink_raises_oserror_and_creates_nothing_in_target(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path
     ) -> None:
-        afuera = tmp_path / "afuera"
-        afuera.mkdir()
-        (raiz / "dwss").symlink_to(afuera, target_is_directory=True)
+        outside = tmp_path / "afuera"
+        outside.mkdir()
+        (root / "dwss").symlink_to(outside, target_is_directory=True)
 
         with pytest.raises(OSError, match="es un symlink"):
-            gestor.crear("ana")
+            manager.create("ana")
 
-        assert list(afuera.iterdir()) == []
+        assert list(outside.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------
@@ -153,35 +153,35 @@ class TestCrear:
 # ---------------------------------------------------------------------------
 
 
-class TestBorrar:
-    def test_borra_un_workdir_valido_con_todo_su_contenido(
-        self, gestor: GestorDeWorkdirs, tmp_path: Path
+class TestDelete:
+    def test_deletes_valid_workdir_with_all_its_contents(
+        self, manager: WorkdirManager, tmp_path: Path
     ) -> None:
-        ruta = gestor.crear("ana")
-        assert ruta is not None
-        (ruta / "sub").mkdir()
-        (ruta / "sub" / "x.txt").write_text("x")
-        (ruta / "a.md").write_text("a")
-        afuera = tmp_path / "afuera.txt"
-        afuera.write_text("sobrevivo")
-        (ruta / "enlace").symlink_to(afuera)  # rmtree no sigue symlinks internos
+        path = manager.create("ana")
+        assert path is not None
+        (path / "sub").mkdir()
+        (path / "sub" / "x.txt").write_text("x")
+        (path / "a.md").write_text("a")
+        outside = tmp_path / "afuera.txt"
+        outside.write_text("sobrevivo")
+        (path / "enlace").symlink_to(outside)  # rmtree no sigue symlinks internos
 
-        gestor.borrar("bg-1000", str(ruta))
+        manager.delete("bg-1000", str(path))
 
-        assert not ruta.exists()
-        assert afuera.read_text() == "sobrevivo"
+        assert not path.exists()
+        assert outside.read_text() == "sobrevivo"
 
-    def test_un_directorio_inexistente_es_un_no_op_sin_error(
-        self, gestor: GestorDeWorkdirs, raiz: Path, caplog: pytest.LogCaptureFixture
+    def test_nonexistent_directory_is_noop_without_error(
+        self, manager: WorkdirManager, root: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.DEBUG, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(raiz / "dwss" / "abcd1234"))
+        manager.delete("bg-1000", str(root / "dwss" / "abcd1234"))
 
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
     @pytest.mark.parametrize(
-        ("construir", "motivo"),
+        ("build", "reason"),
         [
             pytest.param(lambda r: Path("dwss/abcd1234"), "absoluta", id="ruta-relativa"),
             pytest.param(lambda r: r / "notas" / "abcd1234", "dwss", id="padre-no-es-dwss"),
@@ -192,143 +192,143 @@ class TestBorrar:
             pytest.param(lambda r: r / "dwss" / "ABCD1234", "nombre", id="mayusculas"),
         ],
     )
-    def test_la_compuerta_rechaza_y_no_borra_nada(
+    def test_gate_rejects_and_deletes_nothing(
         self,
-        gestor: GestorDeWorkdirs,
-        raiz: Path,
+        manager: WorkdirManager,
+        root: Path,
         caplog: pytest.LogCaptureFixture,
-        construir,
-        motivo: str,
+        build,
+        reason: str,
     ) -> None:
         """REQ-BGW-6 S2: fila con una ruta que no pasa la compuerta → dir intacto + ERROR."""
-        ruta = construir(raiz)
-        if ruta.is_absolute():
-            ruta.mkdir(parents=True)
-            (ruta / "precioso.txt").write_text("no me borres")
+        path = build(root)
+        if path.is_absolute():
+            path.mkdir(parents=True)
+            (path / "precioso.txt").write_text("no me borres")
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(ruta))
+        manager.delete("bg-1000", str(path))
 
-        if ruta.is_absolute():
-            assert (ruta / "precioso.txt").read_text() == "no me borres"
-        errores = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert len(errores) == 1
-        assert str(ruta) in errores[0].getMessage()
-        assert motivo in errores[0].getMessage()
+        if path.is_absolute():
+            assert (path / "precioso.txt").read_text() == "no me borres"
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert str(path) in errors[0].getMessage()
+        assert reason in errors[0].getMessage()
 
-    def test_un_symlink_no_se_sigue_ni_se_borra(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    def test_symlink_is_neither_followed_nor_deleted(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         """REQ-BGW-6 S3."""
-        destino = tmp_path / "notas-reales"
-        destino.mkdir()
-        (destino / "importante.txt").write_text("vivo")
-        enlace = raiz / "dwss" / "abcd1234"
-        enlace.parent.mkdir()
-        enlace.symlink_to(destino, target_is_directory=True)
+        target = tmp_path / "notas-reales"
+        target.mkdir()
+        (target / "importante.txt").write_text("vivo")
+        link = root / "dwss" / "abcd1234"
+        link.parent.mkdir()
+        link.symlink_to(target, target_is_directory=True)
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(enlace))
+        manager.delete("bg-1000", str(link))
 
-        assert enlace.is_symlink()
-        assert (destino / "importante.txt").read_text() == "vivo"
-        errores = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert len(errores) == 1
-        assert "es un symlink" in errores[0].getMessage()
-        assert "NO se borra" in errores[0].getMessage()
+        assert link.is_symlink()
+        assert (target / "importante.txt").read_text() == "vivo"
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "es un symlink" in errors[0].getMessage()
+        assert "NO se borra" in errors[0].getMessage()
 
-    def test_un_dwss_symlink_no_se_sigue_aunque_el_hijo_tenga_nombre_valido(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    def test_dwss_symlink_not_followed_even_if_child_has_valid_name(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Review: ``<ws>/dwss`` → ``/otro`` haría que ``<ws>/dwss/abcd1234`` apunte (por el
         padre) a ``/otro/abcd1234``. ``ruta.is_symlink()`` no lo ve: el symlink es el PADRE."""
-        otro = tmp_path / "otro"
-        victima = otro / "abcd1234"
-        victima.mkdir(parents=True)
-        (victima / "vivo.txt").write_text("no me borres")
-        (raiz / "dwss").symlink_to(otro, target_is_directory=True)
+        other = tmp_path / "otro"
+        victim = other / "abcd1234"
+        victim.mkdir(parents=True)
+        (victim / "vivo.txt").write_text("no me borres")
+        (root / "dwss").symlink_to(other, target_is_directory=True)
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(raiz / "dwss" / "abcd1234"))
+        manager.delete("bg-1000", str(root / "dwss" / "abcd1234"))
 
-        assert (victima / "vivo.txt").read_text() == "no me borres"
-        errores = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert len(errores) == 1
-        assert "NO se borra" in errores[0].getMessage()
-        assert "symlink" in errores[0].getMessage()
+        assert (victim / "vivo.txt").read_text() == "no me borres"
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "NO se borra" in errors[0].getMessage()
+        assert "symlink" in errors[0].getMessage()
 
-    def test_un_dwss_real_con_hijo_valido_sigue_borrando(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_real_dwss_with_valid_child_still_deletes(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """Triangulación: el endurecimiento del padre no rechaza lo legítimo."""
-        ruta = gestor.crear("ana")
-        assert ruta is not None
-        assert not (raiz / "dwss").is_symlink()
+        path = manager.create("ana")
+        assert path is not None
+        assert not (root / "dwss").is_symlink()
 
-        gestor.borrar("bg-1000", str(ruta))
+        manager.delete("bg-1000", str(path))
 
-        assert not ruta.exists()
+        assert not path.exists()
 
     @pytest.mark.parametrize(
-        "sufijo",
+        "suffix",
         [
             pytest.param("x/../dwss/abcd1234", id="sube-antes-del-dwss"),
             pytest.param("dwss/../dwss/abcd1234", id="rodea-el-dwss"),
         ],
     )
-    def test_cualquier_punto_punto_en_la_ruta_se_rechaza(
-        self, gestor: GestorDeWorkdirs, raiz: Path, caplog: pytest.LogCaptureFixture, sufijo: str
+    def test_any_dotdot_in_path_is_rejected(
+        self, manager: WorkdirManager, root: Path, caplog: pytest.LogCaptureFixture, suffix: str
     ) -> None:
         """Review: ``Path`` no normaliza ``..``; la ruta guardada se evalúa tal cual y un ``..``
         la hace apuntar a un sitio distinto del que dice su nombre."""
-        ruta = Path(f"{raiz}/{sufijo}")
+        path = Path(f"{root}/{suffix}")
         # Existe de verdad (a través de los ``..``) para que el rechazo no sea por inexistencia.
-        (raiz / "x").mkdir(exist_ok=True)
-        (raiz / "dwss").mkdir(exist_ok=True)
-        real = raiz / "dwss" / "abcd1234"
+        (root / "x").mkdir(exist_ok=True)
+        (root / "dwss").mkdir(exist_ok=True)
+        real = root / "dwss" / "abcd1234"
         real.mkdir(exist_ok=True)
         (real / "vivo.txt").write_text("no me borres")
-        assert ".." in ruta.parts
+        assert ".." in path.parts
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(ruta))
+        manager.delete("bg-1000", str(path))
 
         assert (real / "vivo.txt").read_text() == "no me borres"
-        errores = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert len(errores) == 1
-        assert "NO se borra" in errores[0].getMessage()
-        assert ".." in errores[0].getMessage()
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert "NO se borra" in errors[0].getMessage()
+        assert ".." in errors[0].getMessage()
 
-    def test_si_rmtree_falla_loguea_error_y_no_lanza(
+    def test_if_rmtree_fails_logs_error_and_does_not_raise(
         self,
-        gestor: GestorDeWorkdirs,
+        manager: WorkdirManager,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """REQ-BGW-6 S4: el arranque no se cae por un directorio que no se pudo borrar."""
-        ruta = gestor.crear("ana")
-        assert ruta is not None
+        path = manager.create("ana")
+        assert path is not None
 
-        def explota(*_a, **_k):
+        def blows_up(*_a, **_k):
             raise PermissionError("sin permisos")
 
-        monkeypatch.setattr(workdirs.shutil, "rmtree", explota)
+        monkeypatch.setattr(workdirs.shutil, "rmtree", blows_up)
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1000", str(ruta))  # no lanza
+        manager.delete("bg-1000", str(path))  # no lanza
 
-        assert ruta.is_dir()
-        errores = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert len(errores) == 1
-        assert str(ruta) in errores[0].getMessage()
-        assert "PermissionError" in errores[0].getMessage()
+        assert path.is_dir()
+        errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert len(errors) == 1
+        assert str(path) in errors[0].getMessage()
+        assert "PermissionError" in errors[0].getMessage()
 
-    def test_el_error_nombra_la_task(
-        self, gestor: GestorDeWorkdirs, raiz: Path, caplog: pytest.LogCaptureFixture
+    def test_error_names_the_task(
+        self, manager: WorkdirManager, root: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        gestor.borrar("bg-1234", str(raiz / "notas"))
+        manager.delete("bg-1234", str(root / "notas"))
 
         assert "bg-1234" in caplog.text
 
@@ -338,130 +338,128 @@ class TestBorrar:
 # ---------------------------------------------------------------------------
 
 
-class TestBarrer:
-    def test_borra_el_huerfano_y_respeta_referenciados_y_en_creacion(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+class TestSweep:
+    def test_deletes_orphan_and_respects_referenced_and_in_creation(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
-        huerfano = raiz / "dwss" / "huerfano"
-        referenciado = raiz / "dwss" / "ref00001"
-        en_curso = raiz / "dwss" / "enc00001"
-        for d in (huerfano, referenciado, en_curso):
+        orphan = root / "dwss" / "huerfano"
+        referenced = root / "dwss" / "ref00001"
+        in_progress = root / "dwss" / "enc00001"
+        for d in (orphan, referenced, in_progress):
             d.mkdir(parents=True)
             (d / "x").write_text("x")
 
-        borrados = gestor.barrer({str(referenciado)}, en_creacion={str(en_curso)})
+        deleted_items = manager.sweep({str(referenced)}, being_created={str(in_progress)})
 
-        assert borrados == 1
-        assert not huerfano.exists()
-        assert referenciado.is_dir()
-        assert en_curso.is_dir()
+        assert deleted_items == 1
+        assert not orphan.exists()
+        assert referenced.is_dir()
+        assert in_progress.is_dir()
 
-    def test_ignora_lo_que_no_cumple_el_patron(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
+    def test_ignores_what_does_not_match_pattern(self, manager: WorkdirManager, root: Path) -> None:
         """REQ-BGW-7 S2: ``dwss/mis-notas`` NO se toca."""
-        notas = raiz / "dwss" / "mis-notas"
-        notas.mkdir(parents=True)
-        (notas / "a.md").write_text("a")
-        (raiz / "dwss" / "ABCD1234").mkdir()
-        (raiz / "dwss" / "suelto.txt").write_text("x")
+        notes = root / "dwss" / "mis-notas"
+        notes.mkdir(parents=True)
+        (notes / "a.md").write_text("a")
+        (root / "dwss" / "ABCD1234").mkdir()
+        (root / "dwss" / "suelto.txt").write_text("x")
 
-        borrados = gestor.barrer(set(), en_creacion=set())
+        deleted_items = manager.sweep(set(), being_created=set())
 
-        assert borrados == 0
-        assert (notas / "a.md").read_text() == "a"
-        assert (raiz / "dwss" / "ABCD1234").is_dir()
-        assert (raiz / "dwss" / "suelto.txt").exists()
+        assert deleted_items == 0
+        assert (notes / "a.md").read_text() == "a"
+        assert (root / "dwss" / "ABCD1234").is_dir()
+        assert (root / "dwss" / "suelto.txt").exists()
 
-    def test_un_fichero_o_symlink_con_nombre_valido_no_se_toca(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path
+    def test_file_or_symlink_with_valid_name_is_untouched(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path
     ) -> None:
-        (raiz / "dwss").mkdir()
-        (raiz / "dwss" / "abcd1234").write_text("soy un fichero")
-        afuera = tmp_path / "afuera"
-        afuera.mkdir()
-        (afuera / "x").write_text("x")
-        (raiz / "dwss" / "efgh5678").symlink_to(afuera, target_is_directory=True)
+        (root / "dwss").mkdir()
+        (root / "dwss" / "abcd1234").write_text("soy un fichero")
+        outside = tmp_path / "afuera"
+        outside.mkdir()
+        (outside / "x").write_text("x")
+        (root / "dwss" / "efgh5678").symlink_to(outside, target_is_directory=True)
 
-        borrados = gestor.barrer(set(), en_creacion=set())
+        deleted_items = manager.sweep(set(), being_created=set())
 
-        assert borrados == 0
-        assert (raiz / "dwss" / "abcd1234").read_text() == "soy un fichero"
-        assert (afuera / "x").exists()
+        assert deleted_items == 0
+        assert (root / "dwss" / "abcd1234").read_text() == "soy un fichero"
+        assert (outside / "x").exists()
 
-    def test_sin_dwss_no_hay_nada_que_barrer(self, gestor: GestorDeWorkdirs) -> None:
-        assert gestor.barrer(set(), en_creacion=set()) == 0
+    def test_without_dwss_nothing_to_sweep(self, manager: WorkdirManager) -> None:
+        assert manager.sweep(set(), being_created=set()) == 0
 
-    def test_dwss_symlink_se_loguea_error_y_no_se_recorre(
+    def test_dwss_symlink_logs_error_and_is_not_traversed(
         self,
-        gestor: GestorDeWorkdirs,
-        raiz: Path,
+        manager: WorkdirManager,
+        root: Path,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        afuera = tmp_path / "afuera"
-        (afuera / "abcd1234").mkdir(parents=True)
-        (raiz / "dwss").symlink_to(afuera, target_is_directory=True)
+        outside = tmp_path / "afuera"
+        (outside / "abcd1234").mkdir(parents=True)
+        (root / "dwss").symlink_to(outside, target_is_directory=True)
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        borrados = gestor.barrer(set(), en_creacion=set())
+        deleted_items = manager.sweep(set(), being_created=set())
 
-        assert borrados == 0
-        assert (afuera / "abcd1234").is_dir()
+        assert deleted_items == 0
+        assert (outside / "abcd1234").is_dir()
         assert any("es un symlink" in r.getMessage() for r in caplog.records)
 
-    def test_recorre_la_raiz_de_cada_caller_conocido_aunque_no_tenga_flag(
-        self, tmp_path: Path
-    ) -> None:
+    def test_sweeps_root_of_each_known_caller_even_without_flag(self, tmp_path: Path) -> None:
         r1, r2 = tmp_path / "w1", tmp_path / "w2"
         for r in (r1, r2):
             (r / "dwss" / "huerfano").mkdir(parents=True)
-        gestor = GestorDeWorkdirs(workspaces={"ana": r1, "bob": r2}, con_workdir=["ana"])
+        manager = WorkdirManager(workspaces={"ana": r1, "bob": r2}, with_workdir=["ana"])
 
-        borrados = gestor.barrer(set(), en_creacion=set())
+        deleted_items = manager.sweep(set(), being_created=set())
 
-        assert borrados == 2
+        assert deleted_items == 2
         assert not (r1 / "dwss" / "huerfano").exists()
         assert not (r2 / "dwss" / "huerfano").exists()
 
-    def test_dos_callers_con_la_misma_raiz_la_barren_una_sola_vez(self, raiz: Path) -> None:
-        (raiz / "dwss" / "huerfano").mkdir(parents=True)
-        gestor = GestorDeWorkdirs(workspaces={"ana": raiz, "bob": raiz}, con_workdir=["ana"])
+    def test_two_callers_with_same_root_sweep_it_only_once(self, root: Path) -> None:
+        (root / "dwss" / "huerfano").mkdir(parents=True)
+        manager = WorkdirManager(workspaces={"ana": root, "bob": root}, with_workdir=["ana"])
 
-        assert gestor.barrer(set(), en_creacion=set()) == 1
+        assert manager.sweep(set(), being_created=set()) == 1
 
-    def test_un_workdir_bajo_otra_raiz_no_se_toca_aunque_este_huerfano(
-        self, gestor: GestorDeWorkdirs, tmp_path: Path
+    def test_workdir_under_other_root_untouched_even_if_orphaned(
+        self, manager: WorkdirManager, tmp_path: Path
     ) -> None:
         """REQ-BGW-8 S2: huérfano bajo un workspace viejo → no se barre (riesgo aceptado)."""
-        viejo = tmp_path / "w-viejo" / "dwss" / "huerfano"
-        viejo.mkdir(parents=True)
+        old = tmp_path / "w-viejo" / "dwss" / "huerfano"
+        old.mkdir(parents=True)
 
-        assert gestor.barrer(set(), en_creacion=set()) == 0
-        assert viejo.is_dir()
+        assert manager.sweep(set(), being_created=set()) == 0
+        assert old.is_dir()
 
-    def test_un_fallo_al_borrar_uno_no_impide_barrer_el_resto(
+    def test_failure_deleting_one_does_not_prevent_sweeping_the_rest(
         self,
-        gestor: GestorDeWorkdirs,
-        raiz: Path,
+        manager: WorkdirManager,
+        root: Path,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        for nombre in ("aaaaaaaa", "bbbbbbbb"):
-            (raiz / "dwss" / nombre).mkdir(parents=True)
+        for name in ("aaaaaaaa", "bbbbbbbb"):
+            (root / "dwss" / name).mkdir(parents=True)
         real = shutil.rmtree
 
-        def a_veces(path, *a, **k):
+        def sometimes(path, *a, **k):
             if Path(path).name == "aaaaaaaa":
                 raise PermissionError("no")
             return real(path, *a, **k)
 
-        monkeypatch.setattr(workdirs.shutil, "rmtree", a_veces)
+        monkeypatch.setattr(workdirs.shutil, "rmtree", sometimes)
         caplog.set_level(logging.ERROR, logger=_LOGGER)
 
-        borrados = gestor.barrer(set(), en_creacion=set())
+        deleted_items = manager.sweep(set(), being_created=set())
 
-        assert borrados == 1
-        assert (raiz / "dwss" / "aaaaaaaa").is_dir()
-        assert not (raiz / "dwss" / "bbbbbbbb").exists()
+        assert deleted_items == 1
+        assert (root / "dwss" / "aaaaaaaa").is_dir()
+        assert not (root / "dwss" / "bbbbbbbb").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -469,116 +467,114 @@ class TestBarrer:
 # ---------------------------------------------------------------------------
 
 
-class TestDescribir:
-    def test_lista_los_ficheros_con_nombre_tipo_y_tamano(
-        self, gestor: GestorDeWorkdirs, raiz: Path
-    ) -> None:
+class TestDescribe:
+    def test_lists_files_with_name_type_and_size(self, manager: WorkdirManager, root: Path) -> None:
         """REQ-BGW-9 S1."""
-        ruta = gestor.crear("ana")
-        assert ruta is not None
-        (ruta / "b.csv").write_text("12345")
-        (ruta / "a.md").write_text("abc")
-        (ruta / "carpeta").mkdir()
+        path = manager.create("ana")
+        assert path is not None
+        (path / "b.csv").write_text("12345")
+        (path / "a.md").write_text("abc")
+        (path / "carpeta").mkdir()
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert estado.exists is True
-        assert estado.path == str(ruta)
-        assert estado.relative_path == f"dwss/{ruta.name}/"
-        assert estado.note is None
-        assert estado.entries_total == 3
-        assert [(e.name, e.kind, e.size_bytes) for e in estado.entries] == [
+        assert status.exists is True
+        assert status.path == str(path)
+        assert status.relative_path == f"dwss/{path.name}/"
+        assert status.note is None
+        assert status.entries_total == 3
+        assert [(e.name, e.kind, e.size_bytes) for e in status.entries] == [
             ("a.md", "file", 3),
             ("b.csv", "file", 5),
             ("carpeta", "dir", None),
         ]
 
-    def test_un_symlink_interno_figura_como_other_sin_seguirlo(
-        self, gestor: GestorDeWorkdirs, tmp_path: Path
+    def test_inner_symlink_listed_as_other_without_following(
+        self, manager: WorkdirManager, tmp_path: Path
     ) -> None:
-        ruta = gestor.crear("ana")
-        assert ruta is not None
+        path = manager.create("ana")
+        assert path is not None
         (tmp_path / "afuera.txt").write_text("hola")
-        (ruta / "enlace").symlink_to(tmp_path / "afuera.txt")
+        (path / "enlace").symlink_to(tmp_path / "afuera.txt")
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert [(e.name, e.kind, e.size_bytes) for e in estado.entries] == [
+        assert [(e.name, e.kind, e.size_bytes) for e in status.entries] == [
             ("enlace", "other", None)
         ]
 
-    def test_el_listado_se_acota_a_20_pero_cuenta_el_total(self, gestor: GestorDeWorkdirs) -> None:
-        ruta = gestor.crear("ana")
-        assert ruta is not None
+    def test_listing_is_capped_at_20_but_counts_the_total(self, manager: WorkdirManager) -> None:
+        path = manager.create("ana")
+        assert path is not None
         for i in range(25):
-            (ruta / f"f{i:02d}.txt").write_text("x")
+            (path / f"f{i:02d}.txt").write_text("x")
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert MAX_ENTRADAS == 20
-        assert len(estado.entries) == 20
-        assert estado.entries_total == 25
-        assert estado.entries[0].name == "f00.txt"
+        assert MAX_ENTRIES == 20
+        assert len(status.entries) == 20
+        assert status.entries_total == 25
+        assert status.entries[0].name == "f00.txt"
 
-    def test_un_workdir_vacio_existe_con_cero_entradas(self, gestor: GestorDeWorkdirs) -> None:
-        ruta = gestor.crear("ana")
-        assert ruta is not None
+    def test_empty_workdir_exists_with_zero_entries(self, manager: WorkdirManager) -> None:
+        path = manager.create("ana")
+        assert path is not None
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert estado.exists is True
-        assert estado.entries == []
-        assert estado.entries_total == 0
+        assert status.exists is True
+        assert status.entries == []
+        assert status.entries_total == 0
 
-    def test_un_directorio_borrado_dice_que_ya_no_existe_sin_fingir_contenido(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_deleted_directory_says_no_longer_exists_without_faking_content(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """REQ-BGW-9 S2."""
-        ruta = raiz / "dwss" / "abcd1234"
+        path = root / "dwss" / "abcd1234"
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert estado.exists is False
-        assert estado.entries == []
-        assert estado.entries_total == 0
-        assert estado.note == "workdir no longer exists"
-        assert estado.relative_path == "dwss/abcd1234/"
+        assert status.exists is False
+        assert status.entries == []
+        assert status.entries_total == 0
+        assert status.note == "workdir no longer exists"
+        assert status.relative_path == "dwss/abcd1234/"
 
-    def test_una_ruta_que_no_pasa_la_compuerta_no_se_lista(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_path_failing_the_gate_is_not_listed(self, manager: WorkdirManager, root: Path) -> None:
+        notes = root / "notas"
+        notes.mkdir()
+        (notes / "secreto.txt").write_text("x")
+
+        status = manager.describe(str(notes))
+
+        assert status.entries == []
+        assert status.entries_total == 0
+        assert status.note == "unexpected workdir path; not listed"
+
+    def test_if_listing_fails_says_so_in_note_and_does_not_raise(
+        self, manager: WorkdirManager, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        notas = raiz / "notas"
-        notas.mkdir()
-        (notas / "secreto.txt").write_text("x")
+        path = manager.create("ana")
+        assert path is not None
 
-        estado = gestor.describir(str(notas))
-
-        assert estado.entries == []
-        assert estado.entries_total == 0
-        assert estado.note == "unexpected workdir path; not listed"
-
-    def test_si_el_listado_falla_lo_dice_en_la_nota_y_no_lanza(
-        self, gestor: GestorDeWorkdirs, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        ruta = gestor.crear("ana")
-        assert ruta is not None
-
-        def explota(_path):
+        def blows_up(_path):
             raise PermissionError("no")
 
-        monkeypatch.setattr(workdirs.os, "scandir", explota)
+        monkeypatch.setattr(workdirs.os, "scandir", blows_up)
 
-        estado = gestor.describir(str(ruta))
+        status = manager.describe(str(path))
 
-        assert estado.exists is True
-        assert estado.entries == []
-        assert estado.note is not None
-        assert "PermissionError" in estado.note
+        assert status.exists is True
+        assert status.entries == []
+        assert status.note is not None
+        assert "PermissionError" in status.note
 
-    def test_describir_no_crea_ni_borra_nada(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
-        gestor.describir(str(raiz / "dwss" / "abcd1234"))
+    def test_describe_neither_creates_nor_deletes_anything(
+        self, manager: WorkdirManager, root: Path
+    ) -> None:
+        manager.describe(str(root / "dwss" / "abcd1234"))
 
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -586,32 +582,32 @@ class TestDescribir:
 # ---------------------------------------------------------------------------
 
 
-class TestTextoParaElHijo:
-    def test_ruta_relativa_es_dwss_nombre_con_barra_final(self) -> None:
-        assert ruta_relativa("/home/pi/ws/dwss/x7k2p9qa") == "dwss/x7k2p9qa/"
+class TestTextForChild:
+    def test_relative_path_is_dwss_name_with_trailing_slash(self) -> None:
+        assert relative_path("/home/pi/ws/dwss/x7k2p9qa") == "dwss/x7k2p9qa/"
 
-    def test_instruccion_nombra_la_relativa_y_la_absoluta(self) -> None:
-        texto = instruccion_para_el_hijo("/home/pi/ws/dwss/x7k2p9qa", [])
+    def test_instruction_names_the_relative_and_the_absolute(self) -> None:
+        text = instruction_for_child("/home/pi/ws/dwss/x7k2p9qa", [])
 
-        assert texto.startswith("\n\n---\n")
-        assert "`dwss/x7k2p9qa/`" in texto
-        assert "`/home/pi/ws/dwss/x7k2p9qa`" in texto
-        assert "Shell commands do not start in it" in texto
-        assert "Input files" not in texto
+        assert text.startswith("\n\n---\n")
+        assert "`dwss/x7k2p9qa/`" in text
+        assert "`/home/pi/ws/dwss/x7k2p9qa`" in text
+        assert "Shell commands do not start in it" in text
+        assert "Input files" not in text
 
-    def test_instruccion_con_insumos_agrega_la_linea(self) -> None:
-        texto = instruccion_para_el_hijo("/ws/dwss/x7k2p9qa", ["a.md", "b.csv"])
+    def test_instruction_with_inputs_adds_the_line(self) -> None:
+        text = instruction_for_child("/ws/dwss/x7k2p9qa", ["a.md", "b.csv"])
 
         assert (
-            "Input files provided for this task: a.md, b.csv (in your working directory)." in texto
+            "Input files provided for this task: a.md, b.csv (in your working directory)." in text
         )
 
-    def test_la_linea_de_insumos_va_aparte_de_la_instruccion(self) -> None:
-        texto = instruccion_para_el_hijo("/ws/dwss/x7k2p9qa", ["a.md"])
+    def test_inputs_line_is_separate_from_instruction(self) -> None:
+        text = instruction_for_child("/ws/dwss/x7k2p9qa", ["a.md"])
 
-        lineas = texto.strip().splitlines()
-        assert lineas[-1].startswith("Input files provided")
-        assert not lineas[-2].startswith("Input files provided")
+        lines = text.strip().splitlines()
+        assert lines[-1].startswith("Input files provided")
+        assert not lines[-2].startswith("Input files provided")
 
 
 # ---------------------------------------------------------------------------
@@ -619,275 +615,273 @@ class TestTextoParaElHijo:
 # ---------------------------------------------------------------------------
 
 
-def _fichero(raiz: Path, rel: str, contenido: str = "contenido") -> Path:
-    destino = raiz / rel
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_text(contenido)
-    return destino
+def _file(root: Path, rel: str, content: str = "contenido") -> Path:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    return target
 
 
-def _rechazo(gestor: GestorDeWorkdirs, archivos: list[str]) -> InputFilesRejected:
+def _rejection(manager: WorkdirManager, files: list[str]) -> InputFilesRejected:
     with pytest.raises(InputFilesRejected) as info:
-        gestor.preparar("ana", archivos)
+        manager.prepare("ana", files)
     return info.value
 
 
-class TestPreparar:
-    def test_los_topes_son_20_ficheros_y_50_mib(self) -> None:
+class TestPrepare:
+    def test_limits_are_20_files_and_50_mib(self) -> None:
         assert MAX_INPUT_FILES == 20
         assert MAX_INPUT_BYTES == 50 * 1024 * 1024
 
-    def test_exito_copia_plano_con_el_basename_y_contenido_identico(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_success_copies_flat_with_basename_and_identical_content(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """REQ-BGW-13 S1."""
-        a = _fichero(raiz, "notas/a.md", "# hola")
-        b = _fichero(raiz, "datos/b.csv", "x,y\n1,2\n")
+        a = _file(root, "notas/a.md", "# hola")
+        b = _file(root, "datos/b.csv", "x,y\n1,2\n")
 
-        listo = gestor.preparar("ana", ["notas/a.md", str(b)])
+        ready = manager.prepare("ana", ["notas/a.md", str(b)])
 
-        assert listo.input_files == ["a.md", "b.csv"]
-        assert listo.ruta.parent == raiz / "dwss"
-        assert NOMBRE_RE.fullmatch(listo.ruta.name)
-        assert (listo.ruta / "a.md").read_text() == "# hola"
-        assert (listo.ruta / "b.csv").read_text() == "x,y\n1,2\n"
-        assert sorted(p.name for p in listo.ruta.iterdir()) == ["a.md", "b.csv"]
+        assert ready.input_files == ["a.md", "b.csv"]
+        assert ready.dir_path.parent == root / "dwss"
+        assert NAME_RE.fullmatch(ready.dir_path.name)
+        assert (ready.dir_path / "a.md").read_text() == "# hola"
+        assert (ready.dir_path / "b.csv").read_text() == "x,y\n1,2\n"
+        assert sorted(p.name for p in ready.dir_path.iterdir()) == ["a.md", "b.csv"]
         # los originales siguen donde estaban, sin tocar
         assert a.read_text() == "# hola"
         assert b.read_text() == "x,y\n1,2\n"
 
-    def test_acepta_rutas_relativas_al_workspace_y_absolutas_dentro_de_el(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_accepts_workspace_relative_and_absolute_paths_inside_it(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
-        _fichero(raiz, "r.txt")
-        abs_ = _fichero(raiz, "sub/a.txt")
+        _file(root, "r.txt")
+        abs_ = _file(root, "sub/a.txt")
 
-        listo = gestor.preparar("ana", ["r.txt", str(abs_)])
+        ready = manager.prepare("ana", ["r.txt", str(abs_)])
 
-        assert listo.input_files == ["r.txt", "a.txt"]
+        assert ready.input_files == ["r.txt", "a.txt"]
 
-    def test_un_symlink_dentro_del_workspace_a_otro_fichero_dentro_se_copia(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_symlink_inside_workspace_to_other_file_inside_is_copied(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
-        real = _fichero(raiz, "real.md", "dato")
-        (raiz / "enlace.md").symlink_to(real)
+        real = _file(root, "real.md", "dato")
+        (root / "enlace.md").symlink_to(real)
 
-        listo = gestor.preparar("ana", ["enlace.md"])
+        ready = manager.prepare("ana", ["enlace.md"])
 
-        assert listo.input_files == ["real.md"]
-        assert (listo.ruta / "real.md").read_text() == "dato"
+        assert ready.input_files == ["real.md"]
+        assert (ready.dir_path / "real.md").read_text() == "dato"
 
-    def test_una_lista_vacia_crea_el_workdir_sin_ficheros(self, gestor: GestorDeWorkdirs) -> None:
-        listo = gestor.preparar("ana", [])
+    def test_empty_list_creates_workdir_without_files(self, manager: WorkdirManager) -> None:
+        ready = manager.prepare("ana", [])
 
-        assert listo.ruta.is_dir()
-        assert listo.input_files == []
-        assert list(listo.ruta.iterdir()) == []
+        assert ready.dir_path.is_dir()
+        assert ready.input_files == []
+        assert list(ready.dir_path.iterdir()) == []
 
-    def test_sin_el_flag_rechaza_con_input_files_require_workdir(self, raiz: Path) -> None:
-        gestor = GestorDeWorkdirs(workspaces={"ana": raiz}, con_workdir=[])
-        _fichero(raiz, "a.md")
+    def test_without_flag_rejects_with_input_files_require_workdir(self, root: Path) -> None:
+        manager = WorkdirManager(workspaces={"ana": root}, with_workdir=[])
+        _file(root, "a.md")
 
         with pytest.raises(InputFilesRejected) as info:
-            gestor.preparar("ana", ["a.md"])
+            manager.prepare("ana", ["a.md"])
 
         assert info.value.reason == "input_files_require_workdir"
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
     # -- validación previa: nada se crea (REQ-BGW-12) -------------------------
 
-    def test_fuera_del_workspace_con_dotdot(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
+    def test_outside_workspace_with_dotdot(self, manager: WorkdirManager, root: Path) -> None:
         """REQ-BGW-12 S1."""
-        exc = _rechazo(gestor, ["../../etc/passwd"])
+        exc = _rejection(manager, ["../../etc/passwd"])
 
         assert exc.reason == "input_file_outside_workspace"
         assert exc.path == "../../etc/passwd"
         assert "../../etc/passwd" in str(exc)
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_ruta_absoluta_fuera_del_workspace(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path
+    def test_absolute_path_outside_workspace(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path
     ) -> None:
         """REQ-BGW-12 S4: la contención es SIEMPRE estricta (el gestor ni la recibe)."""
-        afuera = tmp_path / "secreto.txt"
-        afuera.write_text("credenciales")
+        outside = tmp_path / "secreto.txt"
+        outside.write_text("credenciales")
 
-        exc = _rechazo(gestor, [str(afuera)])
+        exc = _rejection(manager, [str(outside)])
 
         assert exc.reason == "input_file_outside_workspace"
-        assert exc.path == str(afuera)
-        assert not (raiz / "dwss").exists()
+        assert exc.path == str(outside)
+        assert not (root / "dwss").exists()
 
-    def test_symlink_dentro_que_apunta_afuera(
-        self, gestor: GestorDeWorkdirs, raiz: Path, tmp_path: Path
+    def test_inner_symlink_pointing_outside(
+        self, manager: WorkdirManager, root: Path, tmp_path: Path
     ) -> None:
         """REQ-BGW-12 S5: el symlink se resuelve ANTES de chequear la contención."""
-        afuera = tmp_path / "secreto.txt"
-        afuera.write_text("credenciales")
-        (raiz / "inocente.txt").symlink_to(afuera)
+        outside = tmp_path / "secreto.txt"
+        outside.write_text("credenciales")
+        (root / "inocente.txt").symlink_to(outside)
 
-        exc = _rechazo(gestor, ["inocente.txt"])
+        exc = _rejection(manager, ["inocente.txt"])
 
         assert exc.reason == "input_file_outside_workspace"
         assert exc.path == "inocente.txt"
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_fichero_inexistente(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
-        exc = _rechazo(gestor, ["notas/falta.md"])
+    def test_nonexistent_file(self, manager: WorkdirManager, root: Path) -> None:
+        exc = _rejection(manager, ["notas/falta.md"])
 
         assert exc.reason == "input_file_not_found"
         assert exc.path == "notas/falta.md"
         assert "notas/falta.md" in str(exc)
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_un_directorio_no_es_un_fichero(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
+    def test_directory_is_not_a_file(self, manager: WorkdirManager, root: Path) -> None:
         """REQ-BGW-12 S2."""
-        (raiz / "notas").mkdir()
+        (root / "notas").mkdir()
 
-        exc = _rechazo(gestor, ["notas"])
+        exc = _rejection(manager, ["notas"])
 
         assert exc.reason == "input_file_not_a_file"
         assert exc.path == "notas"
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_basenames_repetidos_en_carpetas_distintas(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_repeated_basenames_in_different_dirs(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """REQ-BGW-12 S3."""
-        _fichero(raiz, "a/x.md")
-        _fichero(raiz, "b/x.md")
+        _file(root, "a/x.md")
+        _file(root, "b/x.md")
 
-        exc = _rechazo(gestor, ["a/x.md", "b/x.md"])
+        exc = _rejection(manager, ["a/x.md", "b/x.md"])
 
         assert exc.reason == "input_file_name_collision"
         assert exc.path == "x.md"
         assert "x.md" in str(exc)
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_la_colision_ignora_mayusculas_porque_el_fs_puede_ser_case_insensitive(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_collision_ignores_case_because_fs_may_be_case_insensitive(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
-        _fichero(raiz, "a/x.md")
-        _fichero(raiz, "b/X.MD")
+        _file(root, "a/x.md")
+        _file(root, "b/X.MD")
 
-        assert _rechazo(gestor, ["a/x.md", "b/X.MD"]).reason == "input_file_name_collision"
+        assert _rejection(manager, ["a/x.md", "b/X.MD"]).reason == "input_file_name_collision"
 
-    def test_el_mismo_fichero_dos_veces_es_una_colision(
-        self, gestor: GestorDeWorkdirs, raiz: Path
-    ) -> None:
-        _fichero(raiz, "a.md")
+    def test_same_file_twice_is_a_collision(self, manager: WorkdirManager, root: Path) -> None:
+        _file(root, "a.md")
 
-        assert _rechazo(gestor, ["a.md", "./a.md"]).reason == "input_file_name_collision"
+        assert _rejection(manager, ["a.md", "./a.md"]).reason == "input_file_name_collision"
 
-    def test_mas_de_20_ficheros(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
-        nombres = [f"f{i:02d}.txt" for i in range(21)]
-        for n in nombres:
-            _fichero(raiz, n)
+    def test_more_than_20_files(self, manager: WorkdirManager, root: Path) -> None:
+        names = [f"f{i:02d}.txt" for i in range(21)]
+        for n in names:
+            _file(root, n)
 
-        exc = _rechazo(gestor, nombres)
+        exc = _rejection(manager, names)
 
         assert exc.reason == "input_files_too_many"
         assert "21" in str(exc) and "20" in str(exc)
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_exactamente_20_ficheros_se_aceptan(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
-        nombres = [f"f{i:02d}.txt" for i in range(20)]
-        for n in nombres:
-            _fichero(raiz, n)
+    def test_exactly_20_files_are_accepted(self, manager: WorkdirManager, root: Path) -> None:
+        names = [f"f{i:02d}.txt" for i in range(20)]
+        for n in names:
+            _file(root, n)
 
-        listo = gestor.preparar("ana", nombres)
+        ready = manager.prepare("ana", names)
 
-        assert listo.input_files == nombres
+        assert ready.input_files == names
 
-    def test_un_fichero_mayor_a_50_mib(self, gestor: GestorDeWorkdirs, raiz: Path) -> None:
+    def test_file_larger_than_50_mib(self, manager: WorkdirManager, root: Path) -> None:
         """Con el tope REAL: un fichero disperso de 50 MiB + 1 byte (no ocupa disco)."""
-        grande = raiz / "grande.bin"
-        with grande.open("wb") as fh:
+        large = root / "grande.bin"
+        with large.open("wb") as fh:
             fh.truncate(MAX_INPUT_BYTES + 1)
 
-        exc = _rechazo(gestor, ["grande.bin"])
+        exc = _rejection(manager, ["grande.bin"])
 
         assert exc.reason == "input_files_too_large"
         assert "50" in str(exc)
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
-    def test_el_tope_de_tamano_es_sobre_la_suma_y_el_limite_es_inclusivo(
-        self, gestor: GestorDeWorkdirs, raiz: Path, monkeypatch: pytest.MonkeyPatch
+    def test_size_cap_is_on_the_sum_and_limit_is_inclusive(
+        self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(workdirs, "MAX_INPUT_BYTES", 10)
-        _fichero(raiz, "a.txt", "12345")
-        _fichero(raiz, "b.txt", "12345")
-        _fichero(raiz, "c.txt", "123456")
+        _file(root, "a.txt", "12345")
+        _file(root, "b.txt", "12345")
+        _file(root, "c.txt", "123456")
 
-        listo = gestor.preparar("ana", ["a.txt", "b.txt"])  # 10 bytes: justo en el tope
-        assert listo.input_files == ["a.txt", "b.txt"]
+        ready = manager.prepare("ana", ["a.txt", "b.txt"])  # 10 bytes: justo en el tope
+        assert ready.input_files == ["a.txt", "b.txt"]
 
-        assert _rechazo(gestor, ["a.txt", "c.txt"]).reason == "input_files_too_large"  # 11 bytes
+        assert _rejection(manager, ["a.txt", "c.txt"]).reason == "input_files_too_large"  # 11 bytes
 
-    def test_un_error_en_el_segundo_fichero_no_deja_nada_creado(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_error_in_second_file_leaves_nothing_created(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """Se valida TODO antes de crear: el primero (válido) no deja un dir huérfano."""
-        _fichero(raiz, "bueno.md")
+        _file(root, "bueno.md")
 
-        exc = _rechazo(gestor, ["bueno.md", "../fuera.md"])
+        exc = _rejection(manager, ["bueno.md", "../fuera.md"])
 
         assert exc.reason == "input_file_outside_workspace"
-        assert not (raiz / "dwss").exists()
+        assert not (root / "dwss").exists()
 
     # -- crear y copiar, con rollback (REQ-BGW-13) -----------------------------
 
-    def test_dwss_no_escribible_con_insumos_rechaza_y_no_deja_nada(
-        self, gestor: GestorDeWorkdirs, raiz: Path
+    def test_unwritable_dwss_with_inputs_rejects_and_leaves_nothing(
+        self, manager: WorkdirManager, root: Path
     ) -> None:
         """REQ-BGW-13 S3."""
-        _fichero(raiz, "a.md")
-        (raiz / "dwss").write_text("no soy un directorio")
+        _file(root, "a.md")
+        (root / "dwss").write_text("no soy un directorio")
 
-        exc = _rechazo(gestor, ["a.md"])
+        exc = _rejection(manager, ["a.md"])
 
         assert exc.reason == "input_files_workdir_unavailable"
-        assert (raiz / "dwss").read_text() == "no soy un directorio"
+        assert (root / "dwss").read_text() == "no soy un directorio"
 
-    def test_un_fichero_que_desaparece_entre_validar_y_copiar_borra_el_workdir(
-        self, gestor: GestorDeWorkdirs, raiz: Path, monkeypatch: pytest.MonkeyPatch
+    def test_file_vanishing_between_validate_and_copy_deletes_workdir(
+        self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """REQ-BGW-13 S2: el 2º fichero desaparece → rollback, sin task."""
-        _fichero(raiz, "a.md")
-        segundo = _fichero(raiz, "b.md")
+        _file(root, "a.md")
+        second = _file(root, "b.md")
         real = shutil.copy2
-        llamadas: list[Path] = []
+        calls: list[Path] = []
 
-        def copia_con_carrera(src, dst, *a, **k):
-            llamadas.append(Path(src))
-            if len(llamadas) == 2:
+        def copy_with_race(src, dst, *a, **k):
+            calls.append(Path(src))
+            if len(calls) == 2:
                 Path(src).unlink()  # otro proceso lo borró justo antes de copiarlo
             return real(src, dst, *a, **k)
 
-        monkeypatch.setattr(workdirs.shutil, "copy2", copia_con_carrera)
+        monkeypatch.setattr(workdirs.shutil, "copy2", copy_with_race)
 
-        exc = _rechazo(gestor, ["a.md", "b.md"])
+        exc = _rejection(manager, ["a.md", "b.md"])
 
         assert exc.reason == "input_file_copy_failed"
         assert exc.path == "b.md"
         assert "b.md" in str(exc)
-        assert len(llamadas) == 2
-        assert not segundo.exists()
+        assert len(calls) == 2
+        assert not second.exists()
         # el workdir y el primer fichero ya copiado se eliminaron
-        assert list((raiz / "dwss").iterdir()) == []
+        assert list((root / "dwss").iterdir()) == []
 
-    def test_el_rollback_pasa_por_la_compuerta_y_no_toca_los_originales(
-        self, gestor: GestorDeWorkdirs, raiz: Path, monkeypatch: pytest.MonkeyPatch
+    def test_rollback_goes_through_gate_and_does_not_touch_originals(
+        self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        original = _fichero(raiz, "a.md", "intacto")
+        original = _file(root, "a.md", "intacto")
 
-        def explota(*_a, **_k):
+        def blows_up(*_a, **_k):
             raise PermissionError("disco de solo lectura")
 
-        monkeypatch.setattr(workdirs.shutil, "copy2", explota)
+        monkeypatch.setattr(workdirs.shutil, "copy2", blows_up)
 
-        exc = _rechazo(gestor, ["a.md"])
+        exc = _rejection(manager, ["a.md"])
 
         assert exc.reason == "input_file_copy_failed"
         assert original.read_text() == "intacto"
-        assert list((raiz / "dwss").iterdir()) == []
+        assert list((root / "dwss").iterdir()) == []

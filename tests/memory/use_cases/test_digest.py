@@ -18,7 +18,7 @@ def _make_entry(content: str, tags: list[str], created_at: datetime) -> MemoryEn
     )
 
 
-def test_render_incluye_cabecera_nueva_y_una_linea_por_recuerdo(mock_memory):
+def test_render_includes_new_header_and_one_line_per_memory(mock_memory):
     cfg = MemorySettings(digest_size=3)
     writer = DigestWriter(mock_memory, agent_id="test", settings=cfg)
 
@@ -39,7 +39,7 @@ def test_render_incluye_cabecera_nueva_y_una_linea_por_recuerdo(mock_memory):
     assert lines[4] == "- [2026-04-08] Usa LazyVim"
 
 
-def test_render_sin_recuerdos_produce_solo_cabecera(mock_memory):
+def test_render_without_memories_produces_only_header(mock_memory):
     cfg = MemorySettings(digest_size=3)
     writer = DigestWriter(mock_memory, agent_id="test", settings=cfg)
 
@@ -51,7 +51,7 @@ def test_render_sin_recuerdos_produce_solo_cabecera(mock_memory):
     assert "- [" not in markdown
 
 
-async def test_write_crea_directorios_y_escribe_el_scope_correcto(mock_memory, tmp_path):
+async def test_write_creates_dirs_and_writes_correct_scope(mock_memory, tmp_path):
     template = tmp_path / "mem" / "digest_{channel}_{chat_id}.md"
     cfg = MemorySettings(digest_size=5, digest_template=str(template))
     entry = _make_entry("Le gusta Python", ["tech"], datetime(2026, 4, 9, tzinfo=timezone.utc))
@@ -68,7 +68,7 @@ async def test_write_crea_directorios_y_escribe_el_scope_correcto(mock_memory, t
     assert "Le gusta Python" in content
 
 
-async def test_write_respeta_digest_size_y_filtra_por_agente_y_scope(mock_memory, tmp_path):
+async def test_write_respects_digest_size_and_filters_by_agent_and_scope(mock_memory, tmp_path):
     template = tmp_path / "mem" / "digest_{channel}_{chat_id}.md"
     cfg = MemorySettings(digest_size=7, digest_template=str(template))
     mock_memory.get_recent.return_value = []
@@ -84,7 +84,7 @@ async def test_write_respeta_digest_size_y_filtra_por_agente_y_scope(mock_memory
     )
 
 
-async def test_write_no_propaga_si_get_recent_lanza(mock_memory, tmp_path):
+async def test_write_does_not_propagate_if_get_recent_raises(mock_memory, tmp_path):
     template = tmp_path / "mem" / "digest_{channel}_{chat_id}.md"
     cfg = MemorySettings(digest_size=3, digest_template=str(template))
     mock_memory.get_recent.side_effect = RuntimeError("DB caída")
@@ -96,7 +96,7 @@ async def test_write_no_propaga_si_get_recent_lanza(mock_memory, tmp_path):
     assert not cfg.resolved_digest_path("test", "telegram", "-1001").exists()
 
 
-async def test_write_no_propaga_si_el_path_no_es_escribible(mock_memory, tmp_path, monkeypatch):
+async def test_write_does_not_propagate_if_path_not_writable(mock_memory, tmp_path, monkeypatch):
     template = tmp_path / "mem" / "digest_{channel}_{chat_id}.md"
     cfg = MemorySettings(digest_size=3, digest_template=str(template))
     mock_memory.get_recent.return_value = []

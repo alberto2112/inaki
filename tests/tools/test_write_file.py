@@ -24,7 +24,7 @@ def _payload(result) -> dict:
 # -----------------------------
 
 
-async def test_sin_modo_crea_fichero_nuevo(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_without_mode_creates_file_new(tool: WriteFileTool, tmp_path: Path) -> None:
     result = await tool.execute(file_path="nuevo.txt", content="hola")
 
     assert result.success is True
@@ -32,7 +32,7 @@ async def test_sin_modo_crea_fichero_nuevo(tool: WriteFileTool, tmp_path: Path) 
     assert (tmp_path / "nuevo.txt").read_text() == "hola"
 
 
-async def test_sin_modo_sobre_fichero_vacio_lo_trata_como_create(
+async def test_without_mode_on_file_empty_treats_as_create(
     tool: WriteFileTool, tmp_path: Path
 ) -> None:
     f = tmp_path / "vacio.txt"
@@ -44,9 +44,7 @@ async def test_sin_modo_sobre_fichero_vacio_lo_trata_como_create(
     assert f.read_text() == "hola"
 
 
-async def test_sin_modo_sobre_fichero_con_contenido_falla(
-    tool: WriteFileTool, tmp_path: Path
-) -> None:
+async def test_without_mode_on_file_with_content_fails(tool: WriteFileTool, tmp_path: Path) -> None:
     """El bug histórico: sin modo, el fichero actualizado se pegaba al viejo (duplicado)."""
     f = tmp_path / "doc.md"
     f.write_text("linea vieja\n", encoding="utf-8")
@@ -68,7 +66,7 @@ async def test_sin_modo_sobre_fichero_con_contenido_falla(
 # -----------------------------
 
 
-async def test_overwrite_reemplaza_todo(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_overwrite_replaces_all(tool: WriteFileTool, tmp_path: Path) -> None:
     f = tmp_path / "doc.md"
     f.write_text("viejo\n", encoding="utf-8")
 
@@ -78,7 +76,7 @@ async def test_overwrite_reemplaza_todo(tool: WriteFileTool, tmp_path: Path) -> 
     assert f.read_text() == "nuevo"
 
 
-async def test_append_conserva_lo_anterior(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_append_keeps_previous(tool: WriteFileTool, tmp_path: Path) -> None:
     f = tmp_path / "log.txt"
     f.write_text("linea 1", encoding="utf-8")
 
@@ -88,7 +86,7 @@ async def test_append_conserva_lo_anterior(tool: WriteFileTool, tmp_path: Path) 
     assert f.read_text() == "linea 1\nlinea 2"
 
 
-async def test_append_sobre_fichero_inexistente_no_agrega_newline(
+async def test_append_on_file_nonexistent_no_adds_newline(
     tool: WriteFileTool, tmp_path: Path
 ) -> None:
     result = await tool.execute(file_path="log.txt", content="linea 1", mode="append")
@@ -97,9 +95,7 @@ async def test_append_sobre_fichero_inexistente_no_agrega_newline(
     assert (tmp_path / "log.txt").read_text() == "linea 1"
 
 
-async def test_create_sobre_fichero_con_contenido_falla(
-    tool: WriteFileTool, tmp_path: Path
-) -> None:
+async def test_create_on_file_with_content_fails(tool: WriteFileTool, tmp_path: Path) -> None:
     f = tmp_path / "doc.md"
     f.write_text("ya existe\n", encoding="utf-8")
 
@@ -110,7 +106,7 @@ async def test_create_sobre_fichero_con_contenido_falla(
     assert f.read_text() == "ya existe\n"
 
 
-async def test_modo_invalido_falla(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_mode_invalid_fails(tool: WriteFileTool, tmp_path: Path) -> None:
     result = await tool.execute(file_path="doc.md", content="x", mode="truncate")
 
     assert result.success is False
@@ -123,7 +119,7 @@ async def test_modo_invalido_falla(tool: WriteFileTool, tmp_path: Path) -> None:
 # -----------------------------
 
 
-async def test_overwrite_legacy_es_rechazado_sin_escribir(
+async def test_overwrite_legacy_is_rejected_without_write(
     tool: WriteFileTool, tmp_path: Path
 ) -> None:
     f = tmp_path / "doc.md"
@@ -136,9 +132,7 @@ async def test_overwrite_legacy_es_rechazado_sin_escribir(
     assert f.read_text() == "viejo\n"
 
 
-async def test_overwrite_legacy_false_tambien_es_rechazado(
-    tool: WriteFileTool, tmp_path: Path
-) -> None:
+async def test_overwrite_legacy_false_also_is_rejected(tool: WriteFileTool, tmp_path: Path) -> None:
     """`overwrite=False` era el default que causaba el append silencioso: no se interpreta."""
     f = tmp_path / "doc.md"
     f.write_text("viejo\n", encoding="utf-8")
@@ -154,7 +148,7 @@ async def test_overwrite_legacy_false_tambien_es_rechazado(
 # -----------------------------
 
 
-async def test_create_dirs_crea_padres(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_create_dirs_creates_parents(tool: WriteFileTool, tmp_path: Path) -> None:
     result = await tool.execute(
         file_path="a/b/c.txt", content="hola", create_dirs=True, mode="create"
     )
@@ -163,7 +157,9 @@ async def test_create_dirs_crea_padres(tool: WriteFileTool, tmp_path: Path) -> N
     assert (tmp_path / "a" / "b" / "c.txt").read_text() == "hola"
 
 
-async def test_sin_create_dirs_falla_si_falta_el_padre(tool: WriteFileTool, tmp_path: Path) -> None:
+async def test_without_create_dirs_fails_if_missing_parent(
+    tool: WriteFileTool, tmp_path: Path
+) -> None:
     result = await tool.execute(file_path="a/b/c.txt", content="hola", mode="create")
 
     assert result.success is False

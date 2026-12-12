@@ -14,12 +14,12 @@ from zoneinfo import ZoneInfo
 from inaki.config.schema import UserConfig
 
 
-def test_default_sin_bloque_user_resuelve_una_zona_valida() -> None:
+def test_default_without_user_block_resolves_valid_zone() -> None:
     cfg = UserConfig()
 
     assert cfg.timezone != ""
     ZoneInfo(cfg.timezone)  # no lanza: es una zona IANA real
 
 
-def test_default_y_vacio_explicito_resuelven_igual() -> None:
+def test_default_and_explicit_empty_resolve_same() -> None:
     assert UserConfig().timezone == UserConfig(timezone="").timezone

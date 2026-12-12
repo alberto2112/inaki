@@ -62,17 +62,17 @@ def _run_cli(mock_client, inputs: list[str], agent_id: str = "dev") -> tuple[str
 # ---------------------------------------------------------------------------
 
 
-def test_run_cli_genera_uuid_unico_por_llamada(mock_client: MagicMock) -> None:
+def test_run_cli_generates_uuid_single_per_call(mock_client: MagicMock) -> None:
     """Cada invocación de run_cli genera un session_id UUID distinto."""
     from inaki.channels.cli.runner import run_cli
 
-    capturados: list[str] = []
+    captured: list[str] = []
 
-    def capturar_session_id(agent_id, session_id, mensaje):
-        capturados.append(session_id)
+    def capture_session_id(agent_id, session_id, message):
+        captured.append(session_id)
         return ChatTurnResult(reply="resp")
 
-    mock_client.chat_turn.side_effect = capturar_session_id
+    mock_client.chat_turn.side_effect = capture_session_id
 
     with patch("builtins.input", side_effect=["hola", "/exit"]):
         run_cli(mock_client, "dev")
@@ -80,12 +80,12 @@ def test_run_cli_genera_uuid_unico_por_llamada(mock_client: MagicMock) -> None:
     with patch("builtins.input", side_effect=["hola2", "/exit"]):
         run_cli(mock_client, "dev")
 
-    assert len(capturados) == 2
+    assert len(captured) == 2
     # Ambos son UUIDs válidos
-    for s in capturados:
+    for s in captured:
         uuid.UUID(s)  # lanza ValueError si no es UUID válido
     # Son distintos
-    assert capturados[0] != capturados[1]
+    assert captured[0] != captured[1]
 
 
 # ---------------------------------------------------------------------------
@@ -93,7 +93,7 @@ def test_run_cli_genera_uuid_unico_por_llamada(mock_client: MagicMock) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_exit_termina_loop_sin_llamar_al_client(mock_client: MagicMock) -> None:
+def test_exit_ends_loop_without_calling_client(mock_client: MagicMock) -> None:
     """/exit termina el loop sin llamar a chat_turn."""
     from inaki.channels.cli.runner import run_cli
 
@@ -103,7 +103,7 @@ def test_exit_termina_loop_sin_llamar_al_client(mock_client: MagicMock) -> None:
     mock_client.chat_turn.assert_not_called()
 
 
-def test_quit_termina_loop_sin_llamar_al_client(mock_client: MagicMock) -> None:
+def test_quit_ends_loop_without_calling_client(mock_client: MagicMock) -> None:
     """/quit termina el loop sin llamar a chat_turn."""
     from inaki.channels.cli.runner import run_cli
 
@@ -113,7 +113,7 @@ def test_quit_termina_loop_sin_llamar_al_client(mock_client: MagicMock) -> None:
     mock_client.chat_turn.assert_not_called()
 
 
-def test_eof_termina_loop_sin_llamar_al_client(mock_client: MagicMock) -> None:
+def test_eof_ends_loop_without_calling_client(mock_client: MagicMock) -> None:
     """EOFError (pipe cerrado) termina el loop limpiamente."""
     from inaki.channels.cli.runner import run_cli
 
@@ -138,7 +138,7 @@ def test_clear_llama_chat_clear(mock_client: MagicMock) -> None:
     mock_client.chat_clear.assert_called_once_with("dev")
 
 
-def test_clear_imprime_confirmacion(mock_client: MagicMock, capsys) -> None:
+def test_clear_prints_confirmation(mock_client: MagicMock, capsys) -> None:
     """/clear imprime 'Historial limpiado.' tras ejecutar la operación."""
     from inaki.channels.cli.runner import run_cli
 
@@ -154,7 +154,7 @@ def test_clear_imprime_confirmacion(mock_client: MagicMock, capsys) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mensaje_normal_llama_chat_turn(mock_client: MagicMock) -> None:
+def test_message_normal_calls_chat_turn(mock_client: MagicMock) -> None:
     """Mensaje normal llama client.chat_turn con agent_id, session_id y texto."""
     from inaki.channels.cli.runner import run_cli
 
@@ -168,7 +168,7 @@ def test_mensaje_normal_llama_chat_turn(mock_client: MagicMock) -> None:
     assert args[2] == "hola daemon"  # mensaje
 
 
-def test_mensaje_normal_imprime_respuesta(mock_client: MagicMock, capsys) -> None:
+def test_message_normal_prints_response(mock_client: MagicMock, capsys) -> None:
     """Mensaje normal imprime la respuesta del agente."""
     from inaki.channels.cli.runner import run_cli
 
@@ -181,7 +181,7 @@ def test_mensaje_normal_imprime_respuesta(mock_client: MagicMock, capsys) -> Non
     assert "Respuesta de prueba" in captured.out
 
 
-def test_input_vacio_no_llama_al_client(mock_client: MagicMock) -> None:
+def test_input_empty_does_not_call_client(mock_client: MagicMock) -> None:
     """Línea en blanco no llama a chat_turn."""
     from inaki.channels.cli.runner import run_cli
 
@@ -196,7 +196,7 @@ def test_input_vacio_no_llama_al_client(mock_client: MagicMock) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_daemon_not_running_termina_loop(mock_client: MagicMock, capsys) -> None:
+def test_daemon_not_running_ends_loop(mock_client: MagicMock, capsys) -> None:
     """DaemonNotRunningError en turno → imprime error y sale del loop (fatal)."""
     from inaki.channels.cli.runner import run_cli
 
@@ -212,7 +212,7 @@ def test_daemon_not_running_termina_loop(mock_client: MagicMock, capsys) -> None
     assert "daemon" in captured.out.lower() or "corriendo" in captured.out.lower()
 
 
-def test_daemon_timeout_continua_loop(mock_client: MagicMock, capsys) -> None:
+def test_daemon_timeout_continues_loop(mock_client: MagicMock, capsys) -> None:
     """DaemonTimeoutError en turno → imprime mensaje y continúa el loop (transient)."""
     from inaki.channels.cli.runner import run_cli
 
@@ -233,7 +233,7 @@ def test_daemon_timeout_continua_loop(mock_client: MagicMock, capsys) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_keyboard_interrupt_sale_limpiamente(mock_client: MagicMock) -> None:
+def test_keyboard_interrupt_exits_cleanly(mock_client: MagicMock) -> None:
     """KeyboardInterrupt (Ctrl+C) → salida limpia sin excepción ni traceback."""
     from inaki.channels.cli.runner import run_cli
 
@@ -244,7 +244,7 @@ def test_keyboard_interrupt_sale_limpiamente(mock_client: MagicMock) -> None:
     mock_client.chat_turn.assert_not_called()
 
 
-def test_keyboard_interrupt_durante_turno_sale_limpiamente(mock_client: MagicMock) -> None:
+def test_keyboard_interrupt_during_turn_exits_cleanly(mock_client: MagicMock) -> None:
     """KeyboardInterrupt mientras se espera respuesta → salida limpia."""
     from inaki.channels.cli.runner import run_cli
 
@@ -260,7 +260,7 @@ def test_keyboard_interrupt_durante_turno_sale_limpiamente(mock_client: MagicMoc
 # ---------------------------------------------------------------------------
 
 
-def test_agents_llama_list_agents_y_muestra_resultado(mock_client: MagicMock, capsys) -> None:
+def test_agents_calls_list_agents_and_shows_result(mock_client: MagicMock, capsys) -> None:
     """/agents llama client.list_agents() y muestra los agentes disponibles."""
     from inaki.channels.cli.runner import run_cli
 
@@ -275,7 +275,7 @@ def test_agents_llama_list_agents_y_muestra_resultado(mock_client: MagicMock, ca
     assert "general" in captured.out
 
 
-def test_agents_maneja_error_de_conexion(mock_client: MagicMock, capsys) -> None:
+def test_agents_handles_error_connection(mock_client: MagicMock, capsys) -> None:
     """/agents con daemon no disponible → imprime error, el loop continúa y procesa el siguiente input."""
     from inaki.channels.cli.runner import run_cli
     from inaki.shared.errors import DaemonNotRunningError

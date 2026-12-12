@@ -62,7 +62,7 @@ def _fake_response(text: str = "Una plaza con árboles y personas.") -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_provider_name_expuesto() -> None:
+def test_provider_name_exposed() -> None:
     assert PROVIDER_NAME == "openai"
 
 
@@ -71,12 +71,12 @@ def test_provider_name_expuesto() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_init_almacena_config_sin_http() -> None:
+def test_init_stores_config_without_http() -> None:
     adapter = _adapter()
     assert adapter is not None
 
 
-def test_init_con_prompt_template_custom() -> None:
+def test_init_with_prompt_template_custom() -> None:
     adapter = _adapter(prompt_template="Describí brevemente.")
     assert adapter is not None
 
@@ -87,7 +87,7 @@ def test_init_con_prompt_template_custom() -> None:
 
 
 @respx.mock
-async def test_describe_image_envia_payload_correcto() -> None:
+async def test_describe_image_sends_correct_payload() -> None:
     """Valida estructura body: model, messages con content text + image_url base64."""
     route = respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response()))
     adapter = _adapter()
@@ -112,17 +112,17 @@ async def test_describe_image_envia_payload_correcto() -> None:
     # messages[1]: user con la imagen
     assert messages[1]["role"] == "user"
     content = messages[1]["content"]
-    tipos = [bloque["type"] for bloque in content]
-    assert "image_url" in tipos
-    assert "text" not in tipos
+    kinds = [block["type"] for block in content]
+    assert "image_url" in kinds
+    assert "text" not in kinds
 
-    bloque_imagen = next(b for b in content if b["type"] == "image_url")
-    url = bloque_imagen["image_url"]["url"]
+    image_block = next(b for b in content if b["type"] == "image_url")
+    url = image_block["image_url"]["url"]
     assert url == f"data:image/jpeg;base64,{FAKE_B64}"
 
 
 @respx.mock
-async def test_data_url_usa_el_media_type_de_los_bytes() -> None:
+async def test_data_url_uses_bytes_media_type() -> None:
     """Un PNG viaja como data:image/png — el helper compat también lo usa Groq."""
     import json
 
@@ -137,7 +137,7 @@ async def test_data_url_usa_el_media_type_de_los_bytes() -> None:
 
 
 @respx.mock
-async def test_describe_image_headers_correctos() -> None:
+async def test_describe_image_correct_headers() -> None:
     """Valida headers: Authorization Bearer y Content-Type."""
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response("escena")))
     adapter = _adapter()
@@ -150,14 +150,14 @@ async def test_describe_image_headers_correctos() -> None:
 
 
 @respx.mock
-async def test_describe_image_retorna_texto_de_respuesta() -> None:
-    texto_esperado = "Un mercado concurrido con puestos de verduras."
-    respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response(texto_esperado)))
+async def test_describe_image_returns_text_response() -> None:
+    expected_text = "Un mercado concurrido con puestos de verduras."
+    respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response(expected_text)))
     adapter = _adapter()
 
     result = await adapter.describe_image(FAKE_IMAGE)
 
-    assert result == texto_esperado
+    assert result == expected_text
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +166,7 @@ async def test_describe_image_retorna_texto_de_respuesta() -> None:
 
 
 @respx.mock
-async def test_http_401_lanza_scene_description_error() -> None:
+async def test_http_401_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(
         return_value=httpx.Response(401, json={"error": {"message": "Unauthorized"}})
     )
@@ -177,7 +177,7 @@ async def test_http_401_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_http_500_lanza_scene_description_error() -> None:
+async def test_http_500_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(500))
     adapter = _adapter()
 
@@ -191,7 +191,7 @@ async def test_http_500_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_timeout_lanza_scene_description_error() -> None:
+async def test_timeout_raises_scene_description_error() -> None:
     respx.post(ENDPOINT).mock(side_effect=httpx.TimeoutException("timed out"))
     adapter = _adapter()
 
@@ -205,7 +205,7 @@ async def test_timeout_lanza_scene_description_error() -> None:
 
 
 @respx.mock
-async def test_prompt_argumento_tiene_prioridad_sobre_template() -> None:
+async def test_prompt_argument_takes_priority_over_template() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response()))
     adapter = _adapter(prompt_template="Template: describí.")
 
@@ -218,7 +218,7 @@ async def test_prompt_argumento_tiene_prioridad_sobre_template() -> None:
 
 
 @respx.mock
-async def test_prompt_template_se_usa_si_no_hay_argumento() -> None:
+async def test_prompt_template_used_if_no_argument() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response()))
     adapter = _adapter(prompt_template="Template: describí la imagen.")
 
@@ -231,7 +231,7 @@ async def test_prompt_template_se_usa_si_no_hay_argumento() -> None:
 
 
 @respx.mock
-async def test_prompt_default_en_espanol_cuando_no_hay_nada() -> None:
+async def test_default_prompt_in_spanish_when_nothing_given() -> None:
     respx.post(ENDPOINT).mock(return_value=httpx.Response(200, json=_fake_response()))
     adapter = _adapter()
 

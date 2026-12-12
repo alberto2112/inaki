@@ -15,27 +15,27 @@ from pathlib import Path
 from typing import Any
 
 from inaki.config.adapters.yaml_repository import YamlRepository
-from inaki.config.boundary import errores_del_operador
+from inaki.config.boundary import operator_errors
 from inaki.config.home import get_inaki_home
 from inaki.config.introspection import (
-    CampoDelSchema,
-    campos_del_schema,
-    defaults_del_schema,
-    paths_fijos_en_runtime,
-    paths_secretos,
+    SchemaField,
+    schema_fields,
+    schema_defaults,
+    paths_fixed_at_runtime,
+    secret_paths,
 )
 from inaki.config.merge import deep_merge
-from inaki.config.ports import ISolicitanteDeReload
-from inaki.config.runtime_overrides import OverridesDeRuntime
+from inaki.config.ports import IReloadRequester
+from inaki.config.runtime_overrides import RuntimeOverrides
 from inaki.config.schema import AgentConfig, GlobalConfig
-from inaki.config.tools.config_tool import ConfigTool, EscrituraDeConfig
+from inaki.config.tools.config_tool import ConfigTool, ConfigWrite
 from inaki.config.use_cases.apply_changes import ApplyConfigChangesUseCase
 from inaki.config.use_cases.manage_agents import ManageAgentsUseCase
 from inaki.config.use_cases.manage_providers import ManageProvidersUseCase
 from inaki.config.use_cases.runtime_config import RuntimeConfigUseCase
 from inaki.config.use_cases.runtime_overrides import (
-    ConstruccionRechazadaError,
-    GestionarOverridesUseCase,
+    ConstructionRejectedError,
+    ManageOverridesUseCase,
 )
 from inaki.config.use_cases.show_effective import ShowEffectiveConfigUseCase
 from inaki.shared.channel_context import ChannelContext
@@ -52,8 +52,8 @@ class ConfigWeb:
 
     show: ShowEffectiveConfigUseCase
     apply: ApplyConfigChangesUseCase
-    schema: list[CampoDelSchema]
-    agentes: Callable[[], tuple[list[str], list[str]]]
+    schema: list[SchemaField]
+    agents: Callable[[], tuple[list[str], list[str]]]
     """``() -> (agentes regulares, sub-agentes)``, leídos de disco en cada llamada."""
     manage_agents: ManageAgentsUseCase
     manage_providers: ManageProvidersUseCase
@@ -62,7 +62,7 @@ class ConfigWeb:
 
 
 def build_config_web(*, daemon: bool) -> ConfigWeb:
-    """La UI edita SOLO lo que arranca: ``validar`` es el loader del arranque entero
+    """La UI edita SOLO lo que arranca: ``validate`` es el loader del arranque entero
     (global + todos los agentes + unicidad de canal), y el use case deshace la
     escritura si lo rechaza (``borde-de-config``: una vista que no valida con el
     mismo loader puede decir "todo bien" sobre lo que no arranca)."""
@@ -72,19 +72,19 @@ def build_config_web(*, daemon: bool) -> ConfigWeb:
     config_dir, agents_dir = home / "config", home / "agents"
     repo = YamlRepository(config_dir=config_dir, agents_dir=agents_dir)
 
-    def validar() -> None:
+    def validate() -> None:
         _, global_raw = load_global_config(config_dir)
         AgentRegistry(agents_dir, global_raw)
 
     return ConfigWeb(
         show=ShowEffectiveConfigUseCase(
-            repo=repo, defaults=defaults_del_schema(), paths_secretos=paths_secretos()
+            repo=repo, defaults=schema_defaults(), secret_paths=secret_paths()
         ),
-        apply=ApplyConfigChangesUseCase(repo, validar),
-        schema=campos_del_schema(),
-        agentes=lambda: (repo.list_agents(), repo.list_sub_agents()),
-        manage_agents=ManageAgentsUseCase(repo, validar),
-        manage_providers=ManageProvidersUseCase(repo, validar),
+        apply=ApplyConfigChangesUseCase(repo, validate),
+        schema=schema_fields(),
+        agents=lambda: (repo.list_agents(), repo.list_sub_agents()),
+        manage_agents=ManageAgentsUseCase(repo, validate),
+        manage_providers=ManageProvidersUseCase(repo, validate),
         daemon=daemon,
     )
 
@@ -92,12 +92,12 @@ def build_config_web(*, daemon: bool) -> ConfigWeb:
 def build_config_tool(
     global_cfg: GlobalConfig,
     agent_cfg: AgentConfig,
-    overrides: OverridesDeRuntime | None = None,
+    overrides: RuntimeOverrides | None = None,
     *,
-    reloader: ISolicitanteDeReload | None = None,
-    verificar_construccion: Callable[[GlobalConfig, list[AgentConfig]], None] | None = None,
+    reloader: IReloadRequester | None = None,
+    verify_construction: Callable[[GlobalConfig, list[AgentConfig]], None] | None = None,
     get_channel_context: Callable[[], ChannelContext | None] | None = None,
-    tiene_outbound: Callable[[str], bool] | None = None,
+    has_outbound: Callable[[str], bool] | None = None,
     config_dir: Path | None = None,
     agents_dir: Path | None = None,
 ) -> ConfigTool:
@@ -120,103 +120,103 @@ def build_config_tool(
     dependencias de escritura son obligatorias: degradar a solo lectura en silencio
     escondería un wiring incompleto.
 
-    ``set`` valida con ``validar``: el carril del arranque entero (``load_global_config`` +
+    ``set`` valida con ``validate``: el carril del arranque entero (``load_global_config`` +
     el ``AgentRegistry`` de TODOS los agentes —un override global que rompa a otro agente se
-    rechaza— con la capa candidata aplicada) y después ``verificar_construccion``. Esa segunda
+    rechaza— con la capa candidata aplicada) y después ``verify_construction``. Esa segunda
     etapa la arma el composition root con las factories de LLM y embedding (``config`` no
     puede importarlas) y la recibe inyectada. Un fallo de la etapa 2 sale como
-    ``ConstruccionRechazadaError`` para que el rechazo diga que fue el adapter y no el
+    ``ConstructionRejectedError`` para que el rechazo diga que fue el adapter y no el
     schema. Lo que ni el loader ni la verificación ven (transcripción, fuentes de knowledge,
     arranque de un canal) falla recién al reconstruir el daemon: ese fallo sale con exit 1 y
     pierde los overrides.
 
     ``config_dir``/``agents_dir`` salen del home de la instancia salvo que se pasen.
     """
-    en_memoria = deep_merge(global_cfg.model_dump(), agent_cfg.model_dump())
-    lectura = RuntimeConfigUseCase(
-        config_en_memoria=en_memoria,
-        origenes=_origenes_de_config(agent_cfg.id),
-        paths_secretos=paths_secretos(),
+    in_memory = deep_merge(global_cfg.model_dump(), agent_cfg.model_dump())
+    reading = RuntimeConfigUseCase(
+        in_memory_config=in_memory,
+        sources=_config_origins(agent_cfg.id),
+        secret_paths=secret_paths(),
         paths_runtime=overrides.paths_runtime(agent_cfg.id) if overrides else frozenset(),
     )
     if reloader is None:
-        return ConfigTool(lectura)
+        return ConfigTool(reading)
 
-    faltantes = [
-        nombre
-        for nombre, valor in (
+    missing = [
+        name
+        for name, value in (
             ("overrides", overrides),
-            ("verificar_construccion", verificar_construccion),
+            ("verify_construction", verify_construction),
             ("get_channel_context", get_channel_context),
-            ("tiene_outbound", tiene_outbound),
+            ("has_outbound", has_outbound),
         )
-        if valor is None
+        if value is None
     ]
-    if faltantes:
+    if missing:
         raise ValueError(
             f"La operación 'set' de la tool config (agente '{agent_cfg.id}') recibió un "
-            f"reloader pero le faltan: {', '.join(faltantes)}."
+            f"reloader pero le faltan: {', '.join(missing)}."
         )
-    assert overrides is not None and verificar_construccion is not None
-    assert get_channel_context is not None and tiene_outbound is not None
+    assert overrides is not None and verify_construction is not None
+    assert get_channel_context is not None and has_outbound is not None
     return ConfigTool(
-        lectura,
-        escritura=EscrituraDeConfig(
-            uc=_gestionar_overrides(
+        reading,
+        write=ConfigWrite(
+            uc=_manage_overrides(
                 agent_cfg.id,
                 overrides,
                 reloader,
-                verificar_construccion,
+                verify_construction,
                 config_dir=config_dir,
                 agents_dir=agents_dir,
             ),
             get_channel_context=get_channel_context,
-            tiene_outbound=tiene_outbound,
+            has_outbound=has_outbound,
         ),
     )
 
 
-def _gestionar_overrides(
+def _manage_overrides(
     agent_id: str,
-    overrides: OverridesDeRuntime,
-    reloader: ISolicitanteDeReload,
-    verificar_construccion: Callable[[GlobalConfig, list[AgentConfig]], None],
+    overrides: RuntimeOverrides,
+    reloader: IReloadRequester,
+    verify_construction: Callable[[GlobalConfig, list[AgentConfig]], None],
     *,
     config_dir: Path | None,
     agents_dir: Path | None,
-) -> GestionarOverridesUseCase:
+) -> ManageOverridesUseCase:
     from inaki.config.loader import AgentRegistry, load_global_config
 
     home = get_inaki_home()
     config_dir = config_dir or home / "config"
     agents_dir = agents_dir or home / "agents"
 
-    def validar(candidato: OverridesDeRuntime) -> dict[str, Any]:
-        global_cfg, global_raw = load_global_config(config_dir, runtime=candidato.capa_global())
+    def validate(candidate: RuntimeOverrides) -> dict[str, Any]:
+        global_cfg, global_raw = load_global_config(config_dir, runtime=candidate.global_layer())
         registry = AgentRegistry(
-            agents_dir, global_raw, runtime_por_agente=candidato.capas_por_agente()
+            agents_dir, global_raw, runtime_per_agent=candidate.layers_per_agent()
         )
         try:
-            verificar_construccion(global_cfg, registry.list_all())
-        except ConstruccionRechazadaError:
+            verify_construction(global_cfg, registry.list_all())
+        except ConstructionRejectedError:
             raise
-        except errores_del_operador() as exc:
-            raise ConstruccionRechazadaError(str(exc)) from exc
+        except operator_errors() as exc:
+            raise ConstructionRejectedError(str(exc)) from exc
         agent_cfg = registry.get(agent_id)
         if agent_cfg is None:
             raise ConfigError(f"El agente '{agent_id}' ya no existe en {agents_dir}.")
         return deep_merge(global_cfg.model_dump(), agent_cfg.model_dump())
 
-    return GestionarOverridesUseCase(
+    return ManageOverridesUseCase(
         agent_id=agent_id,
         overrides=overrides,
         reloader=reloader,
-        validar=validar,
-        paths_fijos=paths_fijos_en_runtime(),
+        validate=validate,
+        fixed_paths=paths_fixed_at_runtime(),
     )
 
 
-def _origenes_de_config(agent_id: str) -> dict[str, str]:
+def _config_origins(agent_id: str) -> dict[str, str]:
     """Mapa ``path -> capa`` leyendo los YAML. ``{}`` si no se pueden leer.
 
     Degradar acá es legítimo y no toca ningún valor: lo que se pierde es la
@@ -226,10 +226,10 @@ def _origenes_de_config(agent_id: str) -> dict[str, str]:
     """
     home = get_inaki_home()
     try:
-        vista = ShowEffectiveConfigUseCase(
+        view = ShowEffectiveConfigUseCase(
             repo=YamlRepository(config_dir=home / "config", agents_dir=home / "agents"),
-            defaults=defaults_del_schema(),
-            paths_secretos=paths_secretos(),
+            defaults=schema_defaults(),
+            secret_paths=secret_paths(),
         ).execute(agent_id)
     except Exception:
         logger.warning(
@@ -241,4 +241,4 @@ def _origenes_de_config(agent_id: str) -> dict[str, str]:
             exc_info=True,
         )
         return {}
-    return {campo.path: campo.origen for campo in vista.campos}
+    return {field.path: field.source for field in view.fields}

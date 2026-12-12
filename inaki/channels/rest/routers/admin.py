@@ -7,7 +7,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from inaki.channels.rest.routers.deps import check_admin_auth, resolver_agente
+from inaki.channels.rest.routers.deps import check_admin_auth, resolve_agent
 from inaki.channels.rest.schemas import (
     AgentInfoResponse,
     AgentsResponse,
@@ -61,7 +61,7 @@ async def agent_info(agent_id: str, request: Request) -> AgentInfoResponse:
 
     Porteado del ``GET /info`` de la superficie REST per-agente eliminada.
     """
-    agent_container = resolver_agente(request, agent_id)
+    agent_container = resolve_agent(request, agent_id)
     info = agent_container.run_agent.get_agent_info()
     return AgentInfoResponse(id=info.id, name=info.name, description=info.description)
 
@@ -119,12 +119,12 @@ async def daemon_reload(request: Request) -> DaemonReloadResponse:
     endpoint (botón "Recargar daemon") y descarta igual, aunque no muestre el campo.
     """
     reloader = request.app.state.app_container.reloader
-    descartados = reloader.request_reload()
+    discarded = reloader.request_reload()
     logger.info(
         "Reload solicitado vía POST /admin/reload (overrides de runtime descartados: %d)",
-        len(descartados),
+        len(discarded),
     )
-    return DaemonReloadResponse(overrides_descartados=descartados)
+    return DaemonReloadResponse(overrides_descartados=discarded)
 
 
 @router.post("/inspect", dependencies=[Depends(check_admin_auth)])
@@ -137,8 +137,8 @@ async def inspect_endpoint(body: InspectRequest, request: Request) -> dict:
             detail=f"Agente '{body.agent_id}' no encontrado. Disponibles: {list(agents.keys())}",
         )
     agent_container = agents[body.agent_id]
-    resultado = await agent_container.run_agent.inspect(body.mensaje)
-    return dataclasses.asdict(resultado)
+    result = await agent_container.run_agent.inspect(body.mensaje)
+    return dataclasses.asdict(result)
 
 
 @router.post(
@@ -157,7 +157,7 @@ async def consolidate_endpoint(
     consolida todos los agentes (comportamiento original).
     """
     if body is not None and body.agent_id is not None:
-        agent_container = resolver_agente(request, body.agent_id)
+        agent_container = resolve_agent(request, body.agent_id)
         if agent_container.consolidate_memory is None:
             # memory.enabled=false es una config esperada, no un error interno
             # → 503 (Service Unavailable), igual que la superficie per-agente.
@@ -168,9 +168,9 @@ async def consolidate_endpoint(
                     "en su config — consolidate no está disponible."
                 ),
             )
-        resultado = await agent_container.consolidate_memory.execute()
-        return ConsolidateResponse(resultado=resultado)
+        result = await agent_container.consolidate_memory.execute()
+        return ConsolidateResponse(resultado=result)
 
     app_container = request.app.state.app_container
-    resultado = await app_container.consolidate_all.execute()
-    return ConsolidateResponse(resultado=resultado)
+    result = await app_container.consolidate_all.execute()
+    return ConsolidateResponse(resultado=result)

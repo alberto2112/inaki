@@ -25,17 +25,17 @@ import typer
 config_app = typer.Typer(help="Inspeccionar y editar la configuración efectiva.")
 
 
-def _construir_use_case():
+def _build_use_case():
     from inaki.config.adapters.yaml_repository import YamlRepository
     from inaki.config.home import get_inaki_home
-    from inaki.config.introspection import defaults_del_schema, paths_secretos
+    from inaki.config.introspection import schema_defaults, secret_paths
     from inaki.config.use_cases.show_effective import ShowEffectiveConfigUseCase
 
     home = get_inaki_home()
     return ShowEffectiveConfigUseCase(
         repo=YamlRepository(config_dir=home / "config", agents_dir=home / "agents"),
-        defaults=defaults_del_schema(),
-        paths_secretos=paths_secretos(),
+        defaults=schema_defaults(),
+        secret_paths=secret_paths(),
     )
 
 
@@ -58,7 +58,7 @@ def show(
     un issue sin filtrar credenciales.
     """
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
-    from inaki.config.boundary import borde_de_config
+    from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
 
     home = get_inaki_home()
@@ -77,7 +77,7 @@ def show(
     # unicidad de canal): así `show` no puede discrepar del daemon por
     # construcción. Que aborte por un agente distinto del consultado es
     # deliberado — el daemon tampoco levanta a medias.
-    with borde_de_config(str(home)):
+    with config_boundary(str(home)):
         ensure_user_config(config_dir, agents_dir)
         _, global_raw = load_global_config(config_dir)
         AgentRegistry(agents_dir, global_raw)
@@ -85,26 +85,26 @@ def show(
     from inaki.shared.errors import AgentNotFoundError
 
     try:
-        vista = _construir_use_case().execute(agent)
+        view = _build_use_case().execute(agent)
     except AgentNotFoundError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
-    campos = vista.secretos() if secrets else vista.campos
+    fields = view.secrets() if secrets else view.fields
 
     if json_output:
         typer.echo(
             json_lib.dumps(
                 {
-                    "agent": vista.agent_id,
+                    "agent": view.agent_id,
                     "campos": [
                         {
                             "path": c.path,
-                            "valor": c.valor,
-                            "origen": c.origen,
-                            "secreto": c.es_secreto,
-                            "configurado": c.configurado,
+                            "valor": c.value,
+                            "origen": c.source,
+                            "secreto": c.is_secret,
+                            "configurado": c.configured,
                         }
-                        for c in campos
+                        for c in fields
                     ],
                 },
                 indent=2,
@@ -114,14 +114,14 @@ def show(
         )
         return
 
-    if not campos:
+    if not fields:
         typer.echo("(sin campos)" if not secrets else "(el schema no declara credenciales)")
         return
 
-    ancho = max(len(c.path) for c in campos)
-    for c in campos:
-        marca = "🔒 " if c.es_secreto else "   "
-        linea = f"{marca}{c.path.ljust(ancho)}  {c.valor}"
+    width = max(len(c.path) for c in fields)
+    for c in fields:
+        mark = "🔒 " if c.is_secret else "   "
+        line = f"{mark}{c.path.ljust(width)}  {c.value}"
         if origin:
-            linea += f"   [{c.origen}]"
-        typer.echo(linea)
+            line += f"   [{c.source}]"
+        typer.echo(line)

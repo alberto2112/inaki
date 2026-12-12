@@ -36,8 +36,8 @@ from inaki.memory.use_cases.consolidate_all_agents import ConsolidateAllAgentsUs
 from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
-from inaki.memory.use_cases.regenerar_digests import RegenerarDigestsFaltantes
-from inaki.memory.use_cases.reetiquetar_identidad import ReetiquetarIdentidadUseCase
+from inaki.memory.use_cases.regenerate_digests import RegenerateMissingDigests
+from inaki.memory.use_cases.relabel_identity import RelabelIdentityUseCase
 from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
@@ -99,11 +99,11 @@ def build_digest_writer(cfg: AgentConfig, memory: IMemoryRepository) -> DigestWr
     return DigestWriter(memory, agent_id=cfg.id, settings=build_memory_settings(cfg.memories))
 
 
-def build_regenerador_digests(
+def build_digest_regenerator(
     cfg: AgentConfig, *, memory: IMemoryRepository, digest: DigestWriter
-) -> RegenerarDigestsFaltantes:
+) -> RegenerateMissingDigests:
     """El regenerador de arranque de los digests por agente (``digest`` = el del agente)."""
-    return RegenerarDigestsFaltantes(
+    return RegenerateMissingDigests(
         memory=memory,
         digest=digest,
         settings=build_memory_settings(cfg.memories),
@@ -111,18 +111,18 @@ def build_regenerador_digests(
     )
 
 
-def build_reetiquetador(
+def build_relabeler(
     cfg: AgentConfig,
     *,
     memory: IMemoryRepository,
     history: IHistoryStore,
     digest: DigestWriter,
-) -> ReetiquetarIdentidadUseCase:
-    """El reetiquetador de identidad de UN agente (``IReetiquetadorDeIdentidad``).
+) -> RelabelIdentityUseCase:
+    """El reetiquetador de identidad de UN agente (``IIdentityRelabeler``).
 
     ``digest`` es la misma instancia que usan la tool ``memory`` y la consolidación,
     así el digest regenerado al reetiquetar tiene el formato y la ruta del turno."""
-    return ReetiquetarIdentidadUseCase(
+    return RelabelIdentityUseCase(
         history=history,
         memory=memory,
         digest=digest,
@@ -130,7 +130,7 @@ def build_reetiquetador(
     )
 
 
-def resolver_llm_de_memorias(cfg: AgentConfig, base_llm: ILLMProvider) -> ILLMProvider:
+def resolve_memories_llm(cfg: AgentConfig, base_llm: ILLMProvider) -> ILLMProvider:
     """El ``ILLMProvider`` COMPARTIDO por consolidación y reconciliación (``memories.llm``).
 
     Si ``memories.llm`` no existe o su config efectiva es idéntica a ``cfg.llm``,
@@ -140,7 +140,7 @@ def resolver_llm_de_memorias(cfg: AgentConfig, base_llm: ILLMProvider) -> ILLMPr
     sirve igual acá que en ``llm``.
     La customización POR JOB no pasa por acá: la aporta el sub-agente de cada
     sección (``consolidation.agent_id`` / ``reconciliation.agent_id``) vía
-    :func:`wire_sub_agentes_de_memoria`. Puede lanzar ``ConfigError`` si el
+    :func:`wire_memory_sub_agents`. Puede lanzar ``ConfigError`` si el
     provider del override requiere creds y no existe entrada en el registry.
     """
     merged = cfg.memories.merged_llm_config(cfg.llm)
@@ -183,7 +183,7 @@ def build_memory_jobs(
     rec_enabled = cfg.memories.reconciliation.enabled
     if not (cons_enabled or rec_enabled):
         return MemoryJobs(consolidate=None, reconcile=None)
-    llm = resolver_llm_de_memorias(cfg, base_llm)
+    llm = resolve_memories_llm(cfg, base_llm)
     settings = build_memory_settings(cfg.memories)
     consolidate = (
         ConsolidateMemoryUseCase(
@@ -219,7 +219,7 @@ def build_memory_tools(
     memory: IMemoryRepository,
     embedder: IEmbeddingProvider,
     history: IHistoryStore,
-    get_identidad: Callable[[], IdentityScope | None],
+    get_identity: Callable[[], IdentityScope | None],
     digest: DigestWriter,
 ) -> list[ITool]:
     """Gestión de recuerdos (tool única ``memory``: search/list/update/delete, y
@@ -232,7 +232,7 @@ def build_memory_tools(
             memory=memory,
             embedder=embedder,
             agent_id=cfg.id,
-            get_identidad=get_identidad,
+            get_identity=get_identity,
             digest=digest,
             capture=capture,
         ),
@@ -250,20 +250,20 @@ def build_consolidate_all(
 
 
 @dataclass(frozen=True)
-class SubAgenteDeMemoria:
+class MemorySubAgent:
     """Lo que un job de memoria necesita de un sub-agente resuelto: su one-shot y su prompt."""
 
     one_shot: RunAgentOneShotUseCase
     system_prompt: str
 
 
-def wire_sub_agentes_de_memoria(
+def wire_memory_sub_agents(
     agent_id: str,
     jobs: MemoryJobs,
     memories_cfg: MemoriesConfig,
     *,
-    agentes: Mapping[str, SubAgenteDeMemoria],
-    es_sub_agente: Callable[[str], bool],
+    agents: Mapping[str, MemorySubAgent],
+    is_sub_agent: Callable[[str], bool],
     max_iterations: int,
     timeout_seconds: int,
 ) -> None:
@@ -274,13 +274,13 @@ def wire_sub_agentes_de_memoria(
     (graceful: la memoria no se apaga por un id mal escrito).
     """
     if jobs.consolidate is not None:
-        sub = _resolver_sub_agente(
+        sub = _resolve_sub_agent(
             agent_id,
             memories_cfg.consolidation.agent_id,
             "consolidation",
             "consolidación usará el prompt extractor por defecto",
-            agentes=agentes,
-            es_sub_agente=es_sub_agente,
+            agents=agents,
+            is_sub_agent=is_sub_agent,
         )
         if sub is not None:
             jobs.consolidate.set_extractor(
@@ -295,13 +295,13 @@ def wire_sub_agentes_de_memoria(
                 memories_cfg.consolidation.agent_id,
             )
     if jobs.reconcile is not None:
-        sub = _resolver_sub_agente(
+        sub = _resolve_sub_agent(
             agent_id,
             memories_cfg.reconciliation.agent_id,
             "reconciliation",
             "reconciliación usará el prompt hardcodeado + LLM del agente",
-            agentes=agentes,
-            es_sub_agente=es_sub_agente,
+            agents=agents,
+            is_sub_agent=is_sub_agent,
         )
         if sub is not None:
             jobs.reconcile.set_reconciler(
@@ -317,35 +317,35 @@ def wire_sub_agentes_de_memoria(
             )
 
 
-def _resolver_sub_agente(
+def _resolve_sub_agent(
     agent_id: str,
     target_id: str | None,
-    seccion: str,
-    consecuencia: str,
+    section: str,
+    consequence: str,
     *,
-    agentes: Mapping[str, SubAgenteDeMemoria],
-    es_sub_agente: Callable[[str], bool],
-) -> SubAgenteDeMemoria | None:
+    agents: Mapping[str, MemorySubAgent],
+    is_sub_agent: Callable[[str], bool],
+) -> MemorySubAgent | None:
     if not target_id:
         return None
-    sub = agentes.get(target_id)
+    sub = agents.get(target_id)
     if sub is None:
         logger.error(
             "Agente '%s': memories.%s.agent_id='%s' no existe — %s",
             agent_id,
-            seccion,
+            section,
             target_id,
-            consecuencia,
+            consequence,
         )
         return None
-    if not es_sub_agente(target_id):
+    if not is_sub_agent(target_id):
         logger.error(
             "Agente '%s': memories.%s.agent_id='%s' debe apuntar a un sub-agente "
             "(en agents/sub/), no a un agente regular — %s",
             agent_id,
-            seccion,
+            section,
             target_id,
-            consecuencia,
+            consequence,
         )
         return None
     return sub

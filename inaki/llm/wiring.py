@@ -84,7 +84,7 @@ class LLMProviderFactory:
         """
         Compone el ``ResolvedLLMConfig`` (feature + creds del registry) que
         recibe el adapter. NO valida credenciales — el check de
-        ``REQUIRES_CREDENTIALS`` vive en ``verificar`` (que ``create`` llama), que
+        ``REQUIRES_CREDENTIALS`` vive en ``verify`` (que ``create`` llama), que
         conoce el adapter concreto.
         """
         provider_cfg = providers.get(llm_cfg.provider) or ProviderConfig()
@@ -100,7 +100,7 @@ class LLMProviderFactory:
         )
 
     @classmethod
-    def verificar(
+    def verify(
         cls,
         llm_cfg: LLMConfig,
         providers: dict[str, ProviderConfig],
@@ -147,7 +147,7 @@ class LLMProviderFactory:
         el registry top-level de proveedores.
 
         Flujo:
-          1. ``verificar``: resuelve la entrada del registry bajo la key
+          1. ``verify``: resuelve la entrada del registry bajo la key
              ``llm_cfg.provider``, deriva el ``type`` (explícito o igual a la key)
              y, si el adapter requiere creds y falta la entrada o su ``api_key``,
              levanta ``ConfigError``.
@@ -160,5 +160,5 @@ class LLMProviderFactory:
         no lo lleva —, así que una entrada ``groq-work: {type: groq}`` andaba
         en ``llm`` y abortaba en ``memories.llm``.
         """
-        adapter_type = cls.verificar(llm_cfg, providers)
+        adapter_type = cls.verify(llm_cfg, providers)
         return adapter_type(cls.resolve(llm_cfg, providers))

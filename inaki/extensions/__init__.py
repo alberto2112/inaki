@@ -3,13 +3,13 @@
 from inaki.extensions.loader import (
     Extension,
     KnowledgeSourceFactory,
-    descubrir_extensiones,
-    olvidar_modulos_de_extensiones,
+    discover_extensions,
+    forget_extension_modules,
 )
 
 __all__ = [
     "Extension",
     "KnowledgeSourceFactory",
-    "descubrir_extensiones",
-    "olvidar_modulos_de_extensiones",
+    "discover_extensions",
+    "forget_extension_modules",
 ]

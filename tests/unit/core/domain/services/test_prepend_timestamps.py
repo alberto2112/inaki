@@ -25,7 +25,7 @@ def _msg(
     )
 
 
-def test_anteponer_a_user_con_timestamp():
+def test_prepend_user_with_timestamp():
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     out = prepend_timestamps([_msg(Role.USER, "hola", ts=ts)])
     assert len(out) == 1
@@ -34,14 +34,14 @@ def test_anteponer_a_user_con_timestamp():
     assert "] hola" in out[0].content
 
 
-def test_assistant_queda_intacto_aunque_tenga_timestamp():
+def test_assistant_stays_intact_even_if_has_timestamp():
     """Si el modelo ve sus respuestas con ``[ts]``, las imita y contesta con fecha."""
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     out = prepend_timestamps([_msg(Role.ASSISTANT, "buenas", ts=ts)])
     assert out[0].content == "buenas"
 
 
-def test_no_muta_mensaje_original():
+def test_does_not_mutate_original_message():
     """``model_copy`` evita mutar la entidad original — invariante de pureza."""
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     original = _msg(Role.USER, "hola", ts=ts)
@@ -50,14 +50,14 @@ def test_no_muta_mensaje_original():
     assert out[0].content != "hola"
 
 
-def test_intacto_si_timestamp_es_none():
+def test_intact_if_timestamp_is_none():
     """Working messages del tool loop sin timestamp quedan intactos."""
     msg = _msg(Role.USER, "hola", ts=None)
     out = prepend_timestamps([msg])
     assert out[0].content == "hola"
 
 
-def test_intacto_si_content_vacio():
+def test_intact_if_content_empty():
     """Assistant con tool_calls y content vacío NO se prefija — el builder
     convierte content vacío a None y meterle ``[ts] `` rompería el contrato."""
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
@@ -66,7 +66,7 @@ def test_intacto_si_content_vacio():
     assert out[0].content == ""
 
 
-def test_tool_role_intacto():
+def test_tool_role_untouched():
     """Los TOOL responses no llevan timestamp — sería ruido para el LLM."""
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     msg = _msg(Role.TOOL, "resultado", ts=ts, tool_call_id="abc")
@@ -74,25 +74,25 @@ def test_tool_role_intacto():
     assert out[0].content == "resultado"
 
 
-def test_tool_result_role_intacto():
+def test_tool_result_role_untouched():
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     msg = _msg(Role.TOOL_RESULT, "x", ts=ts)
     out = prepend_timestamps([msg])
     assert out[0].content == "x"
 
 
-def test_system_role_intacto():
+def test_system_role_untouched():
     ts = datetime(2026, 5, 1, 12, 30, 0, tzinfo=timezone.utc)
     msg = _msg(Role.SYSTEM, "soy system", ts=ts)
     out = prepend_timestamps([msg])
     assert out[0].content == "soy system"
 
 
-def test_lista_vacia_devuelve_lista_vacia():
+def test_list_empty_returns_list_empty():
     assert prepend_timestamps([]) == []
 
 
-def test_mezcla_de_roles_y_estados():
+def test_mix_roles_and_states():
     """Una conversación realista: history con timestamps + working msg sin ts."""
     ts1 = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
     ts2 = datetime(2026, 5, 1, 12, 0, 5, tzinfo=timezone.utc)
@@ -107,14 +107,14 @@ def test_mezcla_de_roles_y_estados():
     assert out[2].content == "ahora"
 
 
-def test_formato_incluye_fecha_y_hora_local():
+def test_format_includes_date_and_time_local():
     ts = datetime(2026, 5, 1, 12, 30, 45, tzinfo=timezone.utc)
     out = prepend_timestamps([_msg(Role.USER, "x", ts=ts)])
     # No asumimos la TZ local del runner — solo el shape.
     assert re.match(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*\] x$", out[0].content)
 
 
-def test_bloque_de_grupo_lleva_un_timestamp_por_mensaje():
+def test_block_group_carries_timestamp_message():
     """El prefijo va ANTES de coalescer: cada mensaje del bloque conserva su hora."""
     from inaki.kernel._turn_pipeline import assemble_turn_messages
 
@@ -133,7 +133,7 @@ def test_bloque_de_grupo_lleva_un_timestamp_por_mensaje():
 
     assert user_msg is None
     assert len(messages) == 1
-    lineas = messages[0].content.split("\n")
-    assert len(lineas) == 2
-    assert re.match(r"^\[.+\] @juan \(Juan\) said: hola$", lineas[0])
-    assert re.match(r"^\[.+\] @marta \(Marta\) said: buenas$", lineas[1])
+    lines = messages[0].content.split("\n")
+    assert len(lines) == 2
+    assert re.match(r"^\[.+\] @juan \(Juan\) said: hola$", lines[0])
+    assert re.match(r"^\[.+\] @marta \(Marta\) said: buenas$", lines[1])

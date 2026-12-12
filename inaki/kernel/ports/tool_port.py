@@ -40,7 +40,7 @@ class ITool(ABC):
     config_namespace: str = ""
 
     # Tool privilegiada: solo se ejecuta cuando la pide el operador. La tool
-    # DECLARA, el canal DECIDE (`es_operador` por `execute()`) y el kernel HACE
+    # DECLARA, el canal DECIDE (`is_operator` por `execute()`) y el kernel HACE
     # CUMPLIR (`run_tool_loop`, justo antes de ejecutar). NUNCA una tool decide
     # su propio privilegio leyendo `ChannelContext` o un ContextVar: la delegación
     # sync corre dentro del turno del padre y lo heredaría.
@@ -77,8 +77,8 @@ class ITool(ABC):
         """
         if not self.trace_operations:
             return False
-        operacion = self.operation_of(kwargs)
-        return operacion is None or operacion in self.trace_operations
+        operation = self.operation_of(kwargs)
+        return operation is None or operation in self.trace_operations
 
     def operation_of(self, kwargs: Mapping[str, Any]) -> str | None:
         """La operación que piden estos kwargs, normalizada; ``None`` si no hay.

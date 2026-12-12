@@ -33,7 +33,7 @@ class MemoryLLMConfig(_ConfigBaseModel):
 
     Las credenciales NO viven acá — si el override cambia ``provider``, las creds
     se resuelven automáticamente desde el registry ``providers`` del nivel
-    superior. Ver ``inaki.memory.wiring.resolver_llm_de_memorias``.
+    superior. Ver ``inaki.memory.wiring.resolve_memories_llm``.
 
     NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y
     se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` —
@@ -283,7 +283,7 @@ class MemoriesConfig(_ConfigBaseModel):
         merge se hace en el motor y se replica acá.
 
         Las credenciales y el adapter se resuelven aparte contra el registry
-        ``providers``: ``inaki.memory.wiring.resolver_llm_de_memorias`` le pasa
+        ``providers``: ``inaki.memory.wiring.resolve_memories_llm`` le pasa
         el resultado a ``LLMProviderFactory.create``, la misma factory del LLM
         del agente.
         """

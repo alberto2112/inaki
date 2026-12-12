@@ -128,11 +128,11 @@ async def test_post_turn_happy_path(chat_app, mock_run_agent) -> None:
     assert data["agent_id"] == "dev"
     assert data["session_id"] == TURN_BODY["session_id"]
     mock_run_agent.execute.assert_awaited_once_with(
-        "hola", intermediate_sink=ANY, ctx=ANY, channel="", chat_id="", es_operador=True
+        "hola", intermediate_sink=ANY, ctx=ANY, channel="", chat_id="", is_operator=True
     )
 
 
-async def test_post_turn_es_turno_de_operador(chat_app, mock_run_agent) -> None:
+async def test_post_turn_is_operator_turn(chat_app, mock_run_agent) -> None:
     """D3 (config-set-efimero): quien tiene la admin key ya puede editar la config y
     recargar el daemon, así que el turno de REST/CLI es de operador."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -142,14 +142,14 @@ async def test_post_turn_es_turno_de_operador(chat_app, mock_run_agent) -> None:
             headers=VALID_KEY,
         )
     assert resp.status_code == 200
-    assert mock_run_agent.execute.await_args.kwargs["es_operador"] is True
+    assert mock_run_agent.execute.await_args.kwargs["is_operator"] is True
 
 
-async def test_post_task_es_turno_de_operador(chat_app, mock_run_agent) -> None:
+async def test_post_task_is_operator_turn(chat_app, mock_run_agent) -> None:
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/task", json=TASK_BODY, headers=VALID_KEY)
     assert resp.status_code == 200
-    assert mock_run_agent.execute.await_args.kwargs["es_operador"] is True
+    assert mock_run_agent.execute.await_args.kwargs["is_operator"] is True
 
 
 async def test_post_turn_scope_busy_persists_and_returns_ack(
@@ -187,7 +187,7 @@ async def test_post_turn_scope_busy_persists_and_returns_ack(
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_sin_auth_401(chat_app) -> None:
+async def test_post_turn_without_auth_401(chat_app) -> None:
     """POST /turn sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/turn", json=TURN_BODY)
@@ -199,7 +199,7 @@ async def test_post_turn_sin_auth_401(chat_app) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_agente_invalido_404(chat_app) -> None:
+async def test_post_turn_invalid_agent_404(chat_app) -> None:
     """POST /turn con agent_id inexistente → 404 con error_code agent_not_found."""
     body = {**TURN_BODY, "agent_id": "ghost"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -214,7 +214,7 @@ async def test_post_turn_agente_invalido_404(chat_app) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_sin_session_id_422(chat_app) -> None:
+async def test_post_turn_without_session_id_422(chat_app) -> None:
     """POST /turn sin session_id → 422 (validación Pydantic)."""
     body = {"agent_id": "dev", "message": "hola"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -222,7 +222,7 @@ async def test_post_turn_sin_session_id_422(chat_app) -> None:
     assert resp.status_code == 422
 
 
-async def test_post_turn_message_vacio_422(chat_app) -> None:
+async def test_post_turn_empty_message_422(chat_app) -> None:
     """POST /turn con message vacío → 422."""
     body = {**TURN_BODY, "message": ""}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -235,7 +235,7 @@ async def test_post_turn_message_vacio_422(chat_app) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_error_interno_500(chat_app, mock_run_agent) -> None:
+async def test_post_turn_internal_error_500(chat_app, mock_run_agent) -> None:
     """POST /turn cuando execute() lanza excepción → 500."""
     mock_run_agent.execute.side_effect = RuntimeError("LLM falló")
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -250,7 +250,9 @@ async def test_post_turn_error_interno_500(chat_app, mock_run_agent) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_pasa_ctx_a_execute(chat_app, mock_agent_container, mock_run_agent) -> None:
+async def test_post_turn_passes_ctx_to_execute(
+    chat_app, mock_agent_container, mock_run_agent
+) -> None:
     """POST /turn pasa ctx=ChannelContext("cli", session_id) a execute().
 
     El contexto viaja con la llamada — no hay estado compartido en el container.
@@ -262,9 +264,9 @@ async def test_post_turn_pasa_ctx_a_execute(chat_app, mock_agent_container, mock
         await ac.post("/admin/chat/turn", json=TURN_BODY, headers=VALID_KEY)
 
     kwargs = mock_run_agent.execute.await_args.kwargs
-    ctx_pasado = kwargs["ctx"]
-    assert ctx_pasado.channel_type == "cli"
-    assert ctx_pasado.user_id == session_id
+    passed_ctx = kwargs["ctx"]
+    assert passed_ctx.channel_type == "cli"
+    assert passed_ctx.user_id == session_id
     # Scope legacy explícito — no derivado de ctx
     assert kwargs["channel"] == ""
     assert kwargs["chat_id"] == ""
@@ -275,7 +277,7 @@ async def test_post_turn_pasa_ctx_a_execute(chat_app, mock_agent_container, mock
 # ---------------------------------------------------------------------------
 
 
-async def test_post_turn_con_channel_y_chat_id(chat_app, mock_run_agent) -> None:
+async def test_post_turn_with_channel_and_chat_id(chat_app, mock_run_agent) -> None:
     """POST /turn con channel+chat_id → ctx usa ese channel_type y scope real."""
     body = {
         **TURN_BODY,
@@ -293,7 +295,7 @@ async def test_post_turn_con_channel_y_chat_id(chat_app, mock_run_agent) -> None
     assert kwargs["chat_id"] == "-1001234"
 
 
-async def test_post_turn_channel_sin_chat_id_422(chat_app) -> None:
+async def test_post_turn_channel_without_chat_id_422(chat_app) -> None:
     """POST /turn con channel pero sin chat_id → 422 (both-or-none)."""
     body = {**TURN_BODY, "channel": "telegram"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -301,7 +303,7 @@ async def test_post_turn_channel_sin_chat_id_422(chat_app) -> None:
     assert resp.status_code == 422
 
 
-async def test_post_turn_chat_id_sin_channel_422(chat_app) -> None:
+async def test_post_turn_chat_id_without_channel_422(chat_app) -> None:
     """POST /turn con chat_id pero sin channel → 422 (both-or-none)."""
     body = {**TURN_BODY, "chat_id": "-1001234"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -338,7 +340,7 @@ async def test_get_history_happy(chat_app, mock_run_agent, mock_history) -> None
     assert "timestamp" in data["messages"][1]
 
 
-async def test_get_history_vacia(chat_app, mock_run_agent, mock_history) -> None:
+async def test_get_history_empty(chat_app, mock_run_agent, mock_history) -> None:
     """GET /history con agente sin mensajes → 200 con lista vacía."""
     mock_history.get_history.return_value = []
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -348,14 +350,14 @@ async def test_get_history_vacia(chat_app, mock_run_agent, mock_history) -> None
     assert data["messages"] == []
 
 
-async def test_get_history_agente_invalido_404(chat_app) -> None:
+async def test_get_history_invalid_agent_404(chat_app) -> None:
     """GET /history con agent_id desconocido → 404."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.get("/admin/chat/history", params={"agent_id": "ghost"}, headers=VALID_KEY)
     assert resp.status_code == 404
 
 
-async def test_get_history_sin_auth_401(chat_app) -> None:
+async def test_get_history_without_auth_401(chat_app) -> None:
     """GET /history sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.get("/admin/chat/history", params={"agent_id": "dev"})
@@ -375,7 +377,7 @@ async def test_delete_history_happy(chat_app, mock_run_agent, mock_history) -> N
     mock_history.clear_history.assert_awaited_once()
 
 
-async def test_delete_history_agente_invalido_404(chat_app) -> None:
+async def test_delete_history_invalid_agent_404(chat_app) -> None:
     """DELETE /history con agent_id desconocido → 404."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.delete(
@@ -384,14 +386,14 @@ async def test_delete_history_agente_invalido_404(chat_app) -> None:
     assert resp.status_code == 404
 
 
-async def test_delete_history_sin_auth_401(chat_app) -> None:
+async def test_delete_history_without_auth_401(chat_app) -> None:
     """DELETE /history sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.delete("/admin/chat/history", params={"agent_id": "dev"})
     assert resp.status_code == 401
 
 
-async def test_get_history_vacia_tras_delete(chat_app, mock_run_agent, mock_history) -> None:
+async def test_get_history_empty_after_delete(chat_app, mock_run_agent, mock_history) -> None:
     """Después de DELETE, GET history devuelve lista vacía (fresh turn after DELETE)."""
     mock_history.get_history.return_value = []
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -417,7 +419,7 @@ TASK_BODY = {
 }
 
 
-async def test_post_task_happy_path_sin_scope(chat_app, mock_run_agent) -> None:
+async def test_post_task_happy_path_without_scope(chat_app, mock_run_agent) -> None:
     """POST /task sin channel/chat_id → 200 y execute() recibe ephemeral=True sin scope explícito."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/task", json=TASK_BODY, headers=VALID_KEY)
@@ -432,7 +434,7 @@ async def test_post_task_happy_path_sin_scope(chat_app, mock_run_agent) -> None:
     assert call_kwargs.get("chat_id", "") == ""
 
 
-async def test_post_task_con_scope_completo(chat_app, mock_run_agent) -> None:
+async def test_post_task_with_full_scope(chat_app, mock_run_agent) -> None:
     """POST /task con channel + chat_id → execute() los recibe propagados."""
     body = {**TASK_BODY, "channel": "telegram", "chat_id": "-1001582404077"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -444,7 +446,7 @@ async def test_post_task_con_scope_completo(chat_app, mock_run_agent) -> None:
     assert call_kwargs["ephemeral"] is True
 
 
-async def test_post_task_chat_id_sin_channel_falla_422(chat_app, mock_run_agent) -> None:
+async def test_post_task_chat_id_without_channel_fails_422(chat_app, mock_run_agent) -> None:
     """POST /task con chat_id pero sin channel → 422 (Pydantic validator). NO invoca execute."""
     body = {**TASK_BODY, "chat_id": "-1001582404077"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -453,7 +455,7 @@ async def test_post_task_chat_id_sin_channel_falla_422(chat_app, mock_run_agent)
     mock_run_agent.execute.assert_not_called()
 
 
-async def test_post_task_channel_sin_chat_id_falla_422(chat_app, mock_run_agent) -> None:
+async def test_post_task_channel_without_chat_id_fails_422(chat_app, mock_run_agent) -> None:
     """POST /task con channel pero sin chat_id → 422 (PR1: both-or-none). NO invoca execute."""
     body = {**TASK_BODY, "channel": "telegram"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -462,14 +464,14 @@ async def test_post_task_channel_sin_chat_id_falla_422(chat_app, mock_run_agent)
     mock_run_agent.execute.assert_not_called()
 
 
-async def test_post_task_sin_auth_401(chat_app) -> None:
+async def test_post_task_without_auth_401(chat_app) -> None:
     """POST /task sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/task", json=TASK_BODY)
     assert resp.status_code == 401
 
 
-async def test_post_task_agente_invalido_404(chat_app) -> None:
+async def test_post_task_invalid_agent_404(chat_app) -> None:
     """POST /task con agent_id inexistente → 404."""
     body = {**TASK_BODY, "agent_id": "ghost"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -477,7 +479,7 @@ async def test_post_task_agente_invalido_404(chat_app) -> None:
     assert resp.status_code == 404
 
 
-async def test_post_task_message_vacio_422(chat_app) -> None:
+async def test_post_task_empty_message_422(chat_app) -> None:
     """POST /task con message vacío → 422."""
     body = {**TASK_BODY, "message": ""}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
@@ -500,7 +502,7 @@ async def test_list_agents_happy(chat_app) -> None:
     assert "dev" in data["agents"]
 
 
-async def test_list_agents_sin_auth_401(chat_app) -> None:
+async def test_list_agents_without_auth_401(chat_app) -> None:
     """GET /admin/agents sin X-Admin-Key → 401."""
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.get("/admin/agents")

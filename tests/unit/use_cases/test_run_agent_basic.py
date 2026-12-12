@@ -37,7 +37,7 @@ def use_case(
 
 
 @pytest.fixture
-def use_case_sin_trace(
+def use_case_without_trace(
     agent_config, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """Agente con ``chat_history.persist_tool_calls`` apagado (camino legacy).
@@ -590,7 +590,7 @@ async def test_execute_tools_override_empty_list_disables_all_tools(
 # ---------------------------------------------------------------------------
 
 
-async def test_skip_marker_no_persiste_assistant_response(use_case, mock_history):
+async def test_skip_marker_does_not_persist_assistant_response(use_case, mock_history):
     """Si la respuesta contiene el ``skip_marker``, el assistant NO se appendea a
     history. Solo el user_msg queda persistido (para que el bot tenga contexto
     en el próximo turno). Garantiza que ``skip_persist`` corta el path correcto."""
@@ -606,7 +606,7 @@ async def test_skip_marker_no_persiste_assistant_response(use_case, mock_history
     assert appended_roles.count(Role.USER) == 1
 
 
-async def test_skip_marker_tolerante_no_persiste_aunque_haya_preamble(use_case, mock_history):
+async def test_tolerant_skip_marker_does_not_persist_even_with_preamble(use_case, mock_history):
     """Detección case-insensitive + posicional: 'Ok, __SKIP__ no aporto nada'
     también suprime persistencia del assistant."""
     with patch(
@@ -619,7 +619,7 @@ async def test_skip_marker_tolerante_no_persiste_aunque_haya_preamble(use_case, 
     assert Role.ASSISTANT not in appended_roles
 
 
-async def test_skip_marker_no_persiste_state(use_case, mock_history):
+async def test_skip_marker_does_not_persist_state(use_case, mock_history):
     """Cuando skip_persist se activa, save_state tampoco debe ser invocado —
     no contaminamos sticky_skills/sticky_tools con un turno que el bot decidió
     ignorar."""
@@ -632,7 +632,7 @@ async def test_skip_marker_no_persiste_state(use_case, mock_history):
     mock_history.save_state.assert_not_called()
 
 
-async def test_sin_skip_marker_si_persiste_response(use_case, mock_history):
+async def test_without_skip_marker_response_is_persisted(use_case, mock_history):
     """Control: sin ``skip_marker`` o con respuesta limpia, el assistant SÍ se
     persiste (garantiza que el guard no rompe el flow normal)."""
     with patch(
@@ -672,7 +672,7 @@ class _RecordingSink:
         self.emitted.append(text)
 
 
-async def _tool_loop_con_intermedios(**kwargs):
+async def _tool_loop_with_intermediates(**kwargs):
     """Reemplaza run_tool_loop: emite 2 intermedios por el sink recibido y
     devuelve la respuesta final, simulando un turno con tool_calls."""
     sink = kwargs["intermediate_sink"]
@@ -682,7 +682,7 @@ async def _tool_loop_con_intermedios(**kwargs):
     return "respuesta final"
 
 
-async def test_recording_intermediate_sink_acumula_y_reenvia_en_orden():
+async def test_recording_intermediate_sink_accumulates_and_forwards_in_order():
     """Unidad: RecordingIntermediateSink guarda cada emit() en orden Y lo
     reenvía al sink interno — no reemplaza la entrega, solo la observa."""
     from inaki.kernel._turn_pipeline import RecordingIntermediateSink
@@ -697,8 +697,8 @@ async def test_recording_intermediate_sink_acumula_y_reenvia_en_orden():
     assert inner.emitted == ["uno", "dos"]
 
 
-async def test_intermedios_se_persisten_en_orden_antes_de_la_respuesta_final(
-    use_case_sin_trace, mock_history
+async def test_intermediates_persisted_in_order_before_final_response(
+    use_case_without_trace, mock_history
 ):
     """Los bloques emitidos vía intermediate_sink durante el tool loop quedan en
     history.db como Message(role=ASSISTANT), en el mismo orden en que se
@@ -711,9 +711,11 @@ async def test_intermedios_se_persisten_en_orden_antes_de_la_respuesta_final(
 
     with patch(
         "inaki.kernel.run_agent.run_tool_loop",
-        new=AsyncMock(side_effect=_tool_loop_con_intermedios),
+        new=AsyncMock(side_effect=_tool_loop_with_intermediates),
     ):
-        response = await use_case_sin_trace.execute("hacé algo largo", intermediate_sink=real_sink)
+        response = await use_case_without_trace.execute(
+            "hacé algo largo", intermediate_sink=real_sink
+        )
 
     assert response == "respuesta final"
     # El sink real sigue recibiendo cada emit() — la entrega en vivo no cambia.
@@ -734,14 +736,14 @@ async def test_intermedios_se_persisten_en_orden_antes_de_la_respuesta_final(
     ]
 
 
-async def test_intermedios_no_se_persisten_en_modo_ephemeral(use_case, mock_history):
+async def test_intermediates_not_persisted_in_ephemeral_mode(use_case, mock_history):
     """ephemeral=True no debe dejar ni los intermedios ni la respuesta final —
     la entrega en vivo sigue ocurriendo, solo cambia la persistencia."""
     real_sink = _RecordingSink()
 
     with patch(
         "inaki.kernel.run_agent.run_tool_loop",
-        new=AsyncMock(side_effect=_tool_loop_con_intermedios),
+        new=AsyncMock(side_effect=_tool_loop_with_intermediates),
     ):
         await use_case.execute("hacé algo largo", intermediate_sink=real_sink, ephemeral=True)
 
@@ -749,7 +751,7 @@ async def test_intermedios_no_se_persisten_en_modo_ephemeral(use_case, mock_hist
     mock_history.append.assert_not_called()
 
 
-async def test_intermedios_no_se_persisten_con_skip_marker(use_case, mock_history):
+async def test_intermediates_not_persisted_with_skip_marker(use_case, mock_history):
     """Si la respuesta final activa skip_persist, tampoco quedan los intermedios
     — mismo criterio que la respuesta final (evita ruido de tareas __SKIP__)."""
     real_sink = _RecordingSink()
@@ -773,7 +775,7 @@ async def test_intermedios_no_se_persisten_con_skip_marker(use_case, mock_histor
     assert appended_roles.count(Role.USER) == 1
 
 
-def _uc_con_routing(mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools):
+def _uc_with_routing(mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools):
     skill = Skill(id="s1", name="skill1", description="desc1")
     mock_skills.list_all.return_value = [skill]
     mock_skills.retrieve.return_value = [skill]
@@ -792,7 +794,7 @@ def _uc_con_routing(mock_llm, mock_memory, mock_embedder, mock_skills, mock_hist
     )
 
 
-async def test_history_derived_con_query_explicita_rutea_solo_por_ella(
+async def test_history_derived_with_explicit_query_routes_only_by_it(
     mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """El flush de grupo en ``mention``: el batch trae contexto persistido sin turno,
@@ -801,7 +803,7 @@ async def test_history_derived_con_query_explicita_rutea_solo_por_ella(
         Message(role=Role.USER, content="marta said: ganó River 2 a 0"),
         Message(role=Role.USER, content="pedro said: @inaki_bot ¿quién ganó?"),
     ]
-    uc = _uc_con_routing(
+    uc = _uc_with_routing(
         mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
     )
 
@@ -810,13 +812,13 @@ async def test_history_derived_con_query_explicita_rutea_solo_por_ella(
     mock_embedder.embed_query.assert_awaited_once_with("pedro said: @inaki_bot ¿quién ganó?")
 
 
-async def test_history_derived_sin_trailing_aborta_aunque_haya_query(
+async def test_history_derived_without_trailing_aborts_even_with_query(
     mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """La query explícita no reemplaza la condición de correr: sin trailing role=user
     (otro flush ya consumió el batch) el turno se aborta igual."""
     mock_history.load.return_value = [Message(role=Role.ASSISTANT, content="ya respondí")]
-    uc = _uc_con_routing(
+    uc = _uc_with_routing(
         mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
     )
 

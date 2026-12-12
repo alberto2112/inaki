@@ -136,10 +136,10 @@ class DaemonClient:
     # inspect
     # ------------------------------------------------------------------
 
-    def inspect(self, agent_id: str, mensaje: str) -> dict[str, Any]:
+    def inspect(self, agent_id: str, message: str) -> dict[str, Any]:
         return self._post(
             "/inspect",
-            json={"agent_id": agent_id, "mensaje": mensaje},
+            json={"agent_id": agent_id, "mensaje": message},
             timeout=_DEFAULT_TIMEOUT,
             error_map=self._CHAT_ERROR_MAP,
             agent_id=agent_id,
@@ -159,7 +159,7 @@ class DaemonClient:
     # chat_turn — turno de conversación con el agente (Design §B2)
     # ------------------------------------------------------------------
 
-    def chat_turn(self, agent_id: str, session_id: str, mensaje: str) -> ChatTurnResult:
+    def chat_turn(self, agent_id: str, session_id: str, message: str) -> ChatTurnResult:
         """Envía un turno de chat al daemon y retorna el resultado completo.
 
         Incluye la respuesta final y los bloques intermedios emitidos durante
@@ -175,7 +175,7 @@ class DaemonClient:
         """
         data = self._post(
             "/admin/chat/turn",
-            json={"agent_id": agent_id, "session_id": session_id, "message": mensaje},
+            json={"agent_id": agent_id, "session_id": session_id, "message": message},
             timeout=self._chat_timeout,
             error_map=self._CHAT_ERROR_MAP,
             agent_id=agent_id,
@@ -192,7 +192,7 @@ class DaemonClient:
     def task_turn(
         self,
         agent_id: str,
-        mensaje: str,
+        message: str,
         channel: str | None = None,
         chat_id: str | None = None,
     ) -> ChatTurnResult:
@@ -213,7 +213,7 @@ class DaemonClient:
         """
         body: dict[str, str | None] = {
             "agent_id": agent_id,
-            "message": mensaje,
+            "message": message,
             "channel": channel,
             "chat_id": chat_id,
         }

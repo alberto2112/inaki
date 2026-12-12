@@ -104,10 +104,10 @@ def run_cli(client: IDaemonClient, agent_id: str) -> None:
 
         if user_input == "/agents":
             try:
-                agentes = client.list_agents()
-                if agentes:
+                agents = client.list_agents()
+                if agents:
                     print("\nAgentes disponibles:")
-                    for a in agentes:
+                    for a in agents:
                         print(f"  - {a}")
                     print()
                 else:

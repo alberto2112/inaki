@@ -16,14 +16,14 @@ from inaki.config.loader import load_global_config, migrate_photos_enrollment_ch
 from inaki.shared.errors import ConfigError
 
 
-def _global(tmp_path: Path, contenido: str) -> Path:
+def _global(tmp_path: Path, content: str) -> Path:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
-    (config_dir / "global.yaml").write_text(contenido, encoding="utf-8")
+    (config_dir / "global.yaml").write_text(content, encoding="utf-8")
     return config_dir
 
 
-def test_mueve_la_clave_a_faces_y_conserva_el_resto(tmp_path: Path) -> None:
+def test_moves_key_to_faces_and_keeps_rest(tmp_path: Path) -> None:
     config_dir = _global(
         tmp_path,
         "photos:\n"
@@ -41,7 +41,7 @@ def test_mueve_la_clave_a_faces_y_conserva_el_resto(tmp_path: Path) -> None:
     assert global_cfg.photos.faces.match_threshold == 0.6, "lo que ya estaba en faces queda"
 
 
-def test_sin_bloque_faces_lo_crea(tmp_path: Path) -> None:
+def test_without_faces_block_creates_it(tmp_path: Path) -> None:
     config_dir = _global(tmp_path, "photos:\n  enrollment_chats: none\n")
 
     migrate_photos_enrollment_chats(config_dir)
@@ -51,7 +51,7 @@ def test_sin_bloque_faces_lo_crea(tmp_path: Path) -> None:
     assert global_cfg.photos.faces.enrollment_chats == "none"
 
 
-def test_las_dos_claves_con_el_mismo_valor_deja_solo_la_nueva(tmp_path: Path) -> None:
+def test_both_keys_with_same_value_leaves_only_new(tmp_path: Path) -> None:
     config_dir = _global(
         tmp_path,
         "photos:\n  enrollment_chats: private\n  faces:\n    enrollment_chats: private\n",
@@ -59,11 +59,11 @@ def test_las_dos_claves_con_el_mismo_valor_deja_solo_la_nueva(tmp_path: Path) ->
 
     migrate_photos_enrollment_chats(config_dir)
 
-    texto = (config_dir / "global.yaml").read_text(encoding="utf-8")
-    assert texto.count("enrollment_chats") == 1
+    text = (config_dir / "global.yaml").read_text(encoding="utf-8")
+    assert text.count("enrollment_chats") == 1
 
 
-def test_las_dos_claves_con_valores_distintos_aborta_sin_elegir(tmp_path: Path) -> None:
+def test_both_keys_with_different_values_aborts_without_choosing(tmp_path: Path) -> None:
     """Elegir una en silencio contradice al YAML (``config-falla-ruidoso``)."""
     original = "photos:\n  enrollment_chats: none\n  faces:\n    enrollment_chats: private\n"
     config_dir = _global(tmp_path, original)
@@ -76,7 +76,7 @@ def test_las_dos_claves_con_valores_distintos_aborta_sin_elegir(tmp_path: Path) 
     assert (config_dir / "global.yaml").read_text(encoding="utf-8") == original
 
 
-def test_sin_la_clave_no_reescribe_el_fichero(tmp_path: Path) -> None:
+def test_without_key_does_not_rewrite_file(tmp_path: Path) -> None:
     original = "photos:\n  enabled: true   # formato raro que no se toca\n"
     config_dir = _global(tmp_path, original)
 
@@ -85,7 +85,7 @@ def test_sin_la_clave_no_reescribe_el_fichero(tmp_path: Path) -> None:
     assert (config_dir / "global.yaml").read_text(encoding="utf-8") == original
 
 
-def test_el_arranque_la_aplica_solo(tmp_path: Path) -> None:
+def test_startup_applies_it_by_itself(tmp_path: Path) -> None:
     """Una instalación existente arranca sin tocar nada a mano."""
     config_dir = _global(
         tmp_path,

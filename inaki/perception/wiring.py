@@ -237,7 +237,7 @@ def build_photos_for_agent(
         vision=singletons.vision,
         face_registry=singletons.face_registry,
         scene_describer=_build_scene_describer(
-            _escena_de(agent_cfg, photos_cfg), agent_cfg.providers
+            _scene_of(agent_cfg, photos_cfg), agent_cfg.providers
         ),
         annotator=PillowPhotoAnnotator(),
         metadata_repo=metadata_repo,
@@ -258,7 +258,7 @@ def build_photos_for_agent(
     return PhotosBundle(process_photo=process_photo, tools=tools)
 
 
-def _escena_de(agent_cfg: AgentConfig, photos_cfg: PhotosConfig) -> SceneConfig:
+def _scene_of(agent_cfg: AgentConfig, photos_cfg: PhotosConfig) -> SceneConfig:
     """La escena efectiva del agente; la del global si el agente no tiene vista de ``photos``.
 
     Con el pipeline activo el merge siempre le da la vista (hereda el bloque del

@@ -184,7 +184,7 @@ inaki consolidate --agent dev    # Consolidate a single agent
 inaki inspect "query"            # Inspect RAG pipeline for a message (no LLM call)
 inaki scheduler list             # List scheduled tasks
 inaki knowledge list             # List configured knowledge sources
-inaki users add alberto --operador   # Create a user (no daemon needed); prints the registration token
+inaki users add alberto --operator   # Create a user (no daemon needed); prints the registration token
 inaki users list                 # Users; also: token, show, links, unlink, role, agents, rename, revoke
 inaki config show --origin       # Effective config with the layer each value comes from
 inaki config web                 # Same view, editable per layer, in the browser (no daemon needed; loopback, no auth)
@@ -216,7 +216,7 @@ channels:
   telegram:
     token: "7xxxxxxx:AAF..."          # Bot token from BotFather
                                       # Who may talk in private is decided by user identity, not by this file:
-                                      #   inaki users add alice --operador   # prints a one-time registration token
+                                      #   inaki users add alice --operator   # prints a one-time registration token
                                       # then send the token to the bot in a private chat (or open t.me/<bot>?start=<token>).
                                       # Unlinked senders only get "No te conozco". Operators are linked users with the operator role.
     allowed_chat_ids: []              # Allowed group chat IDs (negative numbers).

@@ -67,7 +67,7 @@ eso:
   autorizarte.
 - Telegram: operador = privado ∧ usuario vinculado ∧ `rol == operador` ∧ no revocado
   (`IIdentityGate.resolver`, por mensaje). Ya no hay listas de ids en la config del canal:
-  quién habla y quién manda sale del usuario (`inaki users add <id> --operador`).
+  quién habla y quién manda sale del usuario (`inaki users add <id> --operator`).
   REST/CLI: operador por la admin key. Grupos: nunca.
 - `POST /admin/tool/invoke` no pasa por el tool loop (no hay turno): su auth es la admin
   key y no aplica este chequeo.

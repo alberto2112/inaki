@@ -125,7 +125,7 @@ _QR = typer.Option(False, "--qr", help="Dibuja además el QR de emparejamiento d
 def add(
     usuario_id: str = typer.Argument(..., metavar="ID", help="Slug: 2 a 32 de a-z, 0-9 o '-'."),
     nombre: Optional[str] = typer.Option(None, "--nombre", help="Nombre visible (default: el ID)."),
-    operador: bool = typer.Option(False, "--operador", help="Rol operador (default: invitado)."),
+    operador: bool = typer.Option(False, "--operator", help="Rol operator (default: guest)."),
     agents: Optional[str] = typer.Option(
         None, "--agents", help="Agentes permitidos, separados por coma (default: todos)."
     ),
@@ -150,7 +150,7 @@ def listar() -> None:
     """Lista los usuarios."""
     usuarios = _correr(_manage().list())
     if not usuarios:
-        typer.echo("No hay usuarios. Creá uno con: inaki users add <id> --operador")
+        typer.echo("No hay usuarios. Creá uno con: inaki users add <id> --operator")
         return
     for usuario in usuarios:
         typer.echo(_linea(usuario))
@@ -191,7 +191,7 @@ def unlink(
 @users_app.command("role")
 def role(
     usuario_id: str = typer.Argument(..., metavar="ID"),
-    rol: str = typer.Argument(..., help="operador o invitado."),
+    rol: str = typer.Argument(..., help="operator o guest."),
 ) -> None:
     """Cambia el rol del usuario."""
     from inaki.kernel.domain.identity import Rol
@@ -199,7 +199,7 @@ def role(
     try:
         rol_nuevo = Rol(rol)
     except ValueError:
-        typer.echo(f"Error: rol inválido '{rol}'. Usá: operador o invitado.", err=True)
+        typer.echo(f"Error: rol inválido '{rol}'. Usá: operator o guest.", err=True)
         raise typer.Exit(code=1)
     _correr(_manage().role(usuario_id, rol_nuevo))
     typer.echo(f"{usuario_id}: rol {rol_nuevo.value}.")

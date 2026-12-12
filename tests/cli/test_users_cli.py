@@ -48,13 +48,13 @@ def test_add_operador_con_daemon_parado(runner: CliRunner, home: Path) -> None:
     with patch(
         "inaki.cli._common.build_daemon_client", side_effect=AssertionError("usó el daemon")
     ):
-        result = _users(runner, home, "add", "alberto", "--operador")
+        result = _users(runner, home, "add", "alberto", "--operator")
 
     assert result.exit_code == 0, result.output
     assert _TOKEN_RE.search(result.output)
     out = _users(runner, home, "show", "alberto")
     assert out.exit_code == 0, out.output
-    assert "operador" in out.output
+    assert "operator" in out.output
 
 
 def test_add_duplicado_error_claro(runner: CliRunner, home: Path) -> None:
@@ -177,10 +177,10 @@ def test_cli_no_reetiqueta(runner: CliRunner, home: Path) -> None:
         ),
     ):
         for args in (
-            ("add", "alberto", "--operador"),
+            ("add", "alberto", "--operator"),
             ("token", "alberto"),
             ("rename", "alberto", "Alberto"),
-            ("role", "alberto", "invitado"),
+            ("role", "alberto", "guest"),
             ("agents", "alberto", "general,dev"),
             ("revoke", "alberto"),
         ):
@@ -192,8 +192,8 @@ def test_list_links_unlink_role_agents_rename(runner: CliRunner, home: Path) -> 
     _users(runner, home, "add", "ana", "--agents", "general,dev")
 
     assert "ana" in _users(runner, home, "list").output
-    assert _users(runner, home, "role", "ana", "operador").exit_code == 0
-    assert "operador" in _users(runner, home, "show", "ana").output
+    assert _users(runner, home, "role", "ana", "operator").exit_code == 0
+    assert "operator" in _users(runner, home, "show", "ana").output
     assert _users(runner, home, "rename", "ana", "Ana Pérez").exit_code == 0
     assert "Ana Pérez" in _users(runner, home, "show", "ana").output
     assert _users(runner, home, "agents", "ana", "todos").exit_code == 0

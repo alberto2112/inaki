@@ -173,7 +173,7 @@ async def test_vinculado_sin_agente_no_persiste_ni_corre(make_bot, fake_identity
     fake_identity_gate.registrar(
         "telegram",
         "7",
-        UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO, agentes=("otro",)),
+        UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST, agentes=("otro",)),
     )
     bot, ports = make_bot()
     update = _update(text="hola")

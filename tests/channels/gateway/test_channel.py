@@ -105,7 +105,7 @@ async def test_stop_avisa_server_restarting_y_cierra_el_sse_sin_colgar_el_apagad
     cfg = GatewayListenerConfig(host="127.0.0.1", port=puerto, sse_heartbeat_seconds=1)
     canal = GatewayChannel(cfg, {"dev": agente_falso("dev")}, gate)
     await canal.start()
-    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
     await canal._store.crear("d1", "Pixel", hash_token("tok"))  # noqa: SLF001
     gate.registrar("gateway", "d1", marta)
 
@@ -178,7 +178,7 @@ async def test_stop_drena_el_turno_en_vuelo_antes_de_cerrar_los_flujos(
         FakeIdentityGate(),
         espera_drenaje=5.0,
     )
-    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+    marta = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
     sesion = await canal.entrega._servicio.crear("marta", "dev")
     await canal.turnos.iniciar(marta, sesion, "hola")
     await asyncio.wait_for(arranco.wait(), 2)

@@ -37,7 +37,7 @@ from inaki.shared.identity import CANAL_USUARIO, IdentityScope
 from tests.channels.gateway.conftest import agente_falso, vincular_async
 from tests.conftest import FakeIdentityGate
 
-MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
 
 
 async def _vigente() -> bool:
@@ -653,13 +653,13 @@ class DirectorioFalso:
         return self.usuarios
 
 
-def _u(id_: str, nombre: str, rol: Rol = Rol.INVITADO, revocado: bool = False) -> Usuario:
+def _u(id_: str, nombre: str, rol: Rol = Rol.GUEST, revocado: bool = False) -> Usuario:
     revocado_en = datetime(2026, 1, 1, tzinfo=timezone.utc) if revocado else None
     return Usuario(id=id_, nombre=nombre, rol=rol, revocado_en=revocado_en)
 
 
-ALBERTO = _u("alberto", "Alberto Pérez", Rol.OPERADOR)
-OPERADORA = _u("marta", "Marta", Rol.OPERADOR)
+ALBERTO = _u("alberto", "Alberto Pérez", Rol.OPERATOR)
+OPERADORA = _u("marta", "Marta", Rol.OPERATOR)
 PADRE = _u("padre", "Papá")
 
 
@@ -709,7 +709,7 @@ async def test_un_invitado_no_llega_al_telefono_de_otro() -> None:
 
 async def test_owner_desconocido_o_revocado_es_unknown_owner() -> None:
     central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
-    revocado = _u("ex", "Exa", Rol.OPERADOR, revocado=True)
+    revocado = _u("ex", "Exa", Rol.OPERATOR, revocado=True)
     tool = _location(central, "marta", DirectorioFalso(OPERADORA, revocado))
 
     for owner in ("Nadie", "Exa", "ex"):
@@ -788,7 +788,7 @@ async def test_un_invitado_no_averigua_otros_usuarios_por_owner(owner: str) -> N
 
 async def test_un_operador_revocado_no_llega_al_telefono_de_otro() -> None:
     central = CentralConSolicitante(RespuestaDeDispositivo(True, {}))
-    revocada = _u("marta", "Marta", Rol.OPERADOR, revocado=True)
+    revocada = _u("marta", "Marta", Rol.OPERATOR, revocado=True)
     tool = _location(central, "marta", DirectorioFalso(ALBERTO, revocada))
 
     resultado = await tool.execute(owner="alberto")

@@ -22,8 +22,8 @@ NO_CONOZCO = "No te conozco. Mandame tu token de registro."
 INVALIDO = "Token inválido o vencido."
 SIN_AGENTE = "Este agente no está habilitado para tu usuario."
 
-ANA = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO)
-ALBERTO = UsuarioResuelto(usuario_id="alberto", nombre="Alberto", rol=Rol.OPERADOR)
+ANA = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
+ALBERTO = UsuarioResuelto(usuario_id="alberto", nombre="Alberto", rol=Rol.OPERATOR)
 
 
 def _update(
@@ -205,7 +205,7 @@ async def test_token_en_grupo_no_canjea(fake_identity_gate) -> None:
 
 async def test_vinculado_sin_agente_linea_fija(fake_identity_gate) -> None:
     restringido = UsuarioResuelto(
-        usuario_id="ana", nombre="Ana", rol=Rol.INVITADO, agentes=("otro",)
+        usuario_id="ana", nombre="Ana", rol=Rol.GUEST, agentes=("otro",)
     )
     fake_identity_gate.registrar("telegram", "7", restringido)
     update = _update()

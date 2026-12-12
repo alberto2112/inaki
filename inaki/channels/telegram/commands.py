@@ -150,7 +150,7 @@ class SlashCommands:
         # Sin este agente entre los suyos, igual que la compuerta del turno: silencio.
         if usuario is None or not usuario.permite(self._settings.id):
             return None
-        es_operador = usuario.rol == Rol.OPERADOR
+        es_operador = usuario.rol == Rol.OPERATOR
         if exige is _Exige.OPERADOR or (exige is _Exige.SEGUN_CHAT and en_grupo):
             return usuario if es_operador else None
         return usuario

@@ -85,7 +85,7 @@ class ManageUsersUseCase:
         usuario = Usuario(
             id=usuario_id,
             nombre=nombre or usuario_id,
-            rol=Rol.OPERADOR if operador else Rol.INVITADO,
+            rol=Rol.OPERATOR if operador else Rol.GUEST,
             agentes=normalizar_agentes(agentes),
             creado_en=self._reloj(),
         )

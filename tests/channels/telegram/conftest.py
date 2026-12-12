@@ -14,8 +14,8 @@ from inaki.kernel.domain.identity import Rol, UsuarioResuelto
 from inaki.shared.identity import IdentityScope
 from tests.conftest import FakeIdentityGate
 
-ANA = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO)
-ALBERTO = UsuarioResuelto(usuario_id="alberto", nombre="Alberto", rol=Rol.OPERADOR)
+ANA = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
+ALBERTO = UsuarioResuelto(usuario_id="alberto", nombre="Alberto", rol=Rol.OPERATOR)
 
 ADMISION_PRIVADA = Admision(identidad=IdentityScope("user", "ana"), es_operador=False)
 ADMISION_OPERADOR = Admision(identidad=IdentityScope("user", "alberto"), es_operador=True)

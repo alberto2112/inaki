@@ -126,7 +126,7 @@ def test_ofrece_crear_operador_y_muestra_token(home: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "¿Crear tu usuario operador?" in result.output
     usuarios = _usuarios(home)
-    assert [(u.id, u.rol.value) for u in usuarios] == [("alberto", "operador")]
+    assert [(u.id, u.rol.value) for u in usuarios] == [("alberto", "operator")]
     assert "Token de registro:" in result.output
     assert "/start" in result.output and "privado" in result.output
 
@@ -143,7 +143,7 @@ def test_rechazar_oferta_no_crea_usuario(home: Path) -> None:
 def test_operador_ya_existente_no_corta_el_asistente(home: Path) -> None:
     """Si el id ya existe (p. ej. un segundo agente), init avisa y sigue: no sale con 1
     ni se saltea los pasos que vienen después (la descarga del modelo)."""
-    alta = CliRunner().invoke(app, ["--home", str(home), "users", "add", "alberto", "--operador"])
+    alta = CliRunner().invoke(app, ["--home", str(home), "users", "add", "alberto", "--operator"])
     assert alta.exit_code == 0, alta.output
     entrada = _PRIMERA_VEZ[: -len("n\n")] + "y\nalberto\n"
 

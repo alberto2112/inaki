@@ -65,7 +65,7 @@ def historial(tmp_path: Path) -> SQLiteHistoryStore:
 
 @pytest.fixture
 def marta() -> UsuarioResuelto:
-    return UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+    return UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
 
 
 @pytest.fixture

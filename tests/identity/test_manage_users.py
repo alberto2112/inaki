@@ -41,7 +41,7 @@ def uc(store: SqliteIdentityStore) -> ManageUsersUseCase:
 async def test_add_operador_imprime_token(uc, store) -> None:
     usuario, token = await uc.add("alberto", operador=True)
 
-    assert (usuario.id, usuario.rol, usuario.agentes) == ("alberto", Rol.OPERADOR, None)
+    assert (usuario.id, usuario.rol, usuario.agentes) == ("alberto", Rol.OPERATOR, None)
     assert parece_token(token.mostrar())
     # El token canjea: el primero sale del CLI y es de invitación (24 h).
     _, vinculo = await store.canjear_atomico(token.sha256, "telegram", "1", "x", AHORA)
@@ -140,14 +140,14 @@ async def test_unlink_borra_vinculo(uc, store) -> None:
 async def test_role_y_agents_y_rename(uc) -> None:
     await uc.add("alberto")
 
-    await uc.role("alberto", Rol.OPERADOR)
+    await uc.role("alberto", Rol.OPERATOR)
     await uc.agents("alberto", ["b", "a"])
     await uc.rename("alberto", "Beto")
 
     usuario = await uc.show("alberto")
     assert (usuario.nombre, usuario.rol, usuario.agentes) == (
         "Beto",
-        Rol.OPERADOR,
+        Rol.OPERATOR,
         frozenset({"a", "b"}),
     )
     await uc.agents("alberto", None)

@@ -29,7 +29,7 @@ from tests.channels.gateway.conftest import agente_falso, vincular_async
 from tests.channels.gateway.test_turnos import MARTA, RegistroEspia, RunAgentFalso
 from tests.conftest import FakeIdentityGate
 
-LUIS = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+LUIS = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
 OGG = b"OggS-fake-audio"
 

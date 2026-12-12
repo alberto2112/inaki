@@ -572,7 +572,7 @@ class GestorEfimeros:
                     chat_id=chat_id,
                     identidad=IdentityScope(CANAL_USUARIO, uid),
                     intermediate_sink=SinkEfimero(turno, eph_id),
-                    es_operador=usuario.rol == Rol.OPERADOR,
+                    es_operador=usuario.rol == Rol.OPERATOR,
                     inflight=turno.cola,
                     tracer=tracer,
                 )

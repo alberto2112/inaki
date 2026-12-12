@@ -16,7 +16,7 @@ async def test_fake_identity_gate_resuelve_lo_registrado(fake_identity_gate: Any
     assert isinstance(fake_identity_gate, IIdentityGate)
     assert await gate.resolver("telegram", "1") is None
 
-    ana = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.OPERADOR, agentes=None)
+    ana = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.OPERATOR, agentes=None)
     gate.registrar("telegram", "1", ana)
 
     assert await gate.resolver("telegram", "1") == ana
@@ -25,7 +25,7 @@ async def test_fake_identity_gate_resuelve_lo_registrado(fake_identity_gate: Any
 
 async def test_fake_identity_gate_bloquea_y_canjea(fake_identity_gate: Any) -> None:
     gate: Any = fake_identity_gate
-    ana = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO, agentes=None)
+    ana = UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST, agentes=None)
     gate.registrar_token("ABCD-2345", ana)
     gate.bloquear("telegram", "9")
 

@@ -58,7 +58,7 @@ def _armar(store, *, entrega=None, reetiquetador=None, limitador=None) -> Identi
     )
 
 
-async def _alta_con_token(store, slug: str = "alberto", rol: Rol = Rol.OPERADOR):
+async def _alta_con_token(store, slug: str = "alberto", rol: Rol = Rol.OPERATOR):
     await store.crear_usuario(Usuario(id=slug, nombre="Alberto", rol=rol, creado_en=AHORA))
     generado = generar_token()
     await store.emitir_token(
@@ -81,7 +81,7 @@ async def test_resolver_vinculado(store) -> None:
     resuelto = await uc.resolver("telegram", "1")
 
     assert resuelto is not None
-    assert (resuelto.usuario_id, resuelto.rol) == ("alberto", Rol.OPERADOR)
+    assert (resuelto.usuario_id, resuelto.rol) == ("alberto", Rol.OPERATOR)
     assert await uc.resolver("telegram", "2") is None
 
 

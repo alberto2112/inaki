@@ -31,7 +31,7 @@ def store(tmp_path: Path) -> SqliteIdentityStore:
     return _store(tmp_path)
 
 
-async def _alta(store: SqliteIdentityStore, slug: str = "alberto", rol: Rol = Rol.OPERADOR) -> None:
+async def _alta(store: SqliteIdentityStore, slug: str = "alberto", rol: Rol = Rol.OPERATOR) -> None:
     await store.crear_usuario(Usuario(id=slug, nombre=slug.title(), rol=rol, creado_en=AHORA))
 
 
@@ -115,7 +115,7 @@ async def test_token_inexistente_no_canjea(store: SqliteIdentityStore) -> None:
 
 async def test_vinculo_ocupado_no_consume_token(store: SqliteIdentityStore, tmp_path: Path) -> None:
     await _alta(store, "alberto")
-    await _alta(store, "ana", Rol.INVITADO)
+    await _alta(store, "ana", Rol.GUEST)
     primero, fila1 = _token("alberto")
     await store.emitir_token(fila1)
     await store.canjear_atomico(primero.sha256, "telegram", "1", "tg", AHORA)
@@ -158,7 +158,7 @@ async def test_canje_crea_vinculo_y_resuelve(store: SqliteIdentityStore) -> None
         Usuario(
             id="ana",
             nombre="Ana",
-            rol=Rol.INVITADO,
+            rol=Rol.GUEST,
             agentes=frozenset({"dev", "general"}),
             creado_en=AHORA,
         )
@@ -173,7 +173,7 @@ async def test_canje_crea_vinculo_y_resuelve(store: SqliteIdentityStore) -> None
 
     resuelto = await store.resolver("telegram", "42")
     assert resuelto is not None
-    assert (resuelto.usuario_id, resuelto.nombre, resuelto.rol) == ("ana", "Ana", Rol.INVITADO)
+    assert (resuelto.usuario_id, resuelto.nombre, resuelto.rol) == ("ana", "Ana", Rol.GUEST)
     assert resuelto.agentes == ("dev", "general")
     assert [v.id_externo for v in await store.listar_vinculos("ana")] == ["42"]
 
@@ -240,7 +240,7 @@ async def test_pragmas_wal_y_busy_timeout(store: SqliteIdentityStore, tmp_path: 
 
 async def test_canje_con_ahora_naive_se_toma_como_utc(store: SqliteIdentityStore) -> None:
     """``ahora`` naive se interpreta como UTC, igual que al persistir (no TypeError)."""
-    await _alta(store, "ana", Rol.INVITADO)
+    await _alta(store, "ana", Rol.GUEST)
     generado, fila = _token("ana")
     await store.emitir_token(fila)
 
@@ -273,17 +273,17 @@ async def test_desvincular_borra_solo_esa_puerta(store: SqliteIdentityStore) -> 
 
 
 async def test_renombrar_cambiar_rol_y_fijar_agentes(store: SqliteIdentityStore) -> None:
-    await _alta(store, rol=Rol.INVITADO)
+    await _alta(store, rol=Rol.GUEST)
 
     await store.renombrar_usuario("alberto", "Beto")
-    await store.cambiar_rol("alberto", Rol.OPERADOR)
+    await store.cambiar_rol("alberto", Rol.OPERATOR)
     await store.fijar_agentes("alberto", frozenset({"b", "a"}))
 
     usuario = await store.obtener_usuario("alberto")
     assert usuario is not None
     assert (usuario.nombre, usuario.rol, usuario.agentes) == (
         "Beto",
-        Rol.OPERADOR,
+        Rol.OPERATOR,
         frozenset({"a", "b"}),
     )
     await store.fijar_agentes("alberto", None)
@@ -299,7 +299,7 @@ async def test_modificar_usuario_inexistente_falla(
         if operacion == "renombrar":
             await store.renombrar_usuario("nadie", "X")
         elif operacion == "rol":
-            await store.cambiar_rol("nadie", Rol.OPERADOR)
+            await store.cambiar_rol("nadie", Rol.OPERATOR)
         else:
             await store.fijar_agentes("nadie", None)
 
@@ -308,9 +308,9 @@ async def test_contar_operadores_activos_excluye_revocados_e_invitados(
     store: SqliteIdentityStore,
 ) -> None:
     assert await store.contar_operadores_activos() == 0
-    await _alta(store, "alberto", Rol.OPERADOR)
-    await _alta(store, "maria", Rol.OPERADOR)
-    await _alta(store, "pepe", Rol.INVITADO)
+    await _alta(store, "alberto", Rol.OPERATOR)
+    await _alta(store, "maria", Rol.OPERATOR)
+    await _alta(store, "pepe", Rol.GUEST)
     assert await store.contar_operadores_activos() == 2
 
     await store.revocar_usuario("maria", AHORA)
@@ -363,3 +363,47 @@ async def test_identity_db_existente_se_corrige_a_600(tmp_path: Path) -> None:
     await _alta(_store(tmp_path))
 
     assert stat.S_IMODE(ruta.stat().st_mode) == 0o600
+
+
+_SCHEMA_ROLES_EN_ESPANOL = """
+CREATE TABLE usuarios (
+    id TEXT PRIMARY KEY, nombre TEXT NOT NULL,
+    rol TEXT NOT NULL CHECK (rol IN ('operador', 'invitado')),
+    agentes TEXT, creado_en TEXT NOT NULL, revocado_en TEXT
+);
+CREATE TABLE tokens (
+    sha256 TEXT PRIMARY KEY, usuario_id TEXT NOT NULL REFERENCES usuarios(id),
+    origen TEXT NOT NULL CHECK (origen IN ('invitacion', 'autoservicio')),
+    creado_en TEXT NOT NULL, expira TEXT NOT NULL, usado_en TEXT, invalidado_en TEXT
+);
+CREATE TABLE vinculos (
+    canal TEXT NOT NULL, id_externo TEXT NOT NULL,
+    usuario_id TEXT NOT NULL REFERENCES usuarios(id),
+    etiqueta TEXT NOT NULL DEFAULT '', creado_en TEXT NOT NULL, reetiquetado_en TEXT,
+    PRIMARY KEY (canal, id_externo)
+);
+INSERT INTO usuarios VALUES ('ana', 'Ana', 'operador', NULL, '2026-01-01T00:00:00+00:00', NULL);
+INSERT INTO usuarios VALUES ('bea', 'Bea', 'invitado', '["dev"]', '2026-01-01T00:00:00+00:00', NULL);
+INSERT INTO vinculos VALUES ('telegram', '42', 'ana', '', '2026-01-01T00:00:00+00:00', NULL);
+"""
+
+
+async def test_migra_roles_en_espanol_a_operator_guest(tmp_path: Path) -> None:
+    con = sqlite3.connect(tmp_path / "identity.db")
+    con.executescript(_SCHEMA_ROLES_EN_ESPANOL)
+    con.close()
+
+    store = _store(tmp_path)
+    ana, bea = await store.obtener_usuario("ana"), await store.obtener_usuario("bea")
+    assert ana is not None and ana.rol is Rol.OPERATOR
+    assert bea is not None and bea.rol is Rol.GUEST
+    assert [v.usuario_id for v in await store.listar_vinculos("ana")] == ["ana"]
+    # El CHECK nuevo acepta los valores en inglés y la migración es idempotente.
+    await _alta(store, "carla", Rol.GUEST)
+    carla = await _store(tmp_path).obtener_usuario("carla")
+    assert carla is not None and carla.rol is Rol.GUEST
+    con = sqlite3.connect(tmp_path / "identity.db")
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE name = 'tokens'").fetchone()[0]
+    assert "REFERENCES usuarios(id)" in sql
+    con.close()

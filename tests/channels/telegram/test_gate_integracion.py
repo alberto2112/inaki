@@ -135,7 +135,7 @@ async def test_canje_reetiqueta_y_avisa_otra_puerta(
 
     # --- el usuario ya tiene una puerta (telegram:1) ------------------------
     await store.crear_usuario(
-        Usuario(id="alberto", nombre="Alberto", rol=Rol.OPERADOR, creado_en=AHORA)
+        Usuario(id="alberto", nombre="Alberto", rol=Rol.OPERATOR, creado_en=AHORA)
     )
     primera = _update(1, await _token(store, "alberto"))
     await compuerta.admitir(primera)

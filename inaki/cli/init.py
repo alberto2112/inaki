@@ -154,7 +154,7 @@ def init(
 
 
 def _ofrecer_operador() -> None:
-    """Ofrece dar de alta al operador por el MISMO camino que ``inaki users add --operador``.
+    """Ofrece dar de alta al operador por el MISMO camino que ``inaki users add --operator``.
 
     Quién habla con el bot ya no se declara en el YAML: se vincula con un token. El token
     se IMPRIME (es el canal de entrega del CLI) y nunca se loguea."""

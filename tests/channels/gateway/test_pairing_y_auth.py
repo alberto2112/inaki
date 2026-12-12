@@ -35,7 +35,7 @@ def test_pair_ok_devuelve_token_una_vez_y_guarda_solo_el_hash(
 
     token = cuerpo["token_dispositivo"]
     assert len(token) >= 40
-    assert cuerpo["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operador"}
+    assert cuerpo["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
     assert [a["id"] for a in cuerpo["agentes"]] == ["ana", "dev"]
     assert cuerpo["agentes"][0] == {"id": "ana", "nombre": "Ana", "descripcion": "Agente ana"}
     # La compuerta recibió el dispositivo como puerta ("gateway", device_id).
@@ -56,13 +56,13 @@ def test_pair_ok_devuelve_token_una_vez_y_guarda_solo_el_hash(
 def test_pair_filtra_agentes_por_permite(
     cliente: TestClient, fake_identity_gate: FakeIdentityGate
 ) -> None:
-    solo_dev = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    solo_dev = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
     fake_identity_gate.registrar_token("t", solo_dev)
 
     cuerpo = _emparejar(cliente, "t")
 
     assert [a["id"] for a in cuerpo["agentes"]] == ["dev"]
-    assert cuerpo["usuario"]["rol"] == "invitado"
+    assert cuerpo["usuario"]["rol"] == "guest"
 
 
 def test_pair_token_invalido_es_401_y_no_deja_dispositivo(
@@ -112,7 +112,7 @@ def test_me_con_token_valido(
     r = cliente.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
 
     assert r.status_code == 200
-    assert r.json()["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operador"}
+    assert r.json()["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
     assert [a["id"] for a in r.json()["agentes"]] == ["ana", "dev"]
 
 

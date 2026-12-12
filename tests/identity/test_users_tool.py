@@ -261,7 +261,7 @@ async def test_operaciones_de_gestion(tool, manage) -> None:
     assert listado.success and "ana" in listado.output
     assert (await tool.execute(operation="show", usuario_id="ana")).success
     assert (await tool.execute(operation="rename", usuario_id="ana", nombre="Ana P")).success
-    assert (await tool.execute(operation="role", usuario_id="ana", rol="operador")).success
+    assert (await tool.execute(operation="role", usuario_id="ana", rol="operator")).success
     assert (await tool.execute(operation="agents", usuario_id="ana", agentes=["dev"])).success
     assert (await tool.execute(operation="links", usuario_id="ana")).success
     assert (await tool.execute(operation="revoke", usuario_id="ana")).success
@@ -273,7 +273,7 @@ async def test_operador_como_string_false_no_da_operador(tool, manage, privado) 
     """El LLM puede mandar ``"false"``: no es un operador."""
     await tool.execute(operation="add", usuario_id="ana", operador="false")
 
-    assert (await manage.show("ana")).rol == Rol.INVITADO
+    assert (await manage.show("ana")).rol == Rol.GUEST
 
 
 async def test_agentes_como_string_en_la_tool(tool, manage, privado) -> None:

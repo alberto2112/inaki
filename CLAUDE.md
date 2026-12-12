@@ -18,7 +18,7 @@ inaki config show --origin       # config efectiva con la capa de cada valor
 inaki init                       # primer arranque: provider, agente, Telegram, modelo de embeddings
 inaki service install            # unidad systemd generada desde el paquete (sin root, dicta los sudo)
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
-inaki users add <id> --operador  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
+inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
 inaki                            # interactive chat (default agent)
 inaki --debug daemon             # modo diagnóstico: nivel DEBUG + trazas de turno en <home>/debug/turns/

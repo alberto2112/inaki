@@ -86,7 +86,7 @@ class _Instancia:
     def poblar(self) -> None:
         con = _db(self.identity, _SCHEMA_IDENTIDAD)
         con.execute(
-            "INSERT INTO usuarios VALUES ('u1', 'Ana', 'operador', NULL, '2026-01-01', NULL)"
+            "INSERT INTO usuarios VALUES ('u1', 'Ana', 'operator', NULL, '2026-01-01', NULL)"
         )
         con.execute("INSERT INTO vinculos VALUES ('android', 'dev-1', 'u1', '', '2026', NULL)")
         con.execute("INSERT INTO vinculos VALUES ('telegram', '42', 'u1', '', '2026', NULL)")

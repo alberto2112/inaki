@@ -111,7 +111,7 @@ class Entorno:
         return [p for t, p in self.eventos if t == tipo]
 
 
-MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
 
 
 @pytest.fixture
@@ -258,7 +258,7 @@ async def test_execute_recibe_identidad_operador_y_reply_to(entorno: Entorno) ->
 
 
 async def test_un_invitado_no_es_operador(entorno: Entorno) -> None:
-    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
     h = await vincular_async(entorno.store, entorno.gate, luis, "dev-l", "tok-luis")
     r = await entorno.http.post("/v1/sessions", json={"agent_id": "dev"}, headers=h)
     sid = r.json()["sesion"]["session_id"]
@@ -457,7 +457,7 @@ async def test_el_cuerpo_invalido_es_422(entorno: Entorno, cuerpo: dict[str, Any
 
 
 async def test_una_sesion_ajena_o_inexistente_es_404(entorno: Entorno) -> None:
-    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
     h_luis = await vincular_async(entorno.store, entorno.gate, luis, "dev-l", "tok-luis")
     sid = await entorno.crear_sesion()
 
@@ -473,7 +473,7 @@ async def test_una_sesion_ajena_o_inexistente_es_404(entorno: Entorno) -> None:
 
 
 async def test_un_agente_que_el_usuario_ya_no_tiene_permitido_es_404(entorno: Entorno) -> None:
-    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    luis = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
     h_luis = await vincular_async(entorno.store, entorno.gate, luis, "dev-l", "tok-luis")
     # Una sesión de Luis sobre "ana" (se la quitaron después de crearla).
     sesion = await entorno.app.state.sesiones.crear(

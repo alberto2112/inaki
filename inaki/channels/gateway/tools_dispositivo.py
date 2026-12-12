@@ -142,7 +142,7 @@ class _ToolDeDispositivo(ITool):
         # El rol se mira ANTES de contar nada sobre los demás: a quien no es operador ni
         # ``unknown_owner`` ni ``ambiguous_owner`` le revelan qué usuarios existen.
         quien = next((u for u in usuarios if u.id == usuario and u.revocado_en is None), None)
-        if quien is None or quien.rol != Rol.OPERADOR:
+        if quien is None or quien.rol != Rol.OPERATOR:
             return RespuestaDeDispositivo.fallo(
                 ERROR_NO_OPERADOR,
                 "Only operators can use another user's phone; the user in this conversation "

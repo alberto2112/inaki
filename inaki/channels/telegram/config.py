@@ -421,7 +421,7 @@ def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None
             continue
         logger.info(
             "Migración identidad: quitados de %s %s. Ya no se leen: recreá quién habla y "
-            "quién opera con `inaki users add <id> [--operador]`.",
+            "quién opera con `inaki users add <id> [--operator]`.",
             path,
             ", ".join(f"{campo}={valor}" for campo, valor in quitados.items()),
         )

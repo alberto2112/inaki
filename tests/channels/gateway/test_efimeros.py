@@ -35,8 +35,8 @@ from tests.channels.gateway.conftest import agente_falso, vincular_async
 from tests.channels.gateway.test_media import TranscriptorFalso
 from tests.conftest import FakeIdentityGate
 
-MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
-LUIS = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
+LUIS = UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
 EPH = "eph-0123456789"
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg-bytes"
 

@@ -9,7 +9,7 @@ from inaki.shared.identity import IdentityScope
 
 class _SoloResolver:
     async def resolver(self, canal: str, id_externo: str) -> UsuarioResuelto | None:
-        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO)
+        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
 
 
 class _Gate(_SoloResolver):
@@ -19,7 +19,7 @@ class _Gate(_SoloResolver):
     async def canjear(
         self, token: str, canal: str, id_externo: str, etiqueta: str, *, agent_id: str
     ) -> UsuarioResuelto:
-        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.INVITADO)
+        return UsuarioResuelto(usuario_id="ana", nombre="Ana", rol=Rol.GUEST)
 
 
 class _Reetiquetador:

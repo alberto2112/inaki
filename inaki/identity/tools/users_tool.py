@@ -66,7 +66,7 @@ class UsersTool(ITool):
         "Operations: 'token_propio' (any linked user, private chat only: sends YOU a "
         "one-time token to link another channel; takes no user parameter), and "
         "operator-only: 'add' (create user, needs 'usuario_id'; optional 'nombre', "
-        "'operador', 'agentes'), 'token' (new token for 'usuario_id'), 'list', 'show', "
+        "'operator', 'agentes'), 'token' (new token for 'usuario_id'), 'list', 'show', "
         "'links', 'unlink' ('canal' + 'id_externo'), 'role' ('rol'), 'agents' "
         "('agentes', empty = all), 'rename' ('nombre'), 'revoke'. Tokens are delivered "
         "by the chat itself and are never part of the tool result: never ask for or "
@@ -87,7 +87,7 @@ class UsersTool(ITool):
                 "description": "User slug (a-z, 0-9, '-'). Not used by 'token_propio'.",
             },
             "nombre": {"type": "string", "description": "Display name."},
-            "operador": {"type": "boolean", "description": "'add': create as operator."},
+            "operator": {"type": "boolean", "description": "'add': create as operator."},
             "agentes": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -168,7 +168,7 @@ class UsersTool(ITool):
         usuario, token = await self._manage.add(
             self._id(kwargs),
             nombre=kwargs.get("nombre") or None,
-            operador=_es_verdadero(kwargs.get("operador")),
+            operador=_es_verdadero(kwargs.get("operator")),
             agentes=kwargs.get("agentes"),
         )
         await self._entregar(token, scope, para=usuario.id)

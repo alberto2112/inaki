@@ -19,7 +19,7 @@ AHORA = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
 
 @pytest.fixture
 def luis() -> UsuarioResuelto:
-    return UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    return UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
 
 
 @pytest.fixture

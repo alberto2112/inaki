@@ -82,7 +82,7 @@ class CompuertaTelegram:
                 return None
             return Admision(
                 identidad=IdentityScope(CANAL_USUARIO, usuario.usuario_id),
-                es_operador=usuario.rol == Rol.OPERADOR,
+                es_operador=usuario.rol == Rol.OPERATOR,
             )
 
         if await self._gate.esta_bloqueado(CANAL, str(user.id)):

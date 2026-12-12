@@ -137,8 +137,8 @@ async def test_aviso_solo_a_vinculados_no_revocados(make_notice_bot, fake_identi
 async def test_aviso_omite_agente_no_permitido(make_notice_bot, fake_identity_gate):
     """Un vinculado cuyos agentes permitidos no incluyen a este agente no recibe aviso."""
     bot = make_notice_bot((7,))
-    restringido = UsuarioResuelto(usuario_id="r", nombre="R", rol=Rol.INVITADO, agentes=("otro",))
-    permitido = UsuarioResuelto(usuario_id="p", nombre="P", rol=Rol.INVITADO, agentes=(_AGENTE,))
+    restringido = UsuarioResuelto(usuario_id="r", nombre="R", rol=Rol.GUEST, agentes=("otro",))
+    permitido = UsuarioResuelto(usuario_id="p", nombre="P", rol=Rol.GUEST, agentes=(_AGENTE,))
     fake_identity_gate.registrar("telegram", "8", restringido)
     fake_identity_gate.registrar("telegram", "9", permitido)
     app = _fake_app([_upd(1, 100), _upd(2, 200, user_id=8), _upd(3, 300, user_id=9)])

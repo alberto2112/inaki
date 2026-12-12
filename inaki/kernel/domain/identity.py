@@ -8,8 +8,10 @@ from pydantic import BaseModel, ConfigDict
 
 
 class Rol(StrEnum):
-    OPERADOR = "operador"
-    INVITADO = "invitado"
+    """Rol de un usuario. El valor se persiste en ``identity.db``: no renombrar sin migración."""
+
+    OPERATOR = "operator"
+    GUEST = "guest"
 
 
 class UsuarioResuelto(BaseModel):

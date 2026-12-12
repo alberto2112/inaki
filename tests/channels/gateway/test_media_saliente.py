@@ -29,7 +29,7 @@ from inaki.shared.message import Role
 from tests.channels.gateway.conftest import agente_falso, vincular_async
 from tests.conftest import FakeIdentityGate
 
-MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERADOR, agentes=None)
+MARTA = UsuarioResuelto(usuario_id="marta", nombre="Marta", rol=Rol.OPERATOR, agentes=None)
 AHORA = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 

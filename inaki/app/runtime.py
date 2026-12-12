@@ -175,7 +175,7 @@ class HarnessRuntime:
             logger.warning(
                 "No hay ningún usuario operador activo: nadie podrá usar los comandos de "
                 "operador ni la tool `users` de privilegio. Creá uno con "
-                "`inaki users add <id> --operador`."
+                "`inaki users add <id> --operator`."
             )
 
     async def shutdown(self) -> None:

@@ -540,7 +540,7 @@ class GestorTurnos:
                 channel=CANAL,
                 chat_id=sid,
                 identidad=IdentityScope(CANAL_USUARIO, uid),
-                es_operador=usuario.rol == Rol.OPERADOR,
+                es_operador=usuario.rol == Rol.OPERATOR,
                 intermediate_sink=SinkSse(self._hub, uid, sid, lambda: self._referencias(uid, sid)),
             )
         except asyncio.CancelledError:

@@ -64,6 +64,7 @@ existe este documento— y la contradicción no queda flotando.
 | [`runtimes-tipados`](#runtimes-tipados) | Sin cambios de comportamiento: `container.py` desaparece; `inaki/app/assembly.py` entrega `AgentRuntime`/`HarnessRuntime` inmutables |
 | [`wiring-por-modulo`](#wiring-por-modulo) | Sin cambios de comportamiento: cada módulo se ensambla en su `wiring.py`; `container.py` queda como orquestador fino |
 | [`kernel-y-fachada-de-tools`](#kernel-y-fachada-de-tools) | **Extensiones**: reemplazar `from core.ports.outbound.*` por `from inaki.tools import ...` (dos `sd`); una extensión sin migrar se saltea con `WARNING` |
+| [`roles-en-ingles`](#roles-en-ingles) | `inaki users add --operador` pasó a `--operator`; `inaki users role` acepta `operator`/`guest`. Clientes del gateway que leían `usuario.rol` reciben `operator`/`guest` |
 | [`modulos-tools-llm-extensions`](#modulos-tools-llm-extensions) | `app.ext_dirs` relativo pasa a anclarse al **home**, no al cwd: si las extensiones viven en el árbol del código, poner el path absoluto |
 
 ### Migración automática en caliente — sin acción
@@ -166,6 +167,17 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `roles-en-ingles`
+
+*2026-12-12.* Los roles de usuario se llamaban `operador` e `invitado`, en `Rol`, en
+el `CHECK` de `usuarios` en `identity.db`, en el flag `--operador` del CLI, en el
+parámetro `operador` de la tool `users` y en el campo `rol` de la API del gateway.
+Pasaron a `operator` y `guest` (`Rol.OPERATOR`, `Rol.GUEST`), el flag a `--operator` y
+el parámetro de la tool a `operator`. El `CHECK` no se podía alterar en SQLite: al abrir
+`identity.db` el store reconstruyó la tabla `usuarios` reescribiendo los valores, de
+forma idempotente (detectaba el esquema viejo por el literal `'operador'`). Las
+referencias de `tokens` y `vinculos` quedaron intactas porque apuntan por nombre.
 
 ### `reload-refresca-extensiones`
 

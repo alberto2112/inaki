@@ -50,7 +50,7 @@ def store(tmp_path: Path) -> SqliteIdentityStore:
 
 async def _vincular(store: SqliteIdentityStore, canal="telegram", id_externo="123") -> Vinculo:
     await store.crear_usuario(
-        Usuario(id="alberto", nombre="Alberto", rol=Rol.OPERADOR, creado_en=AHORA)
+        Usuario(id="alberto", nombre="Alberto", rol=Rol.OPERATOR, creado_en=AHORA)
     )
     generado = generar_token()
     await store.emitir_token(

@@ -19,7 +19,7 @@ from tests.conftest import FakeIdentityGate
 
 @pytest.fixture
 def luis() -> UsuarioResuelto:
-    return UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.INVITADO, agentes=("dev",))
+    return UsuarioResuelto(usuario_id="luis", nombre="Luis", rol=Rol.GUEST, agentes=("dev",))
 
 
 @pytest.fixture

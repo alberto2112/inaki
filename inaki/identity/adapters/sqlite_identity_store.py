@@ -46,7 +46,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS usuarios (
     id          TEXT PRIMARY KEY,
     nombre      TEXT NOT NULL,
-    rol         TEXT NOT NULL CHECK (rol IN ('operador', 'invitado')),
+    rol         TEXT NOT NULL CHECK (rol IN ('operator', 'guest')),
     agentes     TEXT,
     creado_en   TEXT NOT NULL,
     revocado_en TEXT
@@ -72,6 +72,26 @@ CREATE TABLE IF NOT EXISTS vinculos (
     PRIMARY KEY (canal, id_externo)
 );
 CREATE INDEX IF NOT EXISTS idx_vinculos_usuario ON vinculos(usuario_id);
+"""
+
+# Roles con nombre en español (antes de la nota ``roles-en-ingles``). El CHECK de
+# ``usuarios`` no se puede alterar en SQLite: la tabla se reconstruye.
+_MIGRAR_ROLES = """
+CREATE TABLE usuarios_nuevo (
+    id          TEXT PRIMARY KEY,
+    nombre      TEXT NOT NULL,
+    rol         TEXT NOT NULL CHECK (rol IN ('operator', 'guest')),
+    agentes     TEXT,
+    creado_en   TEXT NOT NULL,
+    revocado_en TEXT
+);
+INSERT INTO usuarios_nuevo (id, nombre, rol, agentes, creado_en, revocado_en)
+SELECT id, nombre,
+       CASE rol WHEN 'operador' THEN 'operator' WHEN 'invitado' THEN 'guest' ELSE rol END,
+       agentes, creado_en, revocado_en
+FROM usuarios;
+DROP TABLE usuarios;
+ALTER TABLE usuarios_nuevo RENAME TO usuarios;
 """
 
 
@@ -158,7 +178,30 @@ class SqliteIdentityStore:
                 await conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
                 await conn.execute("PRAGMA journal_mode=WAL")
                 await conn.executescript(_SCHEMA)
+                await self._migrar_roles(conn)
             self._schema_listo = True
+
+    async def _migrar_roles(self, conn: aiosqlite.Connection) -> None:
+        """Reescribe ``operador``/``invitado`` a ``operator``/``guest``. Idempotente.
+
+        Corre con ``foreign_keys`` apagado (default de la conexión): ``tokens`` y
+        ``vinculos`` referencian ``usuarios`` por nombre y siguen válidas tras el rename.
+        """
+        async with conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'"
+        ) as cursor:
+            fila = await cursor.fetchone()
+        if fila is None or "'operador'" not in fila[0]:
+            return
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            for sentencia in filter(str.strip, _MIGRAR_ROLES.split(";")):
+                await conn.execute(sentencia)
+        except BaseException:
+            await conn.execute("ROLLBACK")
+            raise
+        await conn.execute("COMMIT")
+        logger.info("identity.db: roles migrados a operator/guest")
 
     @asynccontextmanager
     async def _conn(self) -> AsyncIterator[aiosqlite.Connection]:
@@ -249,7 +292,7 @@ class SqliteIdentityStore:
         async with self._conn() as conn:
             cursor = await conn.execute(
                 "SELECT COUNT(*) AS n FROM usuarios WHERE rol = ? AND revocado_en IS NULL",
-                (Rol.OPERADOR.value,),
+                (Rol.OPERATOR.value,),
             )
             fila = await cursor.fetchone()
         return int(fila["n"]) if fila else 0

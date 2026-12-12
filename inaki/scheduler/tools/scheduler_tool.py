@@ -162,7 +162,11 @@ class SchedulerTool(ITool):
                     '"agent_id" con su id (ej. "anacleto"). '
                     'agent_send → {"task": "lo que el agente debe hacer"} '
                     "(agent_id se resuelve a 'self' automáticamente; "
-                    "incluilo explícito solo para delegar a otro agente). "
+                    "incluilo explícito solo para delegar a otro agente). Para cambiar a qué "
+                    'chat se manda la respuesta del agente, incluí "output_channel" como '
+                    'routing key "canal:id" (ej. "telegram:-1001582404077"); omitido, '
+                    "conserva el de la tarea o usa la conversación actual. En 'update' "
+                    "mandá el payload completo (task incluido; usá 'get' para verlo). "
                     'shell_exec → {"command": "comando a ejecutar"} '
                     "(working_dir, env_vars, timeout son opcionales). "
                     "Ejemplo completo para agent_send recurrente: "

@@ -155,6 +155,19 @@ def resolver_trigger_payload(
         raw_agent_id = payload_raw.get("agent_id")
         if raw_agent_id is None or str(raw_agent_id).strip().lower() == "self":
             payload_raw["agent_id"] = ctx.agent_id
+        explicito = payload_raw.get("output_channel")
+        if isinstance(explicito, str) and explicito.strip():
+            candidato = explicito.strip()
+            prefijo, sep, destino = candidato.partition(":")
+            if not (sep and prefijo and destino):
+                return error(
+                    f"Invalid 'output_channel': '{candidato}'. Use the form 'channel:id' "
+                    f"(e.g. 'telegram:-1001582404077'). Omit it to keep the task's current "
+                    f"output channel (or the current conversation)."
+                )
+            payload_raw["output_channel"] = candidato
+        else:
+            payload_raw.pop("output_channel", None)
         if payload_raw.get("output_channel") is None:
             previo = existente.trigger_payload if existente is not None else None
             if isinstance(previo, AgentSendPayload) and previo.output_channel:

@@ -146,3 +146,29 @@ def test_el_schema_expone_exactamente_las_operaciones_de_la_tabla() -> None:
         "logs",
         "log_get",
     }
+
+
+# --- output_channel explícito de agent_send ---------------------------------
+
+
+def test_agent_send_output_channel_explicito_pisa_el_de_la_tarea_en_update() -> None:
+    ctx = _ctx(ChannelContext(channel_type="telegram", user_id="42"))
+    payload = resolver_trigger_payload(
+        ctx,
+        "agent_send",
+        {"task": "y", "output_channel": " telegram:-555 "},
+        existente=_tarea_agent_send("telegram:-100"),
+    )
+    assert isinstance(payload, AgentSendPayload) and payload.output_channel == "telegram:-555"
+
+
+def test_agent_send_output_channel_mal_formado_es_error_accionable() -> None:
+    err = resolver_trigger_payload(
+        _ctx(None), "agent_send", {"task": "y", "output_channel": "telegram"}, existente=None
+    )
+    assert isinstance(err, ToolResult) and "Invalid 'output_channel'" in err.output
+
+
+def test_el_schema_documenta_output_channel_de_agent_send() -> None:
+    desc = SchedulerTool.parameters_schema["properties"]["trigger_payload"]["description"]
+    assert "output_channel" in desc

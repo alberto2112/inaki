@@ -60,6 +60,14 @@ _ESQUEMA = (
         PRIMARY KEY (usuario_id, session_id)
     )
     """,
+    # Sesiones que el usuario marcó a mano como no leídas: cuentan al menos 1.
+    """
+    CREATE TABLE IF NOT EXISTS marcas_no_leido (
+        usuario_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        PRIMARY KEY (usuario_id, session_id)
+    )
+    """,
     "CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor INTEGER NOT NULL)",
 )
 
@@ -273,6 +281,10 @@ class SqliteSesiones:
                 "DELETE FROM leidos WHERE usuario_id = ? AND session_id = ?",
                 (usuario_id, session_id),
             )
+            await db.execute(
+                "DELETE FROM marcas_no_leido WHERE usuario_id = ? AND session_id = ?",
+                (usuario_id, session_id),
+            )
             cur = await db.execute(
                 "DELETE FROM sesiones WHERE usuario_id = ? AND session_id = ?",
                 (usuario_id, session_id),
@@ -341,9 +353,14 @@ class SqliteSesiones:
     # --- leídos -------------------------------------------------------------------
 
     async def marcar_leido(self, usuario_id: str, session_id: str, seq: int) -> None:
-        """Mueve el cursor SOLO hacia adelante: un ``seq`` menor no lo retrocede."""
+        """Mueve el cursor SOLO hacia adelante (un ``seq`` menor no lo retrocede) y quita
+        la marca manual de no leída."""
         await self.ensure_schema()
         async with self._connect() as db:
+            await db.execute(
+                "DELETE FROM marcas_no_leido WHERE usuario_id = ? AND session_id = ?",
+                (usuario_id, session_id),
+            )
             await db.execute(
                 "INSERT INTO leidos (usuario_id, session_id, ultimo_seq) VALUES (?, ?, ?) "
                 "ON CONFLICT(usuario_id, session_id) "
@@ -352,8 +369,29 @@ class SqliteSesiones:
             )
             await db.commit()
 
+    async def marcar_no_leida(self, usuario_id: str, session_id: str) -> None:
+        """Marca la sesión como no leída a mano: cuenta al menos 1 hasta que se lea."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                "INSERT OR IGNORE INTO marcas_no_leido (usuario_id, session_id) VALUES (?, ?)",
+                (usuario_id, session_id),
+            )
+            await db.commit()
+
+    async def ultimo_seq(self, usuario_id: str) -> int:
+        """Mayor ``seq`` durable del usuario (0 si no tiene)."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM eventos WHERE usuario_id = ?", (usuario_id,)
+            ) as cur:
+                fila = await cur.fetchone()
+        return int(fila[0]) if fila else 0
+
     async def no_leidos(self, usuario_id: str) -> dict[str, int]:
-        """``message.created`` posteriores al cursor, por sesión (solo las que tienen)."""
+        """``message.created`` posteriores al cursor, por sesión (solo las que tienen);
+        una sesión marcada a mano como no leída cuenta al menos 1."""
         await self.ensure_schema()
         async with self._connect() as db:
             async with db.execute(
@@ -367,4 +405,11 @@ class SqliteSesiones:
                 (usuario_id,),
             ) as cur:
                 filas = await cur.fetchall()
-        return {f[0]: int(f[1]) for f in filas if f[0] is not None}
+            async with db.execute(
+                "SELECT session_id FROM marcas_no_leido WHERE usuario_id = ?", (usuario_id,)
+            ) as cur:
+                marcadas = [f[0] for f in await cur.fetchall()]
+        cuenta = {f[0]: int(f[1]) for f in filas if f[0] is not None}
+        for sid in marcadas:
+            cuenta[sid] = max(cuenta.get(sid, 0), 1)
+        return cuenta

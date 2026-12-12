@@ -392,3 +392,81 @@ def test_last_event_id_ausente_o_valido_no_pide_resync(
     with cliente.stream("GET", "/v1/events", headers={**h_marta, "Last-Event-ID": "7"}):
         pass
     assert [c.get("resync", False) for c in llamadas] == [False, False]
+
+
+# --- marcar como no leída -----------------------------------------------------------
+
+
+def _no_leidos_de(cliente: TestClient, headers: dict[str, str], sid: str) -> int:
+    lista = cliente.get("/v1/sessions", headers=headers).json()["sesiones"]
+    return next(s for s in lista if s["session_id"] == sid)["no_leidos"]
+
+
+def test_marcar_no_leida_una_sesion_al_dia_cuenta_uno_y_avisa(
+    cliente: TestClient, h_marta: dict[str, str]
+) -> None:
+    sid = _crear(cliente, h_marta)["session_id"]
+
+    r = cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_marta)
+
+    assert r.status_code == 200
+    assert r.json() == {"session_id": sid, "no_leidos": 1}
+    ultimo = _eventos(cliente, "marta")[-1]
+    assert ultimo.tipo == "unread.changed"
+    assert ultimo.payload == {"session_id": sid, "no_leidos": 1}
+    assert _no_leidos_de(cliente, h_marta, sid) == 1
+
+
+def test_marcar_no_leida_es_idempotente_y_no_tapa_los_reales(
+    cliente: TestClient, h_marta: dict[str, str]
+) -> None:
+    sid = _crear(cliente, h_marta)["session_id"]
+    _publicar_mensajes(cliente, "marta", sid, 3)
+
+    cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_marta)
+    r = cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_marta)
+
+    assert r.json()["no_leidos"] == 3
+
+
+def test_marcar_leida_limpia_la_marca_y_lleva_el_cursor_al_final(
+    cliente: TestClient, h_marta: dict[str, str]
+) -> None:
+    sid = _crear(cliente, h_marta)["session_id"]
+    otra = _crear(cliente, h_marta)["session_id"]
+    _publicar_mensajes(cliente, "marta", sid, 2)
+    _publicar_mensajes(cliente, "marta", otra, 1)
+    cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_marta)
+
+    r = cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": False}, headers=h_marta)
+    r2 = cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": False}, headers=h_marta)
+
+    assert r.json() == {"session_id": sid, "no_leidos": 0}
+    assert r2.json()["no_leidos"] == 0
+    assert _no_leidos_de(cliente, h_marta, otra) == 1
+    _publicar_mensajes(cliente, "marta", sid, 1)
+    assert _no_leidos_de(cliente, h_marta, sid) == 1
+
+
+def test_leer_con_el_cursor_quita_la_marca(cliente: TestClient, h_marta: dict[str, str]) -> None:
+    sid = _crear(cliente, h_marta)["session_id"]
+    seqs = _publicar_mensajes(cliente, "marta", sid, 1)
+    cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_marta)
+
+    r = cliente.post(f"/v1/sessions/{sid}/read", json={"seq": seqs[0]}, headers=h_marta)
+
+    assert r.json()["no_leidos"] == 0
+
+
+def test_la_marca_es_por_usuario_y_404_para_sesion_ajena(
+    cliente: TestClient, h_marta: dict[str, str], h_luis: dict[str, str]
+) -> None:
+    sid = _crear(cliente, h_marta)["session_id"]
+
+    r = cliente.put(f"/v1/sessions/{sid}/unread", json={"no_leida": True}, headers=h_luis)
+    falta = cliente.put("/v1/sessions/nope/unread", json={"no_leida": True}, headers=h_marta)
+    malo = cliente.put(f"/v1/sessions/{sid}/unread", json={}, headers=h_marta)
+
+    assert r.status_code == 404 and falta.status_code == 404
+    assert malo.status_code == 422
+    assert _no_leidos_de(cliente, h_marta, sid) == 0

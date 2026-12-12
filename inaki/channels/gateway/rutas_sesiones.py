@@ -53,6 +53,12 @@ class RenombrarRequest(BaseModel):
         return valor
 
 
+class NoLeidaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    no_leida: bool
+
+
 class LeidoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -227,6 +233,18 @@ def registrar_rutas_sesiones(
     ) -> dict[str, Any]:
         try:
             no_leidos = await servicio.marcar_leido(auth.usuario.usuario_id, session_id, cuerpo.seq)
+        except SesionNoEncontradaError:
+            raise _no_encontrada() from None
+        return {"session_id": session_id, "no_leidos": no_leidos}
+
+    @app.put("/v1/sessions/{session_id}/unread")
+    async def no_leida(
+        session_id: str, cuerpo: NoLeidaRequest, auth: Autenticado = Depends(autenticado)
+    ) -> dict[str, Any]:
+        try:
+            no_leidos = await servicio.fijar_no_leida(
+                auth.usuario.usuario_id, session_id, cuerpo.no_leida
+            )
         except SesionNoEncontradaError:
             raise _no_encontrada() from None
         return {"session_id": session_id, "no_leidos": no_leidos}

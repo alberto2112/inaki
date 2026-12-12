@@ -98,7 +98,8 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/sessions/{id}/messages` | `?before=<id>&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente}` | 404 `sesion_no_encontrada` / `agente_no_disponible` |
 | `POST /v1/sessions/{id}/messages` | JSON `{texto}` o multipart (`texto`, `files[]`, `voz`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 413 `adjunto_demasiado_grande`, 422, 503 `servidor_reiniciando` |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
-| `POST /v1/sessions/{id}/read` | `{seq}` | 200 `{session_id, no_leidos}` | 404 |
+| `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
+| `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |

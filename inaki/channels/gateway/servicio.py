@@ -104,6 +104,22 @@ class ServicioSesiones:
         )
         return nueva
 
+    async def fijar_no_leida(self, usuario_id: str, session_id: str, no_leida: bool) -> int:
+        """Fija el estado (no lo alterna), así repetirlo da lo mismo: ``True`` marca la
+        sesión como no leída; ``False`` la deja leída hasta el último evento. Avisa y
+        devuelve los no leídos."""
+        await self.obtener(usuario_id, session_id)
+        if no_leida:
+            await self._sesiones.marcar_no_leida(usuario_id, session_id)
+        else:
+            seq = await self._sesiones.ultimo_seq(usuario_id)
+            await self._sesiones.marcar_leido(usuario_id, session_id, seq)
+        no_leidos = (await self._sesiones.no_leidos(usuario_id)).get(session_id, 0)
+        await self._hub.publicar(
+            usuario_id, "unread.changed", {"session_id": session_id, "no_leidos": no_leidos}, True
+        )
+        return no_leidos
+
     async def marcar_leido(self, usuario_id: str, session_id: str, seq: int) -> int:
         """Avanza el cursor de leído (nunca retrocede), avisa y devuelve los no leídos."""
         await self.obtener(usuario_id, session_id)

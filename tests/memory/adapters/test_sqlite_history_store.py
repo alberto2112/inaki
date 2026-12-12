@@ -985,3 +985,50 @@ async def test_load_page_ignores_max_messages_window(history_store_limited):
     page = await history_store_limited.load_page("a", "gateway", "s1", None, 50)
 
     assert len(page) == 8
+
+
+# --- rewind: is_user_message / delete_from ---------------------------------------------
+
+
+async def _scoped(store, role, text, chat_id, channel="gateway"):
+    row_id = await store.append(
+        "agent1", Message(role=role, content=text), channel=channel, chat_id=chat_id
+    )
+    assert row_id is not None
+    return row_id
+
+
+async def test_is_user_message_true_only_for_a_user_row_of_the_scope(history_store):
+    user = await _scoped(history_store, Role.USER, "u", "s1")
+    assistant = await _scoped(history_store, Role.ASSISTANT, "a", "s1")
+    other = await _scoped(history_store, Role.USER, "u", "s2")
+
+    assert await history_store.is_user_message("agent1", "gateway", "s1", user) is True
+    assert await history_store.is_user_message("agent1", "gateway", "s1", assistant) is False
+    assert await history_store.is_user_message("agent1", "gateway", "s1", other) is False
+    assert await history_store.is_user_message("agent2", "gateway", "s1", user) is False
+    assert await history_store.is_user_message("agent1", "gateway", "s1", 9999) is False
+
+
+async def test_delete_from_erases_the_scope_from_the_id_on_and_returns_the_count(history_store):
+    u1 = await _scoped(history_store, Role.USER, "u1", "s1")
+    await _scoped(history_store, Role.ASSISTANT, "a1", "s1")
+    other = await _scoped(history_store, Role.USER, "other", "s2")
+    u2 = await _scoped(history_store, Role.USER, "u2", "s1")
+    await _scoped(history_store, Role.ASSISTANT, "a2", "s1")
+    await history_store.save_state(
+        "agent1",
+        ConversationState(sticky_skills={"x": 1}, sticky_tools={}),
+        channel="gateway",
+        chat_id="s1",
+    )
+
+    erased = await history_store.delete_from("agent1", "gateway", "s1", u2)
+
+    assert erased == 2
+    left = await history_store.load_page("agent1", "gateway", "s1", None, 10)
+    assert [m.content for _, m in left] == ["a1", "u1"]
+    assert (await history_store.load_page("agent1", "gateway", "s2", None, 10))[0][0] == other
+    assert u1 < u2
+    state = await history_store.load_state("agent1", "gateway", "s1")
+    assert state.sticky_skills == {"x": 1}

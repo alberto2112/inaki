@@ -640,6 +640,32 @@ class SQLiteHistoryStore(IHistoryStore):
                     keep_last,
                 )
 
+    async def is_user_message(
+        self, agent_id: str, channel: str, chat_id: str, message_id: int
+    ) -> bool:
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            rows = list(
+                await conn.execute_fetchall(
+                    f"SELECT 1 FROM history WHERE {filters} AND id = ? AND role = 'user'",
+                    (*params, message_id),
+                )
+            )
+        return bool(rows)
+
+    async def delete_from(
+        self, agent_id: str, channel: str, chat_id: str, from_id: int
+    ) -> int:
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            cursor = await conn.execute(
+                f"DELETE FROM history WHERE {filters} AND id >= ?", (*params, from_id)
+            )
+            await conn.commit()
+            return cursor.rowcount
+
     async def clear(
         self,
         agent_id: str,

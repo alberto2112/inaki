@@ -50,6 +50,8 @@ class Input:
     voice: Upload | None = None
     data: str | None = None
     """El JSON de la parte ``datos`` (solo en el turno efímero; el resto lo ignora)."""
+    rewind_from: int | None = None
+    """``rebobinar_desde``: id de fila del mensaje del usuario desde el que se borra todo."""
 
 
 def _too_large(max_bytes: int) -> ErrorApi:
@@ -82,6 +84,17 @@ def _validate_text(text: object) -> str | None:
     if len(text) > MAX_TEXT:
         raise _invalid(f"texto: máximo {MAX_TEXT} caracteres")
     return text if text.strip() else None
+
+
+def _validate_rewind(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    # history.db ids are SQLite INTEGERs: anything past 2**63 - 1 can never name a row.
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value < 2**63:
+        raise _invalid("rebobinar_desde: debe ser un entero positivo")
+    return value
 
 
 async def read_input(request: Request, max_upload_mb: int) -> Input:
@@ -119,12 +132,12 @@ async def _read_json(request: Request, max_bytes: int) -> Input:
         data = json.loads(bytes(body))
     except ValueError:
         raise _invalid("El cuerpo no es un JSON válido.") from None
-    if not isinstance(data, dict) or set(data) - {"texto"}:
-        raise _invalid("El cuerpo JSON solo admite el campo texto.")
+    if not isinstance(data, dict) or set(data) - {"texto", "rebobinar_desde"}:
+        raise _invalid("El cuerpo JSON solo admite los campos texto y rebobinar_desde.")
     text = _validate_text(data.get("texto"))
     if text is None:
         raise _invalid("texto: el mensaje no puede estar vacío")
-    return Input(text=text)
+    return Input(text=text, rewind_from=_validate_rewind(data.get("rebobinar_desde")))
 
 
 async def read_ephemeral_input(request: Request, max_upload_mb: int) -> Input:
@@ -177,6 +190,7 @@ async def _read_multipart(request: Request, max_bytes: int, *, with_data: bool =
             entry.data = data if isinstance(data, str) else None
         else:
             entry.text = _validate_text(form.get("texto"))
+            entry.rewind_from = _validate_rewind(form.get("rebobinar_desde"))
         for field, value in form.multi_items():
             if not isinstance(value, UploadFile):
                 continue

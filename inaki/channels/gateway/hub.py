@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 DURABLE_TYPES = frozenset(
     {
         "message.created",
+        "messages.truncated",
         "session.created",
         "session.updated",
         "session.deleted",

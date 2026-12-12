@@ -137,6 +137,14 @@ class PaginableHistory(Protocol):
         limit: int,
     ) -> list[tuple[int, Message]]: ...
 
+    async def is_user_message(
+        self, agent_id: str, channel: str, chat_id: str, message_id: int
+    ) -> bool: ...
+
+    async def delete_from(
+        self, agent_id: str, channel: str, chat_id: str, from_id: int
+    ) -> int: ...
+
 
 class DirectoryUser(Protocol):
     """Lo que las tools de dispositivo leen de un usuario (``User`` de ``identity``)."""

@@ -285,6 +285,17 @@ class SqliteFiles:
             "usuario_id = ? AND session_id = ?", (user_id, session_id), directory
         )
 
+    async def erase_from_message(
+        self, user_id: str, session_id: str, from_id: int, directory: Path
+    ) -> None:
+        """Borra las filas de la sesión asociadas a un mensaje con ``id >= from_id`` y
+        desvincula del disco las rutas que quedaron huérfanas (rebobinar)."""
+        await self._delete_and_unlink(
+            "usuario_id = ? AND session_id = ? AND mensaje_id >= ?",
+            (user_id, session_id, from_id),
+            directory,
+        )
+
     async def discard(self, file_ids: list[str], directory: Path) -> None:
         """Descarta ficheros recién guardados que nunca llegaron a un mensaje (misma regla)."""
         if not file_ids:

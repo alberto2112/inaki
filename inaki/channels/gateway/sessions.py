@@ -303,6 +303,28 @@ class SqliteSessions:
             await db.commit()
             return cur.rowcount == 1
 
+    async def truncate_events(self, user_id: str, session_id: str, from_id: int) -> int:
+        """Rebobinar: borra los ``message.created`` de la sesión posteriores al último cuyo
+        ``$.message.id`` es menor que ``from_id`` (0 si no hay ninguno).
+
+        Así también cae el eco sin id del mensaje de usuario de un turno de texto. Devuelve
+        cuántos borró.
+        """
+        await self.ensure_schema()
+        same_session = (
+            "usuario_id = ? AND tipo = 'message.created' "
+            "AND json_extract(payload, '$.session_id') = ?"
+        )
+        async with self._connect() as db:
+            cur = await db.execute(
+                f"DELETE FROM eventos WHERE {same_session} AND seq > COALESCE("
+                f"(SELECT MAX(seq) FROM eventos WHERE {same_session} "
+                "AND json_extract(payload, '$.message.id') < ?), 0)",
+                (user_id, session_id, user_id, session_id, from_id),
+            )
+            await db.commit()
+            return cur.rowcount
+
     # --- instrucciones -------------------------------------------------------------
 
     async def set_instructions(self, user_id: str, session_id: str, text: str) -> None:

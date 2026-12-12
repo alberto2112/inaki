@@ -33,6 +33,7 @@ from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import FileStore, SqliteFiles
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.media import MediaService
+from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.rate_limit import IpLimiter
 from inaki.channels.gateway.device_routes import register_device_routes
@@ -289,6 +290,9 @@ def create_app(
         media=MediaService(agents=agents, file_store=file_store, turns=turns),
         files=file_store.files,
         max_upload_mb=max_upload_mb,
+        rewind=RewindService(
+            sessions=sessions, files=file_store.files, hub=hub, turns=turns, agents=agents
+        ),
         deletion=DeletionService(
             sessions=sessions,
             files=file_store.files,

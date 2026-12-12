@@ -15,6 +15,7 @@ from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import File, SqliteFiles
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.media import MediaService
+from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.messages import message_json, references_of
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.service import (
@@ -105,6 +106,7 @@ def register_session_routes(
     files: SqliteFiles,
     max_upload_mb: int,
     deletion: DeletionService,
+    rewind: RewindService,
 ) -> None:
     def _allowed(auth: Authenticated) -> list[str]:
         return [a for a in agents if auth.user.allows(a)]
@@ -213,9 +215,16 @@ def register_session_routes(
     async def send(
         session_id: str, request: Request, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        """Un mensaje: JSON ``{texto}`` o ``multipart/form-data`` (``texto``, ``files[]``, ``voz``)."""
+        """Un mensaje: JSON ``{texto}`` o ``multipart/form-data`` (``texto``, ``files[]``, ``voz``).
+
+        ``rebobinar_desde`` (opcional, JSON o campo multipart): id de un mensaje del usuario;
+        borra ese mensaje y todo lo posterior de la conversación y lanza el turno nuevo.
+        """
         session = await _turn_session(auth, session_id)
         entry = await read_input(request, max_upload_mb)
+        if entry.rewind_from is not None:
+            # Con el cuerpo ya leído y validado: un rechazo no borra nada.
+            await rewind.rewind(session, entry.rewind_from)
         return (await media.receive(auth.user, session, entry)).a_json()
 
     @app.delete("/v1/sessions/{session_id}")

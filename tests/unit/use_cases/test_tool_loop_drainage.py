@@ -115,6 +115,12 @@ class _FakeHistoryStore(IHistoryStore):
     async def clear(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 
+    async def is_user_message(self, *args, **kwargs) -> bool:  # noqa: ARG002
+        return False
+
+    async def delete_from(self, *args, **kwargs) -> int:  # noqa: ARG002
+        return 0
+
     async def load_state(self, *args, **kwargs) -> ConversationState:  # noqa: ARG002
         return ConversationState(sticky_skills={}, sticky_tools={})
 

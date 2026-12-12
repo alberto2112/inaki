@@ -319,6 +319,24 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
+    async def is_user_message(
+        self, agent_id: str, channel: str, chat_id: str, message_id: int
+    ) -> bool:
+        """``True`` si ``message_id`` es una fila ``role='user'`` del scope exacto
+        ``(agent_id, channel, chat_id)``; ``False`` si es de otro rol o scope, o no existe."""
+        ...
+
+    @abstractmethod
+    async def delete_from(
+        self, agent_id: str, channel: str, chat_id: str, from_id: int
+    ) -> int:
+        """Borra las filas del scope con ``id >= from_id`` y devuelve cuántas.
+
+        Es el "rebobinar": NO toca el ``agent_state`` del scope ni las filas de otros scopes.
+        """
+        ...
+
+    @abstractmethod
     async def clear(
         self,
         agent_id: str,

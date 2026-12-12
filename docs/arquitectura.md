@@ -174,8 +174,8 @@ regla escrita).
   `registrar_canal(..., modelo_global=)`; `inaki.config` no lo conoce) y la de cada agente en
   `channels.<canal>`. Un listener que abre un puerto NUNCA es per-agente: dos agentes
   disputarían el mismo `bind()`. El ensamblador no conoce a ningún canal: recorre las dos
-  tablas, y las capacidades que un bloque de config declara por estructura (`ConVoz`: hay
-  que construir el transcriptor; `WithTimestamp`: el prompt antepone la hora, en
+  tablas, y las capacidades que un bloque de config declara por estructura (`WithTimestamp`:
+  el prompt antepone la hora, en
   `inaki/shared/channel_capabilities.py`) las lee preguntando al bloque, no al canal.
   → `canal-android`
 
@@ -236,7 +236,7 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    docstrings (de ahí salen `config-reference.md` y la ayuda de `inaki config web`), y se
    registra con `registrar_canal(nombre, modelo, migraciones=..., validar_raw=...,
    validar_agentes=...)` de `inaki/config/channels.py`, llamado desde
-   `inaki/channels/__init__.py::registrar_canales_instalados()`. El módulo config no conoce
+   `inaki/channels/__init__.py::register_installed_channels()`. El módulo config no conoce
    ningún canal: lee el registro.
 4. **`<canal>/wiring.py`** es la factory: `build_<canal>_settings(cfg)` (config → Settings VO
    del canal), `build_<canal>_outbound(...)`, `build_channel(...)`. Es el ÚNICO fichero del

@@ -239,7 +239,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   `run_tool_loop`. Una delegación o un one-shot nunca hereda el privilegio. → `config-set-efimero`
 - **NUNCA** volver a decidir quién habla o quién es operador con listas de ids en la config de un
   canal: `allowed_user_ids` y `operator_user_ids` ya no existen. Operador = privado ∧ usuario
-  vinculado ∧ `rol == operador` ∧ no revocado; en grupos nunca. Los slash commands se autorizan por
+  vinculado ∧ `role == operator` ∧ no revocado; en grupos nunca. Los slash commands se autorizan por
   el remitente exacto con `IIdentityGate.resolver`, no por turno. → `identidad-de-usuario`
 - **NUNCA** un token de registro por el LLM, `history.db` ni un `ToolResult`: lo entrega el canal
   directo (`record_history=False`) y el modelo solo ve "token enviado". El texto de un token no se

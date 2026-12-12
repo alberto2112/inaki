@@ -66,7 +66,7 @@ inaki init                                                  # provider, first ag
 inaki service install                                       # systemd unit (prints the sudo steps)
 ```
 
-`inaki init` asks a handful of sequential questions, writes `~/.inaki/config/global.yaml` and the first agent YAML through the same config use cases every other editor uses, validates the result with the **same loader the daemon boots with**, and offers to download the local embeddings model (`intfloat/multilingual-e5-small`, ~470 MB) into `~/.inaki/models/e5-small/`. If you open the Telegram bot to everyone (empty allowed user IDs) it also asks who the operators are (empty = nobody); with a restricted list it does not ask, because operators inherit it. Re-running it is safe: it asks before replacing a credential or creating another agent.
+`inaki init` asks a handful of sequential questions, writes `~/.inaki/config/global.yaml` and the first agent YAML through the same config use cases every other editor uses, validates the result with the **same loader the daemon boots with**, and offers to download the local embeddings model (`intfloat/multilingual-e5-small`, ~470 MB) into `~/.inaki/models/e5-small/`. When you configure Telegram it also offers to create your operator user (see [Registering an operator](#registering-an-operator)). Re-running it is safe: it asks before replacing a credential or creating another agent.
 
 Face recognition (`photos.enabled`) needs `insightface`, which compiles on ARM, so it is an **optional extra**: `pipx install "inaki[faces] @ git+https://github.com/alberto2112/inaki"`. With photos enabled and the extra missing, the daemon starts without photos and logs an `ERROR` saying so.
 
@@ -87,6 +87,23 @@ ln -sfn ~/python/inaki/.venv/bin/inaki ~/.local/bin/inaki   # for your shell; th
 ```
 
 After a `git pull`, code changes are live on the next restart. When `pyproject.toml` changes its dependencies, run `.venv/bin/pip install -e ".[faces]"` again (with pipx: `pipx reinstall inaki`). For development, add the `dev` extra: `pip install -e ".[dev]"`.
+
+### Registering an operator
+
+Who may talk to the bot is not declared in any YAML: it comes from the users in `~/.inaki/data/identity.db`. Until a user is linked, the bot answers private messages only with "No te conozco" and runs no turn. An **operator** is a linked user with the `operator` role (the other role is `guest`); in a private chat it can use the operator-only tools and slash commands. Groups never have an operator.
+
+`inaki init` offers to create your operator when it configures Telegram. To do it by hand (no daemon needed, it writes `identity.db` directly):
+
+```bash
+inaki users add alberto --operator             # optional: --nombre "Alberto", --agents general,dev, --qr
+```
+
+It prints a one-time **registration token** (`XXXX-XXXX`). Link your account by sending it to the bot in a private chat, or open `https://t.me/<your_bot>?start=<token>`. The bot deletes the message with the token and, from then on, recognizes you as that user.
+
+- The token lasts 24 hours (`identity.token_ttl_invitacion_hours`) and works once. Issuing a new one invalidates the pending one: `inaki users token alberto`.
+- For the Android app (gateway channel), add `--qr`: it also draws the pairing QR with the server fingerprint (see [`docs/canal-gateway.md`](docs/canal-gateway.md)).
+- Promote or demote an existing user with `inaki users role <id> operator|guest`; `inaki users revoke <id>` cuts its access, `inaki users remove <id>` deletes it with its tokens and links (history and memories stay).
+- `inaki users list` shows every user with its role and allowed agents.
 
 ## Configuration
 

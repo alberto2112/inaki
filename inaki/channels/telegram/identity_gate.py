@@ -6,7 +6,7 @@ un no vinculado no deja filas en ``history.db``, no se transcribe, no se descarg
 dispara un turno.
 
 - **Privado**: ``gate.resolver``. Vinculado y con el agente permitido → ``Admission`` con
-  identidad ``("user", id)`` y ``es_operador = rol == operador``. Vinculado sin el agente →
+  identidad ``("user", id)`` y ``is_operator = role == operator``. Vinculado sin el agente →
   una línea fija. No vinculado → silencio si está bloqueado; si el texto tiene forma de
   token, canje; si no, "No te conozco".
 - **Grupo**: ``allowed_chat_ids`` decide si el bot habla ahí. La identidad es la del grupo,

@@ -147,7 +147,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 ## Turno persistente
 
 Scope de conversación `(agent_id, "gateway", session_id)`, identidad `("user", usuario_id)`,
-`es_operador = rol == operador`. El routing "scope ocupado / libre" es el del kernel
+`is_operator = role == operator`. El routing "scope ocupado / libre" es el del kernel
 (`dispatch_inbound_turn`), el mismo que usa Telegram.
 
 Orden de eventos de un turno que corre:
@@ -293,7 +293,7 @@ fija el documento de la app; acá, lo que hace el servidor:
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
    el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
-   (`not_operator`; un invitado nunca llega al teléfono de otro) y el destino solo puede ser un
+   (`not_operator`; un `guest` nunca llega al teléfono de otro) y el destino solo puede ser un
    dispositivo que comparte (`shared_with_operators`): con la tool anunciada pero sin
    compartir → `not_shared`. El evento lleva además `requested_by: {id, name}` para que la app
    muestre quién pidió la llamada.

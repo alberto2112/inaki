@@ -34,6 +34,7 @@ _NO_REINTENTABLES = frozenset(
         "permission_denied",
         "invalid_args",
         "rejected_by_user",
+        "confirmation_timeout",
     }
 )
 """Errores que no cambian por repetir la misma llamada enseguida."""
@@ -171,7 +172,9 @@ class SendSmsTool(_ToolDeDispositivo):
         "policy: it may ask the user to confirm, and may refuse numbers that are not in the "
         'contacts. Returns {"results": [{"to", "status"}]} with status sent, failed or '
         "not_in_contacts per recipient. Errors: device_unavailable, device_timeout, "
-        "tool_disabled, permission_denied, invalid_args, rejected_by_user. Never resend after "
+        "tool_disabled, permission_denied, invalid_args, rejected_by_user (the user said no), "
+        "confirmation_timeout (the user did not answer the confirmation in time; nothing was "
+        "sent and it is not a refusal: ask the user before trying again). Never resend after "
         "device_timeout without asking the user: the SMS may have gone out. When the user "
         "names a person instead of a number, call find_contact first."
     )

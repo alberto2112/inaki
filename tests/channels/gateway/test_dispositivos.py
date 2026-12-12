@@ -444,6 +444,17 @@ async def test_un_error_del_telefono_llega_al_modelo_con_clase_y_detalle() -> No
     assert json.loads(resultado.output) == {"error": "device_timeout", "detalle": "120 s"}
 
 
+async def test_confirmation_timeout_llega_al_modelo_y_no_se_reintenta_solo() -> None:
+    central = CentralFalsa(RespuestaDeDispositivo.fallo("confirmation_timeout", "no answer"))
+    tool = SendSmsTool(get_central=lambda: central, get_turn_scope=_scope_de("marta"))  # type: ignore[arg-type,return-value]
+
+    resultado = await tool.execute(to=["+34600000000"], text="hola")
+
+    assert (resultado.success, resultado.error, resultado.retryable) == (False, "confirmation_timeout", False)
+    assert json.loads(resultado.output) == {"error": "confirmation_timeout", "detalle": "no answer"}
+    assert "confirmation_timeout" in SendSmsTool.description
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [

@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 _CONTENT_TYPE_MAP: dict[str, OutboundKind] = {
     "photo": OutboundKind.PHOTO,
     "audio": OutboundKind.AUDIO,
+    "voice": OutboundKind.VOICE,
     "video": OutboundKind.VIDEO,
     "file": OutboundKind.FILE,
     "album": OutboundKind.ALBUM,
@@ -56,7 +57,7 @@ class SendFileTool(ITool):
     description = (
         "Send a file to the user in the CURRENT conversation, through the channel it is "
         "happening on (the mobile app or Telegram). "
-        "Required: 'content_type' (one of 'photo', 'audio', 'video', 'file', 'album') and "
+        "Required: 'content_type' (one of 'photo', 'audio', 'voice', 'video', 'file', 'album') and "
         "'filename' (a local path under the agent's workspace). "
         "For 'album', 'filename' MUST be an array of paths to photos. "
         "Optional: 'caption' (shown with the file; for albums applied to the first "
@@ -82,7 +83,10 @@ class SendFileTool(ITool):
                 "type": "string",
                 "enum": list(_VALID_TYPES),
                 "description": (
-                    "'photo' | 'audio' | 'video' | 'file' | 'album'. "
+                    "'photo' | 'audio' | 'voice' | 'video' | 'file' | 'album'. "
+                    "Use 'voice' for a spoken voice note (e.g. generated speech; "
+                    "OGG/Opus shows as a native voice message), 'audio' for music "
+                    "or other audio tracks. "
                     "Use 'album' to send several photos grouped together."
                 ),
             },

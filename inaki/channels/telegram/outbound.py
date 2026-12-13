@@ -65,6 +65,7 @@ class TelegramChannelOutbound(IChannelOutbound):
             OutboundKind.TEXT,
             OutboundKind.PHOTO,
             OutboundKind.AUDIO,
+            OutboundKind.VOICE,
             OutboundKind.VIDEO,
             OutboundKind.FILE,
             OutboundKind.ALBUM,
@@ -110,7 +111,7 @@ class TelegramChannelOutbound(IChannelOutbound):
             await self._send_album(chat_id=chat_id, sources=sources or [], caption=caption)
             history_content = caption or ""
         else:
-            # PHOTO, AUDIO, VIDEO, FILE — media individual
+            # PHOTO, AUDIO, VOICE, VIDEO, FILE — media individual
             source_list = sources or []
             if len(source_list) != 1:
                 raise ValueError(
@@ -153,7 +154,7 @@ class TelegramChannelOutbound(IChannelOutbound):
         source: Path,
         caption: str | None,
     ) -> None:
-        """Envía un archivo individual (photo/audio/video/file)."""
+        """Envía un archivo individual (photo/audio/voice/video/file)."""
         bot = self._require_bot()
         chat_id_int = self._parse_chat_id(chat_id)
 
@@ -169,6 +170,12 @@ class TelegramChannelOutbound(IChannelOutbound):
             elif kind == OutboundKind.AUDIO:
                 await bot.send_audio(  # type: ignore[attr-defined]
                     chat_id=chat_id_int, audio=handle, caption=caption
+                )
+            elif kind == OutboundKind.VOICE:
+                # Nota de voz nativa: Telegram la muestra con forma de onda solo
+                # si el fichero es OGG/Opus.
+                await bot.send_voice(  # type: ignore[attr-defined]
+                    chat_id=chat_id_int, voice=handle, caption=caption
                 )
             elif kind == OutboundKind.VIDEO:
                 await bot.send_video(  # type: ignore[attr-defined]

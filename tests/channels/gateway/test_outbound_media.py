@@ -99,6 +99,7 @@ def test_declares_all_kinds(env: Env) -> None:
         OutboundKind.TEXT,
         OutboundKind.PHOTO,
         OutboundKind.AUDIO,
+        OutboundKind.VOICE,
         OutboundKind.VIDEO,
         OutboundKind.FILE,
         OutboundKind.ALBUM,
@@ -157,6 +158,17 @@ async def test_with_record_history_false_it_is_announced_but_history_is_not_writ
     (attachment,) = _created(env)["adjuntos"]
     assert attachment["mime"].startswith("audio/")
     assert await env.history.load_page("dev", "gateway", env.session_id, None, 10) == []
+
+
+async def test_voice_is_announced_as_audio(env: Env) -> None:
+    source = _source(env, "nota.ogg", b"OggS")
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}", kind=OutboundKind.VOICE, sources=[source]
+    )
+
+    content = _created(env)["content"]
+    assert content.startswith("@audio nota.ogg (audio/ogg) at ")
 
 
 async def test_file_and_video(env: Env) -> None:

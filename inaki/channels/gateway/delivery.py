@@ -40,6 +40,7 @@ from inaki.shared.message import Message, Role
 _KIND = {
     OutboundKind.PHOTO: "photo",
     OutboundKind.AUDIO: "audio",
+    OutboundKind.VOICE: "audio",
     OutboundKind.VIDEO: "video",
     OutboundKind.FILE: "file",
 }

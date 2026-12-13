@@ -83,6 +83,7 @@ def test_identity_of_the_tool() -> None:
     assert schema["properties"]["content_type"]["enum"] == [
         "photo",
         "audio",
+        "voice",
         "video",
         "file",
         "album",
@@ -124,6 +125,7 @@ async def test_gateway_delivers_to_reply_to_not_to_the_bare_session(workspace: P
     [
         ("photo", OutboundKind.PHOTO),
         ("audio", OutboundKind.AUDIO),
+        ("voice", OutboundKind.VOICE),
         ("video", OutboundKind.VIDEO),
         ("file", OutboundKind.FILE),
     ],

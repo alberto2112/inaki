@@ -115,6 +115,39 @@ async def test_photo_calls_send_photo_and_persists(fake_bot, fake_history, tmp_p
     assert msg.content == "linda foto"
 
 
+async def test_voice_calls_send_voice_and_persists(fake_bot, fake_history, tmp_path):
+    adapter = _adapter(fake_bot, fake_history)
+    note = tmp_path / "nota.ogg"
+    note.write_bytes(b"OggS")
+
+    await adapter.send(
+        chat_id="-100",
+        kind=OutboundKind.VOICE,
+        sources=[note],
+        caption="escuchá esto",
+    )
+
+    fake_bot.send_voice.assert_awaited_once()
+    fake_bot.send_audio.assert_not_called()
+    kwargs = fake_bot.send_voice.call_args.kwargs
+    assert kwargs["chat_id"] == -100
+    assert kwargs["caption"] == "escuchá esto"
+    assert kwargs["voice"].closed is True
+    msg = fake_history.append.call_args.args[1]
+    assert msg.content == "escuchá esto"
+
+
+async def test_audio_still_calls_send_audio(fake_bot, fake_history, tmp_path):
+    adapter = _adapter(fake_bot, fake_history)
+    song = tmp_path / "tema.mp3"
+    song.write_bytes(b"ID3")
+
+    await adapter.send(chat_id="-100", kind=OutboundKind.AUDIO, sources=[song])
+
+    fake_bot.send_audio.assert_awaited_once()
+    fake_bot.send_voice.assert_not_called()
+
+
 async def test_photo_without_caption_persists_empty_string(fake_bot, fake_history, tmp_path):
     adapter = _adapter(fake_bot, fake_history)
     photo = _file(tmp_path)

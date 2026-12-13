@@ -33,7 +33,7 @@ adapter persiste y ``record_history`` queda en ``True``.
 
 Reglas de validación en ``send()``:
 - ``kind=TEXT``: requiere ``text`` no vacío.
-- ``kind`` de media individual (PHOTO, AUDIO, VIDEO, FILE): requiere exactamente
+- ``kind`` de media individual (PHOTO, AUDIO, VOICE, VIDEO, FILE): requiere exactamente
   1 elemento en ``sources``.
 - ``kind=ALBUM``: requiere al menos 1 elemento en ``sources`` (si es 1, el
   adapter debería delegar a PHOTO).
@@ -120,7 +120,7 @@ class IChannelOutbound(ABC):
             kind: Tipo de contenido a enviar.
             text: Texto del mensaje. Requerido cuando ``kind=TEXT``.
             sources: Paths locales de los archivos a enviar. Requerido cuando
-                ``kind`` es media (PHOTO, AUDIO, VIDEO, FILE, ALBUM).
+                ``kind`` es media (PHOTO, AUDIO, VOICE, VIDEO, FILE, ALBUM).
             caption: Texto descriptivo adjunto a un archivo o álbum. Opcional.
             record_history: Persistir el envío en el historial del scope destino.
                 ``False`` solo cuando el caller YA es dueño del rastro (ver

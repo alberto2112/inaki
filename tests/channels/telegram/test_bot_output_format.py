@@ -137,12 +137,13 @@ async def test_send_message_respects_chat_id_in_each_fragment(agent_cfg) -> None
     [
         ("send_photo", "photo", "send_photo"),
         ("send_audio", "audio", "send_audio"),
+        ("send_voice", "voice", "send_voice"),
         ("send_video", "video", "send_video"),
         ("send_document", "document", "send_document"),
     ],
 )
 async def test_media_renders_caption_to_html(agent_cfg, method, kwarg, spy) -> None:
-    """Los cuatro envíos de media deben formatear su caption, no mandarlo crudo."""
+    """Los cinco envíos de media deben formatear su caption, no mandarlo crudo."""
     bot, mock_app = _build_bot(agent_cfg)
     setattr(mock_app.bot, spy, AsyncMock())
 

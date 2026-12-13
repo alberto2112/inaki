@@ -71,6 +71,7 @@ def _photo(workspace: Path, name: str = "foto.jpg") -> Path:
     [
         ("photo", OutboundKind.PHOTO),
         ("audio", OutboundKind.AUDIO),
+        ("voice", OutboundKind.VOICE),
         ("video", OutboundKind.VIDEO),
         ("file", OutboundKind.FILE),
     ],
@@ -151,6 +152,7 @@ async def test_without_persist_tool_calls_adapter_still_records(workspace):
     [
         ("photo", OutboundKind.PHOTO),
         ("audio", OutboundKind.AUDIO),
+        ("voice", OutboundKind.VOICE),
         ("video", OutboundKind.VIDEO),
         ("file", OutboundKind.FILE),
         ("album", OutboundKind.ALBUM),

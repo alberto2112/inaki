@@ -224,7 +224,7 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
 - **Envío de ficheros del agente (`send_file`)**: la tool agnóstica de canal
   (`inaki/tools/builtin/send_file.py`) entrega un fichero del workspace al chat del turno
   por el outbound del canal (`ctx.channel_type` en el `ChannelOutboundRegistry`). Parámetros
-  como los de `send_to_telegram`: `content_type` (`photo|audio|video|file|album`), `filename`
+  como los de `send_to_telegram`: `content_type` (`photo|audio|voice|video|file|album`; `voice` llega a la app como `@audio`), `filename`
   (path, o lista para `album`) y `caption` opcional; mismo guard de contención al workspace.
   En el gateway el destino es `ctx.reply_to` (`"<usuario>/<sesion>"`), nunca la `session_id`
   pelada; el fichero se COPIA al almacén (`file_id` nuevo) y la app lo recibe como

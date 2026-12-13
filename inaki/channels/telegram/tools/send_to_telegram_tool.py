@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 _CONTENT_TYPE_MAP: dict[str, OutboundKind] = {
     "photo": OutboundKind.PHOTO,
     "audio": OutboundKind.AUDIO,
+    "voice": OutboundKind.VOICE,
     "video": OutboundKind.VIDEO,
     "file": OutboundKind.FILE,
     "album": OutboundKind.ALBUM,
@@ -52,8 +53,8 @@ class SendToTelegramTool(ITool):
     name = "send_to_telegram"
     description = (
         "Send a file to the CURRENT Telegram chat (the one you're talking in). "
-        "Required: 'content_type' (one of 'photo', 'audio', 'video', 'file', "
-        "'album') and 'filename' (a local path under the agent's workspace). "
+        "Required: 'content_type' (one of 'photo', 'audio', 'voice', 'video', "
+        "'file', 'album') and 'filename' (a local path under the agent's workspace). "
         "For 'album', 'filename' MUST be an array of paths to photos. "
         "Optional: 'caption' (shown under the file; for albums applied to the "
         "first photo). The destination is automatic — you cannot choose which "
@@ -75,7 +76,10 @@ class SendToTelegramTool(ITool):
                 "type": "string",
                 "enum": list(_VALID_TYPES),
                 "description": (
-                    "'photo' | 'audio' | 'video' | 'file' | 'album'. "
+                    "'photo' | 'audio' | 'voice' | 'video' | 'file' | 'album'. "
+                    "Use 'voice' for a spoken voice note (e.g. generated speech; "
+                    "OGG/Opus shows as a native voice message), 'audio' for music "
+                    "or other audio tracks. "
                     "Use 'album' to send several photos grouped together."
                 ),
             },

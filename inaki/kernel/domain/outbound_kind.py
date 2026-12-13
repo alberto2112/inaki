@@ -7,6 +7,9 @@ adapters declaran sus capacidades vía ``IChannelOutbound.capabilities()``.
 ``ALBUM`` representa un grupo de imágenes enviadas juntas (multi-foto). Si el
 canal no soporta álbumes nativamente, el adapter puede delegar a múltiples
 envíos individuales de ``PHOTO``.
+
+``VOICE`` es una nota de voz (un audio que se presenta como mensaje hablado, no
+como pista de música). Un canal sin esa distinción la entrega como ``AUDIO``.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ class OutboundKind(str, Enum):
     TEXT = "text"
     PHOTO = "photo"
     AUDIO = "audio"
+    VOICE = "voice"
     VIDEO = "video"
     FILE = "file"
     ALBUM = "album"

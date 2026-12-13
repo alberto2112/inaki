@@ -356,6 +356,21 @@ class TelegramBot:
             media=audio,
         )
 
+    async def send_voice(
+        self,
+        chat_id: int,
+        voice: Any,
+        caption: str | None = None,
+    ) -> None:
+        """Envía una nota de voz (burbuja con forma de onda si el fichero es OGG/Opus)."""
+        await send_caption_or_plain(
+            lambda message_text, pm: self._app.bot.send_voice(
+                chat_id=chat_id, voice=voice, caption=message_text, parse_mode=pm
+            ),
+            caption,
+            media=voice,
+        )
+
     async def send_video(
         self,
         chat_id: int,

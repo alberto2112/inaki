@@ -7,6 +7,7 @@ nullable columns of ``gateway.db`` and emitted by ``File.a_json()`` only when kn
 
 from __future__ import annotations
 
+import asyncio
 import io
 import sqlite3
 from pathlib import Path
@@ -240,3 +241,15 @@ async def test_rows_created_after_migration_carry_dimensions(tmp_path: Path) -> 
     assert reloaded is not None and (reloaded.width, reloaded.height) == (8, 6)
     old = await SqliteFiles(db_path).get("f1")
     assert old is not None and old.width is None
+
+
+async def test_concurrent_ensure_schema_on_an_old_db_does_not_race(tmp_path: Path) -> None:
+    db_path = tmp_path / "gateway.db"
+    _old_db(db_path)
+
+    await asyncio.gather(*[SqliteFiles(db_path).ensure_schema() for _ in range(3)])
+
+    columns = {r[1] for r in sqlite3.connect(db_path).execute("PRAGMA table_info(ficheros)")}
+    assert {"ancho", "alto"} <= columns
+    files = SqliteFiles(db_path)
+    assert [f.file_id for f in await files.list_by_session("marta", "s1")] == ["f1", "f2"]

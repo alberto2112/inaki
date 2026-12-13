@@ -16,6 +16,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -221,7 +222,13 @@ class SqliteFiles:
                 columns = {str(row[1]) for row in await cur.fetchall()}
             for column in _ADDED_COLUMNS:
                 if column not in columns:
-                    await db.execute(f"ALTER TABLE ficheros ADD COLUMN {column} INTEGER")
+                    try:
+                        await db.execute(f"ALTER TABLE ficheros ADD COLUMN {column} INTEGER")
+                    except sqlite3.OperationalError as exc:
+                        # Otra instancia sobre la misma base la agregó entre el chequeo y el
+                        # ALTER: ya está, que es lo que se quería. Cualquier otro error sube.
+                        if "duplicate column name" not in str(exc).lower():
+                            raise
             await db.commit()
         self._schema_ready = True
 

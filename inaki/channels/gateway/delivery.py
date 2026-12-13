@@ -87,9 +87,10 @@ class ProactiveDelivery:
         destino y avisa por SSE.
 
         Con ``record_history=True`` escribe también en ``history.db`` (el llamador no es
-        dueño del rastro); con ``False`` solo anuncia lo que ya persistió otro. La media se
-        COPIA al almacén del usuario (``file_id`` nuevos) y el mensaje lleva ``adjuntos``;
-        en el historial queda con la gramática de attachments.
+        dueño del rastro); con ``False`` solo anuncia el texto que ya persistió otro. La media
+        se COPIA al almacén del usuario (``file_id`` nuevos), el mensaje lleva ``adjuntos`` y
+        se escribe SIEMPRE en el historial, con la gramática de attachments: es la entrega
+        misma, no un rastro, y nadie más pudo persistirla.
 
         Raises:
             ValueError: ``chat_id`` malformado, agente que no declara el canal, usuario
@@ -116,7 +117,12 @@ class ProactiveDelivery:
                 agent_id, message, channel=CHANNEL, chat_id=session.session_id
             )
             await history.clear(agent_id, CHANNEL, session_id)
-        elif record_history:
+        elif record_history or attachments:
+            # La media se escribe siempre: en el gateway la fila ES la entrega (la app lee la
+            # sesión de ``history.db``), no un rastro de ella. Nadie más pudo persistirla (sus
+            # ``file_id`` acaban de nacer): con ``record_history=False`` llegaría por SSE y se
+            # esfumaría al recargar. El rastro del tool loop (tool call + result) sigue siendo
+            # suyo: el loader reubica esta fila tras el grupo (``outbound-send-single-owner``).
             row_id = await history.append(
                 agent_id, message, channel=CHANNEL, chat_id=session.session_id
             )

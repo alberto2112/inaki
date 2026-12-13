@@ -143,9 +143,12 @@ async def test_photo_is_copied_to_store_and_announced_with_attachments(env: Env)
     assert row.message_id == message["id"]  # la asociación se guarda al escribir
 
 
-async def test_with_record_history_false_it_is_announced_but_history_is_not_written(
+async def test_media_is_written_to_history_even_with_record_history_false(
     env: Env,
 ) -> None:
+    """In the gateway the history row IS the delivery (the app reads the session from it),
+    not a trace of it: ``send_file`` passes ``record_history=False`` when the tool loop owns
+    the trace, and the file must not vanish from the chat when the app reloads."""
     source = _source(env, "nota.ogg", b"OggS")
 
     await env.outbound.send(
@@ -155,9 +158,16 @@ async def test_with_record_history_false_it_is_announced_but_history_is_not_writ
         record_history=False,
     )
 
-    (attachment,) = _created(env)["adjuntos"]
+    message = _created(env)
+    (attachment,) = message["adjuntos"]
     assert attachment["mime"].startswith("audio/")
-    assert await env.history.load_page("dev", "gateway", env.session_id, None, 10) == []
+    row = await env.files.get(attachment["file_id"])
+    assert row is not None
+    page = await env.history.load_page("dev", "gateway", env.session_id, None, 10)
+    expected = f"@audio nota.ogg ({row.mime}) at {row.path}"
+    assert [(m.role, m.content) for _, m in page] == [(Role.ASSISTANT, expected)]
+    assert message["id"] == page[0][0]
+    assert row.message_id == message["id"]
 
 
 async def test_voice_is_announced_as_audio(env: Env) -> None:

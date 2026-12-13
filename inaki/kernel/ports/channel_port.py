@@ -31,6 +31,11 @@ Por eso el caller que ya es dueño pasa ``record_history=False``. Fuera de un
 turno (scheduler, REST admin) o con el flag apagado, nadie más registra: el
 adapter persiste y ``record_history`` queda en ``True``.
 
+Excepción: un canal cuyo historial ES el transporte (el gateway: la app lee la sesión
+de ``history.db``) escribe la media siempre, aun con ``record_history=False``. Esa
+fila no es un rastro del envío sino el envío mismo, y nadie más puede escribirla; el
+loader la reubica tras el grupo protocolar.
+
 Reglas de validación en ``send()``:
 - ``kind=TEXT``: requiere ``text`` no vacío.
 - ``kind`` de media individual (PHOTO, AUDIO, VOICE, VIDEO, FILE): requiere exactamente

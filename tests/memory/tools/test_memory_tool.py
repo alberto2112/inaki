@@ -624,7 +624,7 @@ async def test_list_uses_turn_identity(mock_memory, mock_embedder):
 
 async def test_tool_and_turn_read_same_digest(mock_memory, mock_embedder, tmp_path):
     """CI-10: el digest que escribe la tool es el que lee el turno con la identidad."""
-    settings = MemorySettings(digest_template=str(tmp_path / "d_{agent_id}_{channel}_{chat_id}.md"))
+    settings = MemorySettings(agent_dir=str(tmp_path))
     mock_memory.search_with_scores.return_value = []
     mock_memory.get_recent.return_value = []
     digest = DigestWriter(mock_memory, agent_id="test", settings=settings)
@@ -643,5 +643,6 @@ async def test_tool_and_turn_read_same_digest(mock_memory, mock_embedder, tmp_pa
 
     key = scope.identity_key
     # Misma ruta que resuelve el turno (`run_agent._read_digest`) con la identidad.
-    assert settings.resolved_digest_path("test", key.channel, key.chat_id).exists()
-    assert not settings.resolved_digest_path("test", "telegram", "-500").exists()
+    assert settings.digest_file(key) == tmp_path / "people" / "alberto" / "digest.md"
+    assert settings.digest_file(key).exists()
+    assert not settings.digest_file(IdentityScope("telegram", "-500")).exists()

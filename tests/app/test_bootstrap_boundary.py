@@ -18,13 +18,8 @@ from inaki.config.boundary import EXIT_CONFIG, EXIT_RESTART
 from inaki.shared.errors import ConfigError
 
 
-@pytest.fixture
-def no_fs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("inaki.config.ensure_user_channel_dirs", lambda *_a, **_k: None)
-
-
 def test_startup_with_assembly_rejected_exits_clean_with_exit_config(
-    no_fs: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def _broken_assemble(*_a, **_k):
         raise ConfigError("Proveedor LLM 'nope' no encontrado. Disponibles: ['groq']")
@@ -42,7 +37,7 @@ def test_startup_with_assembly_rejected_exits_clean_with_exit_config(
 
 
 def test_reload_with_assembly_rejected_exits_clean_and_requests_restart(
-    no_fs: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = {"n": 0}
 
@@ -71,9 +66,7 @@ def test_reload_with_assembly_rejected_exits_clean_and_requests_restart(
     assert "Traceback" not in err
 
 
-def test_single_store_travels_startup_and_to_each_reload(
-    no_fs: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_single_store_travels_startup_and_to_each_reload(monkeypatch: pytest.MonkeyPatch) -> None:
     """El store es estado del PROCESO: nace en ``run_daemon_mode`` y sobrevive al loop.
 
     El arranque y el re-bootstrap tienen que ver el MISMO objeto, si no un ``config_set``
@@ -110,7 +103,7 @@ def test_single_store_travels_startup_and_to_each_reload(
 
 
 def test_reload_with_overrides_whose_assembly_fails_requests_restart_without_retry(
-    no_fs: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Sin rollback (D6): el ensamblado falla UNA vez y el proceso sale; no hay segundo
     intento "sin los overrides" en el mismo proceso (systemd reinicia desde disco)."""
@@ -138,9 +131,7 @@ def test_reload_with_overrides_whose_assembly_fails_requests_restart_without_ret
     assert "fuente de knowledge ilegible" in capsys.readouterr().err
 
 
-def test_re_bootstrap_reload_requests_restart_also_load(
-    no_fs: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_re_bootstrap_reload_requests_restart_also_load(monkeypatch: pytest.MonkeyPatch) -> None:
     """La carga del reload (``bootstrap``) va con el mismo código que su ensamblado: un
     YAML roto en disco lo detecta el arranque limpio siguiente, que sale con
     ``EXIT_CONFIG`` y ahí se para."""

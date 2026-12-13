@@ -343,6 +343,7 @@ def assemble(
                 agent_cfg,
                 global_config,
                 private_ext=private_exts.get(agent_cfg.id),
+                agent_dir=registry.agent_dir(agent_cfg.id),
                 tool_config_store=tool_config_store,
                 scope_registry=scope_registry,
                 tracer=tracer,
@@ -440,6 +441,7 @@ def _build_agent(
     global_cfg: GlobalConfig,
     *,
     private_ext: Path | None = None,
+    agent_dir: Path | None = None,
     tool_config_store: IToolConfigStore,
     scope_registry: IScopeRegistry,
     tracer: ITurnTracer,
@@ -455,7 +457,7 @@ def _build_agent(
     # Un solo DigestWriter por agente: lo comparten la tool `memory` (create/update/
     # delete en vivo) y el job de consolidación nocturna — mismo renderer, mismo
     # fichero por scope (ver docstring de build_memory_jobs).
-    digest = build_digest_writer(cfg, memory)
+    digest = build_digest_writer(cfg, memory, agent_dir=agent_dir or "")
     skills = YamlSkillRepository(embedder=embedder, cache=cache, dimension=cfg.embedding.dimension)
     tools = ToolRegistry(embedder=embedder, cache=cache, dimension=cfg.embedding.dimension)
 
@@ -524,7 +526,9 @@ def _build_agent(
         skills=skills,
         history=history,
         tools=tools,
-        settings=build_run_agent_settings(cfg, user_timezone=global_cfg.user.timezone),
+        settings=build_run_agent_settings(
+            cfg, user_timezone=global_cfg.user.timezone, agent_dir=agent_dir or ""
+        ),
         knowledge_orchestrator=knowledge.orchestrator,
         scope_registry=scope_registry,
         tracer=tracer,
@@ -1016,9 +1020,7 @@ def _wire_identity(
                 f"Agente '{agent_id}': falló el wiring de identidad. La tool `users` y el "
                 f"reetiquetado de sus conversaciones no funcionarían. Detalle: {exc}"
             ) from exc
-    relabel = build_relabel_link(
-        harness.identity, relabelers=relabelers, users_dir=get_inaki_home() / "users"
-    )
+    relabel = build_relabel_link(harness.identity, relabelers=relabelers)
     harness.late_relabeler.link(relabel)
     return relabel
 

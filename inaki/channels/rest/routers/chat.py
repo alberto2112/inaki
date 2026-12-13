@@ -19,6 +19,7 @@ from fastapi.responses import Response
 
 from inaki.kernel.ports.channel_port import BufferingIntermediateSink
 from inaki.kernel.turn_dispatch import dispatch_inbound_turn
+from inaki.shared.identity import USER_CHANNEL, IdentityScope
 from inaki.channels.rest.routers.deps import check_admin_auth, resolve_agent
 from inaki.channels.rest.schemas import (
     ChatTurnRequest,
@@ -75,13 +76,15 @@ async def chat_turn(body: ChatTurnRequest, request: Request) -> ChatTurnResponse
     chat_id = body.chat_id if body.chat_id is not None else ""
     channel_type = body.channel if body.channel is not None else "cli"
 
-    # ``channels.{cli}.user`` da una identidad ESTABLE al turno CLI/REST: se usa como
-    # ``user_id`` (sin él, ``session_id`` es un UUID efímero por proceso). Así el
-    # ``context_id`` (= chat_id or user_id) resuelve al usuario configurado y el fichero
-    # de contexto ``~/.inaki/users/{channel_type}/{context_id}.md`` queda pre-escribible.
-    # También puebla ``{{CHANNEL.USERNAME}}``. Un ``chat_id`` explícito del cliente gana.
+    # ``channels.{cli}.user`` es el slug del usuario que habla por el CLI: el turno lleva
+    # su identidad ``("user", slug)``, la MISMA que Telegram y el gateway, así que el
+    # agente lo reconoce sea cual sea el canal (memoria caliente, digest, recuerdos).
+    # Se usa también como ``user_id`` y puebla ``{{CHANNEL.USERNAME}}``. Con un scope
+    # explícito del cliente el turno es de ESA conversación: el kernel usa la identidad
+    # guardada de ella, no la del operador.
     cli_cfg = agent_container.agent_config.channels.get(channel_type)
     cli_user = getattr(cli_cfg, "user", None)
+    identity = IdentityScope(USER_CHANNEL, cli_user) if cli_user and body.channel is None else None
     ctx = ChannelContext(
         channel_type=channel_type,
         user_id=cli_user or body.session_id,
@@ -104,6 +107,7 @@ async def chat_turn(body: ChatTurnRequest, request: Request) -> ChatTurnResponse
                 ctx=ctx,
                 channel=channel,
                 chat_id=chat_id,
+                identity=identity,
                 is_operator=True,
             ),
         )

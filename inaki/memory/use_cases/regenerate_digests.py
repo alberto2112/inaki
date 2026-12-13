@@ -1,9 +1,9 @@
 """RegenerarDigestsFaltantes — recrea, por agente, los digests que aún no existen.
 
-El digest pasó a llevar el agente en su ruta (``{agent_id}``). Los ficheros viejos
-(``mem/digest_<channel>_<chat_id>.md``) eran compartidos y su dueño es ambiguo, así que
-no se mueven: al arrancar se regenera, para cada scope donde el agente tiene recuerdos,
-el digest de la ruta nueva si falta. El contenido ya sale filtrado por ``agent_id``.
+El digest vive en la carpeta de entidad del agente (``people/<slug>/digest.md`` o
+``groups/<canal>/<chat>/digest.md``). Los ficheros de layouts anteriores no se mueven:
+al arrancar se regenera, para cada scope donde el agente tiene recuerdos, el digest de
+la ruta actual si falta. El contenido ya sale filtrado por ``agent_id``.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import logging
 from inaki.kernel.domain.agent_settings import MemorySettings
 from inaki.kernel.ports.memory_port import IMemoryRepository
 from inaki.memory.use_cases.digest import DigestWriter
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +40,8 @@ class RegenerateMissingDigests:
             scopes = await self._memory.list_scopes(self._agent_id)
             regenerated = 0
             for channel, chat_id in scopes:
-                path = self._settings.resolved_digest_path(self._agent_id, channel, chat_id)
-                if path.exists():
+                path = self._settings.digest_file(IdentityScope(channel or "", chat_id or ""))
+                if path is None or path.exists():
                     continue
                 await self._digest.write(channel, chat_id)
                 regenerated += 1
@@ -54,7 +55,7 @@ class RegenerateMissingDigests:
             return 0
         if regenerated:
             logger.info(
-                "Agente '%s': %d digest(s) regenerado(s) en la ruta por agente",
+                "Agente '%s': %d digest(s) regenerado(s) en su carpeta de entidad",
                 self._agent_id,
                 regenerated,
             )

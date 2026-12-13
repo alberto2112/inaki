@@ -7,63 +7,34 @@ los use cases reciben settings VOs en lugar del ``AgentConfig`` completo.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from inaki.kernel.domain.agent_settings import (
     KEEP_LAST_MESSAGES_FALLBACK,
     ConsolidationSettings,
     MemorySettings,
-    sanitize_digest_scope,
 )
+from inaki.shared.identity import IdentityScope
 
 # ---------------------------------------------------------------------------
-# sanitize_digest_scope
-# ---------------------------------------------------------------------------
-
-
-def test_sanitize_digest_scope_none_or_empty_becomes_default() -> None:
-    assert sanitize_digest_scope(None) == "default"
-    assert sanitize_digest_scope("") == "default"
-
-
-def test_sanitize_digest_scope_alphanumeric_passthrough() -> None:
-    assert sanitize_digest_scope("telegram") == "telegram"
-    assert sanitize_digest_scope("abc123") == "abc123"
-
-
-def test_sanitize_digest_scope_preserves_dashes_and_underscores() -> None:
-    # Telegram suele usar IDs negativos tipo "-1001234567"
-    assert sanitize_digest_scope("-1001234567") == "-1001234567"
-    assert sanitize_digest_scope("foo_bar") == "foo_bar"
-
-
-def test_sanitize_digest_scope_replaces_unsafe_chars() -> None:
-    assert sanitize_digest_scope("foo:bar/baz") == "foo_bar_baz"
-    assert sanitize_digest_scope("path with spaces") == "path_with_spaces"
-    assert sanitize_digest_scope("héllo") == "h_llo"  # tilde no es ascii safe
-
-
-# ---------------------------------------------------------------------------
-# MemorySettings.resolved_digest_path
+# MemorySettings.digest_file — carpeta de entidad del agente
 # ---------------------------------------------------------------------------
 
 
-def test_resolved_digest_path_substitutes_placeholders() -> None:
-    settings = MemorySettings(digest_template="mem/digest_{agent_id}_{channel}_{chat_id}.md")
-    p = settings.resolved_digest_path("ag", "telegram", "-1001")
-    assert p.name == "digest_ag_telegram_-1001.md"
+def test_digest_file_lives_in_the_entity_folder_of_the_agent(tmp_path: Path) -> None:
+    settings = MemorySettings(agent_dir=str(tmp_path))
+    assert settings.digest_file(IdentityScope("user", "alberto")) == (
+        tmp_path / "people" / "alberto" / "digest.md"
+    )
+    assert settings.digest_file(IdentityScope("telegram", "-1001")) == (
+        tmp_path / "groups" / "telegram" / "-1001" / "digest.md"
+    )
 
 
-def test_resolved_digest_path_sanitizes_components() -> None:
-    settings = MemorySettings(digest_template="mem/digest_{agent_id}_{channel}_{chat_id}.md")
-    p = settings.resolved_digest_path("ag", "tele:gram", None)
-    assert p.name == "digest_ag_tele_gram_default.md"
-
-
-def test_resolved_digest_path_legacy_filename_without_placeholders() -> None:
-    """Config legacy sin placeholders → un único archivo para todos los scopes."""
-    settings = MemorySettings(digest_template="mem/single.md")
-    p1 = settings.resolved_digest_path("ag", "telegram", "1")
-    p2 = settings.resolved_digest_path("ag", "cli", None)
-    assert p1 == p2  # mismo archivo — comportamiento de compatibilidad temporal
+def test_digest_file_is_none_without_agent_dir_or_scope(tmp_path: Path) -> None:
+    assert MemorySettings().digest_file(IdentityScope("user", "alberto")) is None
+    assert MemorySettings(agent_dir=str(tmp_path)).digest_file(IdentityScope("", "")) is None
+    assert MemorySettings(agent_dir=str(tmp_path)).digest_file(None) is None
 
 
 # ---------------------------------------------------------------------------

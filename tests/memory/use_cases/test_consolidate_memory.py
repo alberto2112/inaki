@@ -36,7 +36,7 @@ def _batches(*messages: Message) -> list[PendingBatch]:
 def memory_config(tmp_path: Path) -> MemorySettings:
     return MemorySettings(
         digest_size=3,
-        digest_template=str(tmp_path / "mem" / "digest.md"),
+        agent_dir=str(tmp_path / "agents" / "main" / "test"),
         consolidation=ConsolidationSettings(min_relevance_score=0.5, keep_last_messages=20),
     )
 
@@ -57,8 +57,8 @@ def use_case(mock_llm, mock_memory, mock_embedder, mock_history, memory_config):
 @pytest.fixture
 def messages_in_history(mock_history):
     mock_history.load_uninfused_by_identity.return_value = _batches(
-        Message(role=Role.USER, content="me gusta Python"),
-        Message(role=Role.ASSISTANT, content="Anotado."),
+        Message(role=Role.USER, content="me gusta Python", channel="telegram", chat_id="1"),
+        Message(role=Role.ASSISTANT, content="Anotado.", channel="telegram", chat_id="1"),
     )
 
 
@@ -106,7 +106,7 @@ async def test_consolidation_marks_messages_as_infused_after_persist(
 
     await use_case.execute()
 
-    # El lote es uno solo (sin channel/chat_id) y se marca por los ids de sus filas.
+    # El lote es uno solo (telegram/1) y se marca por los ids de sus filas.
     mock_history.mark_infused_ids.assert_called_once_with("test", (1, 2))
 
 
@@ -355,7 +355,7 @@ async def test_consolidation_uses_sentinel_fallback_when_keep_last_is_zero(
     """keep_last_messages=0 es sentinel → resuelve al fallback del sistema (84)."""
     cfg = MemorySettings(
         digest_size=3,
-        digest_template=str(tmp_path / "mem" / "digest.md"),
+        agent_dir=str(tmp_path / "agents" / "main" / "test"),
         consolidation=ConsolidationSettings(
             min_relevance_score=0.5,
             keep_last_messages=0,  # sentinel
@@ -417,8 +417,8 @@ async def test_digest_file_written_with_correct_format(
     mock_llm, mock_memory, mock_embedder, mock_history, memory_config
 ):
     mock_history.load_uninfused_by_identity.return_value = _batches(
-        Message(role=Role.USER, content="me gusta Python"),
-        Message(role=Role.ASSISTANT, content="Anotado."),
+        Message(role=Role.USER, content="me gusta Python", channel="telegram", chat_id="1"),
+        Message(role=Role.ASSISTANT, content="Anotado.", channel="telegram", chat_id="1"),
     )
     mock_llm.complete.return_value = LLMResponse.of_text(
         '[{"content": "Le gusta Python", "relevance": 0.9, "tags": ["tech", "python"]}]'
@@ -440,7 +440,10 @@ async def test_digest_file_written_with_correct_format(
     )
     await uc.execute()
 
-    digest_file = Path(memory_config.digest_template)
+    digest_file = memory_config.digest_file(IdentityScope("telegram", "1"))
+    assert digest_file == (
+        Path(memory_config.agent_dir) / "groups" / "telegram" / "1" / "digest.md"
+    )
     assert digest_file.exists()
     content = digest_file.read_text(encoding="utf-8")
     assert content.startswith("# Recuerdos sobre el usuario")
@@ -461,14 +464,13 @@ async def test_get_recent_called_with_configured_digest_size(
 
     await use_case.execute()
 
-    # `messages_in_history` mete mensajes sin channel/chat_id → identidad ("", "")
-    # (el store real nunca devuelve NULL: las columnas son NOT NULL DEFAULT '').
-    # `get_recent` debe llamarse con el digest_size configurado y filtros por scope.
+    # `messages_in_history` mete mensajes de telegram/1: `get_recent` debe llamarse con
+    # el digest_size configurado y filtros por scope.
     mock_memory.get_recent.assert_called_once_with(
         memory_config.digest_size,
         agent_id="test",
-        channel="",
-        chat_id="",
+        channel="telegram",
+        chat_id="1",
     )
 
 
@@ -505,13 +507,14 @@ async def test_write_digest_ioerror_does_not_abort_consolidation(
 async def test_parent_directory_created_for_digest(
     mock_llm, mock_memory, mock_embedder, mock_history, tmp_path
 ):
-    nested_path = tmp_path / "a" / "b" / "c" / "digest.md"
-    assert not nested_path.parent.exists()
+    agent_dir = tmp_path / "a" / "b" / "c"
+    nested_path = agent_dir / "groups" / "telegram" / "1" / "digest.md"
+    assert not agent_dir.exists()
 
-    cfg = MemorySettings(digest_size=2, digest_template=str(nested_path))
+    cfg = MemorySettings(digest_size=2, agent_dir=str(agent_dir))
     mock_memory.get_recent.return_value = []
     mock_history.load_uninfused_by_identity.return_value = _batches(
-        Message(role=Role.USER, content="hola"),
+        Message(role=Role.USER, content="hola", channel="telegram", chat_id="1"),
     )
     mock_llm.complete.return_value = LLMResponse.of_text("[]")
 
@@ -652,15 +655,16 @@ async def test_consolidation_does_not_sleep_with_zero_delay(
 async def test_digest_written_per_scope_to_distinct_files(
     mock_llm, mock_memory, mock_embedder, mock_history, tmp_path
 ):
-    """Cada scope debe producir su propio archivo de digest, sanitizado."""
+    """Cada scope tiene su digest en su carpeta de entidad; sin canal/chat no hay digest."""
     cfg = MemorySettings(
         digest_size=3,
-        digest_template=str(tmp_path / "mem" / "digest_{channel}_{chat_id}.md"),
+        agent_dir=str(tmp_path),
         consolidation=ConsolidationSettings(min_relevance_score=0.5, keep_last_messages=20),
     )
     mock_history.load_uninfused_by_identity.return_value = _batches(
         Message(role=Role.USER, content="msg telegram", channel="telegram", chat_id="-1001"),
-        Message(role=Role.USER, content="msg cli", channel="cli", chat_id=""),
+        Message(role=Role.USER, content="msg user", channel="user", chat_id="alberto"),
+        Message(role=Role.USER, content="msg global"),
     )
 
     def fake_get_recent(limit, agent_id=None, channel=None, chat_id=None):
@@ -685,13 +689,14 @@ async def test_digest_written_per_scope_to_distinct_files(
     )
     await uc.execute()
 
-    # Sanitización: chat_id "-1001" → "-1001" (válido), chat_id "" → "default".
-    digest_telegram = tmp_path / "mem" / "digest_telegram_-1001.md"
-    digest_cli = tmp_path / "mem" / "digest_cli_default.md"
+    digest_telegram = tmp_path / "groups" / "telegram" / "-1001" / "digest.md"
+    digest_user = tmp_path / "people" / "alberto" / "digest.md"
     assert digest_telegram.exists()
-    assert digest_cli.exists()
+    assert digest_user.exists()
     assert "(telegram,-1001)" in digest_telegram.read_text()
-    assert "(cli,)" in digest_cli.read_text()
+    assert "(user,alberto)" in digest_user.read_text()
+    # El scope global ("", "") no tiene carpeta: ningún digest más.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["groups", "people"]
 
 
 async def test_consolidation_aborts_when_one_scope_fails_marks_prev_scopes_no_trim(
@@ -880,7 +885,7 @@ async def test_pending_respects_channels_infused(
     """Si el canal no se consolida por config, no hay nada que "aprender": 0, y el
     borrado de la sesión no pregunta."""
     settings = MemorySettings(
-        digest_template=str(tmp_path / "d.md"),
+        agent_dir=str(tmp_path),
         consolidation=ConsolidationSettings(channels_infused=("telegram",)),
     )
     uc = ConsolidateMemoryUseCase(

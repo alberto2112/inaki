@@ -482,3 +482,25 @@ def test_channel_contextid_in_extra_sections() -> None:
         BASE_PROMPT, extra_sections=["\nTu archivo: {{CHANNEL.CONTEXTID}}.md"]
     )
     assert "Tu archivo: -100.md" in result
+
+
+# ---- {{MEMORY.HOT_FILE}} ----
+
+
+def test_hot_file_variable_resolves_to_the_given_path() -> None:
+    ctx = AgentContext(agent_id="test", hot_file="/home/x/agents/main/test/people/alberto/hot.md")
+    result = ctx.build_system_prompt("Anota en {{MEMORY.HOT_FILE}} lo importante")
+    assert result == "Anota en /home/x/agents/main/test/people/alberto/hot.md lo importante"
+
+
+def test_hot_file_variable_stays_literal_without_entity_folder() -> None:
+    ctx = AgentContext(agent_id="test")
+    assert ctx.build_system_prompt("{{MEMORY.HOT_FILE}}") == "{{MEMORY.HOT_FILE}}"
+
+
+def test_hot_file_variable_resolves_in_extra_sections() -> None:
+    ctx = AgentContext(agent_id="test", hot_file="/a/hot.md")
+    result = ctx.build_system_prompt(
+        BASE_PROMPT, extra_sections=["\nEscribe en {{MEMORY.HOT_FILE}}"]
+    )
+    assert "Escribe en /a/hot.md" in result

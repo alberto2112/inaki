@@ -41,10 +41,7 @@ def root(tmp_path):
 def _uc(
     root, agent_config, mock_llm, mock_memory, mock_embedder, mock_skills, history, tools, **upd
 ):
-    settings = build_run_agent_settings(agent_config)
-    memory = settings.memory.model_copy(
-        update={"digest_template": str(root / "mem" / "digest_{agent_id}_{channel}_{chat_id}.md")}
-    )
+    settings = build_run_agent_settings(agent_config, agent_dir=str(root))
     return RunAgentUseCase(
         llm=mock_llm,
         memory=mock_memory,
@@ -52,7 +49,7 @@ def _uc(
         skills=mock_skills,
         history=history,
         tools=tools,
-        settings=settings.model_copy(update={"memory": memory, **upd}),
+        settings=settings.model_copy(update=upd),
     )
 
 

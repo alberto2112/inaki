@@ -24,7 +24,6 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 
 from inaki.kernel.domain.skill import Skill
@@ -32,6 +31,7 @@ from inaki.kernel.domain.agent_context import AgentContext
 from inaki.kernel.domain.agent_info import AgentInfoDTO
 from inaki.kernel.domain.agent_settings import RunAgentSettings
 from inaki.kernel.domain.conversation_state import ConversationState
+from inaki.kernel.domain.entity_paths import channel_instructions_path, hot_file_path
 from inaki.kernel.domain.protocol_history import (
     normalize_protocol_groups,
     window_per_conversation,
@@ -85,6 +85,12 @@ def _context_id(ctx: ChannelContext | None, identity: IdentityScope | None) -> s
     if identity is not None and identity.channel == USER_CHANNEL:
         return identity.chat_id
     return ctx.context_id if ctx else None
+
+
+def _hot_file(agent_dir: str, key: IdentityScope) -> str | None:
+    """Valor de ``{{MEMORY.HOT_FILE}}``: la MISMA ruta que lee ``_read_user_context``."""
+    path = hot_file_path(agent_dir, key)
+    return str(path) if path is not None else None
 
 
 # Truncado de tool results al persistirlos: se conserva el 40 % del presupuesto
@@ -417,83 +423,48 @@ class RunAgentUseCase:
             return (None, None, None, None)
         return (ctx.sender_name, ctx.username, ctx.first_name, ctx.last_name)
 
-    def _read_user_context(
-        self, ctx: ChannelContext | None, identity: IdentityScope | None = None
-    ) -> str:
-        """Lee el contexto per-entidad (memoria caliente) para el turno actual.
+    def _read_user_context(self, ctx: ChannelContext | None, key: IdentityScope | None) -> str:
+        """Lee las instrucciones del canal y la memoria caliente del interlocutor.
 
-        Concatena dos capas (la primera que falte se omite):
+        Concatena dos capas, ambas de la carpeta del agente (la que falte se omite):
 
-          1. ``~/.inaki/users/{channel_type}/_common.md`` — contexto común a
-             TODA entidad del canal (ej: formato de respuesta, "no uses
-             tablas markdown en Telegram"). Se inyecta ANTES del archivo
-             específico. Prefijo ``_`` para no colisionar con un ``{key}.md``.
-          2. ``~/.inaki/users/{channel_type}/{context_id}.md`` — el archivo de la
-             entidad de contexto. La key es ``ctx.context_id`` (``chat_id or
-             user_id``): MISMA resolución en privado y en grupo, y la MISMA que la
-             variable ``{{CHANNEL.CONTEXTID}}`` que el operador expone al LLM en el
-             system prompt — así el agente lee del mismo archivo donde escribe. Sin
-             fallback a ``username``: la clave es la conversación, no la persona (un
-             grupo no tiene "el" usuario — ver ``ChannelContext.context_id``).
+          1. ``channels/{channel_type}.md`` — instrucciones del operador para el tipo
+             de canal del turno (ej: "no uses tablas markdown en Telegram"). Solo con
+             ``ChannelContext``: un turno sin canal (un trigger del scheduler) no
+             tiene tipo de canal.
+          2. ``hot.md`` de la carpeta de entidad de ``key`` — la identidad del turno,
+             la MISMA clave que el digest: ``people/<slug>/`` para un usuario,
+             ``groups/<canal>/<chat>/`` para un grupo. Es la ruta que expone
+             ``{{MEMORY.HOT_FILE}}``: el agente lee del mismo fichero donde escribe,
+             sea cual sea el canal por el que llegue la persona.
 
-        Scope por canal: una misma ``context_id`` en telegram ≠ en cli — cada canal
-        tiene su propio directorio. El nombre se sanitiza: si contiene separadores
-        de path o ``..`` se descarta el lookup (defensa básica contra path traversal,
-        aunque los valores vienen del canal — paranoia barata).
-
-        Identidad de usuario (C-2): solo si ``identidad.channel == "user"`` el archivo
-        específico pasa a ser ``users/user/{identidad.chat_id}.md``. Cualquier otra
-        identidad (o ninguna) deja la clave como hoy. ``_common.md`` sigue siendo el del
-        canal de la conversación.
-
-        Sin ``ChannelContext`` (ej: scheduler triggers que no pasan por un adapter
-        inbound) y sin identidad de usuario, o ningún archivo presente → ``""``.
-        Mismo criterio que el digest.
+        Las dos rutas salen de ``inaki/kernel/domain/entity_paths.py`` (descarta
+        componentes vacíos o con separadores). Ningún fichero presente → ``""``.
         """
-        is_user = identity is not None and identity.channel == USER_CHANNEL
-        if not self._settings.users_dir or (ctx is None and not is_user):
-            return ""
-
-        instructions = ""
-        if ctx is not None:
-            try:
-                instructions = (
-                    Path(self._settings.users_dir) / ctx.channel_type / "_common.md"
-                ).read_text(encoding="utf-8")
-            except (FileNotFoundError, OSError):
-                pass
-
-        if is_user:
-            assert identity is not None
-            base = Path(self._settings.users_dir) / USER_CHANNEL
-            candidates = (identity.chat_id,)
-        else:
-            assert ctx is not None
-            base = Path(self._settings.users_dir) / ctx.channel_type
-            candidates = (ctx.context_id,)
-
-        entity_specific = ""
-        for candidate in candidates:
-            if not candidate or any(sep in candidate for sep in ("/", "\\", "..")):
+        agent_dir = self._settings.memory.agent_dir
+        paths = (
+            channel_instructions_path(agent_dir, ctx.channel_type if ctx else None),
+            hot_file_path(agent_dir, key),
+        )
+        parts: list[str] = []
+        for path in paths:
+            if path is None:
                 continue
             try:
-                entity_specific = (base / f"{candidate}.md").read_text(encoding="utf-8")
-                break
+                parts.append(path.read_text(encoding="utf-8"))
             except (FileNotFoundError, OSError):
                 continue
-
-        joined = "\n\n".join(part for part in (instructions, entity_specific) if part.strip())
+        joined = "\n\n".join(part for part in parts if part.strip())
         return expand_includes(joined, self._settings.include_base_dir)
 
-    def _read_digest(self, channel: str | None = None, chat_id: str | None = None) -> str:
+    def _read_digest(self, key: IdentityScope) -> str:
         """
-        Lee el digest markdown del scope ``(channel, chat_id)``. Retorna ``''``
-        si no existe o falla la lectura. ``None`` o cadena vacía en cualquier
-        componente del scope se sanitizan a ``"default"`` (ver
-        ``MemorySettings.resolved_digest_path``). Lee el digest de ESTE agente: el
-        fichero de memoria y el template son compartidos entre agentes.
+        Lee el digest de la entidad ``key`` de ESTE agente (su carpeta de entidad).
+        Retorna ``''`` si no tiene carpeta, si no existe o si falla la lectura.
         """
-        path = self._settings.memory.resolved_digest_path(self._settings.agent_id, channel, chat_id)
+        path = self._settings.memory.digest_file(key)
+        if path is None:
+            return ""
         try:
             return path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -803,7 +774,7 @@ class RunAgentUseCase:
             query = query or trailing
 
         key = identity or IdentityScope(channel, chat_id)
-        digest_text = self._read_digest(channel=key.channel, chat_id=key.chat_id)
+        digest_text = self._read_digest(key)
         prev_state = await source.load_state()
 
         routing = await run_semantic_routing(
@@ -831,7 +802,7 @@ class RunAgentUseCase:
             agent_id=agent_id,
         )
 
-        user_context = self._read_user_context(ctx, identity)
+        user_context = self._read_user_context(ctx, key)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             ctx
         )
@@ -845,6 +816,7 @@ class RunAgentUseCase:
             channel=channel or None,
             chat_id=chat_id or None,
             context_id=_context_id(ctx, identity),
+            hot_file=_hot_file(self._settings.memory.agent_dir, key),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,
@@ -1090,7 +1062,7 @@ class RunAgentUseCase:
         """
         identity = await self._history.load_identity(self._settings.agent_id, channel, chat_id)
         key = identity or IdentityScope(channel, chat_id)
-        digest_text = self._read_digest(channel=key.channel, chat_id=key.chat_id)
+        digest_text = self._read_digest(key)
         all_skills = await self._skills.list_all()
         all_schemas = self._tools.get_schemas()
         skills_routing_active = len(all_skills) > self._settings.skills_min_skills
@@ -1154,7 +1126,7 @@ class RunAgentUseCase:
         )
 
         inspect_ctx = current_channel_context()
-        user_context = self._read_user_context(inspect_ctx, identity)
+        user_context = self._read_user_context(inspect_ctx, key)
         sender_name, sender_username, sender_first_name, sender_last_name = self._snapshot_sender(
             inspect_ctx
         )
@@ -1168,6 +1140,7 @@ class RunAgentUseCase:
             channel=channel or None,
             chat_id=chat_id or None,
             context_id=_context_id(inspect_ctx, identity),
+            hot_file=_hot_file(self._settings.memory.agent_dir, key),
             sender_name=sender_name,
             sender_username=sender_username,
             sender_first_name=sender_first_name,

@@ -15,10 +15,14 @@ class CliChannelConfig(_ConfigBaseModel):
     """
 
     user: str | None = None
-    """Identidad ESTABLE del turno CLI/REST. Se usa como ``user_id`` y como
-    ``context_id`` (nombra ``~/.inaki/users/cli/{user}.md``) y puebla
-    ``{{CHANNEL.USERNAME}}``. ``None`` → el ``context_id`` es el ``session_id``
-    (UUID efímero por proceso, sin fichero pre-escribible)."""
+    """Slug del usuario registrado que habla por el CLI (``inaki users``).
+
+    El turno del CLI lleva su identidad, la misma que en Telegram y en el gateway:
+    el agente lo reconoce sea cual sea el canal, con su memoria caliente y su digest
+    en ``agents/main/<id>/people/<slug>/`` y los mismos recuerdos. También puebla
+    ``{{CHANNEL.USERNAME}}``. Si el slug no es de un usuario registrado, el arranque
+    lo avisa con un ERROR. ``None`` → el CLI no tiene identidad: sus recuerdos no se
+    unen a los de ninguna persona y no hay memoria caliente ni digest."""
 
 
 def register() -> None:

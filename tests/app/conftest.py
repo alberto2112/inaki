@@ -96,11 +96,13 @@ class FakeRegistry:
         *,
         raw: dict[str, dict] | None = None,
         private_exts: dict[str, Path] | None = None,
+        agent_dirs: dict[str, Path] | None = None,
     ) -> None:
         self._regular = regular
         self._subs = subs or []
         self._raw = raw if raw is not None else {s.id: _minimal_delta(s) for s in self._subs}
         self._private_ext = private_exts or {}
+        self._agent_dirs = agent_dirs or {}
 
     def list_all(self) -> list[AgentConfig]:
         return [*self._regular, *self._subs]
@@ -119,6 +121,10 @@ class FakeRegistry:
 
     def private_ext(self, agent_id: str) -> Path | None:
         return self._private_ext.get(agent_id)
+
+    def agent_dir(self, agent_id: str) -> Path | None:
+        """Carpeta del agente principal (``None`` = sin carpeta de entidades, como un sub-agente)."""
+        return self._agent_dirs.get(agent_id)
 
 
 def _minimal_delta(cfg: AgentConfig) -> dict:

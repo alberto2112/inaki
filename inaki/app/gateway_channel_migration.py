@@ -16,7 +16,9 @@ migración los reescribe al arrancar el daemon, ANTES de que se abra ningún sto
   ``data/gateway_tls/`` (mismo certificado: el pin de la app no cambia), solo si la
   config no fija otra ruta; ``<workspace>/android/`` → ``<workspace>/gateway/`` (y las
   rutas que lo nombran en ``ficheros.ruta``, el historial, la memoria y las tareas);
-  ``<home>/users/android/`` → ``users/gateway/``; y los digests del canal.
+  ``<home>/users/android/`` → ``users/gateway/``. Los digests del canal no se mueven:
+  viven en la carpeta de entidad del agente y el arranque regenera los que faltan
+  (``user-data-layout``).
 
 Idempotente: lo que ya se llama ``gateway`` no se toca, y una segunda pasada no cambia
 nada ni loguea. Nunca pisa un destino con contenido: lo avisa y deja el origen donde
@@ -35,7 +37,6 @@ from typing import Any
 
 from inaki.channels.gateway.config import OLD_NAME, GatewayListenerConfig
 from inaki.config import AgentConfig, GlobalConfig
-from inaki.kernel.domain.agent_settings import sanitize_digest_scope
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,6 @@ def migrate_android_channel_to_gateway(
     prefixes = _path_prefixes(agents)
 
     _mover(home / "users" / OLD_NAME, home / "users" / NEW_NAME, summary)
-    _migrate_digests(agents, summary)
 
     _relabel(
         Path(global_config.identity.db_filename), (("vinculos", "canal"),), (), prefixes, summary
@@ -183,37 +183,6 @@ def _path_prefixes(agents: list[AgentConfig]) -> list[tuple[str, str]]:
         if not (resolved_value / OLD_NAME).exists():
             spellings.extend((written, resolved_value))
     return [(f"{ws / OLD_NAME}/", f"{ws / NEW_NAME}/") for ws in _unique(spellings)]
-
-
-def _migrate_digests(agents: list[AgentConfig], summary: _Summary) -> None:
-    """Renombra los digests del canal. Los ``chat_id`` salen de las bases (antes de
-    reescribirlas): adivinarlos del nombre del fichero es ambiguo (``_`` separa y
-    también puede estar dentro de un id)."""
-    for agent in agents:
-        template = agent.memories.digest_filename
-        aid = sanitize_digest_scope(agent.id)
-        chats = _channel_chats(Path(agent.chat_history.db_filename), agent.id)
-        chats |= _channel_chats(Path(agent.memories.db_filename), agent.id, "memories")
-        for chat in sorted(chats):
-            cid = sanitize_digest_scope(chat)
-            old = Path(template.format(agent_id=aid, channel=OLD_NAME, chat_id=cid))
-            new_value = Path(template.format(agent_id=aid, channel=NEW_NAME, chat_id=cid))
-            _mover(old, new_value, summary)
-
-
-def _channel_chats(db: Path, agent_id: str, table: str = "history") -> set[str]:
-    try:
-        with _open_db(db) as with_:
-            if with_ is None or not _has_column(with_, table, "channel"):
-                return set()
-            rows = with_.execute(
-                f"SELECT DISTINCT chat_id FROM {table} WHERE channel = ? AND agent_id = ?",
-                (OLD_NAME, agent_id),
-            ).fetchall()
-    except sqlite3.Error as exc:
-        _unmigrated_base(db, exc)
-        return set()
-    return {row[0] for row in rows if row[0] is not None}
 
 
 # ---------------------------------------------------------------------------

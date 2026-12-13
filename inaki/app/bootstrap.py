@@ -188,19 +188,11 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     with config_boundary(str(config_dir)):
         initial = assemble(global_config, registry, config_dir=config_dir, overrides=overrides)
 
-    # Crea ~/.inaki/users/{channel}/ por cada canal configurado en cualquier agente.
-    # Lazy + idempotente: cero costo si ya existen. Habilita la convención de
-    # contexto per-entidad (ver docs/contexto-por-entidad.md).
-    from inaki.config import ensure_user_channel_dirs
-
-    ensure_user_channel_dirs(get_inaki_home(), registry.list_all())
-
     # El reload sale con EXIT_REINICIAR, no EXIT_CONFIG: este proceso puede traer overrides
     # que el disco no tiene, y el reinicio leyendo disco puede arrancar sano. Si no, el
     # arranque limpio sale con EXIT_CONFIG y la unidad se para ahí (sin loop).
     def bootstrap_fn():
         gc, reg = bootstrap(config_dir, agents_dir, overrides=overrides, exit_code=EXIT_RESTART)
-        ensure_user_channel_dirs(get_inaki_home(), reg.list_all())
         with config_boundary(str(config_dir), exit_code=EXIT_RESTART):
             return assemble(gc, reg, config_dir=config_dir, overrides=overrides), reg
 

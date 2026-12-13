@@ -128,7 +128,13 @@ async def test_post_turn_happy_path(chat_app, mock_run_agent) -> None:
     assert data["agent_id"] == "dev"
     assert data["session_id"] == TURN_BODY["session_id"]
     mock_run_agent.execute.assert_awaited_once_with(
-        "hola", intermediate_sink=ANY, ctx=ANY, channel="", chat_id="", is_operator=True
+        "hola",
+        intermediate_sink=ANY,
+        ctx=ANY,
+        channel="",
+        chat_id="",
+        identity=None,
+        is_operator=True,
     )
 
 
@@ -507,3 +513,53 @@ async def test_list_agents_without_auth_401(chat_app) -> None:
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.get("/admin/agents")
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# POST /admin/chat/turn — identidad del CLI (user-data-layout)
+# ---------------------------------------------------------------------------
+
+
+def _with_cli_user(container: MagicMock, slug: str) -> None:
+    from inaki.channels.cli.config import CliChannelConfig
+
+    container.agent_config.channels = {"cli": CliChannelConfig(user=slug)}
+
+
+async def test_post_turn_cli_user_is_the_turn_identity(
+    chat_app, mock_agent_container, mock_run_agent
+) -> None:
+    """``channels.cli.user`` es el slug de un usuario: el turno del CLI se une a lo que
+    el agente sabe de esa persona por Telegram y gateway."""
+    from inaki.shared.identity import IdentityScope
+
+    _with_cli_user(mock_agent_container, "alberto")
+    async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
+        resp = await ac.post("/admin/chat/turn", json=TURN_BODY, headers=VALID_KEY)
+
+    assert resp.status_code == 200
+    kwargs = mock_run_agent.execute.await_args.kwargs
+    assert kwargs["identity"] == IdentityScope("user", "alberto")
+    assert kwargs["ctx"].user_id == "alberto"
+    assert kwargs["channel"] == ""
+    assert kwargs["chat_id"] == ""
+
+
+async def test_post_turn_without_cli_user_has_no_identity(chat_app, mock_run_agent) -> None:
+    async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
+        await ac.post("/admin/chat/turn", json=TURN_BODY, headers=VALID_KEY)
+
+    assert mock_run_agent.execute.await_args.kwargs.get("identity") is None
+
+
+async def test_post_turn_explicit_scope_keeps_its_own_identity(
+    chat_app, mock_agent_container, mock_run_agent
+) -> None:
+    """Con un scope explícito (``channel``+``chat_id``) el turno es de ESA conversación:
+    el kernel usa la identidad guardada de ella, no la del operador del CLI."""
+    _with_cli_user(mock_agent_container, "alberto")
+    body = {**TURN_BODY, "channel": "telegram", "chat_id": "-1001234"}
+    async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
+        await ac.post("/admin/chat/turn", json=body, headers=VALID_KEY)
+
+    assert mock_run_agent.execute.await_args.kwargs.get("identity") is None

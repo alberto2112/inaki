@@ -121,9 +121,6 @@ embedding:
 memories:
   # Fichero SQLite del store de recuerdos (tablas ``memories`` y ``memory_embeddings``).
   db_filename: data/inaki.db
-  # Template del fichero markdown del digest, con los placeholders ``{agent_id}``,
-  # ``{channel}`` y ``{chat_id}``.
-  digest_filename: mem/digest_{agent_id}_{channel}_{chat_id}.md
   # Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
   digest_size: 14
   # LLM base COMPARTIDO por consolidación y reconciliación (modo directo). ``None`` →

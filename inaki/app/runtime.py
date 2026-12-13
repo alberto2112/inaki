@@ -12,7 +12,8 @@ nunca que falta una pasada.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any, Protocol
 from dataclasses import dataclass
 
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
@@ -93,6 +94,40 @@ class AgentRuntime:
     telegram_file_downloader: IFileDownloader | None
 
 
+class _UserLookup(Protocol):
+    async def get_user(self, user_id: str) -> object | None: ...
+
+
+async def warn_unknown_cli_users(agents: Iterable[Any], store: _UserLookup) -> None:
+    """ERROR por cada agente cuyo ``channels.cli.user`` no es un usuario registrado.
+
+    El CLI habla con la identidad ``("user", slug)``: con un slug que nadie más usa, lo
+    dicho por el CLI no se une a lo que el agente sabe de esa persona por los demás
+    canales. No aborta el arranque (el CLI sigue funcionando), pero el log nombra lo
+    que se pierde y cómo arreglarlo."""
+    for agent in agents:
+        slug = getattr(agent.channels.get("cli"), "user", None)
+        if not slug:
+            continue
+        try:
+            user = await store.get_user(slug)
+        except Exception:
+            logger.exception(
+                "Agente '%s': no se pudo comprobar channels.cli.user=%r contra identity.db.",
+                agent.id,
+                slug,
+            )
+            continue
+        if user is None:
+            logger.error(
+                "Agente '%s': channels.cli.user=%r no es un usuario registrado. Lo que se "
+                "hable por el CLI no se une a lo que el agente sabe de esa persona por otros "
+                "canales. Usá el slug de un usuario existente o crealo con `inaki users add`.",
+                agent.id,
+                slug,
+            )
+
+
 @dataclass(frozen=True)
 class HarnessRuntime:
     """El proceso: tier harness-global + los agentes + los canales."""
@@ -130,6 +165,7 @@ class HarnessRuntime:
         """Arranca el scheduler (tras sembrar sus builtins) y la cola de background.
         Los canales (bots, broadcast) los arranca el runner vía ``channels``."""
         await self._start_identity()
+        await warn_unknown_cli_users(self.registry.list_regular(), self.identity.store)
         await self._regenerate_digests()
         if self.global_config.scheduler.enabled:
             await self._reconcile_builtins()
@@ -139,7 +175,7 @@ class HarnessRuntime:
         logger.info("BackgroundDelegationQueue iniciada")
 
     async def _regenerate_digests(self) -> None:
-        """Recrea los digests por agente que faltan (el default pasó a llevar ``{agent_id}``).
+        """Recrea los digests que faltan en la carpeta de entidad de cada agente.
 
         Cada regenerador loguea ERROR si falla y no propaga: el arranque no se aborta."""
         for regenerator in self.digest_regenerators:

@@ -17,6 +17,7 @@ from inaki.kernel.domain.memory import MemoryEntry
 from inaki.memory.adapters.sqlite_memory_repo import SQLiteMemoryRepository
 from inaki.memory.use_cases.digest import DigestWriter
 from inaki.memory.use_cases.regenerate_digests import RegenerateMissingDigests
+from inaki.shared.identity import IdentityScope
 
 
 class _FakeEmbedder:
@@ -44,32 +45,46 @@ def memory(tmp_path):
     return SQLiteMemoryRepository(str(tmp_path / "mem.db"), _FakeEmbedder())
 
 
-def _settings(tmp_path: Path) -> MemorySettings:
-    return MemorySettings(
-        digest_size=5,
-        digest_template=str(tmp_path / "mem" / "digest_{agent_id}_{channel}_{chat_id}.md"),
+def _digest(settings: MemorySettings, channel: str, chat_id: str) -> Path:
+    """La ruta del digest de un scope que SÍ tiene carpeta de entidad."""
+    path = settings.digest_file(IdentityScope(channel, chat_id))
+    assert path is not None
+    return path
+
+
+def _settings(tmp_path: Path, agent_id: str = "a1") -> MemorySettings:
+    """Settings de un agente: su carpeta es ``agents/main/<id>/``."""
+    return MemorySettings(digest_size=5, agent_dir=str(tmp_path / "agents" / "main" / agent_id))
+
+
+def test_vo_default_has_no_agent_folder() -> None:
+    """Sin ``agent_dir`` (sub-agente) no hay digest en ningún scope."""
+    settings = MemorySettings()
+    assert settings.agent_dir == ""
+    assert settings.digest_file(IdentityScope("user", "alberto")) is None
+
+
+def test_digest_file_is_inside_the_agent_folder(tmp_path) -> None:
+    settings = _settings(tmp_path)
+    folder = tmp_path / "agents" / "main" / "a1"
+    assert settings.digest_file(IdentityScope("user", "alberto")) == (
+        folder / "people" / "alberto" / "digest.md"
+    )
+    assert settings.digest_file(IdentityScope("telegram", "-100")) == (
+        folder / "groups" / "telegram" / "-100" / "digest.md"
     )
 
 
-def test_vo_default_includes_agent() -> None:
-    assert MemorySettings().digest_template == "mem/digest_{agent_id}_{channel}_{chat_id}.md"
-
-
-def test_resolved_path_includes_sanitized_agent(tmp_path) -> None:
-    path = _settings(tmp_path).resolved_digest_path("a/1", "telegram", "-100")
-    assert path.name == "digest_a_1_telegram_-100.md"
-
-
 async def test_two_agents_with_same_scope_do_not_overwrite_each_other(tmp_path, memory) -> None:
-    settings = _settings(tmp_path)
+    s1, s2 = _settings(tmp_path, "a1"), _settings(tmp_path, "a2")
     await memory.store(_entry("de a1", "a1", "user", "alberto"))
     await memory.store(_entry("de a2", "a2", "user", "alberto"))
 
-    await DigestWriter(memory, agent_id="a1", settings=settings).write("user", "alberto")
-    await DigestWriter(memory, agent_id="a2", settings=settings).write("user", "alberto")
+    await DigestWriter(memory, agent_id="a1", settings=s1).write("user", "alberto")
+    await DigestWriter(memory, agent_id="a2", settings=s2).write("user", "alberto")
 
-    p1 = settings.resolved_digest_path("a1", "user", "alberto")
-    p2 = settings.resolved_digest_path("a2", "user", "alberto")
+    p1 = _digest(s1, "user", "alberto")
+    p2 = _digest(s2, "user", "alberto")
     assert p1 != p2
     assert "de a1" in p1.read_text(encoding="utf-8")
     assert "de a2" not in p1.read_text(encoding="utf-8")
@@ -91,6 +106,7 @@ async def test_list_scopes_filters_by_agent_and_excludes_deleted(memory) -> None
 
 async def test_regenerates_missing_digest_per_agent_and_scope(tmp_path, memory) -> None:
     settings = _settings(tmp_path)
+    other = _settings(tmp_path, "a2")
     await memory.store(_entry("de a1", "a1", "telegram", "1"))
     await memory.store(_entry("de a1 b", "a1", "user", "alberto"))
     await memory.store(_entry("de a2", "a2", "telegram", "1"))
@@ -104,15 +120,30 @@ async def test_regenerates_missing_digest_per_agent_and_scope(tmp_path, memory) 
     regenerated = await uc.execute()
 
     assert regenerated == 2
-    assert "de a1" in settings.resolved_digest_path("a1", "telegram", "1").read_text("utf-8")
-    assert settings.resolved_digest_path("a1", "user", "alberto").exists()
-    assert not settings.resolved_digest_path("a2", "telegram", "1").exists()
+    assert "de a1" in _digest(settings, "telegram", "1").read_text("utf-8")
+    assert _digest(settings, "user", "alberto").exists()
+    assert not _digest(other, "telegram", "1").exists()
+
+
+async def test_regeneration_skips_scopes_without_entity_folder(tmp_path, memory) -> None:
+    """Un recuerdo global (sin canal/chat) no tiene carpeta: no se cuenta ni se escribe."""
+    settings = _settings(tmp_path)
+    await memory.store(_entry("global", "a1", "", ""))
+    await memory.store(_entry("de a1", "a1", "telegram", "1"))
+    uc = RegenerateMissingDigests(
+        memory=memory,
+        digest=DigestWriter(memory, agent_id="a1", settings=settings),
+        settings=settings,
+        agent_id="a1",
+    )
+
+    assert await uc.execute() == 1
 
 
 async def test_does_not_rewrite_existing_digest(tmp_path, memory) -> None:
     settings = _settings(tmp_path)
     await memory.store(_entry("de a1", "a1", "telegram", "1"))
-    path = settings.resolved_digest_path("a1", "telegram", "1")
+    path = _digest(settings, "telegram", "1")
     path.parent.mkdir(parents=True)
     path.write_text("a mano", encoding="utf-8")
     uc = RegenerateMissingDigests(

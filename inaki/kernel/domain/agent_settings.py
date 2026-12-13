@@ -22,12 +22,10 @@ Los renombrados del mapeo son deliberados, no accidentes. Los dos patrones:
    así que el bloque de origen sobrevive como prefijo: ``skills_top_k`` y
    ``tools_top_k``. Sin el prefijo, dos campos homónimos de bloques distintos
    colisionarían en el mismo VO.
-2. **El VO nombra mejor que el schema.** ``memories.digest_filename`` no es un
-   nombre de fichero: es un TEMPLATE con placeholders ``{channel}`` y
-   ``{chat_id}``, y por eso acá se llama ``digest_template``. Alinear el VO
-   sería perder precisión; alinear el schema sería un breaking change en la
-   config del usuario (desde ``config-falla-ruidoso``, una clave desconocida
-   aborta el arranque, así que renombrar un campo del schema exige migración).
+2. **El VO nombra mejor que el schema.** Alinear el VO sería perder precisión;
+   alinear el schema sería un breaking change en la config del usuario (desde
+   ``config-falla-ruidoso``, una clave desconocida aborta el arranque, así que
+   renombrar un campo del schema exige migración).
 
 La tabla completa del mapeo vive donde se ejecuta: los builders
 ``build_*_settings`` de ``inaki/app/settings.py`` y de los ``wiring.py``.
@@ -35,32 +33,17 @@ La tabla completa del mapeo vive donde se ejecuta: los builders
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from pydantic import BaseModel
+
+from inaki.kernel.domain.entity_paths import digest_path
+from inaki.shared.identity import IdentityScope
 
 # Fallback del sistema para ``keep_last_messages`` cuando la config trae el
 # sentinel 0. Vivía en infrastructure/config.py; se muda con la lógica que
 # lo consume (``MemorySettings.resolved_keep_last_messages``).
 KEEP_LAST_MESSAGES_FALLBACK = 84
-
-_DIGEST_SCOPE_SANITIZER = re.compile(r"[^a-zA-Z0-9_-]")
-
-
-def sanitize_digest_scope(value: str | None) -> str:
-    """
-    Normaliza un valor de ``channel`` o ``chat_id`` para usarlo como segmento
-    de un nombre de archivo del digest.
-
-    - ``None`` o cadena vacía → ``"default"``.
-    - Cualquier carácter fuera de ``[a-zA-Z0-9_-]`` se reemplaza por ``_``
-      (cubre IDs negativos de Telegram, dos puntos, espacios, etc.).
-    """
-    if not value:
-        return "default"
-    sanitized = _DIGEST_SCOPE_SANITIZER.sub("_", value)
-    return sanitized or "default"
 
 
 class ConsolidationSettings(BaseModel, frozen=True):
@@ -103,42 +86,29 @@ class MemorySettings(BaseModel, frozen=True):
     raíz, y tres sub-VOs hermanos (``consolidation`` / ``reconciliation`` /
     ``capture``) con los parámetros propios de cada job.
 
-    ``digest_template`` llega ya resuelto a ruta absoluta por el container
-    (la expansión de ``~/.inaki/`` es responsabilidad del loader de config).
-    Admite los placeholders ``{agent_id}``, ``{channel}`` y ``{chat_id}``.
+    ``agent_dir`` es la carpeta del agente (``agents/main/<id>/``), pre-resuelta
+    por el composition root; vacía en un sub-agente. Dentro de ella viven la
+    memoria caliente y el digest de cada interlocutor
+    (``inaki/kernel/domain/entity_paths.py``).
     """
 
-    digest_template: str = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
+    agent_dir: str = ""
     digest_size: int = 14
     consolidation: ConsolidationSettings = ConsolidationSettings()
     reconciliation: ReconciliationSettings = ReconciliationSettings()
     capture: CaptureSettings = CaptureSettings()
 
-    def resolved_digest_path(
-        self, agent_id: str | None, channel: str | None, chat_id: str | None
-    ) -> Path:
-        """
-        Devuelve la ruta del digest markdown del agente ``agent_id`` para el scope
-        ``(channel, chat_id)``.
-
-        Aplica ``sanitize_digest_scope`` a los tres componentes y formatea el
-        template. Los agentes comparten un mismo fichero de memoria y un mismo
-        template global: sin ``{agent_id}`` dos agentes con el mismo scope se
-        pisan el digest. Si el template no contiene los placeholders (config
-        propia del operador), se devuelve la misma ruta para todos los scopes.
-        """
-        aid = sanitize_digest_scope(agent_id)
-        ch = sanitize_digest_scope(channel)
-        cid = sanitize_digest_scope(chat_id)
-        formatted = self.digest_template.format(agent_id=aid, channel=ch, chat_id=cid)
-        return Path(formatted)
+    def digest_file(self, scope: IdentityScope | None) -> Path | None:
+        """Ruta del digest de la entidad ``scope`` de este agente; ``None`` si no tiene
+        carpeta (sub-agente, o scope sin canal ni chat, como un recuerdo global)."""
+        return digest_path(self.agent_dir, scope)
 
 
 class RunAgentSettings(BaseModel, frozen=True):
     """Parámetros que ``RunAgentUseCase`` consume — y nada más.
 
-    ``workspace_root`` y ``users_dir`` llegan pre-resueltos a ruta absoluta por el
-    container (``users_dir`` = ``<home>/users``, reanclado por ``--home``/``INAKI_HOME``).
+    ``workspace_root`` llega pre-resuelto a ruta absoluta por el container; la carpeta
+    del agente, en ``memory.agent_dir``.
     ``timestamp_channels`` generaliza el flag ``channels.telegram.add_llm_timestamp``:
     el use case antepone timestamps cuando el canal del turno está en el set.
     """
@@ -148,7 +118,6 @@ class RunAgentSettings(BaseModel, frozen=True):
     description: str = ""
     system_prompt: str = ""
     workspace_root: str = ""
-    users_dir: str = ""
     # Base para resolver ``@include(<archivo>)`` relativos del prompt: el home de
     # instancia (``~/.inaki/``), reanclado por ``--home``/``INAKI_HOME``. Llega
     # pre-resuelto por el container. Vacío → los includes relativos resuelven contra cwd.

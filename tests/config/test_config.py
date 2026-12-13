@@ -81,13 +81,9 @@ def test_default_memory_db_filename_resolves_to_inaki_home() -> None:
     assert cfg.db_filename == f"{INAKI_HOME}/data/inaki.db"
 
 
-def test_default_digest_filename_resolves_to_inaki_home() -> None:
-    cfg = MemoriesConfig()
-    # El default es un template con placeholders {channel}/{chat_id} para
-    # aislar el digest por scope (channel, chat_id). La resolución de
-    # ``RuntimePath`` solo expande ``~`` y ancla el path bajo ~/.inaki/;
-    # los placeholders se sustituyen al usar ``resolved_digest_path``.
-    assert cfg.digest_filename == f"{INAKI_HOME}/mem/digest_{{agent_id}}_{{channel}}_{{chat_id}}.md"
+def test_digest_filename_is_no_longer_a_memories_field() -> None:
+    """El digest vive en la carpeta de entidad del agente: ya no hay ruta configurable."""
+    assert "digest_filename" not in MemoriesConfig.model_fields
 
 
 def test_default_chat_history_db_filename_resolves_to_inaki_home() -> None:
@@ -123,11 +119,6 @@ def test_relative_path_anchored_under_inaki_home() -> None:
 def test_relative_bare_filename_anchored_under_inaki_home() -> None:
     cfg = MemoriesConfig(db_filename="inaki.db")
     assert cfg.db_filename == f"{INAKI_HOME}/inaki.db"
-
-
-def test_relative_digest_filename_anchored_under_inaki_home() -> None:
-    cfg = MemoriesConfig(digest_filename="digest.md")
-    assert cfg.digest_filename == f"{INAKI_HOME}/digest.md"
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +554,6 @@ def test_render_default_global_yaml_delegation_is_commented_out() -> None:
     assert "delegation" not in parsed
 
 
-# La lógica de digest scope (sanitize + resolved_digest_path + keep_last fallback)
-# vive ahora en core/domain/value_objects/agent_settings.py — ver
-# tests/unit/domain/test_agent_settings.py.
+# La lógica de digest scope (carpeta de entidad + keep_last fallback) vive en
+# inaki/kernel/domain/entity_paths.py y agent_settings.py — ver
+# tests/kernel/test_entity_paths.py y tests/unit/domain/test_agent_settings.py.

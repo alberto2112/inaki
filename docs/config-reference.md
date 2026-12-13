@@ -260,7 +260,6 @@ Estructura:
 | Field | Type | Default | Secret |
 |---|---|---|---|
 | `db_filename` | `str` | `'data/inaki.db'` |  |
-| `digest_filename` | `str` | `'mem/digest_{agent_id}_{channel}_{chat_id}.md'` |  |
 | `digest_size` | `int` | `14` |  |
 | `llm` | `MemoryLLMConfig \| None` | `null` |  |
 | `consolidation` | `ConsolidationConfig` | _(sub-config)_ |  |
@@ -271,11 +270,9 @@ Estructura:
 
 Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un ``db_filename`` distinto.
 
-**`digest_filename`** — Template del fichero markdown del digest, con los placeholders ``{agent_id}``, ``{channel}`` y ``{chat_id}``.
-
-El digest es el resumen de recuerdos que ``RunAgentUseCase`` inyecta en el prompt y que la consolidación regenera. Se aísla por agente y por scope: los placeholders se sustituyen sanitizados (todo lo que no sea ``[a-zA-Z0-9_-]`` pasa a ``_``, vacío a ``default``), así que los recuerdos de un grupo no se filtran a otro ni un agente lee el digest de otro. ``{agent_id}`` es necesario porque los agentes comparten fichero de memoria y este template: sin él, dos agentes con el mismo scope (un chat privado de Telegram tiene el mismo ``chat_id`` en todos los bots; la identidad de usuario es la misma para todos) se pisan el digest. Un template SIN ``{agent_id}`` se respeta, pero el arranque avisa con un WARNING por agente. Un template SIN placeholders devuelve la misma ruta para todos los scopes. El literal del default anterior (``mem/digest_{channel}_{chat_id}.md``) se migra solo al nuevo. Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``.
-
 **`digest_size`** — Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
+
+El digest es el resumen de recuerdos que el turno inyecta en el prompt; la consolidación y la tool ``memory`` lo regeneran. Vive en la carpeta del agente, junto a la memoria caliente de cada interlocutor: ``people/<slug>/digest.md`` para un usuario y ``groups/<canal>/<chat>/digest.md`` para un grupo.
 
 **`llm`** — LLM base COMPARTIDO por consolidación y reconciliación (modo directo). ``None`` → ambos jobs reusan el LLM del agente. La delegación a sub-agente (por job) se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id``.
 
@@ -1124,7 +1121,9 @@ Es el bloque ``channels.cli`` que consume el admin server al armar el ``ChannelC
 |---|---|---|---|
 | `user` | `str \| None` | `null` |  |
 
-**`user`** — Identidad ESTABLE del turno CLI/REST. Se usa como ``user_id`` y como ``context_id`` (nombra ``~/.inaki/users/cli/{user}.md``) y puebla ``{{CHANNEL.USERNAME}}``. ``None`` → el ``context_id`` es el ``session_id`` (UUID efímero por proceso, sin fichero pre-escribible).
+**`user`** — Slug del usuario registrado que habla por el CLI (``inaki users``).
+
+El turno del CLI lleva su identidad, la misma que en Telegram y en el gateway: el agente lo reconoce sea cual sea el canal, con su memoria caliente y su digest en ``agents/main/<id>/people/<slug>/`` y los mismos recuerdos. También puebla ``{{CHANNEL.USERNAME}}``. Si el slug no es de un usuario registrado, el arranque lo avisa con un ERROR. ``None`` → el CLI no tiene identidad: sus recuerdos no se unen a los de ninguna persona y no hay memoria caliente ni digest.
 
 ### `channels.gateway`
 

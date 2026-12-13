@@ -9,7 +9,7 @@ Guard propio, porque el loader NO lo vigila: no se borra el agente que
 próximo ``inaki`` muere con un error que no dice por qué.
 
 Lo que se borra es el YAML (credenciales incluidas). Los datos del agente
-(``history.db``, memoria, ``users/``) no se tocan: borrar datos no es una
+(``history.db``, memoria, memoria caliente en ``people/``/``groups/``) no se tocan: borrar datos no es una
 operación de config.
 """
 

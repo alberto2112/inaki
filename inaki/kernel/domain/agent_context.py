@@ -18,6 +18,7 @@ _VAR_RE = re.compile(
     r"|CHANNEL\.NAME|CHANNEL\.CHATID|CHANNEL\.CONTEXTID"
     r"|CHANNEL\.SENDER|CHANNEL\.USERNAME|CHANNEL\.FIRST_NAME|CHANNEL\.LAST_NAME"
     r"|CHANNEL"
+    r"|MEMORY\.HOT_FILE"
     r")(?:\[([A-Z]{2})\])?\}\}",
     re.IGNORECASE,
 )
@@ -40,6 +41,7 @@ def _resolve_vars(
     sender_username: str | None = None,
     sender_first_name: str | None = None,
     sender_last_name: str | None = None,
+    hot_file: str | None = None,
 ) -> str:
     """Reemplaza variables dinámicas en el prompt con valores reales en runtime.
 
@@ -53,6 +55,11 @@ def _resolve_vars(
     (``ChannelContext.context_id`` = ``chat_id or user_id``) — la misma que nombra el
     fichero de memoria caliente. Queda literal sólo si no hay ``ChannelContext`` (turno
     sin canal, ej. scheduler).
+
+    ``{{MEMORY.HOT_FILE}}`` resuelve a la ruta absoluta de la memoria caliente del
+    interlocutor del turno (``people/<slug>/hot.md`` o ``groups/<canal>/<chat>/hot.md``
+    en la carpeta del agente): la misma que el turno lee e inyecta. Queda literal si
+    la identidad del turno no tiene carpeta de entidad.
     """
     if not _VAR_RE.search(text):
         return text
@@ -84,6 +91,8 @@ def _resolve_vars(
             return chat_id if chat_id else m.group(0)
         if token == "CHANNEL.CONTEXTID":
             return context_id if context_id else m.group(0)
+        if token == "MEMORY.HOT_FILE":
+            return hot_file if hot_file else m.group(0)
         if token == "CHANNEL.SENDER":
             return sender_name if sender_name else m.group(0)
         if token == "CHANNEL.USERNAME":
@@ -125,6 +134,9 @@ class AgentContext(BaseModel):
     # Clave estable de la entidad de contexto (ChannelContext.context_id = chat_id or user_id).
     # Nombra el fichero de memoria caliente; expuesta como {{CHANNEL.CONTEXTID}}. None → literal.
     context_id: str | None = None
+    # Ruta absoluta del hot.md del interlocutor (``entity_paths.hot_file_path``), expuesta
+    # como {{MEMORY.HOT_FILE}}. None → literal.
+    hot_file: str | None = None
     # Identidad del remitente humano del turno (Telegram private chat, etc.). Cada campo
     # puede ser None de forma independiente: el adapter rellena lo que conoce y deja en
     # None lo que no aplica. En grupos quedan todos None — la identidad se embebe en el
@@ -187,4 +199,5 @@ class AgentContext(BaseModel):
             sender_username=self.sender_username,
             sender_first_name=self.sender_first_name,
             sender_last_name=self.sender_last_name,
+            hot_file=self.hot_file,
         )

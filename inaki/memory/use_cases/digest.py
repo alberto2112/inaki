@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from inaki.kernel.domain.agent_settings import MemorySettings
 from inaki.kernel.domain.memory import MemoryEntry
 from inaki.kernel.ports.memory_port import IMemoryRepository
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,12 @@ class DigestWriter:
         self._agent_id = agent_id
         self._settings = settings
 
+    @property
+    def settings(self) -> MemorySettings:
+        """Los settings con los que escribe (la carpeta del agente incluida): el
+        regenerador y el reetiquetado los reusan para calcular las MISMAS rutas."""
+        return self._settings
+
     def render(self, memories: list[MemoryEntry]) -> str:
         """Renderiza la lista de recuerdos (ya ordenada por el caller) a markdown."""
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
@@ -60,6 +67,12 @@ class DigestWriter:
         Nunca propaga excepciones — un fallo no aborta al caller (consolidación
         nocturna o un `create` en vivo de la tool `memory`).
         """
+        path = self._settings.digest_file(IdentityScope(channel or "", chat_id or ""))
+        if path is None:
+            # Sin carpeta de entidad (sub-agente, o recuerdo sin canal ni chat):
+            # no hay digest que mantener.
+            logger.debug("Digest scope=(%r, %r) sin carpeta de entidad: omitido", channel, chat_id)
+            return
         try:
             latest = await self._memory.get_recent(
                 self._settings.digest_size,
@@ -68,7 +81,6 @@ class DigestWriter:
                 chat_id=chat_id,
             )
             markdown = self.render(latest)
-            path = self._settings.resolved_digest_path(self._agent_id, channel, chat_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(markdown, encoding="utf-8")
             logger.info(

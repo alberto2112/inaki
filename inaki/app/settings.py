@@ -18,10 +18,13 @@ from inaki.shared.channel_capabilities import WithTimestamp
 
 
 def build_run_agent_settings(
-    cfg: AgentConfig, *, user_timezone: str | None = None
+    cfg: AgentConfig, *, user_timezone: str | None = None, agent_dir: str | Path = ""
 ) -> RunAgentSettings:
     """``user_timezone`` viene del bloque GLOBAL ``user`` (no existe en ``AgentConfig``):
-    el ensamblador lo pasa; los tests que construyen el VO sin él caen a la TZ local."""
+    el ensamblador lo pasa; los tests que construyen el VO sin él caen a la TZ local.
+
+    ``agent_dir`` es la carpeta del agente (``AgentRegistry.agent_dir``); vacía en un
+    sub-agente, que no tiene memoria caliente, digest ni instrucciones por canal."""
     timestamp_channels = frozenset(
         name
         for name, block in cfg.channels.items()
@@ -33,7 +36,6 @@ def build_run_agent_settings(
         description=cfg.description,
         system_prompt=cfg.system_prompt,
         workspace_root=str(Path(cfg.workspace.path).expanduser().resolve()),
-        users_dir=str(get_inaki_home() / "users"),
         include_base_dir=str(get_inaki_home()),
         merge_chats=cfg.chat_history.merge_chats,
         history_max_messages=cfg.chat_history.max_messages,
@@ -63,7 +65,7 @@ def build_run_agent_settings(
         timestamp_channels=timestamp_channels,
         persist_tool_calls=cfg.chat_history.persist_tool_calls,
         persist_tool_result_max_chars=cfg.chat_history.persist_tool_result_max_chars,
-        memory=build_memory_settings(cfg.memories),
+        memory=build_memory_settings(cfg.memories, agent_dir=agent_dir),
         user_timezone=user_timezone,
     )
 

@@ -282,7 +282,7 @@
   });
   $('#delete-agent').addEventListener('click', async () => {
     const { layer, agent_id } = currentLayer(); if (!agent_id) return;
-    if (!confirm(`Borrar el YAML del agente '${agent_id}' (credenciales incluidas)?\n\nSus datos (historial, memoria, users/) NO se borran.`)) return;
+    if (!confirm(`Borrar el YAML del agente '${agent_id}' (credenciales incluidas)?\n\nSus datos (historial, memoria) NO se borran, y si su carpeta tiene memoria caliente (people/, groups/) o ext/, el borrado se rechaza.`)) return;
     try {
       await api(`/admin/config/agents/${encodeURIComponent(agent_id)}?sub_agent=${layer === 'sub_agent'}`, { method: 'DELETE' });
       $('#layer').value = 'global';

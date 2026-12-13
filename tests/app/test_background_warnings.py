@@ -177,7 +177,6 @@ def test_run_daemon_mode_passes_runner_two_notices_composed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """El runner recibe UN hook que corre el aviso de config Y el de background."""
-    monkeypatch.setattr("inaki.config.ensure_user_channel_dirs", lambda *_a, **_k: None)
     monkeypatch.setattr("inaki.app.assembly.assemble", lambda *_a, **_k: MagicMock())
     captured: dict = {}
 

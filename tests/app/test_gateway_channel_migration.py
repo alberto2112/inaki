@@ -267,7 +267,9 @@ def test_moves_db_certificate_and_dirs(inst: _Instance) -> None:
     assert not inst.old_ws.exists()
     assert Path(inst.new_path).read_bytes() == b"png"
     assert (inst.home / "users" / "gateway" / "u1.md").read_text() == "contexto"
-    assert (inst.home / "mem" / "digest_dev_gateway_s1.md").read_text() == "digest"
+    # Los digests ya no viven en ``mem/``: la migración no los renombra ni los toca.
+    assert (inst.home / "mem" / "digest_dev_android_s1.md").read_text() == "digest"
+    assert not (inst.home / "mem" / "digest_dev_gateway_s1.md").exists()
     assert (inst.home / "mem" / "digest_dev_telegram_42.md").exists()
 
 

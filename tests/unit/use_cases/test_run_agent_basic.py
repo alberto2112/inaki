@@ -17,6 +17,7 @@ from inaki.config import (
     SkillsConfig,
     ToolsConfig,
 )
+from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, Role
 from inaki.app.settings import build_run_agent_settings
 
@@ -179,7 +180,14 @@ async def test_execute_without_origin_leaves_the_prompt_unmarked(use_case, mock_
 
 
 def _make_use_case(
-    overrides: dict, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
+    overrides: dict,
+    mock_llm,
+    mock_memory,
+    mock_embedder,
+    mock_skills,
+    mock_history,
+    mock_tools,
+    agent_dir: str = "",
 ) -> RunAgentUseCase:
     """Construye un RunAgentUseCase con AgentConfig parcialmente sobreescrita."""
     cfg = AgentConfig(
@@ -201,7 +209,7 @@ def _make_use_case(
         skills=mock_skills,
         history=mock_history,
         tools=mock_tools,
-        settings=build_run_agent_settings(cfg),
+        settings=build_run_agent_settings(cfg, agent_dir=agent_dir),
     )
 
 
@@ -294,11 +302,12 @@ async def test_digest_present_injected_into_system_prompt(
     tmp_path, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """SC-05, AC-03 — cuando el digest existe, su contenido aparece en el system prompt."""
-    digest_file = tmp_path / "last_memories.md"
+    digest_file = tmp_path / "groups" / "telegram" / "1" / "digest.md"
+    digest_file.parent.mkdir(parents=True)
     digest_file.write_text("# Test digest\n- [2026-04-09] Hello", encoding="utf-8")
 
     mock_skills.list_all.return_value = []
-    mem_cfg = MemoriesConfig(db_filename=":memory:", digest_filename=str(digest_file))
+    mem_cfg = MemoriesConfig(db_filename=":memory:")
     uc = _make_use_case(
         {"memories": mem_cfg},
         mock_llm,
@@ -307,8 +316,9 @@ async def test_digest_present_injected_into_system_prompt(
         mock_skills,
         mock_history,
         mock_tools,
+        agent_dir=str(tmp_path),
     )
-    await uc.execute("hola")
+    await uc.execute("hola", channel="telegram", chat_id="1")
 
     call_args = mock_llm.complete.call_args
     captured_prompt = call_args.args[1]
@@ -320,10 +330,8 @@ async def test_digest_absent_no_exception(
     tmp_path, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
     """SC-06, FR-10, SC-18, AC-03 — sin digest, no hay excepción y el system prompt no tiene placeholder."""
-    nonexistent = tmp_path / "does_not_exist.md"
-
     mock_skills.list_all.return_value = []
-    mem_cfg = MemoriesConfig(db_filename=":memory:", digest_filename=str(nonexistent))
+    mem_cfg = MemoriesConfig(db_filename=":memory:")
     uc = _make_use_case(
         {"memories": mem_cfg},
         mock_llm,
@@ -332,9 +340,10 @@ async def test_digest_absent_no_exception(
         mock_skills,
         mock_history,
         mock_tools,
+        agent_dir=str(tmp_path),
     )
     # No debe lanzar excepción
-    await uc.execute("hola")
+    await uc.execute("hola", channel="telegram", chat_id="1")
 
     call_args = mock_llm.complete.call_args
     captured_prompt = call_args.args[1]
@@ -343,7 +352,14 @@ async def test_digest_absent_no_exception(
 
 
 async def test_read_digest_swallows_oserror(
-    mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools, agent_config
+    tmp_path,
+    mock_llm,
+    mock_memory,
+    mock_embedder,
+    mock_skills,
+    mock_history,
+    mock_tools,
+    agent_config,
 ):
     """NFR-03, FR-03 — _read_digest retorna '' y no propaga PermissionError."""
     mock_skills.list_all.return_value = []
@@ -354,15 +370,22 @@ async def test_read_digest_swallows_oserror(
         skills=mock_skills,
         history=mock_history,
         tools=mock_tools,
-        settings=build_run_agent_settings(agent_config),
+        settings=build_run_agent_settings(agent_config, agent_dir=str(tmp_path)),
     )
     with patch.object(Path, "read_text", side_effect=PermissionError("denied")):
-        result = uc._read_digest()
+        result = uc._read_digest(IdentityScope("telegram", "1"))
     assert result == ""
 
 
 async def test_read_digest_returns_empty_on_unicode_decode_error(
-    mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools, agent_config
+    tmp_path,
+    mock_llm,
+    mock_memory,
+    mock_embedder,
+    mock_skills,
+    mock_history,
+    mock_tools,
+    agent_config,
 ):
     """NFR-03 (archive fix, Warning 4) — _read_digest retorna '' y no propaga UnicodeDecodeError."""
     mock_skills.list_all.return_value = []
@@ -373,14 +396,14 @@ async def test_read_digest_returns_empty_on_unicode_decode_error(
         skills=mock_skills,
         history=mock_history,
         tools=mock_tools,
-        settings=build_run_agent_settings(agent_config),
+        settings=build_run_agent_settings(agent_config, agent_dir=str(tmp_path)),
     )
     with patch.object(
         Path,
         "read_text",
         side_effect=UnicodeDecodeError("utf-8", b"\xff\xfe", 0, 1, "invalid start byte"),
     ):
-        result = uc._read_digest()
+        result = uc._read_digest(IdentityScope("telegram", "1"))
     assert result == ""
 
 

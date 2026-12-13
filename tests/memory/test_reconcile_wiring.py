@@ -44,6 +44,7 @@ from inaki.memory.tools.memory_tool import MemoryTool
 from inaki.memory.tools.search_history_tool import SearchHistoryTool
 from inaki.memory.tools.tool_output_tool import ToolOutputTool
 from inaki.memory.use_cases.digest import DigestWriter
+from inaki.shared.identity import IdentityScope
 from inaki.kernel.ports.identity_port import IIdentityRelabeler
 from inaki.memory.use_cases.reconcile_memory import ReconcileMemoryUseCase
 from inaki.memory.wiring import (
@@ -445,31 +446,41 @@ def test_build_memory_jobs_shares_digest_instance_with_caller() -> None:
     assert jobs.consolidate._digest is digest
 
 
-def _cfg_with_digest(template: str) -> AgentConfig:
-    mem = MemoriesConfig(db_filename=":memory:", digest_filename=template)
-    return _make_agent_config(agent_id="agente-x", memory_cfg=mem)
+def test_build_memory_settings_carries_the_agent_folder(tmp_path) -> None:
+    mem_cfg = _make_memory_config(enabled=True)
+
+    settings = build_memory_settings(mem_cfg, agent_dir=str(tmp_path))
+
+    assert settings.agent_dir == str(tmp_path)
+    assert settings.digest_file(IdentityScope("user", "alberto")) == (
+        tmp_path / "people" / "alberto" / "digest.md"
+    )
+    # Sin carpeta (sub-agente) no hay digest.
+    assert build_memory_settings(mem_cfg).digest_file(IdentityScope("user", "alberto")) is None
 
 
-def test_build_digest_writer_warns_if_template_lacks_agent_id(caplog) -> None:
+def test_build_digest_writer_uses_the_agent_folder(tmp_path) -> None:
+    from inaki.memory.wiring import build_digest_writer
+
+    cfg = _make_agent_config(agent_id="agente-x")
+
+    writer = build_digest_writer(cfg, AsyncMock(), agent_dir=str(tmp_path))
+
+    assert writer.settings.agent_dir == str(tmp_path)
+    assert writer.settings.digest_file(IdentityScope("telegram", "1")) == (
+        tmp_path / "groups" / "telegram" / "1" / "digest.md"
+    )
+
+
+def test_build_digest_writer_does_not_warn_without_agent_id_placeholder(caplog, tmp_path) -> None:
+    """Ya no hay template: el wiring no emite el WARNING del ``{agent_id}`` ausente."""
     import logging
 
     from inaki.memory.wiring import build_digest_writer
 
-    cfg = _cfg_with_digest("mem/propio_{channel}_{chat_id}.md")
     with caplog.at_level(logging.WARNING):
-        build_digest_writer(cfg, AsyncMock())
-
-    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("agente-x" in m and "propio_{channel}_{chat_id}" in m for m in warnings)
-
-
-def test_build_digest_writer_does_not_warn_with_agent_id(caplog) -> None:
-    import logging
-
-    from inaki.memory.wiring import build_digest_writer
-
-    cfg = _cfg_with_digest("mem/d_{agent_id}_{channel}_{chat_id}.md")
-    with caplog.at_level(logging.WARNING):
-        build_digest_writer(cfg, AsyncMock())
+        build_digest_writer(
+            _make_agent_config(agent_id="agente-x"), AsyncMock(), agent_dir=str(tmp_path)
+        )
 
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]

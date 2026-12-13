@@ -42,7 +42,7 @@ def _batches(*messages: Message) -> list[PendingBatch]:
 def memory_config(tmp_path: Path) -> MemorySettings:
     return MemorySettings(
         digest_size=3,
-        digest_template=str(tmp_path / "mem" / "digest.md"),
+        agent_dir=str(tmp_path / "agents" / "main" / "test"),
         consolidation=ConsolidationSettings(min_relevance_score=0.5, keep_last_messages=20),
     )
 

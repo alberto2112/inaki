@@ -211,25 +211,13 @@ class MemoriesConfig(_ConfigBaseModel):
     por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un
     ``db_filename`` distinto."""
 
-    digest_filename: RuntimePath = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
-    """Template del fichero markdown del digest, con los placeholders ``{agent_id}``, ``{channel}`` y ``{chat_id}``.
-
-    El digest es el resumen de recuerdos que ``RunAgentUseCase`` inyecta en el
-    prompt y que la consolidación regenera. Se aísla por agente y por scope: los
-    placeholders se sustituyen sanitizados (todo lo que no sea ``[a-zA-Z0-9_-]``
-    pasa a ``_``, vacío a ``default``), así que los recuerdos de un grupo no se
-    filtran a otro ni un agente lee el digest de otro. ``{agent_id}`` es necesario
-    porque los agentes comparten fichero de memoria y este template: sin él, dos
-    agentes con el mismo scope (un chat privado de Telegram tiene el mismo
-    ``chat_id`` en todos los bots; la identidad de usuario es la misma para todos)
-    se pisan el digest. Un template SIN ``{agent_id}`` se respeta, pero el arranque
-    avisa con un WARNING por agente. Un template SIN placeholders devuelve la misma
-    ruta para todos los scopes. El literal del default anterior
-    (``mem/digest_{channel}_{chat_id}.md``) se migra solo al nuevo.
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``."""
-
     digest_size: int = 14
-    """Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC."""
+    """Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
+
+    El digest es el resumen de recuerdos que el turno inyecta en el prompt; la
+    consolidación y la tool ``memory`` lo regeneran. Vive en la carpeta del agente,
+    junto a la memoria caliente de cada interlocutor: ``people/<slug>/digest.md``
+    para un usuario y ``groups/<canal>/<chat>/digest.md`` para un grupo."""
 
     llm: MemoryLLMConfig | None = None
     """

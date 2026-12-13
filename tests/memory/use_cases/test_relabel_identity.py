@@ -48,12 +48,10 @@ def memory(tmp_path):
     return SQLiteMemoryRepository(str(tmp_path / "mem.db"), _FakeEmbedder())
 
 
-def _build(tmp_path: Path, memory, agent_id: str, *, template: str | None = None):
-    """Arma el use case de UN agente: history propio, memoria y carpeta de digest compartidas."""
-    settings = MemorySettings(
-        digest_size=5,
-        digest_template=template or str(tmp_path / "digest" / "{agent_id}_{channel}_{chat_id}.md"),
-    )
+def _build(tmp_path: Path, memory, agent_id: str, *, agent_dir: str | None = None):
+    """Arma el use case de UN agente: history propio, memoria compartida y su carpeta."""
+    folder = agent_dir if agent_dir is not None else str(tmp_path / "agents" / "main" / agent_id)
+    settings = MemorySettings(digest_size=5, agent_dir=folder)
     history = SQLiteHistoryStore(
         HistoryStoreSettings(db_filename=str(tmp_path / f"h_{agent_id}.db"))
     )
@@ -72,7 +70,8 @@ async def test_moves_memories_and_regenerates_digest(tmp_path, memory):
 
     assert moved == 1
     assert await memory.get_recent(5, agent_id="a1", channel="user", chat_id="alberto")
-    digest = settings.resolved_digest_path(AG, "user", "alberto")
+    digest = settings.digest_file(TARGET)
+    assert digest == tmp_path / "agents" / "main" / "a1" / "people" / "alberto" / "digest.md"
     assert "le gusta el mate" in digest.read_text(encoding="utf-8")
     # La conversación de origen queda apuntando a la identidad (la lee el turno).
     assert await history.load_identity("a1", "telegram", "123") == TARGET
@@ -81,28 +80,37 @@ async def test_moves_memories_and_regenerates_digest(tmp_path, memory):
 async def test_deletes_old_digest(tmp_path, memory):
     uc, _, settings = _build(tmp_path, memory, "a1")
     await memory.store(_entry("dato", "a1", SOURCE))
-    old = settings.resolved_digest_path(AG, "telegram", "123")
+    old = settings.digest_file(SOURCE)
+    assert old == tmp_path / "agents" / "main" / "a1" / "groups" / "telegram" / "123" / "digest.md"
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_text("digest viejo", encoding="utf-8")
 
     await uc.relabel("a1", SOURCE, TARGET)
 
     assert not old.exists()
-    assert settings.resolved_digest_path(AG, "user", "alberto").exists()
+    assert settings.digest_file(TARGET).exists()
 
 
-async def test_does_not_delete_if_same_path(tmp_path, memory):
-    # Template legacy sin placeholders: todos los scopes comparten UN fichero.
-    template = str(tmp_path / "digest" / "unico.md")
-    uc, _, settings = _build(tmp_path, memory, "a1", template=template)
-    await memory.store(_entry("dato", "a1", SOURCE))
+async def test_does_not_delete_the_digest_if_source_and_target_share_folder(tmp_path, memory):
+    """Reetiquetar a la misma identidad no borra el digest recién escrito."""
+    uc, _, settings = _build(tmp_path, memory, "a1")
+    await memory.store(_entry("dato", "a1", TARGET))
 
-    await uc.relabel("a1", SOURCE, TARGET)
+    await uc.relabel("a1", TARGET, TARGET)
 
-    path = settings.resolved_digest_path(AG, "user", "alberto")
-    assert path == settings.resolved_digest_path(AG, "telegram", "123")
+    path = settings.digest_file(TARGET)
     assert path.exists()
     assert "dato" in path.read_text(encoding="utf-8")
+
+
+async def test_agent_without_folder_relabels_without_digests(tmp_path, memory):
+    """Un agente sin carpeta (sub-agente) mueve los recuerdos pero no escribe ni borra digests."""
+    uc, _, settings = _build(tmp_path, memory, "a1", agent_dir="")
+    await memory.store(_entry("dato", "a1", SOURCE))
+
+    assert await uc.relabel("a1", SOURCE, TARGET) == 1
+    assert settings.digest_file(TARGET) is None
+    assert [p for p in tmp_path.iterdir() if p.suffix != ".db"] == []
 
 
 async def test_idempotent_twice(tmp_path, memory):
@@ -115,9 +123,7 @@ async def test_idempotent_twice(tmp_path, memory):
     assert (first, second) == (1, 0)
     entries = await memory.get_recent(10, agent_id="a1", channel="user", chat_id="alberto")
     assert [e.content for e in entries] == ["dato"]
-    assert "dato" in settings.resolved_digest_path(AG, "user", "alberto").read_text(
-        encoding="utf-8"
-    )
+    assert "dato" in settings.digest_file(TARGET).read_text(encoding="utf-8")
 
 
 async def test_two_agents_without_crossover(tmp_path, memory):
@@ -139,26 +145,25 @@ async def test_two_agents_without_crossover(tmp_path, memory):
     assert await memory.get_recent(5, agent_id="a2", channel="user", chat_id="alberto") == []
     assert await h1.load_identity("a1", "telegram", "123") == TARGET
     assert await h2.load_identity("a2", "telegram", "123") is None
-    assert "de a2" not in s1.resolved_digest_path("a1", "user", "alberto").read_text(
-        encoding="utf-8"
-    )
+    assert "de a2" not in s1.digest_file(TARGET).read_text(encoding="utf-8")
 
 
-async def test_old_and_new_paths_include_agent(tmp_path, memory):
+async def test_does_not_touch_the_digest_of_another_agent(tmp_path, memory):
     uc, _, settings = _build(tmp_path, memory, "a1")
+    _, _, other = _build(tmp_path, memory, "a2")
     await memory.store(_entry("dato", "a1", SOURCE))
-    old = settings.resolved_digest_path("a1", "telegram", "123")
+    old = settings.digest_file(SOURCE)
     old.parent.mkdir(parents=True, exist_ok=True)
     old.write_text("digest viejo", encoding="utf-8")
-    foreign = settings.resolved_digest_path("a2", "telegram", "123")
+    foreign = other.digest_file(SOURCE)
+    foreign.parent.mkdir(parents=True, exist_ok=True)
     foreign.write_text("digest de a2", encoding="utf-8")
 
     await uc.relabel("a1", SOURCE, TARGET)
 
-    assert old.name == "a1_telegram_123.md"
     assert not old.exists()
     assert foreign.read_text(encoding="utf-8") == "digest de a2", (
         "no borra el digest de otro agente"
     )
-    assert settings.resolved_digest_path("a1", "user", "alberto").name == "a1_user_alberto.md"
-    assert settings.resolved_digest_path("a1", "user", "alberto").exists()
+    assert settings.digest_file(TARGET).exists()
+    assert not other.digest_file(TARGET).exists()

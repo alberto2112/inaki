@@ -94,12 +94,10 @@ class ChannelContext(BaseModel, frozen=True):
     def context_id(self) -> str:
         """Identidad estable de la ENTIDAD de contexto de esta conversación.
 
-        Fuente ÚNICA de la clave del fichero de memoria caliente
-        (``users/{channel_type}/{context_id}.md``): la usan por igual la LECTURA
-        (``RunAgentUseCase._read_user_context``) y la ESCRITURA (el LLM, vía la
-        variable ``{{CHANNEL.CONTEXTID}}`` que el operador pone en el system prompt).
-        Que ambos lados deriven de acá garantiza que el agente lea del mismo
-        archivo donde escribe — en privado y en grupo por igual.
+        Es el valor de ``{{CHANNEL.CONTEXTID}}`` cuando el turno no tiene identidad
+        de usuario. NO nombra el fichero de memoria caliente: ese lo resuelve la
+        identidad del turno (``inaki/kernel/domain/entity_paths.py``) y el prompt lo
+        recibe en ``{{MEMORY.HOT_FILE}}``.
 
         Resuelve al ``chat_id`` (la conversación: privado o grupo) con fallback a
         ``user_id`` para canales que no distinguen chat de usuario (CLI/REST/daemon).

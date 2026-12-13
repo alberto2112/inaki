@@ -10,6 +10,7 @@ comparte con el del agente.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -43,13 +44,18 @@ from inaki.shared.identity import IdentityScope
 logger = logging.getLogger(__name__)
 
 
-def build_memory_settings(memories_cfg: MemoriesConfig) -> MemorySettings:
-    """Mapea el bloque ``memories`` → VO del kernel (lo consume el turno y la consolidación)."""
+def build_memory_settings(
+    memories_cfg: MemoriesConfig, *, agent_dir: str | Path = ""
+) -> MemorySettings:
+    """Mapea el bloque ``memories`` → VO del kernel (lo consume el turno y la consolidación).
+
+    ``agent_dir`` (la carpeta del agente) no está en la config: lo pasa el ensamblador.
+    Sin ella no hay digest ni memoria caliente (sub-agentes, jobs que no los usan)."""
     cons = memories_cfg.consolidation
     rec = memories_cfg.reconciliation
     cap = memories_cfg.capture
     return MemorySettings(
-        digest_template=memories_cfg.digest_filename,
+        agent_dir=str(agent_dir) if agent_dir else "",
         digest_size=memories_cfg.digest_size,
         consolidation=ConsolidationSettings(
             min_relevance_score=cons.min_relevance_score,
@@ -80,33 +86,29 @@ def build_history_store(cfg: AgentConfig) -> SQLiteHistoryStore:
     )
 
 
-def build_digest_writer(cfg: AgentConfig, memory: IMemoryRepository) -> DigestWriter:
+def build_digest_writer(
+    cfg: AgentConfig, memory: IMemoryRepository, *, agent_dir: str | Path
+) -> DigestWriter:
     """El renderer ÚNICO del digest markdown, compartido por la tool ``memory``
-    (``create``/``update``/``delete`` en vivo) y ``ConsolidateMemoryUseCase``
-    (extracción nocturna) — mismo formato, mismo fichero por scope.
-
-    Es el punto donde se mapea el template del digest al VO de CADA agente, así que acá
-    se avisa (WARNING, sin abortar ni corregir en silencio) de un template sin
-    ``{agent_id}``: los agentes que comparten un scope se pisarían el digest."""
-    if "{agent_id}" not in cfg.memories.digest_filename:
-        logger.warning(
-            "Agente '%s': memories.digest_filename (%s) no contiene {agent_id}. Los agentes "
-            "que comparten un scope (p. ej. el mismo chat privado o la identidad de usuario) "
-            "se sobrescribirán el digest entre sí y uno leerá recuerdos del otro.",
-            cfg.id,
-            cfg.memories.digest_filename,
-        )
-    return DigestWriter(memory, agent_id=cfg.id, settings=build_memory_settings(cfg.memories))
+    (``create``/``update``/``delete`` en vivo), ``ConsolidateMemoryUseCase`` (extracción
+    nocturna), el regenerador de arranque y el reetiquetado — mismo formato, mismo
+    fichero por entidad, dentro de la carpeta del agente (``agent_dir``)."""
+    return DigestWriter(
+        memory,
+        agent_id=cfg.id,
+        settings=build_memory_settings(cfg.memories, agent_dir=agent_dir),
+    )
 
 
 def build_digest_regenerator(
     cfg: AgentConfig, *, memory: IMemoryRepository, digest: DigestWriter
 ) -> RegenerateMissingDigests:
-    """El regenerador de arranque de los digests por agente (``digest`` = el del agente)."""
+    """El regenerador de arranque de los digests por agente (``digest`` = el del agente,
+    que ya sabe dónde vive cada digest)."""
     return RegenerateMissingDigests(
         memory=memory,
         digest=digest,
-        settings=build_memory_settings(cfg.memories),
+        settings=digest.settings,
         agent_id=cfg.id,
     )
 
@@ -126,7 +128,7 @@ def build_relabeler(
         history=history,
         memory=memory,
         digest=digest,
-        settings=build_memory_settings(cfg.memories),
+        settings=digest.settings,
     )
 
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
-from pathlib import Path
 
 from inaki.config import IdentityConfig
 from inaki.identity.adapters.delivery_by_channel import ChannelDelivery
@@ -95,7 +94,6 @@ def build_relabel_link(
     identity: Identity,
     *,
     relabelers: dict[str, IIdentityRelabeler],
-    users_dir: str | Path,
 ) -> RelabelLinkUseCase:
     """El reetiquetado de vínculos, sobre el almacén de ``identity`` y un reetiquetador por agente."""
-    return RelabelLinkUseCase(relabelers=relabelers, users_dir=users_dir, store=identity.store)
+    return RelabelLinkUseCase(relabelers=relabelers, store=identity.store)

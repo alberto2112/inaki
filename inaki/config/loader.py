@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Protocol, get_args
+from typing import Any, Mapping, get_args
 
 import yaml
 from pydantic import BaseModel
@@ -392,7 +392,7 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     migrate_photos_debug(config_dir)
     migrate_photos_enrollment_chats(config_dir)
     migrate_knowledge_token_budget(config_dir)
-    migrate_digest_filename_agent_id(config_dir, agents_dir)
+    migrate_digest_filename_removed(config_dir, agents_dir)
     migrate_voice_enabled_to_transcription(config_dir, agents_dir)
 
 
@@ -594,20 +594,16 @@ def migrate_knowledge_token_budget(config_dir: Path) -> None:
     )
 
 
-_DIGEST_FILENAME_OLD = "mem/digest_{channel}_{chat_id}.md"
-_DIGEST_FILENAME_NEW = "mem/digest_{agent_id}_{channel}_{chat_id}.md"
+def migrate_digest_filename_removed(config_dir: Path, agents_dir: Path) -> None:
+    """Migración one-shot: quita ``memories.digest_filename`` de ``global.yaml`` y de la
+    capa de cada agente.
 
-
-def migrate_digest_filename_agent_id(config_dir: Path, agents_dir: Path) -> None:
-    """Migración one-shot: el default de ``memories.digest_filename`` ganó ``{agent_id}``.
-
-    Los agentes comparten fichero de memoria y template global, así que dos agentes con
-    el mismo scope (el mismo chat privado, o la identidad de usuario) se pisaban el
-    digest y uno leía recuerdos del otro (2026-11, ``digest-por-agente``). Solo se
-    reescribe un valor IGUAL al literal del viejo default, en ``global.yaml`` y en cada
-    capa de agente (incluidos los sub-agentes): un template propio puede ser deliberado
-    y no se toca (el arranque avisa si carece de ``{agent_id}``). Un INFO por fichero.
-    Idempotente; ruamel preserva los comentarios.
+    El digest dejó de ser un template configurable: vive en la carpeta de entidad del
+    agente (``people/<slug>/digest.md``, ``groups/<canal>/<chat>/digest.md``), con la
+    memoria caliente al lado (2026-12, ``user-data-layout``). Como una clave
+    desconocida aborta el arranque, se elimina en vez de dejar un knob muerto. Un
+    WARNING por fichero: un template propio deja de aplicarse. Idempotente; ruamel
+    preserva los comentarios.
     """
     from ruamel.yaml import YAML
 
@@ -615,29 +611,24 @@ def migrate_digest_filename_agent_id(config_dir: Path, agents_dir: Path) -> None
     yaml_rt.preserve_quotes = True
     yaml_rt.width = 4096
 
-    layers: list[Path] = [config_dir / "global.yaml"]
-    for directory in (agents_dir, agents_dir / "sub-agents"):
-        if directory.is_dir():
-            layers.extend(
-                p for p in sorted(directory.glob("*.yaml")) if not p.name.endswith(".secrets.yaml")
-            )
+    layers = [config_dir / "global.yaml"]
+    for directory in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
+        layers.extend(c / CONFIG_FILENAME for c in list_agent_dirs(directory))
     for layer in layers:
         if not layer.is_file():
             continue
         data = yaml_rt.load(layer.read_text(encoding="utf-8")) or {}
         memories = data.get("memories") if isinstance(data, dict) else None
-        if (
-            not isinstance(memories, dict)
-            or memories.get("digest_filename") != _DIGEST_FILENAME_OLD
-        ):
+        if not isinstance(memories, dict) or "digest_filename" not in memories:
             continue
-        memories["digest_filename"] = _DIGEST_FILENAME_NEW
+        old_value = memories.pop("digest_filename")
         with layer.open("w", encoding="utf-8") as fh:
             yaml_rt.dump(data, fh)
-        logger.info(
-            "Migración memories.digest_filename: %s → %s en %s (el digest ahora es por agente).",
-            _DIGEST_FILENAME_OLD,
-            _DIGEST_FILENAME_NEW,
+        logger.warning(
+            "Migración memories.digest_filename: la clave (%s) se eliminó de %s. El digest "
+            "vive ahora en la carpeta del agente: people/<slug>/digest.md o "
+            "groups/<canal>/<chat>/digest.md, y el arranque regenera los que falten.",
+            old_value,
             layer,
         )
 
@@ -873,41 +864,6 @@ def _fold_into(target: dict, source: dict) -> None:
             _fold_into(actual, value)
         else:
             target[key] = value
-
-
-class _HasChannels(Protocol):
-    """Subset estructural de ``AgentConfig`` que ``ensure_user_channel_dirs``
-    necesita. Declarado como Protocol para que tests puedan pasar stubs sin
-    construir un ``AgentConfig`` completo."""
-
-    channels: dict[str, dict[str, Any]]
-
-
-def ensure_user_channel_dirs(inaki_home: Path, agent_configs: Iterable[_HasChannels]) -> None:
-    """Crea ``<inaki_home>/users/{channel}/`` por cada canal configurado en cualquier agente.
-
-    Soporta la convención de archivos per-user (ver ``RunAgentUseCase._read_user_context``).
-    El operador no tiene que hacer ``mkdir`` manual: la primera vez que un agente
-    declara, por ejemplo, ``channels.telegram``, se crea ``~/.inaki/users/telegram/``
-    vacío. La discoverability sale gratis: ``ls ~/.inaki/users/`` muestra dónde van
-    los archivos.
-
-    Idempotente — se ejecuta en cada arranque del daemon (y en reloads). Errores
-    de permisos no abortan el arranque: log warning y seguir. Si el canal no
-    tiene humanos detrás (ej. broadcast interno) igual se crea el dir; aceptable
-    porque el costo es nulo y evita lógica de "qué canal merece subdir".
-    """
-    base = inaki_home / "users"
-    channels: set[str] = set()
-    for cfg in agent_configs:
-        channels.update(cfg.channels.keys())
-
-    for channel in sorted(channels):
-        path = base / channel
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            logger.warning("No se pudo crear %s: %s", path, exc)
 
 
 # ---------------------------------------------------------------------------
@@ -1441,6 +1397,7 @@ class AgentRegistry:
         self._sub_agent_ids: set[str] = set()
         self._sub_agent_raw: dict[str, dict] = {}
         self._private_ext: dict[str, Path] = {}
+        self._agent_dirs: dict[str, Path] = {}
 
         if not agents_dir.exists():
             logger.warning("Directorio de agentes no encontrado: %s", agents_dir)
@@ -1458,6 +1415,7 @@ class AgentRegistry:
             )
             if cfg is not None:
                 self._agents[agent_id] = cfg
+                self._agent_dirs[agent_id] = directory.resolve()
                 if (directory / EXT_DIRNAME).is_dir():
                     self._private_ext[agent_id] = directory / EXT_DIRNAME
                 logger.debug("Agente '%s' cargado: %s", agent_id, cfg.name)
@@ -1526,6 +1484,15 @@ class AgentRegistry:
     def private_ext(self, agent_id: str) -> Path | None:
         """El ``ext/`` privado de un agente principal, o ``None`` si no tiene."""
         return self._private_ext.get(agent_id)
+
+    def agent_dir(self, agent_id: str) -> Path | None:
+        """La carpeta (absoluta) de un agente principal, o ``None`` para un sub-agente.
+
+        Ahí viven, además de su config, lo que sabe de cada interlocutor
+        (``people/``, ``groups/``) y las instrucciones por canal (``channels/``):
+        ver ``inaki/kernel/domain/entity_paths.py``. Un sub-agente no conversa, así
+        que no tiene carpeta de entidades."""
+        return self._agent_dirs.get(agent_id)
 
     def agents_with_channel(self, channel_type: str) -> list[AgentConfig]:
         return [

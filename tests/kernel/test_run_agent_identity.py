@@ -1,7 +1,8 @@
-"""``RunAgentUseCase.execute(identidad=)``: guardar/leer la identidad y digest/users por identidad.
+"""``RunAgentUseCase.execute(identidad=)``: guardar/leer la identidad y digest/hot por identidad.
 
-Cubre 1.4.1 (resolver y guardar la identidad del turno) y 1.4.2 (digest y ``users/``
-según la identidad; C-2: solo el canal reservado ``user`` cambia la clave del fichero).
+Cubre 1.4.1 (resolver y guardar la identidad del turno) y 1.4.2 (digest y memoria
+caliente según la identidad, dentro de la carpeta del agente: ``people/<slug>/`` para
+el canal reservado ``user``, ``groups/<canal>/<chat>/`` para el resto).
 """
 
 from __future__ import annotations
@@ -18,25 +19,17 @@ from inaki.shared.identity import IdentityScope
 
 @pytest.fixture
 def root(tmp_path):
-    """Home de instancia en un tmp con ``users/`` y ``mem/``. Devuelve el home."""
-    from inaki.config.home import set_inaki_home
-
-    home = tmp_path / ".inaki"
-    (home / "users").mkdir(parents=True)
-    (home / "mem").mkdir()
-    set_inaki_home(home)
-    yield home
-    set_inaki_home(None)
+    """Carpeta del agente en un tmp (``agents/main/test``)."""
+    path = tmp_path / "agents" / "main" / "test"
+    path.mkdir(parents=True)
+    return path
 
 
 @pytest.fixture
 def uc(
     root, agent_config, mock_llm, mock_memory, mock_embedder, mock_skills, mock_history, mock_tools
 ):
-    settings = build_run_agent_settings(agent_config)
-    memory = settings.memory.model_copy(
-        update={"digest_template": str(root / "mem" / "digest_{agent_id}_{channel}_{chat_id}.md")}
-    )
+    settings = build_run_agent_settings(agent_config, agent_dir=str(root))
     return RunAgentUseCase(
         llm=mock_llm,
         memory=mock_memory,
@@ -44,7 +37,7 @@ def uc(
         skills=mock_skills,
         history=mock_history,
         tools=mock_tools,
-        settings=settings.model_copy(update={"memory": memory}),
+        settings=settings,
     )
 
 
@@ -112,8 +105,8 @@ async def test_execute_without_anything_uses_conversation(uc, mock_history):
 
 
 async def test_digest_uses_identity(uc, root):
-    _write(root / "mem" / "digest_test_user_alberto.md", "DIGEST-DEL-USUARIO")
-    _write(root / "mem" / "digest_test_telegram_42.md", "DIGEST-DE-LA-CONVERSACION")
+    _write(root / "people" / "alberto" / "digest.md", "DIGEST-DEL-USUARIO")
+    _write(root / "groups" / "telegram" / "42" / "digest.md", "DIGEST-DE-LA-CONVERSACION")
 
     prompt = await _turn_prompt(
         uc, channel="telegram", chat_id="42", identity=IdentityScope("user", "alberto")
@@ -124,21 +117,24 @@ async def test_digest_uses_identity(uc, root):
 
 
 async def test_digest_without_identity_is_the_conversation_one(uc, root):
-    _write(root / "mem" / "digest_test_telegram_42.md", "DIGEST-DE-LA-CONVERSACION")
+    _write(root / "groups" / "telegram" / "42" / "digest.md", "DIGEST-DE-LA-CONVERSACION")
 
     prompt = await _turn_prompt(uc, channel="telegram", chat_id="42")
 
     assert "DIGEST-DE-LA-CONVERSACION" in prompt
 
 
-async def test_users_dir_user_channel(uc, root):
-    _write(root / "users" / "user" / "alberto.md", "CTX-USUARIO")
-    _write(root / "users" / "telegram" / "42.md", "CTX-CHAT")
+async def test_hot_memory_follows_the_user_identity_not_the_conversation(uc, root):
+    _write(root / "people" / "alberto" / "hot.md", "CTX-USUARIO")
+    _write(root / "groups" / "telegram" / "42" / "hot.md", "CTX-CHAT")
     ctx = ChannelContext(channel_type="telegram", user_id="9", chat_id="42")
 
-    text = uc._read_user_context(ctx, IdentityScope("user", "alberto"))
+    prompt = await _turn_prompt(
+        uc, channel="telegram", chat_id="42", ctx=ctx, identity=IdentityScope("user", "alberto")
+    )
 
-    assert text == "CTX-USUARIO"
+    assert "CTX-USUARIO" in prompt
+    assert "CTX-CHAT" not in prompt
 
 
 async def test_context_id_is_slug_with_user_channel(uc, root):
@@ -150,35 +146,48 @@ async def test_context_id_is_slug_with_user_channel(uc, root):
     assert "ctx=alberto" in prompt
 
 
-async def test_cli_without_changes_context_id_is_user_id(uc, root):
-    """C-2: sin identidad ``user`` el fichero sigue siendo ``users/cli/<user>.md``."""
-    _write(root / "users" / "cli" / "local.md", "CTX-CLI")
+async def test_cli_without_identity_context_id_is_user_id_and_has_no_hot_memory(uc, root):
+    """Sin identidad el CLI no tiene carpeta de entidad: ``{{CHANNEL.CONTEXTID}}`` sigue
+    siendo el ``user_id`` pero no se inyecta memoria caliente."""
+    _write(root / "groups" / "cli" / "local" / "hot.md", "CTX-CLI")
     uc._settings = uc._settings.model_copy(update={"system_prompt": "ctx={{CHANNEL.CONTEXTID}}"})
     ctx = ChannelContext(channel_type="cli", user_id="local")
 
-    assert uc._read_user_context(ctx) == "CTX-CLI"
-    assert uc._read_user_context(ctx, IdentityScope("cli", "local")) == "CTX-CLI"
     prompt = await _turn_prompt(uc, ctx=ctx)
+
     assert "ctx=local" in prompt
-    assert "CTX-CLI" in prompt
+    assert "CTX-CLI" not in prompt
 
 
-async def test_common_md_of_conversation_channel(uc, root):
-    _write(root / "users" / "telegram" / "_common.md", "COMUN-TELEGRAM")
-    _write(root / "users" / "user" / "_common.md", "COMUN-USER")
-    _write(root / "users" / "user" / "alberto.md", "CTX-USUARIO")
+async def test_cli_with_user_identity_shares_hot_memory_with_other_channels(uc, root):
+    """S5: el CLI pasa ``("user", slug)`` y lee el mismo ``people/<slug>/hot.md``."""
+    _write(root / "people" / "alberto" / "hot.md", "CTX-COMPARTIDO")
+    ctx = ChannelContext(channel_type="cli", user_id="local")
+
+    prompt = await _turn_prompt(uc, ctx=ctx, identity=IdentityScope("user", "alberto"))
+
+    assert "CTX-COMPARTIDO" in prompt
+
+
+async def test_channel_instructions_of_conversation_channel(uc, root):
+    _write(root / "channels" / "telegram.md", "COMUN-TELEGRAM")
+    _write(root / "channels" / "user.md", "NO-ES-UN-CANAL")
+    _write(root / "people" / "alberto" / "hot.md", "CTX-USUARIO")
     ctx = ChannelContext(channel_type="telegram", user_id="9", chat_id="42")
 
-    text = uc._read_user_context(ctx, IdentityScope("user", "alberto"))
+    prompt = await _turn_prompt(
+        uc, channel="telegram", chat_id="42", ctx=ctx, identity=IdentityScope("user", "alberto")
+    )
 
-    assert text == "COMUN-TELEGRAM\n\nCTX-USUARIO"
+    assert "COMUN-TELEGRAM\n\nCTX-USUARIO" in prompt
+    assert "NO-ES-UN-CANAL" not in prompt
 
 
 async def test_inspect_reads_digest_of_saved_identity(uc, root, mock_history):
     """``inspect`` muestra lo que vería el turno: digest por la identidad guardada."""
     mock_history.load_identity.return_value = IdentityScope("user", "alberto")
-    _write(root / "mem" / "digest_test_user_alberto.md", "DIGEST-DEL-USUARIO")
-    _write(root / "mem" / "digest_test_telegram_42.md", "DIGEST-DE-LA-CONVERSACION")
+    _write(root / "people" / "alberto" / "digest.md", "DIGEST-DEL-USUARIO")
+    _write(root / "groups" / "telegram" / "42" / "digest.md", "DIGEST-DE-LA-CONVERSACION")
 
     result = await uc.inspect("hola", channel="telegram", chat_id="42")
 

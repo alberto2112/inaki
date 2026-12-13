@@ -22,7 +22,8 @@ from tests.app.conftest import FakeRegistry, agent_cfg, global_cfg
 
 
 def _assemble(home: Path, *agents: object, subs: list | None = None) -> HarnessRuntime:
-    registry = FakeRegistry(list(agents), subs)  # type: ignore[arg-type]
+    agent_dirs = {a.id: home / "agents" / "main" / a.id for a in agents}  # type: ignore[attr-defined]
+    registry = FakeRegistry(list(agents), subs, agent_dirs=agent_dirs)  # type: ignore[arg-type]
     return assemble(global_cfg(), registry, config_dir=home / "config")  # type: ignore[arg-type]
 
 
@@ -144,7 +145,7 @@ def _with_memory_on_disk(home: Path, agent_id: str):
 async def test_startup_regenerates_digest_per_agent_missing(
     home: Path, fake_edges: AsyncMock
 ) -> None:
-    """El digest del scope de cada agente se recrea en la ruta nueva (por agente) al arrancar."""
+    """El digest del scope de cada agente se recrea en SU carpeta de entidad al arrancar."""
     from inaki.kernel.domain.memory import MemoryEntry
 
     harness = _assemble(home, _with_memory_on_disk(home, "dev"), _with_memory_on_disk(home, "ops"))
@@ -163,9 +164,12 @@ async def test_startup_regenerates_digest_per_agent_missing(
 
     await harness.startup()
     try:
-        mem = home / "mem"
-        assert "de dev" in (mem / "digest_dev_telegram_42.md").read_text(encoding="utf-8")
-        assert "de ops" in (mem / "digest_ops_telegram_42.md").read_text(encoding="utf-8")
+        agents = home / "agents" / "main"
+        dev = agents / "dev" / "groups" / "telegram" / "42" / "digest.md"
+        ops = agents / "ops" / "groups" / "telegram" / "42" / "digest.md"
+        assert "de dev" in dev.read_text(encoding="utf-8")
+        assert "de ops" in ops.read_text(encoding="utf-8")
+        assert "de ops" not in dev.read_text(encoding="utf-8")
     finally:
         await harness.shutdown()
 

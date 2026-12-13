@@ -45,15 +45,12 @@ class RelabelIdentityUseCase:
         await self._history.save_identity(agent_id, source, target)
         moved = await self._memory.relabel_scope(agent_id, source, target)
         await self._digest.write(target.channel, target.chat_id)
-        self._delete_old_digest(agent_id, source, target)
+        self._delete_old_digest(source, target)
         return moved
 
-    def _delete_old_digest(
-        self, agent_id: str, source: IdentityScope, target: IdentityScope
-    ) -> None:
-        old = self._settings.resolved_digest_path(agent_id, source.channel, source.chat_id)
-        new_value = self._settings.resolved_digest_path(agent_id, target.channel, target.chat_id)
-        if old == new_value:
+    def _delete_old_digest(self, source: IdentityScope, target: IdentityScope) -> None:
+        old = self._settings.digest_file(source)
+        if old is None or old == self._settings.digest_file(target):
             return
         try:
             old.unlink(missing_ok=True)

@@ -96,10 +96,7 @@ async def test_redemption_relabels_and_warns_other_door(
         update={
             "id": AGENT_ID,
             "memories": agent_config.memories.model_copy(
-                update={
-                    "db_filename": str(tmp_path / "mem.db"),
-                    "digest_filename": str(tmp_path / "digest" / "{channel}_{chat_id}.md"),
-                }
+                update={"db_filename": str(tmp_path / "mem.db")}
             ),
             "chat_history": agent_config.chat_history.model_copy(
                 update={"db_filename": str(tmp_path / "history.db")}
@@ -108,13 +105,15 @@ async def test_redemption_relabels_and_warns_other_door(
     )
     memory = SQLiteMemoryRepository(cfg.memories.db_filename, _Embedder())
     history = build_history_store(cfg)
+    agent_dir = tmp_path / "agents" / "main" / AGENT_ID
     relabeler = build_relabeler(
-        cfg, memory=memory, history=history, digest=build_digest_writer(cfg, memory)
+        cfg,
+        memory=memory,
+        history=history,
+        digest=build_digest_writer(cfg, memory, agent_dir=agent_dir),
     )
-    users_dir = tmp_path / "users"
     linker = RelabelLinkUseCase(
         relabelers={AGENT_ID: relabeler},
-        users_dir=users_dir,
         store=store,
         clock=lambda: NOW,
     )
@@ -141,7 +140,7 @@ async def test_redemption_relabels_and_warns_other_door(
     await identity_gate.admit(first)
     assert bot.sent == []  # el primer vínculo no avisa a nadie
 
-    # --- el chat 7 (aún sin vincular) ya tenía historial, recuerdos y contexto -----
+    # --- el chat 7 (aún sin vincular) ya tenía historial, recuerdos y digest -----
     old = IdentityScope("telegram", "7")
     await memory.store(
         MemoryEntry(
@@ -154,9 +153,9 @@ async def test_redemption_relabels_and_warns_other_door(
             chat_id=old.chat_id,
         )
     )
-    old_md = users_dir / "telegram" / "7.md"
-    old_md.parent.mkdir(parents=True)
-    old_md.write_text("contexto de alberto", encoding="utf-8")
+    old_digest = agent_dir / "groups" / "telegram" / "7" / "digest.md"
+    old_digest.parent.mkdir(parents=True)
+    old_digest.write_text("digest viejo", encoding="utf-8")
     messages_before = len(await history.load_full(AGENT_ID))
 
     # --- canje desde la puerta nueva, por la compuerta real ------------------
@@ -164,15 +163,16 @@ async def test_redemption_relabels_and_warns_other_door(
     assert await identity_gate.admit(new) is None  # el token no es un turno
     new.effective_chat.send_message.assert_awaited_once_with("Hola, Alberto")
 
-    # recuerdos y contexto pasaron a la identidad del usuario
+    # recuerdos y digest pasaron a la identidad del usuario
     target = IdentityScope("user", "alberto")
     assert [
         e.content
         for e in await memory.get_recent(5, agent_id=AGENT_ID, channel="user", chat_id="alberto")
     ] == ["le gusta el mate"]
     assert not await memory.get_recent(5, agent_id=AGENT_ID, channel="telegram", chat_id="7")
-    assert (users_dir / "user" / "alberto.md").read_text(encoding="utf-8") == "contexto de alberto"
-    assert not old_md.exists()
+    new_digest = agent_dir / "people" / "alberto" / "digest.md"
+    assert "le gusta el mate" in new_digest.read_text(encoding="utf-8")
+    assert not old_digest.exists()
     assert await history.load_identity(AGENT_ID, "telegram", "7") == target
     # el vínculo quedó marcado como reetiquetado
     assert await store.list_pending_relabel() == []

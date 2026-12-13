@@ -96,7 +96,11 @@ def migrate_android_channel_to_gateway(
         _relabel(db, _HISTORY_COLUMNS, _TEXT_WITH_HISTORY_PATHS, prefixes, summary)
     for db in _unique(Path(a.memories.db_filename) for a in agents):
         _relabel(db, (("memories", "channel"),), _TEXT_WITH_MEMORY_PATHS, prefixes, summary)
-    for directory in _unique(Path(a.chat_history.db_filename).parent for a in agents):
+    # ``background_tasks.db`` vive en ``app.data_dir``; antes colgaba de la carpeta del
+    # historial del primer agente, así que se relabelan las dos ubicaciones.
+    bg_dirs = [Path(global_config.app.data_dir)]
+    bg_dirs += [Path(a.chat_history.db_filename).parent for a in agents]
+    for directory in _unique(bg_dirs):
         _relabel(
             directory / "background_tasks.db",
             (("bg_tasks", "channel"),),

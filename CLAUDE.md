@@ -97,7 +97,8 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
 
 Config en **`~/.inaki/`** (no en el repo). El primer arranque renderiza `global.yaml`
 desde los defaults del schema (`config/global.example.yaml` es referencia autogenerada,
-no se copia ni se lee). Relocalizable entera con `--home DIR` / `INAKI_HOME`.
+no se copia ni se lee). Relocalizable entera con `--home DIR` / `INAKI_HOME`; las bases
+de datos cuelgan de `app.data_dir` (`<home>/data` por defecto).
 
 **Merge de 2 capas** — `global.yaml` es la **base** y cada capa siguiente completa o
 pisa solo los campos que declara (nunca al revés):
@@ -382,6 +383,10 @@ Cada una salió de un fallo en producción. El caso completo está en
   por identidad, nunca por el canal por el que llegó. → `user-data-layout`
 - **NUNCA** un fichero derivado por agente sin el agente en la ruta: si el almacén de origen se
   comparte entre agentes, el último en escribir pisa al otro. → `digest-por-agente`
+- **NUNCA** derivar la ruta de un dato harness-global de la config de un agente: vive en
+  `app.data_dir` (las bases sin clave propia) o en una clave global. Y **NUNCA** cambiar lo
+  que significa un path ya escrito sin migrar los valores escritos: apuntaría a un fichero
+  vacío. Un `db_filename` relativo cuelga de `app.data_dir`, no del home. → `data-dir`
 
 ## Git workflow
 

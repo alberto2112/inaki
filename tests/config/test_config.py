@@ -107,18 +107,18 @@ def test_default_embedding_cache_filename_resolves_to_inaki_home() -> None:
 
 
 # ---------------------------------------------------------------------------
-# RuntimePath — paths relativos se anclan a ~/.inaki/
+# DataPath — un db_filename relativo se ancla en app.data_dir (<home>/data)
 # ---------------------------------------------------------------------------
 
 
-def test_relative_path_anchored_under_inaki_home() -> None:
+def test_relative_db_filename_anchored_under_data_dir() -> None:
     cfg = MemoriesConfig(db_filename="custom/inaki.db")
-    assert cfg.db_filename == f"{INAKI_HOME}/custom/inaki.db"
+    assert cfg.db_filename == f"{INAKI_HOME}/data/custom/inaki.db"
 
 
-def test_relative_bare_filename_anchored_under_inaki_home() -> None:
+def test_relative_bare_db_filename_anchored_under_data_dir() -> None:
     cfg = MemoriesConfig(db_filename="inaki.db")
-    assert cfg.db_filename == f"{INAKI_HOME}/inaki.db"
+    assert cfg.db_filename == f"{INAKI_HOME}/data/inaki.db"
 
 
 # ---------------------------------------------------------------------------

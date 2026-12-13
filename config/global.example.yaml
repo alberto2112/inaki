@@ -41,6 +41,7 @@ app:
   log_level: INFO
   log_format: console   # Formato de cada línea de log.
   debug: false   # Modo diagnóstico del proceso.
+  data_dir: data   # Directorio raíz de las bases de datos de la instancia.
   # Directorios donde se auto-descubren las extensiones de usuario, en orden.
   ext_dirs: [ext]
   # Agente que usan los comandos de CLI cuando no se pasa ``--agent``.
@@ -120,7 +121,7 @@ embedding:
 
 memories:
   # Fichero SQLite del store de recuerdos (tablas ``memories`` y ``memory_embeddings``).
-  db_filename: data/inaki.db
+  db_filename: inaki.db
   # Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
   digest_size: 14
   # LLM base COMPARTIDO por consolidación y reconciliación (modo directo). ``None`` →
@@ -201,7 +202,7 @@ memories:
 # (``persist_tool_calls`` / ``persist_tool_result_max_chars``).
 
 chat_history:
-  db_filename: data/history.db   # Fichero SQLite del historial de conversación.
+  db_filename: history.db   # Fichero SQLite del historial de conversación.
   # Últimos N mensajes de CONVERSACIÓN del scope que se inyectan al LLM. ``0`` = sin
   # límite.
   max_messages: 0
@@ -340,7 +341,7 @@ scheduler:
   # Kill-switch del scheduler. ``False`` = el daemon no arranca el loop de tareas.
   enabled: true
   # Fichero SQLite con las tareas programadas y su estado de ejecución.
-  db_filename: data/scheduler.db
+  db_filename: scheduler.db
   # Fallback de último recurso del router de dispatch (cascada). Relativo al home de
   # instancia; se reancla con ``--home`` / ``INAKI_HOME``. El composition root lo
   # envuelve en ``file://`` y lo inyecta al ``ChannelRouter`` (por privacidad, bajo
@@ -375,7 +376,7 @@ scheduler:
 # canjeando un token de registro de un solo uso.
 
 identity:
-  db_filename: data/identity.db   # Fichero SQLite con usuarios, tokens de registro y vínculos.
+  db_filename: identity.db   # Fichero SQLite con usuarios, tokens de registro y vínculos.
   # Vida, en horas, de un token emitido por un operador (``inaki users add`` o
   # ``token``) para invitar a alguien o sumar una puerta. Es larga porque el token se le
   # pasa a otra persona. Debe ser mayor que 0.

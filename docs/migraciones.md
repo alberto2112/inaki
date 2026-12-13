@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`data-dir`](#data-dir) | **Puede impedir el arranque**: si `background_tasks.db`, `faces.db` o `telegram_files.db` estaban junto al historial del primer agente y no en `data/`, el arranque sale con exit 78 nombrando las dos rutas: moverlas (con `-wal`/`-shm`) con el daemon parado. Los `db_filename` escritos se reescriben solos y siguen apuntando a los mismos ficheros |
 | [`user-data-layout`](#user-data-layout) | **La memoria caliente y las instrucciones por canal dejan de leerse de `~/.inaki/users/`**: mover `users/user/<slug>.md` a `agents/main/<id>/people/<slug>/hot.md`, los ficheros de grupo `users/<canal>/<chat_id>.md` a `groups/<canal>/<chat_id>/hot.md` y `users/<canal>/_common.md` a `channels/<canal>.md` del agente que corresponda; en `SOUL.md`, nombrar el fichero con `{{MEMORY.HOT_FILE}}`; para que el CLI se una al resto de canales, `channels.cli.user: <slug>`. `memories.digest_filename` se quita solo del YAML y los digests se regeneran al arrancar |
 | [`transcription-enabled`](#transcription-enabled) | **Puede apagar la transcripción**: si un agente transcribía sin `voice_enabled` escrito en su YAML, agregar `transcription: {enabled: true}` (el default pasó a `false`). Los valores escritos se migran solos |
 | [`agente-como-carpeta`](#agente-como-carpeta) | **Impide el arranque hasta convertir los agentes**: cada `agents/<id>.yaml` pasa a la carpeta `agents/main/<id>/` (`system_prompt` → cuerpo de `SOUL.md`, `name`/`description` → frontmatter, el resto → `config.yaml`) y cada `agents/sub-agents/<id>.yaml` a `agents/sub/<id>/`. Antes, arrancar una vez con la versión anterior |
@@ -162,7 +163,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
-- **Tools y config**: `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
+- **Tools y config**: `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
@@ -172,6 +173,48 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `data-dir`
+
+*2026-12-13.* Tres bases harness-global no tenían clave propia: `background_tasks.db`,
+`faces.db` y `telegram_files.db`. El ensamblador las ponía junto al
+`chat_history.db_filename` del PRIMER agente cargado. Una config per-agente decidía dónde
+vivían datos del arnés, y con dos agentes el resultado dependía del orden de carga. Salió
+a la luz al mover `~/.inaki/mem/` a `data/`: cambiar `chat_history.db_filename` en el
+`global.yaml` movía en silencio esas tres bases, y si los ficheros no se movían a mano
+volvían VACÍAS (delegaciones perdidas, caras enroladas, índice de ficheros de Telegram).
+Además, el `global.yaml` inicial se escribía con las rutas ya resueltas (absolutas), así
+que ni `--home` ni una raíz común podían reanclar las bases de una instalación nueva.
+
+**Cambio.**
+- Clave nueva `app.data_dir` (default `data`, relativa al home): la raíz de las bases
+  de datos. Las tres bases sin clave pasaron a vivir ahí; `_data_db_path` dejó de mirar
+  a los agentes.
+- Un `db_filename` relativo de `memories`, `chat_history`, `identity`, `scheduler` y
+  `listeners.gateway` pasó a anclarse en `data_dir` y no en el home (tipo `DataPath`), y
+  sus defaults perdieron el prefijo `data/`. Las claves se conservaron: un agente puede
+  aislarse en su propio fichero y un path absoluto sigue ganando.
+- La migración `migrate_data_dir` reescribió cada `db_filename` relativo del
+  `global.yaml` y de cada capa de agente a su equivalente nuevo, así que siguió
+  apuntando al mismo fichero (`data/history.db` → `history.db`, `mem/context.db` →
+  `../mem/context.db`). La marca es `app.data_dir`, escrita en la misma pasada y al
+  final. La reescritura no es idempotente por fichero (dos pasadas convierten `x.db`
+  en `../x.db`), así que antes de tocar ninguna capa se escribió un journal
+  (`config/.data-dir-migration.json`) con el contenido final de todas: un proceso que
+  moría a mitad se completaba en el arranque siguiente. Las capas se escribieron in
+  place (permisos y enlaces intactos) y bajo `flock` sobre `global.yaml`, para que dos
+  procesos que arrancaban a la vez no migraran los dos.
+- Si una de las tres bases quedaba junto al historial de un agente y no en `data_dir`,
+  el arranque abortó con `ConfigError` (exit 78) nombrando las dos rutas. No se movieron
+  solas: otro proceso de Inaki podía tenerlas abiertas y habría seguido escribiendo en
+  el fichero viejo.
+- El `global.yaml` inicial pasó a escribir los campos de ruta sin resolver (`data`,
+  `history.db`, `ext`).
+
+**Invariante.** NUNCA derivar la ruta de un dato harness-global de la config de un
+agente: vive en `app.data_dir` o en una clave global propia. Y NUNCA cambiar lo que
+significa un path ya escrito sin migrar los valores escritos: un valor relativo que
+pasa a anclarse en otro sitio apunta a un fichero vacío.
 
 ### `user-data-layout`
 

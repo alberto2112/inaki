@@ -313,6 +313,8 @@ def assemble(
     que aplique un cambio, así que ``config`` se construye de solo lectura.
     """
     # 0. Estado compartido
+    # Antes de construir nada: ninguna base harness-global se abre (vacía) fuera de su sitio.
+    _check_keyless_dbs_location(global_config, registry)
     resolved_config_dir = config_dir or get_inaki_home() / "config"
     migrate_tool_config_to_own_file(resolved_config_dir)
     tool_config_store = build_tool_config_store(resolved_config_dir)
@@ -629,7 +631,7 @@ def _build_harness(
         dispatcher=dispatcher,
         one_shot_resolver=_resolve_one_shot,
         result_sender=router,
-        store=build_background_task_store(_data_db_path(drafts, "background_tasks.db")),
+        store=build_background_task_store(_data_db_path(global_cfg, "background_tasks.db")),
         workspaces={aid: b.workspace for aid, b in regular.items()},
         with_workdir=[
             aid
@@ -656,7 +658,7 @@ def _build_harness(
     if photos_cfg is not None and photos_cfg.enabled:
         try:
             photos = build_photos_singletons(
-                photos_cfg, faces_db_path=_data_db_path(drafts, "faces.db")
+                photos_cfg, faces_db_path=_data_db_path(global_cfg, "faces.db")
             )
             logger.info("Photos singletons inicializados (vision=lazy)")
         except Exception as exc:
@@ -671,7 +673,9 @@ def _build_harness(
     if any(
         (tg := telegram_config(cfg)) is not None and tg.token for cfg in registry.list_regular()
     ):
-        telegram_file_repo = build_telegram_file_repo(_data_db_path(drafts, "telegram_files.db"))
+        telegram_file_repo = build_telegram_file_repo(
+            _data_db_path(global_cfg, "telegram_files.db")
+        )
 
     late_relabeler = _LateRelabeler()
     identity = build_identity(
@@ -693,12 +697,48 @@ def _build_harness(
     )
 
 
-def _data_db_path(drafts: dict[str, _Draft], filename: str) -> str:
-    """Un fichero junto al ``history.db`` del primer agente (el directorio de datos)."""
-    first = next(iter(drafts.values()), None)
-    if first is None:
-        return f"~/.inaki/data/{filename}"
-    return str(Path(first.cfg.chat_history.db_filename).parent / filename)
+_KEYLESS_DBS = ("background_tasks.db", "faces.db", "telegram_files.db")
+"""Bases harness-global sin ``db_filename`` propio: viven en ``app.data_dir``."""
+
+
+def _check_keyless_dbs_location(global_cfg: GlobalConfig, registry: AgentRegistry) -> None:
+    """Aborta si una base sin clave quedó junto al historial de un agente y no en ``data_dir``.
+
+    Antes colgaban de la carpeta del ``history.db`` del primer agente (2026-12,
+    ``data-dir``). Abrirlas en ``data_dir`` las crearía VACÍAS: delegaciones, caras
+    enroladas e índice de Telegram perdidos en silencio. No se mueven solas: otro
+    proceso de Inaki puede tenerlas abiertas, y seguiría escribiendo en el fichero
+    viejo. Sale con ``ConfigError`` nombrando las dos rutas.
+    """
+    data_dir = Path(global_cfg.app.data_dir)
+    old_dirs = {Path(cfg.chat_history.db_filename).parent for cfg in registry.list_all()}
+    old_dirs.discard(data_dir)
+    stranded = [
+        (old_dir / name, data_dir / name)
+        for name in _KEYLESS_DBS
+        if not (data_dir / name).exists()
+        for old_dir in sorted(old_dirs)
+        if (old_dir / name).exists()
+    ]
+    if not stranded:
+        return
+    from inaki.shared.errors import ConfigError
+
+    moves = "; ".join(f"{old} → {new}" for old, new in stranded)
+    raise ConfigError(
+        "Bases de datos fuera de app.data_dir: antes vivían junto al historial del primer "
+        "agente y ahora viven en app.data_dir. Con el daemon parado, muévelas (con sus "
+        f"ficheros -wal y -shm si existen): {moves}"
+    )
+
+
+def _data_db_path(global_cfg: GlobalConfig, filename: str) -> str:
+    """Una base harness-global sin clave propia: vive en ``app.data_dir``.
+
+    NUNCA se deriva de la config de un agente: antes colgaba del ``history.db`` del
+    primer agente cargado, y mover ese fichero movía estas bases en silencio.
+    """
+    return str(Path(global_cfg.app.data_dir) / filename)
 
 
 # ---------------------------------------------------------------------------

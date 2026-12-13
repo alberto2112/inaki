@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import DataPath, _ConfigBaseModel
 
 
 class IdentityConfig(_ConfigBaseModel):
@@ -20,13 +20,13 @@ class IdentityConfig(_ConfigBaseModel):
     canjeando un token de registro de un solo uso.
     """
 
-    model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
+    model_config = ConfigDict(validate_default=True)  # DataPath en los defaults
 
-    db_filename: RuntimePath = "data/identity.db"
+    db_filename: DataPath = "identity.db"
     """Fichero SQLite con usuarios, tokens de registro y vínculos.
 
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
-    path absoluto se usa tal cual. Es el mismo fichero que usa ``inaki users``
+    Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se
+    usa tal cual. Es el mismo fichero que usa ``inaki users``
     desde la CLI, así que una revocación hecha ahí rige en el mensaje siguiente."""
 
     token_ttl_invitacion_hours: int = Field(default=24, gt=0)

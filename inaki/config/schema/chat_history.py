@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import ConfigDict
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import DataPath, _ConfigBaseModel
 
 
 class ChatHistoryConfig(_ConfigBaseModel):
@@ -22,13 +22,13 @@ class ChatHistoryConfig(_ConfigBaseModel):
     (``persist_tool_calls`` / ``persist_tool_result_max_chars``).
     """
 
-    model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
+    model_config = ConfigDict(validate_default=True)  # DataPath en los defaults
 
-    db_filename: RuntimePath = "data/history.db"
+    db_filename: DataPath = "history.db"
     """Fichero SQLite del historial de conversación.
 
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
-    path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por
+    Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se
+    usa tal cual. Los agentes que comparten fichero se aíslan por
     ``agent_id``; para aislamiento FÍSICO, dale a cada agente su propio
     ``db_filename``."""
 

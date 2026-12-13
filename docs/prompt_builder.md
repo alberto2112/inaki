@@ -74,7 +74,7 @@ Configurable in `global.yaml`:
 
 ```yaml
 chat_history:
-  db_filename: "data/history.db"
+  db_filename: "history.db"   # relative to app.data_dir
   max_messages: 21  # 0 = no limit
 ```
 

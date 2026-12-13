@@ -56,7 +56,7 @@ def agent_cfg(
         llm=LLMConfig(provider="openrouter", model="test-model"),
         embedding=EmbeddingConfig(provider="e5_onnx", model_dirname="models/test"),
         memories=MemoriesConfig(db_filename=":memory:"),
-        chat_history=ChatHistoryConfig(db_filename="data/history.db"),
+        chat_history=ChatHistoryConfig(db_filename="history.db"),
         providers={"openrouter": ProviderConfig(api_key="test-key")},
         channels=channels or {},
         **{  # type: ignore[arg-type]
@@ -74,7 +74,7 @@ def global_cfg(*, max_iterations_per_sub: int = 10, timeout_seconds: int = 60) -
         llm=LLMConfig(provider="openrouter", model="test-model"),
         embedding=EmbeddingConfig(provider="e5_onnx", model_dirname="models/test"),
         memories=MemoriesConfig(db_filename=":memory:"),
-        chat_history=ChatHistoryConfig(db_filename="data/history.db"),
+        chat_history=ChatHistoryConfig(db_filename="history.db"),
         skills=SkillsConfig(),
         tools=ToolsConfig(),
         scheduler=SchedulerConfig(),

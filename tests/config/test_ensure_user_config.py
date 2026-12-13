@@ -34,11 +34,13 @@ def test_is_idempotent(tmp_path: Path) -> None:
     ensure_user_config(config_dir, agents_dir)
 
     global_yaml = config_dir / "global.yaml"
-    global_yaml.write_text("user: edited\n", encoding="utf-8")
+    # Ya migrado (``app.data_dir`` presente): ninguna migración tiene nada que hacer.
+    edited = "app:\n  data_dir: data\nuser: edited\n"
+    global_yaml.write_text(edited, encoding="utf-8")
 
     ensure_user_config(config_dir, agents_dir)
 
-    assert global_yaml.read_text(encoding="utf-8") == "user: edited\n"
+    assert global_yaml.read_text(encoding="utf-8") == edited
 
 
 def test_agents_dir_created_with_empty_main_and_sub(tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import ConfigDict
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import DataPath, RuntimePath, _ConfigBaseModel
 from inaki.config.schema.channels import ChannelFallbackConfig
 
 
@@ -35,11 +35,11 @@ class SchedulerConfig(_ConfigBaseModel):
     Con ``False`` tampoco se reconcilian las tareas builtin (consolidación,
     reconciliación, dedup de caras): quedan declaradas pero nadie las dispara."""
 
-    db_filename: RuntimePath = "data/scheduler.db"
+    db_filename: DataPath = "scheduler.db"
     """Fichero SQLite con las tareas programadas y su estado de ejecución.
 
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
-    path absoluto se usa tal cual. Es el mismo fichero que lee ``inaki scheduler``
+    Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se
+    usa tal cual. Es el mismo fichero que lee ``inaki scheduler``
     desde la CLI."""
 
     fallback_log_filename: RuntimePath = "data/scheduler-fallback.log"

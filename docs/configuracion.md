@@ -15,6 +15,7 @@ Pydantic y vive en [`config-reference.md`](config-reference.md).
 |---|---|
 | Qué significa un campo, su tipo y su default | [`config-reference.md`](config-reference.md) — **autogenerado** |
 | Relocalizar la instancia, o cómo resuelve un path | [`instance-home.md`](instance-home.md) |
+| Dónde viven las bases de datos (`app.data_dir`) | [`instance-home.md`](instance-home.md#appdata_dir--la-raíz-de-las-bases-de-datos) |
 | Configurar una tool (API keys de `web_search`, `exchange`…) | [`tool-config-protocol.md`](tool-config-protocol.md) |
 | Memoria caliente e instrucciones por canal (`agents/main/<id>/people/`, `groups/`, `channels/`) | [`contexto-por-entidad.md`](contexto-por-entidad.md) |
 | Acotar a qué paths llegan las file tools | [`workspace-containment.md`](workspace-containment.md) |

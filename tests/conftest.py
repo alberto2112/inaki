@@ -9,6 +9,7 @@ from inaki.kernel.domain.identity import ResolvedUser
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.shared.errors import RedemptionsExhaustedError, InvalidTokenError
 from inaki.channels import register_installed_channels
+from inaki.config.home import set_data_dir
 from inaki.config import (
     AgentConfig,
     ChatHistoryConfig,
@@ -36,6 +37,10 @@ def _isolated_instance_home(tmp_path_factory, monkeypatch):
     aislado. Un test que necesita el default real hace ``monkeypatch.delenv``.
     """
     monkeypatch.setenv("INAKI_HOME", str(tmp_path_factory.mktemp("inaki_home")))
+    # El loader fija ``app.data_dir`` como estado de proceso: no se filtra entre tests.
+    set_data_dir(None)
+    yield
+    set_data_dir(None)
 
 
 def _build_providers() -> dict[str, ProviderConfig]:

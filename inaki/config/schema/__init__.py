@@ -7,7 +7,13 @@ memoria, scheduler...), su bloque de config se mude con él.
 
 from __future__ import annotations
 
-from inaki.config.schema._base import ExpandedPath, ExpandedPathList, RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import (
+    DataPath,
+    ExpandedPath,
+    ExpandedPathList,
+    RuntimePath,
+    _ConfigBaseModel,
+)
 from inaki.config.schema.admin import AdminConfig
 from inaki.config.schema.app import AppConfig
 from inaki.config.schema.channels import (
@@ -58,6 +64,7 @@ __all__ = [
     "DedupConfig",
     "DelegationConfig",
     "EmbeddingConfig",
+    "DataPath",
     "ExpandedPath",
     "ExpandedPathList",
     "FacesConfig",

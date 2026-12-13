@@ -129,6 +129,7 @@ Bloque SOLO global (``global.yaml`` → ``app:``). No admite override per-agente
 | `log_level` | `str` | `'INFO'` |  |
 | `log_format` | `Literal['console', 'json']` | `'console'` |  |
 | `debug` | `bool` | `False` |  |
+| `data_dir` | `str` | `'data'` |  |
 | `ext_dirs` | `list[str]` | `['ext']` |  |
 | `default_agent` | `str` | `'general'` |  |
 
@@ -147,6 +148,10 @@ Se resuelve contra el módulo ``logging`` sin distinguir mayúsculas; un valor n
 **`debug`** — Modo diagnóstico del proceso.
 
 Activo: el nivel de log sube a ``DEBUG`` (ignora ``log_level``) y cada turno deja una traza en ``<home>/debug/turns/<agent_id>.jsonl`` con el prompt ensamblado, las tools y skills que eligió el routing, cada respuesta del LLM y cada tool call con su resultado (strings largos recortados a 4000 caracteres). La flag ``inaki --debug`` activa lo mismo para UN arranque sin tocar el YAML y gana sobre este campo. Apagado por default: las trazas contienen el contenido de las conversaciones.
+
+**`data_dir`** — Directorio raíz de las bases de datos de la instancia.
+
+Un ``db_filename`` relativo (``memories``, ``chat_history``, ``identity``, ``scheduler``, ``listeners.gateway``) cuelga de acá, y aquí viven también las bases harness-global sin clave propia: ``background_tasks.db`` (delegaciones en segundo plano), ``faces.db`` (caras enroladas) y ``telegram_files.db`` (índice de ficheros de Telegram). Relativo al home de instancia; un path absoluto se usa tal cual. Cambiarlo NO mueve ficheros: muévelos a mano con el daemon parado. Si esas tres bases quedan en la carpeta del historial de un agente y no acá, el arranque aborta nombrando las dos rutas en vez de crearlas vacías.
 
 **`ext_dirs`** — Directorios donde se auto-descubren las extensiones de usuario, en orden.
 
@@ -259,7 +264,7 @@ Estructura:
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
-| `db_filename` | `str` | `'data/inaki.db'` |  |
+| `db_filename` | `str` | `'inaki.db'` |  |
 | `digest_size` | `int` | `14` |  |
 | `llm` | `MemoryLLMConfig \| None` | `null` |  |
 | `consolidation` | `ConsolidationConfig` | _(sub-config)_ |  |
@@ -268,7 +273,7 @@ Estructura:
 
 **`db_filename`** — Fichero SQLite del store de recuerdos (tablas ``memories`` y ``memory_embeddings``).
 
-Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un ``db_filename`` distinto.
+Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un ``db_filename`` distinto.
 
 **`digest_size`** — Nº de recuerdos más recientes volcados al digest markdown. Orden: created_at DESC.
 
@@ -418,7 +423,7 @@ Los dos knobs de acá gobiernan el costo de contexto de cada turno: cuánto hist
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
-| `db_filename` | `str` | `'data/history.db'` |  |
+| `db_filename` | `str` | `'history.db'` |  |
 | `max_messages` | `int` | `0` |  |
 | `merge_chats` | `bool` | `False` |  |
 | `persist_tool_calls` | `bool` | `True` |  |
@@ -426,7 +431,7 @@ Los dos knobs de acá gobiernan el costo de contexto de cada turno: cuánto hist
 
 **`db_filename`** — Fichero SQLite del historial de conversación.
 
-Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por ``agent_id``; para aislamiento FÍSICO, dale a cada agente su propio ``db_filename``.
+Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan por ``agent_id``; para aislamiento FÍSICO, dale a cada agente su propio ``db_filename``.
 
 **`max_messages`** — Últimos N mensajes de CONVERSACIÓN del scope que se inyectan al LLM. ``0`` = sin límite.
 
@@ -574,7 +579,7 @@ Solo corre bajo ``inaki daemon``: en la CLI interactiva no hay proceso vivo que 
 | Field | Type | Default | Secret |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
-| `db_filename` | `str` | `'data/scheduler.db'` |  |
+| `db_filename` | `str` | `'scheduler.db'` |  |
 | `fallback_log_filename` | `str` | `'data/scheduler-fallback.log'` |  |
 | `max_retries` | `int` | `3` |  |
 | `retry_backoff_seconds` | `float` | `10.0` |  |
@@ -588,7 +593,7 @@ Con ``False`` tampoco se reconcilian las tareas builtin (consolidación, reconci
 
 **`db_filename`** — Fichero SQLite con las tareas programadas y su estado de ejecución.
 
-Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Es el mismo fichero que lee ``inaki scheduler`` desde la CLI.
+Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se usa tal cual. Es el mismo fichero que lee ``inaki scheduler`` desde la CLI.
 
 **`fallback_log_filename`** — Fallback de último recurso del router de dispatch (cascada). Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. El composition root lo envuelve en ``file://`` y lo inyecta al ``ChannelRouter`` (por privacidad, bajo ``<home>/data/``).
 
@@ -644,14 +649,14 @@ Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y todos los agentes c
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
-| `db_filename` | `str` | `'data/identity.db'` |  |
+| `db_filename` | `str` | `'identity.db'` |  |
 | `token_ttl_invitacion_hours` | `int` | `24` |  |
 | `token_ttl_autoservicio_minutes` | `int` | `15` |  |
 | `canjes_fallidos_por_hora` | `int` | `5` |  |
 
 **`db_filename`** — Fichero SQLite con usuarios, tokens de registro y vínculos.
 
-Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Es el mismo fichero que usa ``inaki users`` desde la CLI, así que una revocación hecha ahí rige en el mensaje siguiente.
+Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se usa tal cual. Es el mismo fichero que usa ``inaki users`` desde la CLI, así que una revocación hecha ahí rige en el mensaje siguiente.
 
 **`token_ttl_invitacion_hours`** — Vida, en horas, de un token emitido por un operador (``inaki users add`` o ``token``) para invitar a alguien o sumar una puerta. Es larga porque el token se le pasa a otra persona. Debe ser mayor que 0.
 
@@ -1314,7 +1319,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `event_retention_hours` | `int` | `72` |  |
 | `ephemeral_attachment_ttl_hours` | `int` | `24` |  |
 | `tls_dir` | `str` | `'data/gateway_tls'` |  |
-| `db_filename` | `str` | `'data/gateway.db'` |  |
+| `db_filename` | `str` | `'gateway.db'` |  |
 
 **`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente: la cabecera ``CF-Connecting-IP`` deja de ser confiable (cualquiera podría falsearla), así que el rate limit pasa a usar la IP del socket. El arranque lo avisa con un WARNING.
 
@@ -1336,4 +1341,4 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 
 **`db_filename`** — Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).
 
-Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se usa tal cual. Del token de cada dispositivo solo se guarda su hash.
+Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se usa tal cual. Del token de cada dispositivo solo se guarda su hash.

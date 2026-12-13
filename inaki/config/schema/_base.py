@@ -7,6 +7,7 @@ fija ``use_attribute_docstrings`` + ``extra="forbid"`` para TODO el schema.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from difflib import get_close_matches
 from pathlib import Path
@@ -19,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from inaki.config.home import get_inaki_home
+from inaki.config.home import get_data_dir, get_inaki_home
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,28 @@ def _resolve_runtime_path(v: Any) -> Any:
 
 
 RuntimePath = Annotated[str, BeforeValidator(_resolve_runtime_path), FIXED_AT_RUNTIME]
+
+
+def _resolve_data_path(v: Any) -> Any:
+    """
+    Resuelve el fichero de una base de datos contra ``app.data_dir`` (`get_data_dir()`).
+
+    Mismas reglas que ``RuntimePath`` salvo el ancla: un path relativo cuelga de
+    ``data_dir``, no del home. La ruta se normaliza (``../mem/x.db`` → ``<home>/mem/x.db``)
+    para que dos valores que nombran el mismo fichero resuelvan al mismo string.
+    """
+    if not isinstance(v, str):
+        return v
+    if v in _SQLITE_SPECIAL:
+        return v
+    p = Path(v).expanduser()
+    if p.is_absolute():
+        return os.path.normpath(p)
+    return os.path.normpath(get_data_dir() / p)
+
+
+DataPath = Annotated[str, BeforeValidator(_resolve_data_path), FIXED_AT_RUNTIME]
+"""Fichero de una base de datos: un path relativo se ancla en ``app.data_dir``."""
 
 
 # ---------------------------------------------------------------------------

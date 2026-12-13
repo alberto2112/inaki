@@ -29,6 +29,10 @@ _DEFAULT_HOME = Path.home() / ".inaki"
 # Override de proceso seteado por el bootstrap (flag --home). ``None`` = sin override.
 _override: Path | None = None
 
+# Raíz de las bases de datos (``app.data_dir`` ya resuelto). La fija el loader al leer
+# el ``global.yaml``. ``None`` = el default, ``<home>/data``.
+_data_dir: Path | None = None
+
 
 def set_inaki_home(path: Path | str | None) -> None:
     """Fija el home de la instancia para ESTE proceso.
@@ -36,8 +40,10 @@ def set_inaki_home(path: Path | str | None) -> None:
     Llamar UNA sola vez en el bootstrap, ANTES de cargar config. Pasar ``None``
     limpia el override (vuelve a env/default) — pensado para aislar tests.
     """
-    global _override
+    global _override, _data_dir
     _override = None if path is None else Path(path).expanduser()
+    # El ``data_dir`` resuelto pertenece al home anterior.
+    _data_dir = None
 
 
 def get_inaki_home() -> Path:
@@ -59,3 +65,22 @@ def home_is_default() -> bool:
     Lo necesita quien corre bajo ``sudo``, donde ``~`` es el de root y no el del operador.
     """
     return _override is None and not os.environ.get("INAKI_HOME")
+
+
+def set_data_dir(path: Path | str | None) -> None:
+    """Fija la raíz de las bases de datos (``app.data_dir`` ya resuelto contra el home).
+
+    La llama el loader al leer el ``global.yaml``, ANTES de validar los bloques con un
+    ``db_filename``: el validador ``DataPath`` ancla contra :func:`get_data_dir` en
+    tiempo de validación, igual que ``RuntimePath`` contra el home. ``None`` vuelve al
+    default.
+    """
+    global _data_dir
+    _data_dir = None if path is None else Path(path).expanduser()
+
+
+def get_data_dir() -> Path:
+    """Raíz de las bases de datos de la instancia: ``app.data_dir`` o ``<home>/data``."""
+    if _data_dir is not None:
+        return _data_dir
+    return get_inaki_home() / "data"

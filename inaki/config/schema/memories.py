@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import DataPath, _ConfigBaseModel
 from inaki.config.schema.llm import LLMConfig
 
 # Los DTOs ``Resolved*Config`` (feature + creds compuestas) viven en su módulo —
@@ -201,13 +201,13 @@ class MemoriesConfig(_ConfigBaseModel):
         ``capture``).
     """
 
-    model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
+    model_config = ConfigDict(validate_default=True)  # DataPath en los defaults
 
-    db_filename: RuntimePath = "data/inaki.db"
+    db_filename: DataPath = "inaki.db"
     """Fichero SQLite del store de recuerdos (tablas ``memories`` y ``memory_embeddings``).
 
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
-    path absoluto se usa tal cual. Los agentes que comparten fichero se aíslan
+    Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se
+    usa tal cual. Los agentes que comparten fichero se aíslan
     por columna ``agent_id``; para aislamiento FÍSICO, dale a cada agente un
     ``db_filename`` distinto."""
 

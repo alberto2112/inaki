@@ -12,7 +12,11 @@ permisos ``600``). Los ``*.secrets.yaml`` fueron erradicados: ver
 
 from __future__ import annotations
 
+import fcntl
+import io
+import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Mapping, get_args
 
@@ -20,6 +24,7 @@ import yaml
 from pydantic import BaseModel
 
 from inaki.config.channels import registered_channels
+from inaki.config.home import get_inaki_home, set_data_dir
 from inaki.config.merge import deep_merge, resolver_inherit
 from inaki.config.schema import (
     AdminConfig,
@@ -334,22 +339,47 @@ _DELEGATION_SECTION_COMMENT = """\
 """
 
 
+def _dump_defaults(model: type[BaseModel]) -> dict:
+    """Defaults de ``model`` para el YAML inicial, con las rutas SIN resolver.
+
+    ``model_dump()`` devuelve los campos de ruta ya anclados (absolutos): escritos así,
+    el ``global.yaml`` dejaría de reanclarse con ``--home`` y ``app.data_dir`` no
+    movería ninguna base. Un campo de ruta (``RuntimePath``/``DataPath``/``ExpandedPath``)
+    se escribe con su default literal (``"data"``, ``"history.db"``).
+    """
+    from pydantic_core import PydanticUndefined
+
+    from inaki.config.introspection import _contains_marker
+    from inaki.config.schema._base import FIXED_AT_RUNTIME
+
+    dumped = model().model_dump()
+    for name, field in model.model_fields.items():
+        annotation = field.annotation
+        if FIXED_AT_RUNTIME in field.metadata or _contains_marker(annotation, FIXED_AT_RUNTIME):
+            if field.default is not PydanticUndefined:
+                dumped[name] = field.default
+        elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            if isinstance(dumped.get(name), dict) and field.default_factory is annotation:
+                dumped[name] = _dump_defaults(annotation)
+    return dumped
+
+
 def _render_default_global_yaml() -> str:
     """Serializa los defaults de las clases Pydantic como YAML con header."""
     defaults = {
-        "app": AppConfig().model_dump(),
-        "llm": LLMConfig().model_dump(),
-        "embedding": EmbeddingConfig().model_dump(),
-        "memories": MemoriesConfig().model_dump(),
-        "chat_history": ChatHistoryConfig().model_dump(),
-        "channels": ChannelsGlobalConfig().model_dump(),
-        "skills": SkillsConfig().model_dump(),
-        "tools": ToolsConfig().model_dump(),
-        "scheduler": SchedulerConfig().model_dump(),
-        "identity": IdentityConfig().model_dump(),
-        "workspace": WorkspaceConfig().model_dump(),
-        "transcription": TranscriptionConfig().model_dump(),
-        "user": UserConfig().model_dump(),
+        "app": _dump_defaults(AppConfig),
+        "llm": _dump_defaults(LLMConfig),
+        "embedding": _dump_defaults(EmbeddingConfig),
+        "memories": _dump_defaults(MemoriesConfig),
+        "chat_history": _dump_defaults(ChatHistoryConfig),
+        "channels": _dump_defaults(ChannelsGlobalConfig),
+        "skills": _dump_defaults(SkillsConfig),
+        "tools": _dump_defaults(ToolsConfig),
+        "scheduler": _dump_defaults(SchedulerConfig),
+        "identity": _dump_defaults(IdentityConfig),
+        "workspace": _dump_defaults(WorkspaceConfig),
+        "transcription": _dump_defaults(TranscriptionConfig),
+        "user": _dump_defaults(UserConfig),
     }
     body = yaml.safe_dump(defaults, sort_keys=False, default_flow_style=False)
     return _GLOBAL_YAML_HEADER + body + _DELEGATION_SECTION_COMMENT
@@ -394,6 +424,153 @@ def ensure_user_config(config_dir: Path, agents_dir: Path) -> None:
     migrate_knowledge_token_budget(config_dir)
     migrate_digest_filename_removed(config_dir, agents_dir)
     migrate_voice_enabled_to_transcription(config_dir, agents_dir)
+    # Última: lee los ``db_filename`` tal como quedaron tras las demás (p. ej. el
+    # renombre ``listeners.android`` → ``listeners.gateway``).
+    migrate_data_dir(config_dir, agents_dir)
+
+
+_DATA_PATH_KEYS: tuple[tuple[str, ...], ...] = (
+    ("memories", "db_filename"),
+    ("chat_history", "db_filename"),
+    ("identity", "db_filename"),
+    ("scheduler", "db_filename"),
+    ("listeners", "gateway", "db_filename"),
+)
+"""Claves cuyo valor relativo cuelga de ``app.data_dir`` (tipo ``DataPath``)."""
+
+_DATA_DIR_JOURNAL = ".data-dir-migration.json"
+"""Journal de ``migrate_data_dir``: el contenido final de cada capa, mientras se escriben."""
+
+_DATA_DIR_DEFAULT = "data"
+"""Valor que la migración escribe en ``app.data_dir``: el directorio de datos de siempre."""
+
+
+def migrate_data_dir(config_dir: Path, agents_dir: Path) -> None:
+    """Migración one-shot: los ``db_filename`` relativos pasan a colgar de ``app.data_dir``.
+
+    Antes un ``db_filename`` relativo se anclaba en el home (``data/history.db``); ahora
+    en ``app.data_dir`` (2026-12, ``data-dir``). Cada valor relativo de ``global.yaml`` y
+    de la capa de cada agente se reescribe a su equivalente nuevo, así que sigue
+    apuntando al MISMO fichero: ``data/history.db`` → ``history.db``,
+    ``mem/context.db`` → ``../mem/context.db``. Absolutos, ``~`` y ``:memory:`` no se
+    tocan.
+
+    La marca es ``app.data_dir`` en ``global.yaml``: sin ella los valores tienen el
+    significado viejo; con ella, el nuevo. Se escribe en la MISMA pasada y al final. La
+    reescritura no es idempotente por fichero (dos pasadas convierten ``x.db`` en
+    ``../x.db``), así que antes de tocar ninguna capa se escribe un journal
+    (``config/.data-dir-migration.json``) con el contenido final de todas: si el proceso
+    muere a mitad, el arranque siguiente lo reaplica en vez de volver a calcular. Las
+    capas se escriben in place (conservan permisos y enlaces) y ruamel preserva los
+    comentarios.
+    """
+
+    global_yaml = config_dir / "global.yaml"
+    if not global_yaml.is_file():
+        return
+    # Dos procesos que arrancan a la vez (daemon y CLI) no migran los dos: el segundo
+    # espera y encuentra la marca.
+    with global_yaml.open("r", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _migrate_data_dir_locked(config_dir, agents_dir, global_yaml)
+
+
+def _migrate_data_dir_locked(config_dir: Path, agents_dir: Path, global_yaml: Path) -> None:
+    from ruamel.yaml import YAML
+
+    journal = config_dir / _DATA_DIR_JOURNAL
+    if journal.is_file():
+        logger.warning("Migración app.data_dir interrumpida: se completa desde %s.", journal)
+        _apply_data_dir_journal(journal)
+        return
+
+    yaml_rt = YAML()
+    yaml_rt.preserve_quotes = True
+    yaml_rt.width = 4096
+
+    global_data = yaml_rt.load(global_yaml.read_text(encoding="utf-8")) or {}
+    app = global_data.get("app") if isinstance(global_data, dict) else None
+    if isinstance(app, dict) and "data_dir" in app:
+        return
+
+    home = get_inaki_home()
+    data_root = home / _DATA_DIR_DEFAULT
+
+    def _rewrite(data: Any) -> list[str]:
+        changes: list[str] = []
+        for keys in _DATA_PATH_KEYS:
+            block = data
+            for key in keys[:-1]:
+                block = block.get(key) if isinstance(block, dict) else None
+            if not isinstance(block, dict):
+                continue
+            value = block.get(keys[-1])
+            if not isinstance(value, str) or value == ":memory:":
+                continue
+            if Path(value).expanduser().is_absolute():
+                continue
+            new_value = Path(os.path.relpath(home / value, data_root)).as_posix()
+            if new_value != value:
+                block[keys[-1]] = new_value
+                changes.append(f"{'.'.join(keys)}: {value} → {new_value}")
+        return changes
+
+    # Capas de agente primero; ``global.yaml`` (la marca) al final.
+    pending: list[tuple[Path, Any, list[str]]] = []
+    for directory in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
+        for agent in list_agent_dirs(directory):
+            layer = agent / CONFIG_FILENAME
+            if not layer.is_file():
+                continue
+            data = yaml_rt.load(layer.read_text(encoding="utf-8")) or {}
+            changes = _rewrite(data)
+            if changes:
+                pending.append((layer, data, changes))
+    if not isinstance(global_data, dict):
+        global_data = {}
+    changes = _rewrite(global_data)
+    if not isinstance(global_data.get("app"), dict):
+        global_data["app"] = {}
+    global_data["app"]["data_dir"] = _DATA_DIR_DEFAULT
+    pending.append((global_yaml, global_data, changes))
+
+    layers: list[list[str]] = []
+    for layer, data, _ in pending:
+        buffer = io.StringIO()
+        yaml_rt.dump(data, buffer)
+        layers.append([str(layer), buffer.getvalue()])
+    tmp = journal.with_name(journal.name + ".tmp")
+    tmp.write_text(json.dumps({"layers": layers}), encoding="utf-8")
+    tmp.chmod(0o600)  # lleva el contenido de las capas: credenciales incluidas
+    os.replace(tmp, journal)
+    _apply_data_dir_journal(journal)
+
+    for layer, _, layer_changes in pending:
+        if layer_changes:
+            logger.info(
+                "Migración app.data_dir: %s reescrito para seguir apuntando a los mismos "
+                "ficheros (%s).",
+                layer,
+                "; ".join(layer_changes),
+            )
+
+
+def _apply_data_dir_journal(journal: Path) -> None:
+    """Escribe cada capa del journal con su contenido FINAL y borra el journal.
+
+    Reaplicarlo es idempotente (escribe el mismo texto), así que un proceso que murió a
+    mitad se completa en el arranque siguiente sin reescribir dos veces ningún valor.
+    """
+    data = json.loads(journal.read_text(encoding="utf-8"))
+    for path, text in data["layers"]:
+        _write_layer(Path(path), text)
+    journal.unlink()
+
+
+def _write_layer(target: Path, text: str) -> None:
+    """Reescribe una capa IN PLACE: conserva sus permisos y, si es un enlace, el enlace."""
+    with target.open("w", encoding="utf-8") as fh:
+        fh.write(text)
 
 
 def migrate_voice_enabled_to_transcription(config_dir: Path, agents_dir: Path) -> None:
@@ -1090,6 +1267,9 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     providers = _parse_providers(merged)
 
     app = AppConfig(**merged.get("app", {}))
+    # ANTES de validar cualquier bloque con un ``db_filename``: ``DataPath`` ancla
+    # contra este directorio en tiempo de validación.
+    set_data_dir(app.data_dir)
     llm = LLMConfig(**merged.get("llm", {}))
     embedding = EmbeddingConfig(**merged.get("embedding", {}))
     memories = MemoriesConfig(**merged.get("memories", {}))
@@ -1326,6 +1506,10 @@ def load_agent_config(
     # puede distinguir lo que el agente declaró de lo que heredó del global.
     _check_top_level(agent_raw, AgentConfig, str(directory))
     _check_global_only_fields(agent_raw, str(directory))
+
+    # El agente resuelve sus ``db_filename`` contra el ``data_dir`` del global que
+    # recibe, no contra el de la última config cargada en el proceso.
+    set_data_dir(AppConfig(**(global_raw.get("app") or {})).data_dir)
 
     if extra_base is not None:
         global_raw = _deep_merge(global_raw, extra_base)

@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import ConfigDict, Field
 
 from inaki.config.channels import register_channel
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import DataPath, RuntimePath, _ConfigBaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +107,11 @@ class GatewayListenerConfig(_ConfigBaseModel):
     lleva su huella (pin) y la app solo acepta esa clave. Borrarlo cambia la clave y
     obliga a emparejar otra vez cada dispositivo. Relativo al home de instancia."""
 
-    db_filename: RuntimePath = "data/gateway.db"
+    db_filename: DataPath = "gateway.db"
     """Fichero SQLite del canal (dispositivos emparejados, sesiones y eventos).
 
-    Relativo al home de instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un
-    path absoluto se usa tal cual. Del token de cada dispositivo solo se guarda su
+    Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se
+    usa tal cual. Del token de cada dispositivo solo se guarda su
     hash."""
 
 

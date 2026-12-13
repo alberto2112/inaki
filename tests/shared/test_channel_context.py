@@ -287,3 +287,8 @@ def test_without_reply_to_routing_key_no_changes():
 def test_reply_to_empty_rejects():
     with pytest.raises(ValueError):
         ChannelContext(channel_type="gateway", user_id="alberto", reply_to="  ")
+
+
+def test_ephemeral_defaults_to_false_and_is_settable() -> None:
+    assert ChannelContext(channel_type="gateway", user_id="u").ephemeral is False
+    assert ChannelContext(channel_type="gateway", user_id="u", ephemeral=True).ephemeral is True

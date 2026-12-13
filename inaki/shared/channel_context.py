@@ -36,6 +36,9 @@ class ChannelContext(BaseModel, frozen=True):
             conversación, si no es el usuario. Lo fija el canal: el gateway pone
             ``"<usuario>/<sesion>"`` para que un recordatorio vuelva a su sesión y no a
             la Bandeja. ``None`` (Telegram y el resto): se usa ``user_id``.
+        ephemeral: ``True`` en un turno de conversación efímera (el gateway: el contexto
+            vive solo en el dispositivo). Sin destino al que entregar nada fuera del
+            propio turno: las tools que mandan ficheros lo rechazan.
         routing_key: Clave ``"{channel_type}:{reply_to or user_id}"`` para enrutamiento.
         context_id: Identidad estable de la ENTIDAD de contexto (``chat_id or user_id``).
             Clave del fichero de memoria caliente per-entidad; fuente ÚNICA para la
@@ -50,6 +53,7 @@ class ChannelContext(BaseModel, frozen=True):
     first_name: str | None = None
     last_name: str | None = None
     reply_to: str | None = None
+    ephemeral: bool = False
 
     @field_validator("channel_type", "user_id", mode="before")
     @classmethod

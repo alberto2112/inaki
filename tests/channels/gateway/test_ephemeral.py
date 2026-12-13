@@ -260,6 +260,7 @@ async def test_turn_receives_identity_operator_and_scope_ephemeral(env: Env) -> 
     ctx = kw["ctx"]
     assert (ctx.channel_type, ctx.user_id, ctx.chat_id) == ("gateway", "marta", f"eph:{EPH}")
     assert ctx.reply_to is None
+    assert ctx.ephemeral is True
 
     await env.turn(headers=env.headers_luis, eph_id="eph-luis-0001")
     assert env.run_agent.calls[1]["is_operator"] is False

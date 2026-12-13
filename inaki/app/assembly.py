@@ -59,6 +59,7 @@ from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.config import telegram_config
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
+from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.wiring import (
     build_gateway_channel,
     build_gateway_device_tools,
@@ -146,6 +147,7 @@ from inaki.shared.channel_context import (
 from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
+from inaki.tools.builtin.send_file import SendFileTool
 from inaki.tools.registry import ToolRegistry
 from inaki.tools.wiring import build_builtin_tools, build_tool_config_store, resolve_workspace
 
@@ -370,6 +372,7 @@ def assemble(
         for channel_name in _PER_AGENT_CHANNELS:
             if channel_name.name in draft.cfg.channels:
                 channel_name.wire(draft, global_config, harness, registries)
+        _wire_send_file(draft, global_config)
     _wire_memory_sub_agents(global_config, registry, drafts)
     relabel_link = _wire_identity(registry, drafts, harness)
 
@@ -924,6 +927,30 @@ def _wire_gateway(
         _channel, turn_context.get_turn_scope, directory=harness.identity.store
     ):
         b.tools.register(tool)
+
+
+_SEND_FILE_CHANNELS = ("gateway", "telegram")
+"""Canales cuyo outbound sirve ``send_file`` (los que hoy entregan ficheros al usuario)."""
+
+
+def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
+    """``send_file``: la tool agnóstica de canal, para el agente con outbound de gateway
+    y/o Telegram (corre DESPUÉS de los cableados por canal, que registran el outbound).
+    El tope de peso del gateway sale de ``listeners.gateway.max_agent_file_mb``."""
+    channels = set(b.outbounds.list_channels())
+    if not channels & set(_SEND_FILE_CHANNELS):
+        return
+    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
+    b.tools.register(
+        SendFileTool(
+            registry=b.outbounds,
+            workspace=b.workspace,
+            containment=b.cfg.workspace.containment,
+            get_channel_context=turn_context.get_channel_context,
+            tool_calls_persisted=b.cfg.chat_history.persist_tool_calls,
+            max_bytes_by_channel={"gateway": listener.max_agent_file_mb * 1024 * 1024},
+        )
+    )
 
 
 _PER_AGENT_CHANNELS: tuple[_PerAgentChannel, ...] = (

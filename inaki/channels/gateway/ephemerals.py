@@ -563,7 +563,9 @@ class EphemeralManager:
                     history=[*history, *new],
                     status=current_state,
                     user_input=entry,
-                    ctx=ChannelContext(channel_type=CHANNEL, user_id=uid, chat_id=chat_id),
+                    ctx=ChannelContext(
+                        channel_type=CHANNEL, user_id=uid, chat_id=chat_id, ephemeral=True
+                    ),
                     channel=CHANNEL,
                     chat_id=chat_id,
                     identity=IdentityScope(USER_CHANNEL, uid),

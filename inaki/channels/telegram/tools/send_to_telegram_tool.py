@@ -27,7 +27,7 @@ from typing import Any
 from inaki.shared.path_resolution import (
     ContainmentMode,
     WorkspaceEscapeError,
-    resolve_path,
+    resolve_attachment_paths,
 )
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.outbound_kind import OutboundKind
@@ -185,32 +185,9 @@ class SendToTelegramTool(ITool):
         )
 
     def _resolver_paths(self, filename_raw: object, content_type: str) -> list[Path]:
-        if content_type == "album":
-            if not isinstance(filename_raw, list) or not filename_raw:
-                raise ValueError(
-                    "para content_type='album', 'filename' debe ser una lista no vacía de paths."
-                )
-            paths_str = [str(p).strip() for p in filename_raw]
-            if any(not p for p in paths_str):
-                raise ValueError("la lista de filenames contiene un path vacío.")
-        else:
-            if isinstance(filename_raw, list):
-                raise ValueError(
-                    f"para content_type={content_type!r}, 'filename' debe ser un único path "
-                    f"(string), no una lista."
-                )
-            single = str(filename_raw or "").strip()
-            if not single:
-                raise ValueError("'filename' es requerido y no puede ser vacío.")
-            paths_str = [single]
-
-        resolved_paths: list[Path] = []
-        for raw in paths_str:
-            resolved = resolve_path(raw, self._workspace, self._containment)
-            if not resolved.exists():
-                raise FileNotFoundError(f"archivo no encontrado: {resolved}")
-            resolved_paths.append(resolved)
-        return resolved_paths
+        return resolve_attachment_paths(
+            filename_raw, content_type, self._workspace, self._containment
+        )
 
     def _fail(self, message: str, *, retryable: bool) -> ToolResult:
         return ToolResult(

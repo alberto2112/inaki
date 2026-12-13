@@ -22,10 +22,13 @@ from inaki.channels.gateway.outbound import GatewayChannelOutbound
 from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.sessions import PERSISTENT_TYPE, SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
+from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
+from inaki.shared.channel_context import ChannelContext
 from inaki.shared.message import Role
+from inaki.tools.builtin.send_file import SendFileTool
 from tests.channels.gateway.conftest import fake_agent, link_async
 from tests.conftest import FakeIdentityGate
 
@@ -234,3 +237,35 @@ async def test_contract_preconditions(
         await env.outbound.send(chat_id=f"marta/{env.session_id}", kind=kind, **kwargs)
 
     assert env.events == []
+
+
+async def test_send_file_tool_delivers_through_the_real_outbound(env: Env) -> None:
+    """The tool -> ``GatewayChannelOutbound`` -> ``ProactiveDelivery`` chain, end to end."""
+    env.workspace.mkdir(exist_ok=True)
+    (env.workspace / "informe.pdf").write_bytes(b"%PDF-datos")
+    registry = ChannelOutboundRegistry()
+    registry.register(env.outbound)
+    ctx = ChannelContext(
+        channel_type="gateway",
+        user_id="marta",
+        chat_id=env.session_id,
+        reply_to=f"marta/{env.session_id}",
+    )
+    tool = SendFileTool(
+        registry=registry,
+        workspace=env.workspace,
+        containment="strict",
+        get_channel_context=lambda: ctx,
+    )
+
+    result = await tool.execute(content_type="file", filename="informe.pdf", caption="para ti")
+
+    assert result.success is True
+    (attachment,) = _created(env)["adjuntos"]
+    assert attachment["nombre"] == "informe.pdf"
+    assert attachment["tamano"] == len(b"%PDF-datos")
+    row = await env.files.get(attachment["file_id"])
+    assert row is not None
+    assert (row.user_id, row.session_id, row.agent_id) == ("marta", env.session_id, "dev")
+    page = await env.history.load_page("dev", "gateway", env.session_id, None, 10)
+    assert len(page) == 1 and page[0][1].role is Role.ASSISTANT

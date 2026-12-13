@@ -207,6 +207,19 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   la página que la nombra, uno por mensaje. Una fila que solo REFERENCIA un fichero (el
   `@analysis` de una foto con el turno ocupado) no lo lista en `adjuntos` y usa el id más
   nuevo de esa ruta.
+- **Envío de ficheros del agente (`send_file`)**: la tool agnóstica de canal
+  (`inaki/tools/builtin/send_file.py`) entrega un fichero del workspace al chat del turno
+  por el outbound del canal (`ctx.channel_type` en el `ChannelOutboundRegistry`). Parámetros
+  como los de `send_to_telegram`: `content_type` (`photo|audio|video|file|album`), `filename`
+  (path, o lista para `album`) y `caption` opcional; mismo guard de contención al workspace.
+  En el gateway el destino es `ctx.reply_to` (`"<usuario>/<sesion>"`), nunca la `session_id`
+  pelada; el fichero se COPIA al almacén (`file_id` nuevo) y la app lo recibe como
+  `message.created` con `adjuntos`. Se registra en todo agente con outbound de gateway y/o
+  Telegram (`_wire_send_file`); `send_to_telegram` sigue igual. Falla sin entregar nada, con
+  `retryable=false`, cuando: el turno es efímero (`ChannelContext.ephemeral`; fuera de alcance
+  por ahora), el canal no declara ese `content_type` en `capabilities()`, o un fichero pesa más
+  de `listeners.gateway.max_agent_file_mb` (default 50; cada fichero de un álbum cuenta por
+  separado; solo rige para el gateway).
 - **Voz**: se transcribe con `TranscribeAudioUseCase` si el agente tiene `transcription` activo
   (`transcription.enabled`). El bloque `@audio`
   de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).

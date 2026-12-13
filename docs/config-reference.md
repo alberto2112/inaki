@@ -1309,6 +1309,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `host` | `str` | `'127.0.0.1'` |  |
 | `port` | `int` | `6510` |  |
 | `max_upload_mb` | `int` | `50` |  |
+| `max_agent_file_mb` | `int` | `50` |  |
 | `rate_limit_per_minute` | `int` | `60` |  |
 | `sse_heartbeat_seconds` | `int` | `20` |  |
 | `event_retention_hours` | `int` | `72` |  |
@@ -1321,6 +1322,8 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 **`port`** — Puerto TCP del listener (1..65535). El default no choca con el admin del daemon (6497), con ``inaki config web`` (6498) ni con el puerto de ejemplo del broadcast de Telegram (6499). Si está ocupado el arranque del canal falla con un error que lo nombra: no se degrada a otro puerto.
 
 **`max_upload_mb`** — Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio, documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a cada petición. Debe ser mayor que 0.
+
+**`max_agent_file_mb`** — Tamaño máximo, en MB, de un fichero que el agente entrega a la app con la tool ``send_file`` (cada fichero de un álbum cuenta por separado). Pasado el tope la tool falla sin entregar nada y el error nombra el límite. Solo rige para el gateway: Telegram tiene sus propios límites. Debe ser mayor que 0.
 
 **`rate_limit_per_minute`** — Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket; con un ``host`` no loopback la cabecera se ignora y manda siempre el socket. Superado el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un límite propio más estricto y fijo. Debe ser mayor que 0.
 

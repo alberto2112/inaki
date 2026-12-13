@@ -251,6 +251,7 @@ async def test_execute_receives_identity_operator_and_reply_to(env: Env) -> None
     assert ctx.user_id == "marta"
     assert ctx.chat_id == sid
     assert ctx.reply_to == f"marta/{sid}"
+    assert ctx.ephemeral is False
     assert ctx.sender_name == "Marta"
     assert ctx.routing_key == f"gateway:marta/{sid}"
 

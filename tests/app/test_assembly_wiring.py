@@ -19,11 +19,14 @@ from inaki.app.assembly import (
     _Registries,
     _wire_delegation,
     _wire_scheduler,
+    _wire_send_file,
     _wire_telegram_tools,
     turn_context,
 )
+from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.telegram.files.downloader import TelegramFileDownloader
 from inaki.config import AgentConfig, AgentDelegationConfig
+from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.turn_tracer_port import NullTurnTracer
 from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.run_agent import RunAgentUseCase
@@ -39,6 +42,7 @@ from inaki.shared.channel_context import (
     set_current_turn_scope,
 )
 from inaki.shared.identity import IdentityScope
+from inaki.tools.builtin.send_file import SendFileTool
 from inaki.tools.registry import ToolRegistry
 from tests.app.conftest import FakeEmbedder, FakeRegistry, agent_cfg, global_cfg
 
@@ -301,6 +305,76 @@ def test_with_token_has_outbound_and_three_tools_resolve_bot_late() -> None:
     bot = MagicMock()
     registries.bots["a"] = bot
     assert cast(TelegramFileDownloader, b.telegram_file_downloader)._get_telegram_bot() is bot
+
+
+# --- send_file ------------------------------------------------------------------
+
+
+def _outbound(name: str) -> MagicMock:
+    adapter = MagicMock()
+    adapter.channel_name = name
+    adapter.capabilities.return_value = set(OutboundKind)
+    adapter.send = AsyncMock()
+    return adapter
+
+
+def test_send_file_not_registered_without_gateway_nor_telegram_outbound() -> None:
+    b = draft(agent_cfg("a"))
+
+    _wire_send_file(b, global_cfg())
+
+    assert "send_file" not in b.tools._tools
+
+
+def test_send_file_registered_for_gateway_agent() -> None:
+    b = draft(agent_cfg("a"))
+    b.outbounds.register(_outbound("gateway"))
+
+    _wire_send_file(b, global_cfg())
+
+    assert "send_file" in b.tools._tools
+
+
+def test_send_file_registered_for_telegram_agent_keeping_send_to_telegram() -> None:
+    b = draft(agent_cfg("a", channels={"telegram": {"token": "T"}}))
+    _wire_telegram_tools(b, global_cfg(), _harness(telegram_file_repo=MagicMock()), _Registries())
+
+    _wire_send_file(b, global_cfg())
+
+    assert {"send_file", "send_to_telegram"} <= set(b.tools._tools)
+
+
+async def test_send_file_gateway_cap_comes_from_the_listener_config(tmp_path: Path) -> None:
+    b = draft(agent_cfg("a"))
+    b.workspace = tmp_path
+    gateway = _outbound("gateway")
+    b.outbounds.register(gateway)
+    cfg = global_cfg()
+    cfg.listeners["gateway"] = GatewayListenerConfig(max_agent_file_mb=1)
+    _wire_send_file(b, cfg)
+    (tmp_path / "big.bin").write_bytes(b"x" * (1024 * 1024 + 1))
+    ctx = ChannelContext(channel_type="gateway", user_id="marta", chat_id="s1", reply_to="marta/s1")
+
+    token = set_current_channel_context(ctx)
+    try:
+        result = await b.tools._tools["send_file"].execute(content_type="file", filename="big.bin")
+    finally:
+        reset_current_channel_context(token)
+
+    assert result.success is False
+    assert "1 MB" in (result.error or "")
+    gateway.send.assert_not_awaited()
+
+
+async def test_send_file_default_gateway_cap_is_50_mb(tmp_path: Path) -> None:
+    b = draft(agent_cfg("a"))
+    b.workspace = tmp_path
+    b.outbounds.register(_outbound("gateway"))
+    _wire_send_file(b, global_cfg())
+
+    tool = cast(SendFileTool, b.tools._tools["send_file"])
+
+    assert tool._max_bytes_by_channel == {"gateway": 50 * 1024 * 1024}
 
 
 # --- get_identidad: scope de la tool memory (judgment-day PR1, W2) ------------

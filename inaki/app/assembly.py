@@ -75,7 +75,7 @@ from inaki.channels.telegram.wiring import (
     build_telegram_tools,
 )
 from inaki.config.channels import registered_channel
-from inaki.config import AgentConfig, AgentRegistry, GlobalConfig, migrate_tool_config_to_own_file
+from inaki.config import AgentConfig, AgentRegistry, GlobalConfig
 from inaki.config.home import get_inaki_home
 from inaki.config.runtime_overrides import RuntimeOverrides
 from inaki.config.wiring import build_config_tool
@@ -313,10 +313,7 @@ def assemble(
     que aplique un cambio, así que ``config`` se construye de solo lectura.
     """
     # 0. Estado compartido
-    # Antes de construir nada: ninguna base harness-global se abre (vacía) fuera de su sitio.
-    _check_keyless_dbs_location(global_config, registry)
     resolved_config_dir = config_dir or get_inaki_home() / "config"
-    migrate_tool_config_to_own_file(resolved_config_dir)
     tool_config_store = build_tool_config_store(resolved_config_dir)
     scope_registry: IScopeRegistry = InMemoryScopeRegistryAdapter()
     tracer: ITurnTracer = (
@@ -694,41 +691,6 @@ def _build_harness(
         telegram_file_repo=telegram_file_repo,
         identity=identity,
         late_relabeler=late_relabeler,
-    )
-
-
-_KEYLESS_DBS = ("background_tasks.db", "faces.db", "telegram_files.db")
-"""Bases harness-global sin ``db_filename`` propio: viven en ``app.data_dir``."""
-
-
-def _check_keyless_dbs_location(global_cfg: GlobalConfig, registry: AgentRegistry) -> None:
-    """Aborta si una base sin clave quedó junto al historial de un agente y no en ``data_dir``.
-
-    Antes colgaban de la carpeta del ``history.db`` del primer agente (2026-12,
-    ``data-dir``). Abrirlas en ``data_dir`` las crearía VACÍAS: delegaciones, caras
-    enroladas e índice de Telegram perdidos en silencio. No se mueven solas: otro
-    proceso de Inaki puede tenerlas abiertas, y seguiría escribiendo en el fichero
-    viejo. Sale con ``ConfigError`` nombrando las dos rutas.
-    """
-    data_dir = Path(global_cfg.app.data_dir)
-    old_dirs = {Path(cfg.chat_history.db_filename).parent for cfg in registry.list_all()}
-    old_dirs.discard(data_dir)
-    stranded = [
-        (old_dir / name, data_dir / name)
-        for name in _KEYLESS_DBS
-        if not (data_dir / name).exists()
-        for old_dir in sorted(old_dirs)
-        if (old_dir / name).exists()
-    ]
-    if not stranded:
-        return
-    from inaki.shared.errors import ConfigError
-
-    moves = "; ".join(f"{old} → {new}" for old, new in stranded)
-    raise ConfigError(
-        "Bases de datos fuera de app.data_dir: antes vivían junto al historial del primer "
-        "agente y ahora viven en app.data_dir. Con el daemon parado, muévelas (con sus "
-        f"ficheros -wal y -shm si existen): {moves}"
     )
 
 

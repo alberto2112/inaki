@@ -8,7 +8,6 @@ y el generador de docs lo descubren por el registro. Un canal = un paquete.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field, model_validator
@@ -273,177 +272,8 @@ def telegram_config(cfg: AgentConfig) -> TelegramChannelConfig | None:
 
 
 # ---------------------------------------------------------------------------
-# Migraciones automáticas del bloque (corren en ``ensure_user_config``)
+# Avisos sobre el YAML crudo del agente (corren al cargar su config)
 # ---------------------------------------------------------------------------
-
-# Campos de *comportamiento en grupos* que migraron de ``channels.telegram.broadcast``
-# a ``channels.telegram.groups``. El transporte TCP (port/remote/auth/emit) NO se toca.
-_GROUP_BEHAVIOR_FIELDS = ("behavior", "bot_username", "rate_limiter", "rate_limiter_window")
-
-
-def migrate_telegram_group_fields(config_dir: Path, agents_dir: Path) -> None:
-    """Migración one-shot: mueve ``behavior``/``bot_username``/``rate_limiter``/
-    ``rate_limiter_window`` de ``channels.telegram.broadcast`` a
-    ``channels.telegram.groups``.
-
-    Esos campos describen *cómo responde el bot en un grupo* (aplica con o sin
-    broadcast TCP), pero vivían en ``BroadcastConfig``, lo que obligaba a levantar
-    el transporte solo para configurarlos. Esta función reubica instalaciones previas.
-
-    Procesa ``global.yaml``, ``global.secrets.yaml`` (si sobrevive, corre antes
-    del fold) y todos los YAML de ``agents_dir`` y su ``sub-agents/`` — cada
-    campo puede vivir en cualquier capa.
-
-    ``agents_dir`` llega como parámetro porque el layout REAL lo tiene como
-    sibling de ``config/`` (``~/.inaki/agents/``), no como subcarpeta. La
-    versión original lo derivaba como ``config_dir / "agents"`` — el layout de
-    los tests — así que en instalaciones reales los ficheros de agente NUNCA se
-    migraban. Con los campos viejos ignorándose en silencio nadie lo notó;
-    desde que la config falla ruidoso (`config-falla-ruidoso`), un agente sin
-    migrar aborta el arranque, y este bug pasó de invisible a fatal.
-    Idempotente: si ``broadcast`` no tiene ninguno de los campos, no toca el archivo.
-    ``groups`` gana ante conflicto (campo presente en ambos → se descarta el de
-    ``broadcast``). Si ``broadcast`` queda vacío tras mover (solo tenía comportamiento,
-    sin transporte) se elimina el bloque. Preserva comentarios (ruamel).
-    """
-    from ruamel.yaml import YAML
-
-    yaml_rt = YAML()
-    yaml_rt.preserve_quotes = True
-
-    files = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
-    for directory in (agents_dir, agents_dir / "sub-agents"):
-        if directory.is_dir():
-            files.extend(sorted(directory.glob("*.yaml")))
-
-    for path in files:
-        if not path.exists():
-            continue
-        try:
-            with path.open("r", encoding="utf-8") as f:
-                doc = yaml_rt.load(f)
-        except OSError as exc:
-            logger.error("Migración groups: no se pudo leer %s (%s)", path, exc)
-            continue
-        if not isinstance(doc, dict) or not _move_group_fields_broadcast_to_groups(doc):
-            continue
-        try:
-            with path.open("w", encoding="utf-8") as f:
-                yaml_rt.dump(doc, f)
-        except OSError as exc:
-            logger.error("Migración groups: no se pudo escribir %s (%s)", path, exc)
-            continue
-        logger.info("Migración groups: comportamiento movido broadcast→groups en %s", path)
-
-
-def _move_group_fields_broadcast_to_groups(doc: dict) -> bool:
-    """Mueve los campos de comportamiento de ``telegram.broadcast`` a
-    ``telegram.groups`` dentro de un doc ruamel ya cargado. Devuelve ``True`` si
-    hubo cambios (in-place sobre ``doc``)."""
-    channels = doc.get("channels")
-    if not isinstance(channels, dict):
-        return False
-    telegram = channels.get("telegram")
-    if not isinstance(telegram, dict):
-        return False
-    broadcast = telegram.get("broadcast")
-    if not isinstance(broadcast, dict):
-        return False
-
-    present = [field for field in _GROUP_BEHAVIOR_FIELDS if field in broadcast]
-    if not present:
-        return False
-
-    groups = telegram.get("groups")
-    if not isinstance(groups, dict):
-        groups = {}
-        telegram["groups"] = groups
-
-    for field in present:
-        value = broadcast.pop(field)
-        # groups gana ante conflicto: solo escribimos si no estaba ya definido ahí.
-        if field not in groups:
-            groups[field] = value
-
-    # Un broadcast sin transporte (port/remote) ya no es broadcast: lo eliminamos
-    # para no disparar el validador port-XOR-remote con un bloque vacío.
-    if not broadcast:
-        del telegram["broadcast"]
-
-    return True
-
-
-# Campos de identidad que retiró el vínculo de usuarios (``inaki users``): quién habla y quién
-# es operador ya no se declara en el YAML. Son ids numéricos de Telegram, no secretos.
-_IDENTITY_FIELDS = ("allowed_user_ids", "operator_user_ids")
-
-
-def migrate_telegram_identity_fields(config_dir: Path, agents_dir: Path) -> None:
-    """Migración one-shot: quita ``allowed_user_ids`` / ``operator_user_ids`` de
-    ``channels.telegram`` en TODAS las capas.
-
-    Una clave desconocida aborta el arranque, así que dejar las listas en un YAML
-    existente lo rompería. Quién habla y quién es operador lo decide ahora el vínculo
-    de identidad: la migración NO crea usuarios (``inaki users add`` es del operador), solo
-    deja el valor viejo en el log (un INFO por fichero) para que pueda recrearlos.
-
-    Procesa ``global.yaml``, ``global.secrets.yaml`` (si sobrevive) y todos los YAML de
-    ``agents_dir`` y su ``sub-agents/``. Idempotente: sin los campos no toca el fichero
-    ni loguea. Preserva comentarios (ruamel).
-    """
-    from ruamel.yaml import YAML
-
-    yaml_rt = YAML()
-    yaml_rt.preserve_quotes = True
-
-    files = [config_dir / "global.yaml", config_dir / "global.secrets.yaml"]
-    for directory in (agents_dir, agents_dir / "sub-agents"):
-        if directory.is_dir():
-            files.extend(sorted(directory.glob("*.yaml")))
-
-    for path in files:
-        if not path.exists():
-            continue
-        try:
-            with path.open("r", encoding="utf-8") as f:
-                doc = yaml_rt.load(f)
-        except OSError as exc:
-            logger.error("Migración identidad: no se pudo leer %s (%s)", path, exc)
-            continue
-        removed = _remove_identity_fields(doc)
-        if not removed:
-            continue
-        try:
-            with path.open("w", encoding="utf-8") as f:
-                yaml_rt.dump(doc, f)
-        except OSError as exc:
-            logger.error("Migración identidad: no se pudo escribir %s (%s)", path, exc)
-            continue
-        logger.info(
-            "Migración identidad: quitados de %s %s. Ya no se leen: recreá quién habla y "
-            "quién opera con `inaki users add <id> [--operator]`.",
-            path,
-            ", ".join(f"{field}={value}" for field, value in removed.items()),
-        )
-
-
-def _remove_identity_fields(doc: object) -> dict[str, list]:
-    """Quita los campos de identidad de ``channels.telegram`` (in-place sobre un doc
-    ruamel ya cargado). Devuelve ``{field: valor}`` de lo quitado; vacío = sin cambios."""
-    if not isinstance(doc, dict):
-        return {}
-    channels = doc.get("channels")
-    telegram = channels.get("telegram") if isinstance(channels, dict) else None
-    if not isinstance(telegram, dict):
-        return {}
-    return {
-        field: list(telegram.pop(field))
-        if isinstance(telegram[field], list)
-        else telegram.pop(field)
-        for field in _IDENTITY_FIELDS
-        if field in telegram
-    }
-
 
 # Único path donde el wiring LEE el bloque de broadcast. Cualquier otro lugar
 # donde el operador lo escriba se descarta sin efecto.
@@ -553,11 +383,10 @@ def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
 
 
 def register() -> None:
-    """Registra la sección ``channels.telegram`` con sus migraciones y validaciones."""
+    """Registra la sección ``channels.telegram`` con sus validaciones."""
     register_channel(
         "telegram",
         TelegramChannelConfig,
-        migrations=(migrate_telegram_group_fields, migrate_telegram_identity_fields),
         validate_raw=warn_stray_broadcast,
         validate_agents=validate_uniqueness,
     )

@@ -504,10 +504,8 @@ async def test_load_state_filters_non_positive_ttls(history_store):
 
     import aiosqlite
 
+    await history_store.load_state("agent1")  # crea el schema
     async with aiosqlite.connect(history_store._db_path) as conn:
-        await conn.execute(
-            "CREATE TABLE IF NOT EXISTS agent_state (agent_id TEXT PRIMARY KEY, state_json TEXT NOT NULL)"
-        )
         payload = json.dumps(
             {
                 "sticky_skills": {"valid": 2, "zero": 0, "negative": -1, "bad": "x"},
@@ -515,7 +513,8 @@ async def test_load_state_filters_non_positive_ttls(history_store):
             }
         )
         await conn.execute(
-            "INSERT OR REPLACE INTO agent_state VALUES (?, ?)",
+            "INSERT OR REPLACE INTO agent_state (agent_id, state_json, updated_at) "
+            "VALUES (?, ?, '2026-01-01T00:00:00+00:00')",
             ("agent1", payload),
         )
         await conn.commit()
@@ -528,12 +527,11 @@ async def test_load_state_with_corrupt_json_returns_empty(history_store):
     """JSON inválido no debe crashear el load — retorna estado vacío y loguea."""
     import aiosqlite
 
+    await history_store.load_state("agent1")  # crea el schema
     async with aiosqlite.connect(history_store._db_path) as conn:
         await conn.execute(
-            "CREATE TABLE IF NOT EXISTS agent_state (agent_id TEXT PRIMARY KEY, state_json TEXT NOT NULL)"
-        )
-        await conn.execute(
-            "INSERT OR REPLACE INTO agent_state VALUES (?, ?)",
+            "INSERT OR REPLACE INTO agent_state (agent_id, state_json, updated_at) "
+            "VALUES (?, ?, '2026-01-01T00:00:00+00:00')",
             ("agent1", "{not valid json"),
         )
         await conn.commit()
@@ -744,37 +742,6 @@ async def test_search_hides_tool_by_default_but_includes_it_with_role(history_st
     # Pidiendo role='tool' explícito: sí aparece.
     only_tools = await history_store.search("agent1", role="tool")
     assert only_tools and all(m.role == Role.TOOL for m in only_tools)
-
-
-async def test_migration_adds_columns_to_legacy_db(tmp_path):
-    """Una DB con el schema viejo (sin tool_calls/tool_call_id) se migra en caliente
-    al abrirla, sin perder las filas existentes."""
-    import aiosqlite
-
-    db_path = str(tmp_path / "legacy.db")
-    async with aiosqlite.connect(db_path) as conn:
-        await conn.execute(
-            "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, "
-            "role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, "
-            "infused INTEGER NOT NULL DEFAULT 0, channel TEXT NOT NULL DEFAULT '', "
-            "chat_id TEXT NOT NULL DEFAULT '')"
-        )
-        await conn.execute(
-            "INSERT INTO history (agent_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-            ("agent1", "user", "mensaje viejo", "2026-01-01T00:00:00+00:00"),
-        )
-        await conn.commit()
-
-    store = SQLiteHistoryStore(HistoryStoreSettings(db_filename=db_path))
-    # La fila vieja sigue accesible (tool_calls/tool_call_id = None).
-    msgs = await store.load("agent1")
-    assert [m.content for m in msgs] == ["mensaje viejo"]
-    assert msgs[0].tool_calls is None
-    assert msgs[0].origin is None
-    # Y ahora se puede persistir un grupo de tools sobre la DB migrada.
-    await _seed_tool_group(store)
-    msgs2 = await store.load("agent1")
-    assert any(m.role == Role.TOOL for m in msgs2)
 
 
 # ---------------------------------------------------------------------------

@@ -42,7 +42,7 @@ class FacesConfig(_ConfigBaseModel):
     ``private`` = solo en chats privados: ahí anota la foto numerando las caras
     desconocidas o ambiguas y ofrece enrolarlas. ``none`` = nunca lo ofrece (la
     foto se sigue analizando y las caras conocidas se siguen nombrando).
-    Hasta 2026-10 era ``photos.enrollment_chats``; el arranque lo migra solo."""
+    Hasta 2026-10 era ``photos.enrollment_chats``."""
 
     match_threshold: float = 0.55
     """Score mínimo de similitud coseno para considerar una cara como MATCHED."""

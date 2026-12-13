@@ -14,7 +14,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from inaki.config.home import get_inaki_home
 from inaki.observability import is_debug_enabled, setup_logging
 
 if TYPE_CHECKING:
@@ -178,12 +177,6 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     # loop de reload (que reconstruye todo lo demás). El arranque y cada re-bootstrap
     # reciben este mismo objeto; si el proceso muere, muere con él (nada va a disco).
     overrides = RuntimeOverrides()
-
-    # Los datos guardados con el nombre viejo del canal (``android``) pasan a ``gateway``
-    # ANTES de abrir ningún store. Una vez por proceso: el reload no lo repite.
-    from inaki.app.gateway_channel_migration import migrate_android_channel_to_gateway
-
-    migrate_android_channel_to_gateway(global_config, registry.list_all(), get_inaki_home())
 
     with config_boundary(str(config_dir)):
         initial = assemble(global_config, registry, config_dir=config_dir, overrides=overrides)

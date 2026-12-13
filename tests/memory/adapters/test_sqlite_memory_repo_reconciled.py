@@ -4,17 +4,14 @@ Tests del flag ``reconciled`` y los métodos ``load_unreconciled`` /
 
 Usan SQLite real en disco temporal (sqlite-vec cargado por el adapter), no mocks.
 Cubren el contrato del port: filtrado por reconciled+deleted, filtrado por scope,
-granularidad de mark_reconciled, no-op con lista vacía, y migración en caliente
-sobre una DB legacy sin la columna.
+granularidad de mark_reconciled, no-op con lista vacía, y schema idempotente.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import aiosqlite
 import pytest
-import sqlite_vec
 
 from inaki.kernel.domain.memory import MemoryEntry
 from inaki.memory.adapters.sqlite_memory_repo import SQLiteMemoryRepository
@@ -277,63 +274,11 @@ async def test_entry_reconciled_true_after_mark(repo):
 
 
 # ---------------------------------------------------------------------------
-# Migración en caliente: DB legacy sin columna reconciled
+# Schema: crear sobre una base existente es idempotente
 # ---------------------------------------------------------------------------
 
 
-async def test_hot_migration_adds_reconciled_column(tmp_path):
-    """Una DB creada sin la columna ``reconciled`` se migra automáticamente al primer uso."""
-    db_path = str(tmp_path / "legacy.db")
-
-    # Crear una DB legacy manualmente: tabla memories sin columna reconciled
-    async with aiosqlite.connect(db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        await conn.enable_load_extension(True)
-        await conn.load_extension(sqlite_vec.loadable_path())
-        await conn.enable_load_extension(False)
-        await conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS memories (
-                id         TEXT PRIMARY KEY,
-                content    TEXT NOT NULL,
-                relevance  REAL NOT NULL,
-                tags       TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                agent_id   TEXT,
-                channel    TEXT,
-                chat_id    TEXT,
-                deleted    INTEGER NOT NULL DEFAULT 0
-            )
-            """
-        )
-        await conn.execute(
-            """
-            CREATE VIRTUAL TABLE IF NOT EXISTS memory_embeddings USING vec0(
-                id        TEXT PRIMARY KEY,
-                embedding FLOAT[384]
-            )
-            """
-        )
-        # Insertar una fila legacy (sin reconciled)
-        await conn.execute(
-            "INSERT INTO memories (id, content, relevance, tags, created_at, agent_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            ("legacy-id", "recuerdo viejo", 0.7, "[]", "2025-01-01T00:00:00", "agente"),
-        )
-        await conn.commit()
-
-    # Ahora instanciamos el repo apuntando a la DB legacy
-    new_repo = SQLiteMemoryRepository(db_path=db_path, embedder=_FakeEmbedder())
-
-    # La primera operación debe disparar la migración sin errores
-    pending = await new_repo.load_unreconciled("agente")
-
-    # La fila legacy aparece como no reconciliada (DEFAULT 0 aplicado por ALTER TABLE)
-    assert any(e.id == "legacy-id" for e in pending)
-    assert all(e.reconciled is False for e in pending)
-
-
-async def test_hot_migration_is_idempotent(tmp_path):
+async def test_ensure_schema_is_idempotent(tmp_path):
     """Llamar _ensure_schema dos veces no falla aunque la columna ya exista."""
     db_path = str(tmp_path / "idem.db")
     repo = SQLiteMemoryRepository(db_path=db_path, embedder=_FakeEmbedder())

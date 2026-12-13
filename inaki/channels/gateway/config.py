@@ -10,8 +10,6 @@ desde una app cliente.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
-from typing import Any
 
 from pydantic import ConfigDict, Field
 
@@ -19,9 +17,6 @@ from inaki.config.channels import register_channel
 from inaki.config.schema._base import DataPath, RuntimePath, _ConfigBaseModel
 
 logger = logging.getLogger(__name__)
-
-OLD_NAME = "android"
-"""Nombre del canal hasta 2026-12 (nota ``canal-gateway`` en ``migraciones.md``)."""
 
 
 class GatewayAgentConfig(_ConfigBaseModel):
@@ -115,154 +110,10 @@ class GatewayListenerConfig(_ConfigBaseModel):
     hash."""
 
 
-def migrate_android_to_gateway_keys(config_dir: Path, agents_dir: Path) -> None:
-    """Migración one-shot: ``channels.android`` → ``channels.gateway`` y
-    ``listeners.android`` → ``listeners.gateway``.
-
-    El canal se llamaba ``android`` aunque su API sirve a cualquier app cliente
-    (2026-12, ``canal-gateway``). Como una clave desconocida aborta el arranque, la
-    migración renombra las claves en ``global.yaml`` (``channels`` y ``listeners``) y en
-    el ``config.yaml`` de cada carpeta de ``agents/main/`` y ``agents/sub/``. También
-    cambia el nombre donde la config lo guarda como VALOR: la lista
-    ``memories.consolidation.channels_infused`` y ``scheduler.channel_fallback`` (la clave
-    de ``overrides`` y los destinos ``android:<x>``). El bloque conserva su lugar, su
-    contenido y sus comentarios (ruamel). Si un mapa tiene los dos
-    nombres, no adivina: deja el fichero intacto y loguea un ERROR (el arranque falla
-    después por la clave desconocida). Idempotente: sin la clave vieja no toca el fichero.
-    """
-    from ruamel.yaml import YAML
-
-    from inaki.config.loader import (
-        CONFIG_FILENAME,
-        MAIN_DIRNAME,
-        SUB_DIRNAME,
-        list_agent_dirs,
-    )
-
-    yaml_rt = YAML()
-    yaml_rt.preserve_quotes = True
-    yaml_rt.width = 4096
-
-    layers: list[tuple[Path, tuple[str, ...]]] = [
-        (config_dir / "global.yaml", ("channels", "listeners"))
-    ]
-    for directory in (agents_dir / MAIN_DIRNAME, agents_dir / SUB_DIRNAME):
-        layers.extend(
-            (folder / CONFIG_FILENAME, ("channels",)) for folder in list_agent_dirs(directory)
-        )
-    for path, sections in layers:
-        _migrate_keys(yaml_rt, path, sections)
-
-
-def _migrate_keys(yaml_rt: Any, path: Path, sections: tuple[str, ...]) -> None:
-    if not path.exists():
-        return
-    try:
-        data = yaml_rt.load(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        logger.error("Migración canal gateway: no se pudo leer %s (%s)", path, exc)
-        return
-    if not isinstance(data, dict):
-        return
-    mappings = {
-        section: data[section]
-        for section in sections
-        if isinstance(data.get(section), dict) and OLD_NAME in data[section]
-    }
-    infused = _channels_infused(data)
-    fallback = _channel_fallback(data)
-    if not mappings and infused is None and fallback is None:
-        return
-    conflicts = [s for s, mapping in mappings.items() if "gateway" in mapping]
-    overrides = fallback.get("overrides") if fallback is not None else None
-    if isinstance(overrides, dict) and OLD_NAME in overrides and "gateway" in overrides:
-        conflicts.append("scheduler.channel_fallback.overrides")
-        mappings["scheduler.channel_fallback.overrides"] = overrides
-    if conflicts:
-        logger.error(
-            "Migración canal gateway: %s tiene a la vez %s. Dejá solo '%s.gateway' "
-            "con el contenido que corresponda.",
-            path,
-            ", ".join(f"{s}.{OLD_NAME} y {s}.gateway" for s in conflicts),
-            conflicts[0],
-        )
-        return
-    changes = [f"{s}.{OLD_NAME} → {s}.gateway" for s in mappings]
-    for mapping in mappings.values():
-        _rename_key(mapping, OLD_NAME, "gateway")
-    if infused is not None:
-        for i, channel in enumerate(infused):
-            if channel == OLD_NAME:
-                infused[i] = "gateway"
-        changes.append(f"'{OLD_NAME}' → 'gateway' en memories.consolidation.channels_infused")
-    if fallback is not None:
-        _migrate_fallback(fallback)
-        changes.append(f"'{OLD_NAME}' → 'gateway' en scheduler.channel_fallback")
-    try:
-        with path.open("w", encoding="utf-8") as fh:
-            yaml_rt.dump(data, fh)
-    except OSError as exc:
-        logger.error("Migración canal gateway: no se pudo escribir %s (%s)", path, exc)
-        return
-    logger.info("Migración canal gateway: %s renombrado en %s.", ", ".join(changes), path)
-
-
-def _channel_fallback(data: dict) -> Any:
-    """``scheduler.channel_fallback`` (solo del global) si nombra el canal viejo: como
-    clave de ``overrides`` o como prefijo ``android:`` de un destino."""
-    scheduler = data.get("scheduler")
-    fallback = scheduler.get("channel_fallback") if isinstance(scheduler, dict) else None
-    if not isinstance(fallback, dict):
-        return None
-    overrides = fallback.get("overrides")
-    targets = [fallback.get("default")]
-    if isinstance(overrides, dict):
-        if OLD_NAME in overrides:
-            return fallback
-        targets.extend(overrides.values())
-    old = any(isinstance(d, str) and d.startswith(f"{OLD_NAME}:") for d in targets)
-    return fallback if old else None
-
-
-def _migrate_fallback(fallback: Any) -> None:
-    prefix = f"{OLD_NAME}:"
-    default = fallback.get("default")
-    if isinstance(default, str) and default.startswith(prefix):
-        fallback["default"] = "gateway:" + default[len(prefix) :]
-    overrides = fallback.get("overrides")
-    if not isinstance(overrides, dict):
-        return
-    for key, target in list(overrides.items()):
-        if isinstance(target, str) and target.startswith(prefix):
-            overrides[key] = "gateway:" + target[len(prefix) :]
-    if OLD_NAME in overrides:
-        _rename_key(overrides, OLD_NAME, "gateway")
-
-
-def _channels_infused(data: dict) -> Any:
-    """La lista ``memories.consolidation.channels_infused`` si nombra el canal viejo."""
-    memories = data.get("memories")
-    consolidation = memories.get("consolidation") if isinstance(memories, dict) else None
-    items = consolidation.get("channels_infused") if isinstance(consolidation, dict) else None
-    return items if isinstance(items, list) and OLD_NAME in items else None
-
-
-def _rename_key(mapping: Any, old: str, new_value: str) -> None:
-    """Renombra ``viejo`` a ``nuevo`` en su misma posición, con su comentario."""
-    position = list(mapping).index(old)
-    value = mapping[old]
-    comment = mapping.ca.items.pop(old, None) if hasattr(mapping, "ca") else None
-    del mapping[old]
-    mapping.insert(position, new_value, value)
-    if comment is not None:
-        mapping.ca.items[new_value] = comment
-
-
 def register() -> None:
     """Registra ``channels.gateway`` y ``listeners.gateway`` en el módulo de config."""
     register_channel(
         "gateway",
         GatewayAgentConfig,
         global_model=GatewayListenerConfig,
-        migrations=(migrate_android_to_gateway_keys,),
     )

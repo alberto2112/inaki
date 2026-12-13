@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 
 import pytest
 
@@ -124,19 +123,3 @@ async def test_trim_purges_output_with_its_row(store):
     await store.trim("agent1", keep_last=2)
 
     assert await store.get_tool_output("agent1", "abc123") is None
-
-
-async def test_migrates_db_without_the_new_columns(tmp_path):
-    db = tmp_path / "vieja.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute(
-            "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL,"
-            " role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL,"
-            " infused INTEGER NOT NULL DEFAULT 0, channel TEXT NOT NULL DEFAULT '',"
-            " chat_id TEXT NOT NULL DEFAULT '', tool_calls TEXT, tool_call_id TEXT)"
-        )
-    store = SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(db)))
-
-    await _archive(store, "agent1", "abc123", "completo")
-
-    assert await store.get_tool_output("agent1", "abc123") == "completo"

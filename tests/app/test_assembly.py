@@ -193,7 +193,7 @@ def test_flag_without_delegation_enabled_gives_no_workdir(
     assert harness.background_queue._workdirs.has_workdir("dev") is False  # type: ignore[union-attr]
 
 
-# --- bases harness-global sin clave propia en ``app.data_dir`` (data-dir, S5) -----------------
+# --- bases harness-global sin clave propia en ``app.data_dir`` (data-dir) ---------------------
 
 
 def _store_path(harness: HarnessRuntime) -> Path:
@@ -209,37 +209,6 @@ def _agent_with_history_in(directory: str, agent_id: str = "dev") -> object:
 
     history = ChatHistoryConfig(db_filename=f"{directory}/h.db")
     return agent_cfg(agent_id).model_copy(update={"chat_history": history})
-
-
-@pytest.mark.parametrize("filename", ["background_tasks.db", "faces.db", "telegram_files.db"])
-def test_keyless_db_left_next_to_an_agent_history_aborts(
-    home: Path, fake_edges: AsyncMock, filename: str
-) -> None:
-    """Antes vivían junto al historial del primer agente. Si siguen ahí y no en
-    ``data_dir``, crearlas vacías perdería delegaciones, caras o el índice de Telegram."""
-    from inaki.shared.errors import ConfigError
-
-    (home / "mem").mkdir()
-    (home / "mem" / filename).write_bytes(b"old")
-
-    with pytest.raises(ConfigError) as exc_info:
-        _assemble(home, _agent_with_history_in("../mem"))
-
-    message = str(exc_info.value)
-    assert str(home / "mem" / filename) in message
-    assert str(home / "data" / filename) in message
-    assert not (home / "data" / filename).exists()
-
-
-def test_keyless_db_already_in_data_dir_wins(home: Path, fake_edges: AsyncMock) -> None:
-    """Con la base ya en ``data_dir``, una copia vieja junto al historial no bloquea."""
-    (home / "mem").mkdir()
-    (home / "mem" / "faces.db").write_bytes(b"old")
-    (home / "data" / "faces.db").write_bytes(b"new")
-
-    harness = _assemble(home, _agent_with_history_in("../mem"))
-
-    assert _store_path(harness) == home / "data" / "background_tasks.db"
 
 
 def test_keyless_dbs_follow_data_dir_not_the_first_agent(home: Path, fake_edges: AsyncMock) -> None:

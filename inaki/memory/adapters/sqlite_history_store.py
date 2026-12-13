@@ -177,64 +177,13 @@ class SQLiteHistoryStore(IHistoryStore):
 
     async def _ensure_schema(self, conn: aiosqlite.Connection) -> None:
         await conn.execute(_CREATE_TABLE)
-        await self._ensure_history_columns(conn)
         await conn.execute(_CREATE_INDEX)
         await conn.execute(_CREATE_INFUSED_INDEX)
         await conn.execute(_CREATE_CHANNEL_CHAT_INDEX)
         await conn.execute(_CREATE_FULL_REF_INDEX)
-        await self._ensure_agent_state_schema(conn)
+        await conn.execute(_CREATE_STATE_TABLE)
         await conn.execute(_CREATE_IDENTITY_TABLE)
         await conn.commit()
-
-    async def _ensure_history_columns(self, conn: aiosqlite.Connection) -> None:
-        """Migra en caliente la tabla ``history`` agregando las columnas del feature
-        persist-tool-calls (``tool_calls``, ``tool_call_id``) y las del output
-        completo archivado (``full_ref``, ``full_content``) si faltan.
-
-        Idempotente: detecta las columnas existentes vía ``PRAGMA table_info`` y
-        solo aplica el ``ALTER TABLE ADD COLUMN`` de las que falten. Las DBs
-        creadas por ``_CREATE_TABLE`` ya las traen; solo las viejas necesitan el
-        ALTER. Las filas preexistentes quedan con ``NULL`` (mensajes de texto).
-        """
-        rows = await conn.execute_fetchall("PRAGMA table_info(history)")
-        existing = {r["name"] for r in rows}
-        for column in ("tool_calls", "tool_call_id", "full_ref", "full_content", "origin"):
-            if column not in existing:
-                await conn.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
-                logger.info("Migración history: columna '%s' agregada", column)
-
-    async def _ensure_agent_state_schema(self, conn: aiosqlite.Connection) -> None:
-        """Crea o migra la tabla agent_state al schema scoped por (channel, chat_id).
-
-        Detecta la versión legacy (PK = agent_id solo, sin columnas channel/chat_id)
-        y la migra en caliente sin pérdida de datos — el estado existente se preserva
-        como scope (agent_id, '', '') para mantener compatibilidad.
-        """
-        rows = await conn.execute_fetchall("PRAGMA table_info(agent_state)")
-        column_names = {r["name"] for r in rows}
-
-        if not rows:
-            # Tabla no existe aún → CREATE la nueva directamente.
-            await conn.execute(_CREATE_STATE_TABLE)
-            return
-
-        if "channel" in column_names:
-            # Ya tiene el schema nuevo, nada que hacer.
-            return
-
-        # Schema legacy detectado: migrar preservando los registros existentes.
-        logger.info("Migrando agent_state al schema scoped (channel, chat_id, updated_at)…")
-        await conn.execute("ALTER TABLE agent_state RENAME TO agent_state_legacy")
-        await conn.execute(_CREATE_STATE_TABLE)
-        await conn.execute(
-            """
-            INSERT OR IGNORE INTO agent_state (agent_id, channel, chat_id, state_json, updated_at)
-            SELECT agent_id, '', '', state_json, datetime('now')
-            FROM agent_state_legacy
-            """
-        )
-        await conn.execute("DROP TABLE agent_state_legacy")
-        logger.info("Migración agent_state completada.")
 
     async def append(
         self,

@@ -57,10 +57,8 @@ datos de la instancia. De él cuelgan:
   segundo plano), `faces.db` (caras enroladas) y `telegram_files.db` (índice de
   ficheros de Telegram). Ninguna depende de la config de un agente.
 
-Cambiar `data_dir` **no mueve ficheros**: se mueven a mano con el daemon parado. Si
-`background_tasks.db`, `faces.db` o `telegram_files.db` quedan en la carpeta del
-historial de un agente y no en `data_dir`, el arranque aborta (exit 78) nombrando las
-dos rutas en vez de crearlas vacías.
+Cambiar `data_dir` **no mueve ficheros**: se mueven a mano con el daemon parado. Una
+base que no está donde la config la busca se crea vacía.
 
 `embedding.cache_filename`, `scheduler.fallback_log_filename`, `listeners.gateway.tls_dir`
 y `knowledge.db_dirname` no son bases de la instancia y siguen relativos al home.

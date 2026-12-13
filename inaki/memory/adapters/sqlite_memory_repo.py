@@ -85,25 +85,8 @@ class SQLiteMemoryRepository(IMemoryRepository):
         await conn.execute(_CREATE_MEMORIES)
         await conn.execute(_CREATE_SCOPE_INDEX)
         await conn.execute(_CREATE_EMBEDDINGS)
-        await self._migrate_reconciled_column(conn)
         await conn.execute(_CREATE_RECONCILED_INDEX)
         await conn.commit()
-
-    async def _migrate_reconciled_column(self, conn: aiosqlite.Connection) -> None:
-        """Migración en caliente idempotente: agrega columna ``reconciled`` si no existe.
-
-        Las DBs creadas antes de la introducción del flag ``reconciled`` no tienen
-        la columna. Detectamos su ausencia consultando ``PRAGMA table_info`` y
-        ejecutamos ``ALTER TABLE`` solo si hace falta — idempotente, seguro de
-        correr en cada arranque.
-        """
-        rows = await conn.execute_fetchall("PRAGMA table_info(memories)")
-        columns = {row["name"] for row in rows}
-        if "reconciled" not in columns:
-            await conn.execute(
-                "ALTER TABLE memories ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0"
-            )
-            logger.info("Migración aplicada: columna 'reconciled' agregada a memories")
 
     async def store(self, entry: MemoryEntry) -> None:
         async with self._conn() as conn:

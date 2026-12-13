@@ -62,7 +62,7 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
    contrato del kernel (`inaki/kernel/ports/channel_port.py`: `IChannel` + `IChannelOutbound`)
    y REGISTRA su sección de config con `registrar_canal(...)` (`inaki/config/channels.py`)
    desde `inaki/channels/__init__.py`. El módulo config no conoce ningún canal: el loader
-   (validación y migraciones), la introspección y `config-reference.md` leen el registro. **Antipatrón**: que cada canal implemente pasarelas de los CLI — es una
+   (validación), la introspección y `config-reference.md` leen el registro. **Antipatrón**: que cada canal implemente pasarelas de los CLI — es una
    explosión N×M. Excepción CERRADA: los slash commands de Telegram son el panel del
    OPERADOR (admin-only, deterministas, sin LLM); extender uno existente es aceptable,
    crear uno nuevo para una capacidad nueva NO, y **NUNCA replicarlos en un canal nuevo**.

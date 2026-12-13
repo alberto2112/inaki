@@ -50,14 +50,5 @@ Sin credenciales la tool igual se registra; el LLM recibe un error
 Consumidores actuales: `web_search` (builtin), `exchange_calendar`/`exchange_mail`,
 `fal_music`, `replicate_music` (ext).
 
-## Migración desde versiones previas
-
-Builds anteriores guardaban `tool_config:` dentro del legacy
-`global.secrets.yaml`. Al primer arranque el daemon mueve ese bloque a
-`config/tool_config.yaml` automáticamente (`migrate_tool_config_to_own_file`),
-antes de que el sidecar de secrets se pliegue sobre `global.yaml`, así el bloque
-nunca aterriza en la capa principal. `secret.key` no cambia, así que los valores
-cifrados (`enc:`) siguen desencriptando — no hace falta reconfigurar nada.
-
 > **NUNCA** crees un YAML de config propio por tool: el store compartido por
 > namespace ya existe. → `tool-config-protocol` en [`migraciones.md`](migraciones.md)

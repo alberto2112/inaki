@@ -24,8 +24,7 @@ class TranscriptionConfig(_ConfigBaseModel):
     agente: el global puede declarar el provider y cada agente encenderlo o apagarlo.
     No tiene que ver con que el agente hable.
 
-    Antes se decidía por canal con ``channels.<canal>.voice_enabled``; una migración
-    lo trae acá al arrancar."""
+    Antes se decidía por canal con ``channels.<canal>.voice_enabled``."""
 
     provider: str = "groq"
     """KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat)."""

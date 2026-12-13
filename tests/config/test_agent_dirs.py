@@ -142,21 +142,6 @@ def test_same_id_in_main_and_sub_is_error(tmp_path: Path) -> None:
 
 
 # S7: el layout viejo no arranca en silencio.
-def test_old_agent_yaml_aborts_naming_the_new_path(tmp_path: Path) -> None:
-    (tmp_path / "inaki.yaml").write_text("id: inaki\n", encoding="utf-8")
-
-    with pytest.raises(ConfigError, match="main/inaki"):
-        AgentRegistry(tmp_path, _GLOBAL_RAW)
-
-
-def test_old_sub_agents_folder_aborts(tmp_path: Path) -> None:
-    (tmp_path / "sub-agents").mkdir()
-    (tmp_path / "sub-agents" / "x.yaml").write_text("id: x\n", encoding="utf-8")
-
-    with pytest.raises(ConfigError, match="sub/"):
-        AgentRegistry(tmp_path, _GLOBAL_RAW)
-
-
 def test_hidden_folders_are_ignored(tmp_path: Path) -> None:
     write_agent(tmp_path, "dev", {"system_prompt": "x"})
     (tmp_path / "main" / ".cache").mkdir()

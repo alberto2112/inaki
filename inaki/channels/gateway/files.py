@@ -16,7 +16,6 @@ import mimetypes
 import os
 import re
 import secrets
-import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -186,9 +185,6 @@ def _row(f: Any) -> File:
     )
 
 
-_ADDED_COLUMNS = ("mensaje_id", "ancho", "alto")
-"""Columnas posteriores al esquema original, todas nullable: ``ensure_schema`` las agrega."""
-
 _COLUMNS = (
     "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
     "mensaje_id, ancho, alto"
@@ -216,19 +212,6 @@ class SqliteFiles:
         async with self._connect() as db:
             for statement in _SCHEMA:
                 await db.execute(statement)
-            # Una ``gateway.db`` anterior a una columna no la trae: se agrega NULL y las filas
-            # existentes se conservan (``ancho``/``alto`` desconocidos = ausentes en el JSON).
-            async with db.execute("PRAGMA table_info(ficheros)") as cur:
-                columns = {str(row[1]) for row in await cur.fetchall()}
-            for column in _ADDED_COLUMNS:
-                if column not in columns:
-                    try:
-                        await db.execute(f"ALTER TABLE ficheros ADD COLUMN {column} INTEGER")
-                    except sqlite3.OperationalError as exc:
-                        # Otra instancia sobre la misma base la agregó entre el chequeo y el
-                        # ALTER: ya está, que es lo que se quería. Cualquier otro error sube.
-                        if "duplicate column name" not in str(exc).lower():
-                            raise
             await db.commit()
         self._schema_ready = True
 

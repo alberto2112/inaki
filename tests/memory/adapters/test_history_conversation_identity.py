@@ -67,19 +67,12 @@ async def test_clear_does_not_delete_identity(store):
     assert await store.load_identity("ag", "telegram", "123") == IdentityScope("user", "alberto")
 
 
-async def test_schema_idempotent_on_old_db(db_path):
-    # DB preexistente: solo `history`, sin conversation_identity.
+async def test_schema_creates_conversation_identity_on_an_existing_db(db_path):
+    # DB preexistente con historial pero sin la tabla conversation_identity.
+    seed = SQLiteHistoryStore(HistoryStoreSettings(db_filename=db_path))
+    await seed.append("ag", Message(role=Role.USER, content="viejo"))
     with sqlite3.connect(db_path) as c:
-        c.execute(
-            "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL,"
-            " role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL,"
-            " infused INTEGER NOT NULL DEFAULT 0, channel TEXT NOT NULL DEFAULT '',"
-            " chat_id TEXT NOT NULL DEFAULT '')"
-        )
-        c.execute(
-            "INSERT INTO history (agent_id, role, content, created_at) "
-            "VALUES ('ag', 'user', 'viejo', '2026-01-01T00:00:00+00:00')"
-        )
+        c.execute("DROP TABLE conversation_identity")
 
     store = SQLiteHistoryStore(HistoryStoreSettings(db_filename=db_path))
     assert await store.load_identity("ag", "telegram", "123") is None

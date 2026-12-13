@@ -237,7 +237,7 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    resto con sus tools. **Nada de capacidades en el canal** (regla THIN, arriba).
 3. **Tu sección de config** vive en `<canal>/config.py` como modelo Pydantic con
    docstrings (de ahí salen `config-reference.md` y la ayuda de `inaki config web`), y se
-   registra con `registrar_canal(nombre, modelo, migraciones=..., validar_raw=...,
+   registra con `registrar_canal(nombre, modelo, validar_raw=...,
    validar_agentes=...)` de `inaki/config/channels.py`, llamado desde
    `inaki/channels/__init__.py::register_installed_channels()`. El módulo config no conoce
    ningún canal: lee el registro.

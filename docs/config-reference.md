@@ -773,7 +773,7 @@ Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el age
 
 **`enabled`** — Si el agente transcribe los audios que le llegan por cualquier canal (notas de voz, audios, video notes). Apagado por defecto, como cualquier capacidad que manda datos a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por agente: el global puede declarar el provider y cada agente encenderlo o apagarlo. No tiene que ver con que el agente hable.
 
-Antes se decidía por canal con ``channels.<canal>.voice_enabled``; una migración lo trae acá al arrancar.
+Antes se decidía por canal con ``channels.<canal>.voice_enabled``.
 
 **`provider`** — KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
 
@@ -897,7 +897,7 @@ DECLARATIVO: al haber una sola opción, ningún componente lo lee — el adapter
 
 **`enrollment_chats`** — Tipos de chat donde el agente ofrece registrar las caras que no reconoce.
 
-``private`` = solo en chats privados: ahí anota la foto numerando las caras desconocidas o ambiguas y ofrece enrolarlas. ``none`` = nunca lo ofrece (la foto se sigue analizando y las caras conocidas se siguen nombrando). Hasta 2026-10 era ``photos.enrollment_chats``; el arranque lo migra solo.
+``private`` = solo en chats privados: ahí anota la foto numerando las caras desconocidas o ambiguas y ofrece enrolarlas. ``none`` = nunca lo ofrece (la foto se sigue analizando y las caras conocidas se siguen nombrando). Hasta 2026-10 era ``photos.enrollment_chats``.
 
 **`match_threshold`** — Score mínimo de similitud coseno para considerar una cara como MATCHED.
 

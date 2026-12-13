@@ -62,8 +62,7 @@ exhausted or the LLM stops calling tools.
 inaki (cli.py → app)
 │
 ├── _resolve_dirs() → ensure_user_config(config_dir, agents_dir)
-│   └── bootstrap + one-shot migrations (idempotent): tool_config → own file,
-│       telegram group fields, *.secrets.yaml folded into their main layer
+│   └── idempotent bootstrap: creates agents/{main,sub}/ and the initial global.yaml (600)
 │
 ├── _bootstrap(config_dir, agents_dir)
 │   ├── load_global_config(config_dir)
@@ -305,8 +304,7 @@ with `infused=1` it was already processed in a previous run. The UC filters by
 `infused=0` (`load_uninfused`) when loading, and marks all as `infused=1`
 after persisting memories. Messages that survive the trim
 (`keep_last`) end up with `infused=1`, preventing duplicates in the next
-consolidation. Pre-existing DBs are migrated automatically via `ALTER TABLE
-ADD COLUMN` + `UPDATE ... SET infused = 1` on the first `_ensure_schema`.
+consolidation.
 
 **Trim (after successful consolidation):**
 ```sql

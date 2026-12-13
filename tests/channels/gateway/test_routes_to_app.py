@@ -6,7 +6,6 @@ se guarda al escribir el mensaje, así que dos subidas de los mismos bytes son d
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -201,35 +200,6 @@ async def test_without_attachments_history_comes_out_as_before(e: Env) -> None:
     messages = await _page(e, sid)
     assert [m["content"] for m in messages if m["role"] == "user"] == ["hola /tmp/x.pdf"]
     assert all("adjuntos" not in m for m in messages)
-
-
-async def test_older_gateway_db_gains_message_id_column_without_losing_rows(
-    tmp_path: Path,
-) -> None:
-    import sqlite3
-
-    from inaki.channels.gateway.files import SqliteFiles
-
-    db = tmp_path / "gateway.db"
-    with_ = sqlite3.connect(db)
-    with_.execute(
-        "CREATE TABLE ficheros (file_id TEXT PRIMARY KEY, usuario_id TEXT NOT NULL, "
-        "session_id TEXT, agent_id TEXT NOT NULL, ruta TEXT NOT NULL, nombre TEXT NOT NULL, "
-        "mime TEXT NOT NULL, sha256 TEXT NOT NULL, tamano INTEGER NOT NULL, creado TEXT NOT NULL)"
-    )
-    with_.execute(
-        "INSERT INTO ficheros VALUES ('f1', 'marta', 's1', 'dev', '/ws/a.pdf', 'a.pdf', "
-        "'application/pdf', 'x', 3, '2026-01-01T00:00:00+00:00')"
-    )
-    with_.commit()
-    with_.close()
-
-    files = SqliteFiles(db)
-    await files.ensure_schema()
-    await SqliteFiles(db).ensure_schema()  # idempotente
-
-    row = await files.get("f1")
-    assert row is not None and row.message_id is None and row.path == "/ws/a.pdf"
 
 
 async def test_files_without_known_association_fall_back_by_path_one_per_message(

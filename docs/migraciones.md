@@ -83,6 +83,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`migraciones-retiradas`](#migraciones-retiradas) | Una instalación anterior a 2026-12-13 que no arrancó nunca con la versión que la migraba deja de convertirse sola: una clave vieja del YAML aborta como clave desconocida, una base en su sitio viejo se crea vacía y una base SQLite con el schema viejo falla al usarse. Antes, arrancar una vez con la versión anterior (commit `2441865`) |
 | [`busqueda-de-memoria-por-scope`](#busqueda-de-memoria-por-scope) | El agente deja de ver, en un grupo o con otra persona, los recuerdos de las demás conversaciones: la búsqueda de la tool `memory` y los recuerdos que entran solos al prompt se limitan al agente y a la conversación. El operador pide los de todas con `search_all`/`list_all`. `update`/`delete` rechazan ids de otro agente |
 | [`scope-de-historial-por-canal`](#scope-de-historial-por-canal) | Un `agent_send` con `output_channel` persiste su turno en el scope que dice el canal destino (en `gateway`, la sesión) y lo persiste también en una corrida manual (`scheduler run`). Las sesiones del gateway dejan de recibir avisos y no leídos de mensajes que no se podían leer |
 | [`identificadores-en-ingles`](#identificadores-en-ingles) | Las trazas de `inaki --debug daemon` (`<home>/debug/turns/`) llaman `is_operator` al campo que se llamaba `es_operador`. Las extensiones que importen nombres internos de `inaki.*` en español los encuentran en inglés (p. ej. `Rol` → `UserRole`) |
@@ -163,7 +164,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
-- **Tools y config**: `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
+- **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
@@ -171,6 +172,42 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `migraciones-retiradas`
+
+*2026-12-13.* Cada cambio de formato había dejado su rutina de conversión, que corría en
+cada arranque para siempre aunque la única instalación ya la hubiera aplicado. Con el
+Pi migrado a mano a `app.data_dir` (nota `data-dir`) y sin otros usuarios, se retiraron
+todas.
+
+**Cambio.**
+- Config: `ensure_user_config` dejó de migrar y solo creó el layout y el `global.yaml`
+  inicial. Se borraron `migrate_tool_config_to_own_file`, `migrate_secrets_into_main_layers`,
+  `migrate_photos_debug`, `migrate_photos_enrollment_chats`, `migrate_knowledge_token_budget`,
+  `migrate_digest_filename_removed`, `migrate_voice_enabled_to_transcription`,
+  `migrate_data_dir` y las de los canales (`migrate_telegram_group_fields`,
+  `migrate_telegram_identity_fields`, `migrate_android_to_gateway_keys`). Con ellas se fue
+  el parámetro `migrations=` de `register_channel`, que quedó sin usuarios.
+- Datos: se borró `inaki/app/gateway_channel_migration.py` (reetiquetado
+  `android` → `gateway` en las bases) y el guard `_check_keyless_dbs_location`, que
+  abortaba si `background_tasks.db`, `faces.db` o `telegram_files.db` seguían junto al
+  historial de un agente.
+- Guards de forma vieja del loader: `_check_old_layout` (un YAML por agente) y
+  `_check_legacy_shape` (`llm.api_key` y compañía fuera de `providers:`). Una clave
+  vieja pasó a caer en la validación genérica de claves desconocidas.
+- SQLite: se borraron los `ALTER TABLE` y las reconstrucciones de `identity.db`
+  (roles en español), `memories` (`reconciled`), `history` (columnas de tools, output
+  completo y `origin`; `agent_state` sin scope), `ficheros` de `gateway.db` (`mensaje_id`,
+  `ancho`, `alto`) y el backfill del estado `disabled` del scheduler. Los `CREATE TABLE`
+  ya traían la forma final: una base nueva salió con el mismo `sqlite_master` que antes
+  del cambio.
+
+**Invariante.** Una migración es para las instalaciones que existen, no para siempre:
+cuando todas la aplicaron, se borra junto con sus tests. La regla de no borrar ni
+renombrar un campo del schema sin migración (nota `config-limpieza-final`) siguió en
+pie para el próximo cambio.
 
 ---
 

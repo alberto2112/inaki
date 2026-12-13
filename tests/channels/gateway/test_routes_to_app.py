@@ -272,3 +272,25 @@ def test_rewrite_does_not_cut_longer_path_starting_the_same() -> None:
     assert rewrite_paths("ver /w/a.png/x", refs) == "ver /w/a.png/x"
     # Al final de una frase o entre signos sí es la ruta del fichero.
     assert rewrite_paths("ver /w/a.png. Y (/w/a.png)", refs) == "ver file:1. Y (file:1)"
+
+
+async def test_uploaded_image_dimensions_reach_the_post_response_and_the_history_page(
+    e: Env,
+) -> None:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (30, 50)).save(buffer, "PNG")
+    sid = await e.create_session()
+
+    r = await e.post(
+        sid, data={"texto": "mira"}, files=[("files", ("foto.png", buffer.getvalue(), "image/png"))]
+    )
+    await e.wait_for()
+
+    (attachment,) = r.json()["adjuntos"]
+    assert (attachment["ancho"], attachment["alto"]) == (30, 50)
+    user = [m for m in await _page(e, sid) if m["role"] == "user"][0]
+    assert [(a["ancho"], a["alto"]) for a in user["adjuntos"]] == [(30, 50)]

@@ -198,6 +198,15 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   `@photo gato.jpg (image/jpeg) at file:Xy3...`; `@analysis (for file:Xy3...): ...`). Una sola
   función (`mensajes.rewrite_paths`) hace la reescritura en el borde; `history.db`
   conserva la ruta real porque la necesita el agente.
+- **Forma de cada adjunto** (`adjuntos`, en el historial REST, en el SSE `message.created` y
+  en la respuesta del `POST`): `{file_id, nombre, mime, tamano}` y, solo para imágenes cuyas
+  dimensiones se conocen, `ancho` y `alto` (enteros, píxeles, ya aplicada la orientación EXIF).
+  Las claves faltan —no van en `null`— cuando no se saben (PDF, audio, vídeo, SVG, imagen
+  corrupta, filas anteriores a la migración). Se calculan con Pillow al crear la fila de
+  `ficheros` (subida de la app y entrega del agente) y viven en las columnas nullable
+  `ficheros.ancho` / `ficheros.alto`, que `SqliteFiles.ensure_schema` agrega a una
+  `gateway.db` vieja sin tocar sus filas. No hay `duracion_ms`: ningún decodificador de
+  audio/vídeo es dependencia declarada del proyecto.
 - **`adjuntos` por mensaje**: la asociación fichero→mensaje se guarda al escribir el mensaje
   (`ficheros.mensaje_id`, la fila de `history.db`). Dos subidas de los mismos bytes en una
   sesión son dos adjuntos: cada mensaje lista en `adjuntos` su propio `file_id` y su

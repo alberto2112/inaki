@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,9 @@ _SCHEMA = (
         sha256     TEXT NOT NULL,
         tamano     INTEGER NOT NULL,
         creado     TEXT NOT NULL,
-        mensaje_id INTEGER
+        mensaje_id INTEGER,
+        ancho      INTEGER,
+        alto       INTEGER
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
@@ -98,6 +101,35 @@ def attachment_type(mime: str) -> str:
     return "file"
 
 
+_EXIF_ORIENTATION = 0x0112
+_TRANSPOSED = frozenset({5, 6, 7, 8})
+"""Orientaciones EXIF que giran la imagen 90°: el ancho y el alto se intercambian."""
+
+
+def image_dimensions(path: Path, mime: str) -> tuple[int, int] | None:
+    """``(ancho, alto)`` en píxeles de una imagen, tras la orientación EXIF; ``None`` si no se sabe.
+
+    Solo para ``image/*``. Lee la cabecera (no decodifica los píxeles) y aplica la etiqueta de
+    orientación a mano, que da lo mismo que ``ImageOps.exif_transpose`` sin pagar la
+    transposición entera. Un formato que Pillow no abre (SVG), un fichero corrupto o una bomba
+    de descompresión dan ``None``: la metadata es una cortesía para la app, nunca debe romper
+    la entrega.
+    """
+    if not mime.startswith("image/"):
+        return None
+    try:
+        with Image.open(path) as image:
+            width, height = image.size
+            orientation = image.getexif().get(_EXIF_ORIENTATION)
+    except Exception:  # noqa: BLE001 — Pillow lanza de todo según el formato roto
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    if orientation in _TRANSPOSED:
+        width, height = height, width
+    return width, height
+
+
 @dataclass(frozen=True)
 class File:
     file_id: str
@@ -112,15 +144,27 @@ class File:
     created: datetime
     message_id: int | None = None
     """Fila de ``history.db`` del mensaje que lo trae; ``None`` si todavía (o ya) no se sabe."""
+    width: int | None = None
+    height: int | None = None
+    """Píxeles tras la orientación EXIF (solo imágenes que Pillow abre); ``None`` si no se sabe.
+    No hay duración de audio/vídeo: ningún decodificador es dependencia declarada."""
 
     def a_json(self) -> dict[str, object]:
-        """Lo que la app necesita para listar y bajar el adjunto."""
-        return {
+        """Lo que la app necesita para listar y bajar el adjunto.
+
+        ``ancho``/``alto`` solo salen cuando se conocen (imágenes); ausentes, la app no puede
+        reservar el hueco antes de bajar el fichero.
+        """
+        data: dict[str, object] = {
             "file_id": self.file_id,
             "nombre": self.name,
             "mime": self.mime,
             "tamano": self.size,
         }
+        if self.width is not None and self.height is not None:
+            data["ancho"] = self.width
+            data["alto"] = self.height
+        return data
 
 
 def _row(f: Any) -> File:
@@ -136,12 +180,17 @@ def _row(f: Any) -> File:
         size=int(f[8]),
         created=datetime.fromisoformat(str(f[9])),
         message_id=int(f[10]) if f[10] is not None else None,
+        width=int(f[11]) if f[11] is not None else None,
+        height=int(f[12]) if f[12] is not None else None,
     )
 
 
+_ADDED_COLUMNS = ("mensaje_id", "ancho", "alto")
+"""Columnas posteriores al esquema original, todas nullable: ``ensure_schema`` las agrega."""
+
 _COLUMNS = (
     "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
-    "mensaje_id"
+    "mensaje_id, ancho, alto"
 )
 
 
@@ -166,11 +215,13 @@ class SqliteFiles:
         async with self._connect() as db:
             for statement in _SCHEMA:
                 await db.execute(statement)
-            # Una ``gateway.db`` anterior a la asociación fichero→mensaje no trae la columna.
+            # Una ``gateway.db`` anterior a una columna no la trae: se agrega NULL y las filas
+            # existentes se conservan (``ancho``/``alto`` desconocidos = ausentes en el JSON).
             async with db.execute("PRAGMA table_info(ficheros)") as cur:
                 columns = {str(row[1]) for row in await cur.fetchall()}
-            if "mensaje_id" not in columns:
-                await db.execute("ALTER TABLE ficheros ADD COLUMN mensaje_id INTEGER")
+            for column in _ADDED_COLUMNS:
+                if column not in columns:
+                    await db.execute(f"ALTER TABLE ficheros ADD COLUMN {column} INTEGER")
             await db.commit()
         self._schema_ready = True
 
@@ -178,7 +229,7 @@ class SqliteFiles:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
-                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     file.file_id,
                     file.user_id,
@@ -191,6 +242,8 @@ class SqliteFiles:
                     file.size,
                     file.created.isoformat(),
                     file.message_id,
+                    file.width,
+                    file.height,
                 ),
             )
             await db.commit()
@@ -382,6 +435,7 @@ class FileStore:
         name: str,
         mime: str,
     ) -> File:
+        dimensions = await asyncio.to_thread(image_dimensions, path, mime)
         file = File(
             file_id=secrets.token_urlsafe(24),
             user_id=user_id,
@@ -393,6 +447,8 @@ class FileStore:
             sha256=sha,
             size=size,
             created=self._clock(),
+            width=dimensions[0] if dimensions else None,
+            height=dimensions[1] if dimensions else None,
         )
         await self.files.register(file)
         return file

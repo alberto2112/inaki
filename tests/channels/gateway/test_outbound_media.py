@@ -269,3 +269,21 @@ async def test_send_file_tool_delivers_through_the_real_outbound(env: Env) -> No
     assert (row.user_id, row.session_id, row.agent_id) == ("marta", env.session_id, "dev")
     page = await env.history.load_page("dev", "gateway", env.session_id, None, 10)
     assert len(page) == 1 and page[0][1].role is Role.ASSISTANT
+
+
+async def test_agent_delivered_image_announces_dimensions_in_the_sse_payload(env: Env) -> None:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (30, 50)).save(buffer, "PNG")
+    source = _source(env, "grafico.png", buffer.getvalue())
+
+    await env.outbound.send(
+        chat_id=f"marta/{env.session_id}", kind=OutboundKind.PHOTO, sources=[source]
+    )
+
+    (attachment,) = _created(env)["adjuntos"]
+    assert attachment["ancho"] == 30 and attachment["alto"] == 50
+    assert set(attachment) == {"file_id", "nombre", "mime", "tamano", "ancho", "alto"}

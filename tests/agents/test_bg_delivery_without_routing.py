@@ -88,6 +88,13 @@ async def test_huge_result_is_delivered_without_embedding(
     await adapter.stop()
 
     embedder.embed_query.assert_not_called()
+    # The [bg-N] is persisted as context but marked: the person did not write it.
+    from inaki.shared.message import MessageOrigin, Role
+
+    user_rows = [
+        c.args[1] for c in mock_history.append.call_args_list if c.args[1].role == Role.USER
+    ]
+    assert user_rows and all(m.origin is MessageOrigin.BACKGROUND for m in user_rows)
     # El padre SÍ vio el resultado entero (la entrega no lo recorta).
     messages = mock_llm.complete.call_args.args[0]
     assert any(len(m.content) > 60_000 for m in messages if m.content)

@@ -770,6 +770,7 @@ async def test_migration_adds_columns_to_legacy_db(tmp_path):
     msgs = await store.load("agent1")
     assert [m.content for m in msgs] == ["mensaje viejo"]
     assert msgs[0].tool_calls is None
+    assert msgs[0].origin is None
     # Y ahora se puede persistir un grupo de tools sobre la DB migrada.
     await _seed_tool_group(store)
     msgs2 = await store.load("agent1")
@@ -1032,3 +1033,35 @@ async def test_delete_from_erases_the_scope_from_the_id_on_and_returns_the_count
     assert u1 < u2
     state = await history_store.load_state("agent1", "gateway", "s1")
     assert state.sticky_skills == {"x": 1}
+
+
+# --- origin: user messages the person did not write -----------------------------------
+
+
+async def test_origin_round_trips_and_defaults_to_none(history_store):
+    from inaki.shared.message import MessageOrigin
+
+    await history_store.append("agent1", Message(role=Role.USER, content="mine"))
+    await history_store.append(
+        "agent1",
+        Message(role=Role.USER, content="task prompt", origin=MessageOrigin.SCHEDULER),
+    )
+
+    msgs = await history_store.load("agent1")
+    assert [(m.content, m.origin) for m in msgs] == [
+        ("mine", None),
+        ("task prompt", MessageOrigin.SCHEDULER),
+    ]
+
+
+async def test_is_user_message_false_for_a_row_the_person_did_not_write(history_store):
+    from inaki.shared.message import MessageOrigin
+
+    row_id = await history_store.append(
+        "agent1",
+        Message(role=Role.USER, content="[bg-1] done", origin=MessageOrigin.BACKGROUND),
+        channel="gateway",
+        chat_id="s1",
+    )
+
+    assert await history_store.is_user_message("agent1", "gateway", "s1", row_id) is False

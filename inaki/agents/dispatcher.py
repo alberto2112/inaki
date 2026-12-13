@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 
 from inaki.kernel.ports.channel_port import IIntermediateSink
+from inaki.shared.message import MessageOrigin
 
 
 class LLMDispatcherAdapter:
@@ -49,6 +50,7 @@ class LLMDispatcherAdapter:
         ephemeral: bool = False,
         skip_marker: str | None = None,
         skip_routing: bool = False,
+        origin: MessageOrigin | None = None,
     ) -> str:
         agent = self._agents.get(agent_id)
         if agent is None:
@@ -63,4 +65,5 @@ class LLMDispatcherAdapter:
                 ephemeral=ephemeral,
                 skip_marker=skip_marker,
                 skip_routing=skip_routing,
+                origin=origin,
             )

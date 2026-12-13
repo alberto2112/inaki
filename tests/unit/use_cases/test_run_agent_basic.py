@@ -148,6 +148,31 @@ async def test_execute_does_not_persist_user_msg_when_ephemeral(use_case, mock_l
     mock_history.append.assert_not_called()
 
 
+async def test_execute_with_origin_marks_the_persisted_prompt(use_case, mock_history):
+    """A prompt the person did not write is still persisted (the LLM keeps it as
+    context) but carries its origin; the reply stays unmarked."""
+    from inaki.shared.message import MessageOrigin
+
+    await use_case.execute("scheduled instruction", origin=MessageOrigin.SCHEDULER)
+
+    appended = [call.args[1] for call in mock_history.append.call_args_list]
+    assert [(m.role, m.content, m.origin) for m in appended][0] == (
+        Role.USER,
+        "scheduled instruction",
+        MessageOrigin.SCHEDULER,
+    )
+    assert all(m.origin is None for m in appended if m.role == Role.ASSISTANT)
+
+
+async def test_execute_without_origin_leaves_the_prompt_unmarked(use_case, mock_history):
+    await use_case.execute("hola")
+
+    user_rows = [
+        c.args[1] for c in mock_history.append.call_args_list if c.args[1].role == Role.USER
+    ]
+    assert [m.origin for m in user_rows] == [None]
+
+
 # ---------------------------------------------------------------------------
 # Nuevos tests — Phase 4 (memory-digest-markdown)
 # ---------------------------------------------------------------------------

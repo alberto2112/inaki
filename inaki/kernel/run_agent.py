@@ -74,7 +74,7 @@ from inaki.shared.channel_context import (
 )
 from inaki.shared.errors import ToolLoopMaxIterationsError
 from inaki.shared.identity import USER_CHANNEL, IdentityScope
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageOrigin, Role
 from inaki.shared.skip_marker import is_skip_response
 
 logger = logging.getLogger(__name__)
@@ -520,6 +520,7 @@ class RunAgentUseCase:
         query: str | None = None,
         skip_routing: bool = False,
         identity: IdentityScope | None = None,
+        origin: MessageOrigin | None = None,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -561,6 +562,10 @@ class RunAgentUseCase:
                 LLMs no siempre cumplen "respondé EXACTAMENTE con __SKIP__" y
                 suelen agregar pre/post-amble — antes era estricto y dejaba pasar
                 el marker al chat. Default ``None`` → siempre se persiste.
+            origin: quién generó ``user_input`` cuando no lo escribió la persona
+                (``MessageOrigin.SCHEDULER``, ``MessageOrigin.BACKGROUND``). Se guarda
+                con el mensaje: el LLM lo sigue viendo como contexto y cada canal decide
+                si lo muestra. ``None`` (default) = lo escribió el usuario.
             es_operador: veredicto del CANAL: este turno lo pidió el operador (p. ej.
                 Telegram privado con el usuario entre los operadores del canal, o la admin
                 key en REST). Habilita las tools que declaran ``requires_operator``.
@@ -620,6 +625,7 @@ class RunAgentUseCase:
                     query=query,
                     skip_routing=skip_routing,
                     identity=identity,
+                    origin=origin,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -718,6 +724,7 @@ class RunAgentUseCase:
         query: str | None = None,
         skip_routing: bool = False,
         identity: IdentityScope | None = None,
+        origin: MessageOrigin | None = None,
         source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
         without_trace: bool = False,
@@ -854,6 +861,7 @@ class RunAgentUseCase:
             user_input=user_input,
             channel=channel,
             timestamp_channels=self._settings.timestamp_channels,
+            origin=origin,
         )
 
         turn.trace(

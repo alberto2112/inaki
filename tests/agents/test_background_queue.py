@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 from inaki.agents.delegation.background_queue import (
     BackgroundDelegationQueueAdapter,
 )
+from inaki.shared.message import MessageOrigin
 from inaki.shared.skip_marker import SKIP_MARKER
 
 # ---------------------------------------------------------------------------
@@ -438,6 +439,7 @@ class TestHappyPathDispatch:
             chat_id="42",
             skip_marker=SKIP_MARKER,
             skip_routing=True,  # un [bg-N] es un resultado, no una intención del usuario
+            origin=MessageOrigin.BACKGROUND,  # no lo escribió la persona
         )
 
     async def test_each_task_runs_with_its_caller_budget(self) -> None:

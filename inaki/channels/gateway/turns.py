@@ -743,7 +743,10 @@ class TurnManager:
                 return  # borrada, o ya tiene título (la renombró el usuario)
             agent = self._agents[session.agent_id]
             page = await agent.history_store.load_page(session.agent_id, CHANNEL, sid, None, 50)
-            first = next((m.content for _, m in reversed(page) if m.role == Role.USER), "")
+            first = next(
+                (m.content for _, m in reversed(page) if m.role == Role.USER and m.origin is None),
+                "",
+            )
             title = await generate_title(llm, first, response)
             if title is None:
                 return

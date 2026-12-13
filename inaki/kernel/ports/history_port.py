@@ -322,8 +322,9 @@ class IHistoryStore(ABC):
     async def is_user_message(
         self, agent_id: str, channel: str, chat_id: str, message_id: int
     ) -> bool:
-        """``True`` si ``message_id`` es una fila ``role='user'`` del scope exacto
-        ``(agent_id, channel, chat_id)``; ``False`` si es de otro rol o scope, o no existe."""
+        """``True`` si ``message_id`` es una fila ``role='user'`` escrita por la persona
+        (sin ``origin``) del scope exacto ``(agent_id, channel, chat_id)``; ``False`` si es
+        de otro rol o scope, la generó el sistema (scheduler, ``[bg-N]``), o no existe."""
         ...
 
     @abstractmethod

@@ -216,6 +216,36 @@ def test_paginated_session_history(
     assert r3["siguiente"] is None
 
 
+def test_messages_the_person_did_not_write_are_hidden_but_paging_holds(
+    client: TestClient, h_marta: dict[str, str], history: SQLiteHistoryStore
+) -> None:
+    """A scheduler prompt or a [bg-N] stays in the history (agent context) but the app
+    does not list it as the user's; the cursor still walks the whole history."""
+    from inaki.shared.message import MessageOrigin
+
+    sid = _create(client, h_marta)["session_id"]
+
+    async def seed() -> None:
+        await history.append("dev", Message(role=Role.USER, content="hi"), "gateway", sid)
+        await history.append(
+            "dev",
+            Message(role=Role.USER, content="daily routine", origin=MessageOrigin.SCHEDULER),
+            "gateway",
+            sid,
+        )
+        await history.append("dev", Message(role=Role.ASSISTANT, content="summary"), "gateway", sid)
+
+    asyncio.run(seed())
+
+    r = client.get(f"/v1/sessions/{sid}/messages?limit=2", headers=h_marta).json()
+    assert [m["content"] for m in r["mensajes"]] == ["summary"]
+    assert r["siguiente"] is not None
+    r2 = client.get(
+        f"/v1/sessions/{sid}/messages?limit=2&before={r['siguiente']}", headers=h_marta
+    ).json()
+    assert [m["content"] for m in r2["mensajes"]] == ["hi"]
+
+
 def test_limit_is_capped_at_100_and_default_is_50(
     client: TestClient, h_marta: dict[str, str], history: SQLiteHistoryStore
 ) -> None:

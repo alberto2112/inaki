@@ -119,7 +119,10 @@ Notas de forma:
 
 - `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
   hay más). Los mensajes tienen la misma forma que el evento `message.created`, para que el
-  cliente deduplique por `id`.
+  cliente deduplique por `id`. Omite los `user` que no escribió la persona (`origin` en
+  `history.db`: prompt de una tarea del scheduler, resultado `[bg-N]`); siguen en el
+  historial como contexto del agente. Una página puede traer menos de `limit` mensajes y
+  `siguiente` igual sigue siendo válido.
 - `POST .../messages` responde 202 al instante: el turno corre en una tarea que posee el
   canal, no la petición. `estado` dice qué pasó con el mensaje (turno lanzado, en vuelo,
   depositado sin turno). Con voz sin transcripción hay `aviso`.

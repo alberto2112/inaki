@@ -165,6 +165,12 @@ def register_session_routes(
         page = await agent.history_store.load_page(
             session.agent_id, CHANNEL, session.session_id, before, capped_limit
         )
+        # El cursor se calcula sobre la página COMPLETA: filtrar antes lo correría.
+        next_cursor = page[-1][0] if len(page) == capped_limit else None
+        # Un ``user`` que no escribió la persona (prompt de una tarea del scheduler,
+        # resultado ``[bg-N]``) sigue en el historial como contexto del agente, pero la
+        # app no lo muestra: no debe aparecer como si lo hubiera escrito el usuario.
+        page = [(i, m) for i, m in page if m.origin is None]
         # Los adjuntos de cada fila salen de la asociación guardada al escribir el mensaje
         # (``ficheros.mensaje_id``). Los ficheros sin asociación conocida (el mensaje no se
         # encontró en ``history.db``, o son anteriores a la columna) se reparten por ruta:
@@ -198,7 +204,7 @@ def register_session_routes(
                 for i, m in page
             ],
             # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
-            "siguiente": page[-1][0] if len(page) == capped_limit else None,
+            "siguiente": next_cursor,
         }
 
     async def _turn_session(auth: Authenticated, session_id: str) -> Session:

@@ -209,6 +209,9 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 **Kernel y canales**
 
+- **NUNCA** dejar de persistir un mensaje para que un canal no lo muestre: lo que no
+  escribió la persona (prompt del scheduler, `[bg-N]`) se guarda con `Message.origin` y
+  el canal decide qué pintar. Sin la fila, el agente pierde el contexto. → `origen-del-mensaje`
 - **NUNCA** un flag de un canal en el kernel: el kernel AVISA lo que pasa
   (`IIntermediateSink.thinking()`) y el canal decide qué mostrar (`shows_thinking`). → `kernel-limpio`
 - **NUNCA** estado mutable en un use case que un canal setea "para el próximo turno": lo que

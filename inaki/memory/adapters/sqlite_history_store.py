@@ -13,6 +13,8 @@ Schema:
                 `full_ref`/`full_content` guardan el output COMPLETO de un tool result
                 que se persistió truncado (NULL en el resto): viven y mueren con la
                 fila, así que `trim`/`clear` los purgan sin tarea aparte.
+                `origin` marca los `user` que no escribió la persona (prompt del
+                scheduler, resultado `[bg-N]`); NULL = lo escribió el usuario.
   agent_state — una fila por agente con el estado conversacional (sticky TTLs)
                 serializado en JSON.
 """
@@ -38,7 +40,7 @@ from inaki.kernel.ports.history_port import (
     ToolOutputArchive,
 )
 from inaki.shared.identity import IdentityScope
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageOrigin, Role
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +71,8 @@ CREATE TABLE IF NOT EXISTS history (
     tool_calls   TEXT,
     tool_call_id TEXT,
     full_ref     TEXT,
-    full_content TEXT
+    full_content TEXT,
+    origin       TEXT
 );
 """
 
@@ -80,7 +83,7 @@ _PERSISTED_ROLES = (Role.USER, Role.ASSISTANT, Role.TOOL)
 # Lista de columnas de los SELECT de mensajes (incluye las de persist-tool-calls).
 # `full_content` queda AFUERA a propósito: el contexto del LLM solo ve el content
 # truncado; el completo sale únicamente por `get_tool_output`.
-_COLS = "role, content, created_at, channel, chat_id, tool_calls, tool_call_id"
+_COLS = "role, content, created_at, channel, chat_id, tool_calls, tool_call_id, origin"
 
 # Índice principal: consultas filtradas por agente + canal + chat + posición.
 _CREATE_INDEX = """
@@ -195,7 +198,7 @@ class SQLiteHistoryStore(IHistoryStore):
         """
         rows = await conn.execute_fetchall("PRAGMA table_info(history)")
         existing = {r["name"] for r in rows}
-        for column in ("tool_calls", "tool_call_id", "full_ref", "full_content"):
+        for column in ("tool_calls", "tool_call_id", "full_ref", "full_content", "origin"):
             if column not in existing:
                 await conn.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
                 logger.info("Migración history: columna '%s' agregada", column)
@@ -259,8 +262,8 @@ class SQLiteHistoryStore(IHistoryStore):
             cursor = await conn.execute(
                 "INSERT INTO history "
                 "(agent_id, role, content, created_at, channel, chat_id, tool_calls, "
-                "tool_call_id, full_ref, full_content) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "tool_call_id, full_ref, full_content, origin) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     agent_id,
                     message.role.value,
@@ -272,6 +275,7 @@ class SQLiteHistoryStore(IHistoryStore):
                     message.tool_call_id,
                     full_output.ref if full_output else None,
                     full_output.content if full_output else None,
+                    message.origin.value if message.origin else None,
                 ),
             )
             await conn.commit()
@@ -648,7 +652,8 @@ class SQLiteHistoryStore(IHistoryStore):
             await self._ensure_schema(conn)
             rows = list(
                 await conn.execute_fetchall(
-                    f"SELECT 1 FROM history WHERE {filters} AND id = ? AND role = 'user'",
+                    f"SELECT 1 FROM history WHERE {filters} AND id = ? AND role = 'user' "
+                    "AND origin IS NULL",
                     (*params, message_id),
                 )
             )
@@ -815,6 +820,10 @@ class SQLiteHistoryStore(IHistoryStore):
             tool_call_id = row["tool_call_id"]
         except (KeyError, IndexError):
             tool_call_id = None
+        try:
+            origin_raw = row["origin"]
+        except (KeyError, IndexError):
+            origin_raw = None
         tool_calls = None
         if tool_calls_raw:
             try:
@@ -829,4 +838,5 @@ class SQLiteHistoryStore(IHistoryStore):
             chat_id=chat_id,
             tool_calls=tool_calls,
             tool_call_id=tool_call_id,
+            origin=MessageOrigin(origin_raw) if origin_raw else None,
         )

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from inaki.kernel.ports.channel_port import IIntermediateSink
+from inaki.shared.message import MessageOrigin
 
 
 class ILLMDispatcher(Protocol):
@@ -17,4 +18,5 @@ class ILLMDispatcher(Protocol):
         ephemeral: bool = False,
         skip_marker: str | None = None,
         skip_routing: bool = False,
+        origin: MessageOrigin | None = None,
     ) -> str: ...

@@ -81,7 +81,7 @@ from inaki.kernel.ports.delegation_transcript_port import (
     NullDelegationTranscript,
 )
 from inaki.shared.errors import AgentNotFoundError
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageOrigin, Role
 from inaki.shared.skip_marker import SKIP_MARKER, is_skip_response
 
 if TYPE_CHECKING:
@@ -1818,6 +1818,9 @@ class BackgroundDelegationQueueAdapter:
                     # resultado ENTERO (60.388 chars en bg-1001) contra el proveedor de
                     # embeddings: 400 por exceso de contexto y la entrega moría.
                     skip_routing=True,
+                    # Ni el ``[bg-N]`` ni el aviso los escribió la persona: se guardan
+                    # marcados para que la app del gateway no los muestre como suyos.
+                    origin=MessageOrigin.BACKGROUND,
                 )
             except AgentNotFoundError as dispatch_exc:
                 logger.warning(

@@ -753,3 +753,19 @@ async def test_execute_task_scheduled_agent_send_dispatch_no_is_ephemeral(
 
     call_kwargs = service._dispatch.llm_dispatcher.dispatch.await_args.kwargs  # type: ignore[union-attr]
     assert call_kwargs["ephemeral"] is False
+
+
+async def test_agent_send_marks_the_prompt_as_scheduler_origin(
+    service: SchedulerService,
+) -> None:
+    """The task prompt is not something the person wrote: it reaches the turn
+    marked so a channel that lists the history can hide it."""
+    from inaki.shared.message import MessageOrigin
+
+    task = _make_agent_task(output_channel=None)
+    service._dispatch.llm_dispatcher.dispatch = AsyncMock(return_value="reply")  # type: ignore[method-assign]
+
+    await service._execute_task(task)
+
+    call_kwargs = service._dispatch.llm_dispatcher.dispatch.await_args.kwargs  # type: ignore[union-attr]
+    assert call_kwargs["origin"] is MessageOrigin.SCHEDULER

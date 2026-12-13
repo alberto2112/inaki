@@ -39,7 +39,7 @@ from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.knowledge_port import IKnowledgeRetriever
 from inaki.kernel.ports.skill_port import ISkillRepository
 from inaki.kernel.ports.tool_port import IToolExecutor
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageOrigin, Role
 
 logger = logging.getLogger(__name__)
 
@@ -519,6 +519,7 @@ def assemble_turn_messages(
     user_input: str | None,
     channel: str,
     timestamp_channels: frozenset[str],
+    origin: MessageOrigin | None = None,
 ) -> tuple[Message | None, list[Message]]:
     """Arma ``(user_msg, messages)`` para el LLM según el modo del turno.
 
@@ -527,7 +528,8 @@ def assemble_turn_messages(
     también lo alcance. En modo history-derived (``user_input=None``) los
     mensajes ya están en el historial individualmente — se coalescen los
     consecutivos mismo-rol para que el LLM reciba alternación limpia, y
-    ``user_msg`` es ``None`` (nada nuevo que persistir).
+    ``user_msg`` es ``None`` (nada nuevo que persistir). ``origin`` marca el
+    ``user_msg`` cuando no lo escribió la persona (scheduler, ``[bg-N]``).
     """
     user_msg: Message | None = None
     messages: list[Message] = history
@@ -536,6 +538,7 @@ def assemble_turn_messages(
             role=Role.USER,
             content=user_input,
             timestamp=datetime.now(timezone.utc),
+            origin=origin,
         )
         messages = history + [user_msg]
 

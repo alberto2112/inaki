@@ -43,6 +43,7 @@ from inaki.scheduler.domain.cron import next_cron_occurrence, resolve_timezone
 from inaki.scheduler.domain.manual_run_result import ManualRunResult
 from inaki.scheduler.ports.use_case import IManualTaskRunner
 from inaki.shared.errors import InvalidTriggerTypeError, TaskNotFoundError
+from inaki.shared.message import MessageOrigin
 from inaki.shared.skip_marker import SKIP_MARKER, is_skip_response
 
 if TYPE_CHECKING:
@@ -411,6 +412,10 @@ class SchedulerService(IManualTaskRunner):
                 chat_id=chat_id,
                 ephemeral=ephemeral and not payload.output_channel,
                 skip_marker=SKIP_MARKER,
+                # El prompt es una instrucción de la tarea, no algo que escribió la
+                # persona: se guarda marcado para que un canal que lista el historial
+                # (la app del gateway) no lo muestre como suyo.
+                origin=MessageOrigin.SCHEDULER,
             )
             if payload.output_channel:
                 # Marcador __SKIP__ — el turno autónomo optó por silencio: NO se

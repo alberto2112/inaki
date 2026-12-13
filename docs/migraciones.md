@@ -69,6 +69,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`origen-del-mensaje` (agrega `origin` a `history`),
 `tool-output-completo` (agrega `full_ref`/`full_content` a `history`),
 `persist-tool-calls`, `groups-vs-broadcast`, `tool-config-own-file`,
 `agent-state-scoped-by-channel-chat`, `secrets-layer-eradication`,
@@ -169,6 +170,31 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `origen-del-mensaje`
+
+*2026-12-13.* La app del gateway mostraba cada día el prompt de una rutina `agent_send`
+como si lo hubiera escrito el usuario. El scheduler persistía el prompt como fila
+`user` en `history.db`, igual para todos los canales. En Telegram no se notaba porque
+el canal nunca pinta el historial; la app sí lo pinta (`GET /v1/sessions/{id}/messages`).
+Los resultados `[bg-N]` de las delegaciones entraban por el mismo camino y tenían el
+mismo problema.
+
+Un primer intento añadió un flag por tarea (`persist_prompt`) que dejaba de guardar el
+prompt. Se descartó antes de commitear: el agente perdía la instrucción como contexto
+para las respuestas siguientes, la respuesta quedaba sin su `user`, no cubría `[bg-N]`
+y era una decisión de presentación escrita en el payload del scheduler.
+
+**Cambio.** `Message` ganó `origin` (`MessageOrigin.SCHEDULER` / `BACKGROUND`; `None` =
+lo escribió la persona) y `history` la columna `origin` (migración en caliente, las filas
+viejas quedan `NULL`). El scheduler y la cola de delegación pasan el origen a
+`dispatch()` → `execute()`, que lo pone en el mensaje del turno. El LLM lo sigue viendo
+como contexto; el gateway lo omite al listar mensajes y al elegir el primer mensaje para
+el título, y `is_user_message` (rewind) solo acepta filas sin origen. Las filas viejas
+siguen visibles: no hay forma fiable de distinguirlas.
+
+**Invariante.** NUNCA expresar "esto no lo escribió el usuario" dejando de persistirlo:
+se persiste con su origen y cada canal decide qué mostrar.
 
 ### `scope-de-historial-por-canal`
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -173,9 +174,9 @@ class SendFileTool(ITool):
         except (ValueError, WorkspaceEscapeError, FileNotFoundError) as exc:
             return self._fail(str(exc), retryable=False)
 
-        too_big = self._over_the_cap(ctx.channel_type, paths)
-        if too_big is not None:
-            return self._fail(too_big, retryable=False)
+        problem = self._check_files(ctx.channel_type, paths)
+        if problem is not None:
+            return self._fail(problem, retryable=False)
 
         try:
             await adapter.send(
@@ -205,13 +206,22 @@ class SendFileTool(ITool):
             success=True,
         )
 
-    def _over_the_cap(self, channel: str, paths: list[Path]) -> str | None:
-        """El mensaje de error del primer fichero que supera el tope del canal, o ``None``."""
+    def _check_files(self, channel: str, paths: list[Path]) -> str | None:
+        """El mensaje de error del primer fichero inservible, o ``None`` si todos sirven.
+
+        Un solo ``stat`` por path: así lo que se valida es lo que se pesa, sin carrera entre
+        "existe" y "cuánto pesa". Inservible es: desaparecido, no regular (un directorio) o
+        más pesado que el tope del canal.
+        """
         limit = self._max_bytes_by_channel.get(channel)
-        if limit is None:
-            return None
         for path in paths:
-            if path.stat().st_size > limit:
+            try:
+                info = path.stat()
+            except OSError:
+                return f"archivo no encontrado: {path}"
+            if not stat.S_ISREG(info.st_mode):
+                return f"'{path.name}' no es un fichero (¿un directorio?): {path}"
+            if limit is not None and info.st_size > limit:
                 return (
                     f"'{path.name}' supera el límite de {limit / _MB:g} MB para enviar "
                     f"ficheros por el canal '{channel}'. No se envió nada."

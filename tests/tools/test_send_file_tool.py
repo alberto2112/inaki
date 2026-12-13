@@ -247,6 +247,8 @@ async def test_ephemeral_gateway_turn_is_rejected(workspace: Path) -> None:
 
     result = await _assert_fails(tool, [gateway], False, content_type="photo", filename="foto.jpg")
 
+    assert result.success is False
+    assert result.retryable is False
     assert "efímer" in result.error
 
 
@@ -403,3 +405,46 @@ async def test_send_to_telegram_is_unchanged(workspace: Path) -> None:
     assert rejected.retryable is False
     assert rejected.error == "send_to_telegram no soporta el canal 'gateway' (solo telegram)."
     telegram.send.assert_awaited_once()
+
+
+async def test_directory_is_rejected_as_not_a_file_not_as_over_the_cap(workspace: Path) -> None:
+    gateway = _adapter("gateway")
+    (workspace / "carpeta").mkdir()
+    tool, _ = _tool(workspace, ctx=_gateway_ctx(), adapters=[gateway], max_bytes={"gateway": 1})
+
+    result = await _assert_fails(tool, [gateway], False, content_type="file", filename="carpeta")
+
+    assert "no es un fichero" in (result.error or "")
+    assert "límite" not in (result.error or "")
+
+
+async def test_directory_inside_an_album_is_rejected(workspace: Path) -> None:
+    gateway = _adapter("gateway")
+    _file(workspace, "a.jpg")
+    (workspace / "carpeta").mkdir()
+    tool, _ = _tool(workspace, ctx=_gateway_ctx(), adapters=[gateway])
+
+    result = await _assert_fails(
+        tool, [gateway], False, content_type="album", filename=["a.jpg", "carpeta"]
+    )
+
+    assert "no es un fichero" in (result.error or "")
+
+
+async def test_file_removed_after_the_existence_check_gives_the_not_found_error(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway = _adapter("gateway")
+    vanished = workspace / "efimero.bin"  # never created: gone by the time it is stat'ed
+    monkeypatch.setattr(
+        "inaki.tools.builtin.send_file.resolve_attachment_paths",
+        lambda *args, **kwargs: [vanished],
+    )
+    tool, _ = _tool(workspace, ctx=_gateway_ctx(), adapters=[gateway], max_bytes={"gateway": MB})
+
+    result = await _assert_fails(
+        tool, [gateway], False, content_type="file", filename="efimero.bin"
+    )
+
+    assert "archivo no encontrado" in (result.error or "")
+    assert str(vanished) in (result.error or "")

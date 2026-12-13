@@ -48,7 +48,9 @@ def unit_mock_embedder() -> MagicMock:
 
 @pytest.fixture
 def knowledge_orchestrator(db_memory: SQLiteMemoryRepository) -> KnowledgeOrchestrator:
-    source = SqliteMemoryKnowledgeSource(memory=db_memory)
+    source = SqliteMemoryKnowledgeSource(
+        memory=db_memory, agent_id="test", get_identity=lambda: None
+    )
     return KnowledgeOrchestrator(sources=[source], max_total_chunks=10)
 
 

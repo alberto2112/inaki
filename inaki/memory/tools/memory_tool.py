@@ -7,25 +7,25 @@ con una sola tool ``memory`` de discriminador ``operation``, misma convención
 que ``scheduler`` y ``knowledge_admin``.
 
 Operaciones:
-  - ``search``: búsqueda semántica sobre la memoria del agente (lógica de
-    la antigua ``search_memory``, tal cual).
-  - ``list``: los recuerdos más recientes del SCOPE ACTUAL del turno — lo
-    mismo que ve el digest, pero con ids (para poder pedir un ``update``/
-    ``delete`` sin buscar antes).
-  - ``update`` / ``delete``: gestión de un recuerdo existente por id (lógica
-    de las antiguas ``update_memory``/``delete_memory``, tal cual). Regeneran el
-    digest del scope de la entry afectada.
+  - ``search``: búsqueda semántica sobre los recuerdos del agente en el SCOPE
+    ACTUAL del turno (la persona o el grupo de la conversación).
+  - ``list``: los recuerdos más recientes del SCOPE ACTUAL — lo mismo que ve el
+    digest, pero con ids (para poder pedir un ``update``/``delete`` sin buscar
+    antes).
+  - ``search_all`` / ``list_all``: lo mismo sobre TODOS los scopes del agente.
+    Solo el operador: la tool es ``requires_operator`` y desbloquea todo lo
+    demás en ``unlocked_operations``; el kernel lo hace cumplir.
+  - ``update`` / ``delete``: gestión de un recuerdo existente por id, solo si es
+    de este agente (un id de otro agente o sin dueño se rechaza). No exigen el
+    scope del turno: así el operador actúa sobre lo que encontró con
+    ``search_all``. Regeneran el digest del scope de la entry afectada.
   - ``create`` (SOLO si ``capture.enabled``): captura en vivo. Un solo
     ``embed_passage`` sirve para dedup (``search_with_scores`` contra ese
-    mismo vector) y para persistir. El candidato a fusión es el PRIMER
-    vecino (de los ``_DEDUP_TOP_K``, ya ordenados por score desc) cuyo
-    ``agent_id`` coincide con el propio — ``search_with_scores`` no filtra
-    por agente ni scope, así que un vecino de OTRO agente o un recuerdo
-    "global" (``agent_id=None``) nunca es candidato, aunque rankee más
-    alto (ver comentario en ``_create``). Si ESE candidato supera
-    ``capture.dedup_similarity`` se fusiona (``update`` del vecino); si no,
-    se crea una entry nueva. Nunca en silencio: la salida siempre dice si
-    creó o fusionó, y con qué id. Regenera el digest del scope al final.
+    mismo vector, filtrado por el agente y el scope del turno) y para
+    persistir. Si el vecino más cercano supera ``capture.dedup_similarity``
+    se fusiona (``update`` del vecino); si no, se crea una entry nueva. Nunca
+    en silencio: la salida siempre dice si creó o fusionó, y con qué id.
+    Regenera el digest del scope al final.
 
 Scope del turno: ``get_identity()`` (callable inyectado por el composition
 root, ver ``_TurnContext.get_identity``). Con identidad del turno
@@ -34,8 +34,8 @@ que el turno lee el digest, así que lo que la tool escribe es lo que el turno
 siguiente lee (CI-10) y coincide con el scope de la consolidación nocturna.
 Sin identidad, el criterio de siempre: con ``ChannelContext``, su conversación
 ``(channel_type, chat_id or "")``; sin él (scheduler, ``[bg-N]``, tests),
-``None`` → ``channel = None``, ``chat_id = None`` — el recuerdo "global" (sin
-filtro de scope al listar; filas pre-migración).
+``None`` → ``channel = None``, ``chat_id = None``: escribe el recuerdo "global"
+y lee todo el agente, sin filtro de scope.
 
 Invariante ``outbound-send-single-owner``: esta tool NUNCA escribe en
 ``history.db`` ni recibe el history store — el tool loop persiste el rastro
@@ -65,15 +65,18 @@ _DEFAULT_TOP_K = 5
 _DEFAULT_LIST_TOP_K = 10
 _MAX_TOP_K = 20
 _DEFAULT_CREATE_RELEVANCE = 0.8
-# Vecinos a traer para el dedup de `create`. Más de 1 porque
-# `search_with_scores` no filtra por agent_id (ver `_create`) y el mejor
-# rankeado puede ser de otro agente — necesitamos margen para encontrar,
-# entre los top-k, el primero que sea del agente propio.
+# Vecinos a traer para el dedup de `create`: la búsqueda ya viene filtrada por
+# agente y scope, así que el primero es el candidato; el margen cubre empates.
 _DEDUP_TOP_K = 5
 
 # Operaciones siempre disponibles (gestionan datos existentes; inofensivas
 # con la DB vacía). `create` se agrega al enum/schema solo si capture.enabled.
 _BASE_OPERATIONS = ("search", "list", "update", "delete")
+
+# Leen TODOS los scopes del agente (los recuerdos de todas las personas y grupos):
+# solo el operador. La tool lo DECLARA (`requires_operator` + `unlocked_operations`
+# sin ellas) y el kernel lo hace cumplir; la tool nunca decide quién es operador.
+_ALL_SCOPE_OPERATIONS = ("search_all", "list_all")
 
 
 def _format_entry_summary(
@@ -138,6 +141,10 @@ class MemoryTool(ITool):
         operations = list(_BASE_OPERATIONS)
         if capture.enabled:
             operations.append("create")
+        # Todo lo de un scope es libre; leer todos los scopes es del operador.
+        self.requires_operator = True
+        self.unlocked_operations = frozenset(operations)
+        operations.extend(_ALL_SCOPE_OPERATIONS)
         self._valid_operations = tuple(operations)
         # Escribir memoria deja rastro fuera de la conversación: en un turno efímero
         # el kernel lo rechaza (la lectura sigue libre). Solo se nombran operaciones
@@ -166,7 +173,9 @@ class MemoryTool(ITool):
     # -- despacho -------------------------------------------------------
 
     async def execute(self, **kwargs) -> ToolResult:
-        operation = str(kwargs.get("operation") or "").strip().lower()
+        # Misma función que la autorización del kernel: despacho y privilegio no
+        # pueden divergir.
+        operation = self.operation_of(kwargs) or ""
 
         # `create` con capture apagado tiene un mensaje PROPIO que nombra el
         # flag — no el genérico "unknown operation" (que además ni siquiera
@@ -186,9 +195,13 @@ class MemoryTool(ITool):
 
         try:
             if operation == "search":
-                return await self._search(kwargs)
+                return await self._search(kwargs, all_scopes=False)
+            if operation == "search_all":
+                return await self._search(kwargs, all_scopes=True)
             if operation == "list":
-                return await self._list(kwargs)
+                return await self._list(kwargs, all_scopes=False)
+            if operation == "list_all":
+                return await self._list(kwargs, all_scopes=True)
             if operation == "update":
                 return await self._update(kwargs)
             if operation == "delete":
@@ -218,15 +231,23 @@ class MemoryTool(ITool):
 
     # -- search ---------------------------------------------------------
 
-    async def _search(self, kwargs: dict) -> ToolResult:
+    def _read_scope(self, *, all_scopes: bool) -> tuple[str | None, str | None]:
+        """Scope de lectura: el del turno, o ninguno (todo el agente) en ``*_all``."""
+        return (None, None) if all_scopes else self._scope_actual()
+
+    async def _search(self, kwargs: dict, *, all_scopes: bool) -> ToolResult:
+        operation = "search_all" if all_scopes else "search"
         query = str(kwargs.get("query") or "").strip()
         if not query:
-            return self._fail("The 'query' parameter is required for operation 'search'.")
+            return self._fail(f"The 'query' parameter is required for operation '{operation}'.")
 
         top_k = _clamp_top_k(kwargs.get("top_k"), default=_DEFAULT_TOP_K)
+        channel, chat_id = self._read_scope(all_scopes=all_scopes)
 
         query_vec = await self._embedder.embed_query(query)
-        scored = await self._memory.search_with_scores(query_vec, top_k=top_k)
+        scored = await self._memory.search_with_scores(
+            query_vec, top_k=top_k, agent_id=self._agent_id, channel=channel, chat_id=chat_id
+        )
 
         if not scored:
             return self._ok("No memories matched that query.")
@@ -249,9 +270,9 @@ class MemoryTool(ITool):
 
     # -- list -------------------------------------------------------------
 
-    async def _list(self, kwargs: dict) -> ToolResult:
+    async def _list(self, kwargs: dict, *, all_scopes: bool) -> ToolResult:
         top_k = _clamp_top_k(kwargs.get("top_k"), default=_DEFAULT_LIST_TOP_K)
-        channel, chat_id = self._scope_actual()
+        channel, chat_id = self._read_scope(all_scopes=all_scopes)
 
         entries = await self._memory.get_recent(
             top_k,
@@ -316,6 +337,10 @@ class MemoryTool(ITool):
             if not (0.0 <= relevance <= 1.0):
                 return self._fail("'relevance' must be between 0.0 and 1.0.")
 
+        refused = await self._refuse_foreign(memory_id, "update")
+        if refused is not None:
+            return refused
+
         embedding: list[float] | None = None
         if content is not None:
             embedding = await self._embedder.embed_passage(content)
@@ -344,12 +369,30 @@ class MemoryTool(ITool):
             f"  scope: ({entry.channel or '-'}, {entry.chat_id or '-'})"
         )
 
+    async def _refuse_foreign(self, memory_id: str, operation: str) -> ToolResult | None:
+        """Rechaza un id que no es de este agente (otro agente o sin dueño).
+
+        El fichero de memoria es compartido entre agentes: un id ajeno nunca se
+        edita ni se borra desde acá. Un id que no existe sigue su camino (el
+        mensaje de "not found" de cada operación).
+        """
+        existing = await self._memory.get_by_id(memory_id)
+        if existing is None or existing.agent_id == self._agent_id:
+            return None
+        return self._fail(
+            f"Memory id '{memory_id}' belongs to another agent: this agent cannot {operation} it."
+        )
+
     # -- delete -------------------------------------------------------------
 
     async def _delete(self, kwargs: dict) -> ToolResult:
         memory_id = str(kwargs.get("memory_id") or "").strip()
         if not memory_id:
             return self._fail("The 'memory_id' parameter is required for operation 'delete'.")
+
+        refused = await self._refuse_foreign(memory_id, "delete")
+        if refused is not None:
+            return refused
 
         entry = await self._memory.delete(memory_id)
 
@@ -403,19 +446,19 @@ class MemoryTool(ITool):
         # Y para persistir (store/update), sea cual sea el desenlace.
         embedding = await self._embedder.embed_passage(content)
 
-        # `search_with_scores` NO filtra por agent_id (el WHERE del adapter
-        # SQLite solo excluye deleted=1) ni por scope — el store por default
-        # es COMPARTIDO por todos los agentes (aislamiento por columna, no
-        # por fichero). El vecino mejor rankeado puede ser de OTRO agente: si
-        # lo tomáramos tal cual, un `create` de este agente podría hacer
-        # `update` sobre la memoria de otro. Mismo enfoque que
-        # ``ReconcileMemoryUseCase`` (filtra el cluster a mano, ver
-        # `reconcile_memory.py`): recorremos los vecinos en orden de score
-        # (ya vienen desc) y tomamos el PRIMERO cuyo `agent_id` sea el
-        # nuestro. Un recuerdo "global" (`agent_id=None`, compartido a
-        # propósito) NUNCA es candidato a fusión — solo se fusiona contra
-        # memoria del propio agente.
-        neighbors = await self._memory.search_with_scores(embedding, top_k=_DEDUP_TOP_K)
+        # El store es COMPARTIDO por todos los agentes (aislamiento por columna,
+        # no por fichero): la búsqueda se filtra por el agente propio y por el
+        # scope del turno, así un `create` nunca fusiona contra la memoria de
+        # otro agente ni contra la de otra persona o grupo. El chequeo de
+        # `agent_id` de abajo queda como defensa: un recuerdo sin dueño
+        # (`agent_id=None`) NUNCA es candidato a fusión.
+        neighbors = await self._memory.search_with_scores(
+            embedding,
+            top_k=_DEDUP_TOP_K,
+            agent_id=self._agent_id,
+            channel=channel,
+            chat_id=chat_id,
+        )
         candidate = next(
             ((entry, score) for entry, score in neighbors if entry.agent_id == self._agent_id),
             None,
@@ -482,12 +525,17 @@ def _build_description(capture_enabled: bool) -> str:
         "preferences, and events about the user, separate from raw conversation "
         "history. Operations: search, list, update, delete"
         + (", create" if capture_enabled else "")
-        + ". "
-        "Use 'search' to find memories by semantic similarity (needs 'query'). "
-        "Use 'list' to see the most recent memories for the CURRENT conversation's "
-        "scope (no query needed) — this is what the digest shows you. "
-        "Both 'search' and 'list' return each entry's real UUID 'id' — you need it "
-        "for 'update' and 'delete'. Never invent or guess a UUID. "
+        + ", search_all, list_all. "
+        "Use 'search' to find memories by semantic similarity (needs 'query') and "
+        "'list' to see the most recent ones (no query needed — this is what the "
+        "digest shows you). Both read ONLY the memories of the CURRENT conversation "
+        "(this person, or this group). "
+        "'search_all' and 'list_all' do the same across EVERY person and group this "
+        "agent remembers; they are reserved to the operator and only make sense when "
+        "the operator explicitly asks about other people's memories — never use them "
+        "on your own initiative. "
+        "All of them return each entry's real UUID 'id' — you need it for 'update' "
+        "and 'delete'. Never invent or guess a UUID. "
         "Use 'update' to edit an existing memory's content, tags, or relevance "
         "(needs 'memory_id' and at least one field to change). "
         "Use 'delete' to soft-delete a memory by its 'memory_id'. "
@@ -523,20 +571,20 @@ def _build_parameters_schema(valid_operations: tuple[str, ...]) -> dict:
             },
             "query": {
                 "type": "string",
-                "description": "Semantic search query (required for 'search').",
+                "description": "Semantic search query (required for 'search' and 'search_all').",
             },
             "top_k": {
                 "type": "integer",
                 "description": (
-                    "Maximum number of results for 'search' (default 5) or 'list' "
-                    "(default 10). Capped at 20."
+                    "Maximum number of results for 'search'/'search_all' (default 5) "
+                    "or 'list'/'list_all' (default 10). Capped at 20."
                 ),
             },
             "memory_id": {
                 "type": "string",
                 "description": (
                     "UUID of the memory entry to act on (required for 'update' and "
-                    "'delete'). Obtain it from a previous 'search' or 'list' result — "
+                    "'delete'). Obtain it from a previous search or list result — "
                     "never invent one."
                 ),
             },

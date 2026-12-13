@@ -143,42 +143,14 @@ class SQLiteMemoryRepository(IMemoryRepository):
             await conn.commit()
         logger.debug("Memoria almacenada: %s (relevance=%.2f)", entry.id, entry.relevance)
 
-    async def search(
-        self,
-        query_embedding: list[float],
-        top_k: int = 5,
-    ) -> list[MemoryEntry]:
-        if not query_embedding:
-            return []
-
-        vec_bytes = struct.pack(f"{len(query_embedding)}f", *query_embedding)
-
-        async with self._conn() as conn:
-            await self._ensure_schema(conn)
-            # NOTA: filtramos `deleted = 0` después del MATCH; sqlite-vec no
-            # acepta filtros adicionales sobre la tabla virtual. El `k` se queda
-            # tal cual — si todos los topk matcheados están borrados, se devuelve
-            # lista vacía (caso muy raro en práctica).
-            rows = await conn.execute_fetchall(
-                """
-                SELECT m.id, m.content, m.relevance, m.tags, m.created_at,
-                       m.agent_id, m.channel, m.chat_id, m.deleted, m.reconciled
-                FROM memory_embeddings e
-                JOIN memories m ON e.id = m.id
-                WHERE e.embedding MATCH ?
-                  AND k = ?
-                  AND m.deleted = 0
-                ORDER BY distance
-                """,
-                (vec_bytes, top_k),
-            )
-
-        return [self._row_to_entry(row) for row in rows]
-
     async def search_with_scores(
         self,
         query_vec: list[float],
         top_k: int = 5,
+        *,
+        agent_id: str | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
     ) -> list[tuple[MemoryEntry, float]]:
         """
         Busca las memorias más similares y devuelve pares (entrada, score coseno).
@@ -186,28 +158,59 @@ class SQLiteMemoryRepository(IMemoryRepository):
         Fórmula: ``score = 1 - distance² / 2``
         Válida para vectores L2-normalizados (e5-small los normaliza automáticamente).
         El score resultante es el coseno ∈ [-1, 1].
+
+        Filtros con la misma semántica que ``get_recent``: ``None`` = sin filtro
+        por ese campo; con valor, match exacto. Con algún filtro, la búsqueda
+        recorre solo las filas que lo cumplen (distancia exacta, sin el KNN de
+        ``vec0``): el KNN corta el top-k ANTES de filtrar, y los vecinos de otros
+        scopes dejarían fuera los del propio.
         """
         if not query_vec:
             return []
 
         vec_bytes = struct.pack(f"{len(query_vec)}f", *query_vec)
+        filters: list[tuple[str, str]] = [
+            (column, value)
+            for column, value in (
+                ("agent_id", agent_id),
+                ("channel", channel),
+                ("chat_id", chat_id),
+            )
+            if value is not None
+        ]
 
         async with self._conn() as conn:
             await self._ensure_schema(conn)
-            rows = await conn.execute_fetchall(
-                """
-                SELECT m.id, m.content, m.relevance, m.tags, m.created_at,
-                       m.agent_id, m.channel, m.chat_id, m.deleted, m.reconciled,
-                       e.distance
-                FROM memory_embeddings e
-                JOIN memories m ON e.id = m.id
-                WHERE e.embedding MATCH ?
-                  AND k = ?
-                  AND m.deleted = 0
-                ORDER BY e.distance
-                """,
-                (vec_bytes, top_k),
-            )
+            if filters:
+                where = " AND ".join(f"m.{column} = ?" for column, _ in filters)
+                rows = await conn.execute_fetchall(
+                    f"""
+                    SELECT m.id, m.content, m.relevance, m.tags, m.created_at,
+                           m.agent_id, m.channel, m.chat_id, m.deleted, m.reconciled,
+                           vec_distance_l2(e.embedding, ?) AS distance
+                    FROM memories m
+                    JOIN memory_embeddings e ON e.id = m.id
+                    WHERE m.deleted = 0 AND {where}
+                    ORDER BY distance
+                    LIMIT ?
+                    """,
+                    (vec_bytes, *(value for _, value in filters), top_k),
+                )
+            else:
+                rows = await conn.execute_fetchall(
+                    """
+                    SELECT m.id, m.content, m.relevance, m.tags, m.created_at,
+                           m.agent_id, m.channel, m.chat_id, m.deleted, m.reconciled,
+                           e.distance
+                    FROM memory_embeddings e
+                    JOIN memories m ON e.id = m.id
+                    WHERE e.embedding MATCH ?
+                      AND k = ?
+                      AND m.deleted = 0
+                    ORDER BY e.distance
+                    """,
+                    (vec_bytes, top_k),
+                )
 
         result: list[tuple[MemoryEntry, float]] = []
         for row in rows:

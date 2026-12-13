@@ -390,7 +390,7 @@ Opt-in (default ``False``) por ser una operación más costosa que la consolidac
 
 **`similarity_threshold`** — Umbral de similitud coseno (0.0-1.0) para agrupar dos recuerdos en un cluster. Default ``0.80`` (conservador — solo recuerdos muy similares se agrupan).
 
-**`top_k`** — Vecinos máximos por seed al armar un cluster. Un valor generoso compensa que ``search_with_scores`` no filtra por scope nativamente (limitación V1).
+**`top_k`** — Vecinos máximos por seed al armar un cluster. La búsqueda ya viene filtrada por el agente y el scope del seed, así que todos los vecinos son candidatos.
 
 **`agent_id`** — Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub/``).
 

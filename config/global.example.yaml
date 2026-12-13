@@ -174,8 +174,8 @@ memories:
     # Umbral de similitud coseno (0.0-1.0) para agrupar dos recuerdos en un cluster.
     # Default ``0.80`` (conservador — solo recuerdos muy similares se agrupan).
     similarity_threshold: 0.8
-    # Vecinos máximos por seed al armar un cluster. Un valor generoso compensa que
-    # ``search_with_scores`` no filtra por scope nativamente (limitación V1).
+    # Vecinos máximos por seed al armar un cluster. La búsqueda ya viene filtrada por el
+    # agente y el scope del seed, así que todos los vecinos son candidatos.
     top_k: 10
     # Sub-agente RECONCILIADOR opcional (debe existir en ``agents/sub/``).
     agent_id: null

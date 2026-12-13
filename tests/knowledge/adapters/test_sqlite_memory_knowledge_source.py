@@ -42,7 +42,9 @@ class TestScoringFormula:
         entry = _make_entry()
         memory.search_with_scores = AsyncMock(return_value=[(entry, 1.0)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         # min_score=0 para no filtrar nada
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
@@ -57,7 +59,9 @@ class TestScoringFormula:
         expected_score = 1.0 - (l2_distance**2) / 2.0  # = 0.0
         memory.search_with_scores = AsyncMock(return_value=[(entry, expected_score)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         assert len(result) == 1
@@ -70,7 +74,9 @@ class TestScoringFormula:
         expected_score = 1.0 - (2.0**2) / 2.0  # = -1.0
         memory.search_with_scores = AsyncMock(return_value=[(entry, expected_score)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=-1.0)
 
         assert len(result) == 1
@@ -83,7 +89,9 @@ class TestScoringFormula:
         expected_score = 1.0 - (1.0**2) / 2.0  # = 0.5
         memory.search_with_scores = AsyncMock(return_value=[(entry, expected_score)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         assert len(result) == 1
@@ -105,7 +113,9 @@ class TestMinScoreFiltering:
             ]
         )
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.5)
 
         assert len(result) == 1
@@ -118,7 +128,9 @@ class TestMinScoreFiltering:
         entry = _make_entry()
         memory.search_with_scores = AsyncMock(return_value=[(entry, -0.3)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         # min_score=0.1: score efectivo = max(0, -0.3) = 0.0 < 0.1 → descartado
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.1)
 
@@ -130,7 +142,9 @@ class TestMinScoreFiltering:
         entry = _make_entry()
         memory.search_with_scores = AsyncMock(return_value=[(entry, -0.1)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         assert len(result) == 1
@@ -142,7 +156,9 @@ class TestMinScoreFiltering:
         entries = [(_make_entry(id=f"mem-{i}"), 0.1) for i in range(3)]
         memory.search_with_scores = AsyncMock(return_value=entries)
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.9)
 
         assert result == []
@@ -152,7 +168,9 @@ class TestMinScoreFiltering:
         memory = MagicMock()
         memory.search_with_scores = AsyncMock(return_value=[])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         assert result == []
@@ -166,7 +184,9 @@ class TestKnowledgeChunkShape:
         entry = _make_entry(content="test chunk")
         memory.search_with_scores = AsyncMock(return_value=[(entry, 0.75)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         assert result[0].source_id == "memory"
@@ -176,7 +196,9 @@ class TestKnowledgeChunkShape:
         entry = _make_entry(id="mem-abc", content="test")
         memory.search_with_scores = AsyncMock(return_value=[(entry, 0.6)])
 
-        source = SqliteMemoryKnowledgeSource(memory=memory)
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="agente-prueba", get_identity=lambda: None
+        )
         result = await source.search(query_vec=[0.1] * 384, top_k=5, min_score=0.0)
 
         meta = result[0].metadata
@@ -204,3 +226,37 @@ class TestIncludeMemoryFalse:
             min_score=0.0,
         )
         assert result == []
+
+
+class TestScope:
+    """The RAG source reads the agent's memories of the turn's scope only."""
+
+    async def test_searches_the_agent_and_the_turn_scope(self) -> None:
+        from inaki.shared.identity import IdentityScope
+
+        memory = MagicMock()
+        memory.search_with_scores = AsyncMock(return_value=[])
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory,
+            agent_id="inaki",
+            get_identity=lambda: IdentityScope("telegram", "-100"),
+        )
+
+        await source.search([0.1] * 384, top_k=3, min_score=0.0)
+
+        memory.search_with_scores.assert_awaited_once_with(
+            [0.1] * 384, top_k=3, agent_id="inaki", channel="telegram", chat_id="-100"
+        )
+
+    async def test_without_identity_searches_the_whole_agent(self) -> None:
+        memory = MagicMock()
+        memory.search_with_scores = AsyncMock(return_value=[])
+        source = SqliteMemoryKnowledgeSource(
+            memory=memory, agent_id="inaki", get_identity=lambda: None
+        )
+
+        await source.search([0.1] * 384, top_k=3, min_score=0.0)
+
+        memory.search_with_scores.assert_awaited_once_with(
+            [0.1] * 384, top_k=3, agent_id="inaki", channel=None, chat_id=None
+        )

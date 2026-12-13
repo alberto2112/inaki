@@ -85,6 +85,7 @@ def mock_memory() -> AsyncMock:
     memory.search.return_value = []
     memory.search_with_scores.return_value = []
     memory.store.return_value = None
+    memory.get_by_id.return_value = None
     return memory
 
 

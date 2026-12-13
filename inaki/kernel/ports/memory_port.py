@@ -15,16 +15,14 @@ class IMemoryRepository(Protocol):
 
     async def store(self, entry: MemoryEntry) -> None: ...
 
-    async def search(
-        self,
-        query_embedding: list[float],
-        top_k: int = 5,
-    ) -> list[MemoryEntry]: ...
-
     async def search_with_scores(
         self,
         query_vec: list[float],
         top_k: int = 5,
+        *,
+        agent_id: str | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
     ) -> list[tuple[MemoryEntry, float]]:
         """
         Busca las memorias más similares y devuelve pares (entrada, score coseno).
@@ -36,6 +34,9 @@ class IMemoryRepository(Protocol):
         Args:
             query_vec: Vector de embedding de la consulta (dimensión 384).
             top_k: Número máximo de resultados.
+            agent_id, channel, chat_id: Filtros con la semántica de
+                ``get_recent`` (``None`` = sin filtro por ese campo). Se aplican
+                ANTES del corte de ``top_k``.
 
         Returns:
             Lista de tuplas (MemoryEntry, score) ordenada por score descendente.

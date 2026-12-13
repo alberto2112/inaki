@@ -50,7 +50,7 @@ class MemoryEntry(BaseModel):
     reconciled: int = 0           # 0 = pending reconciliation, 1 = already processed
 ```
 
-> Memory is **scoped** by `(agent_id, channel, chat_id)`. Entries with `channel=NULL, chat_id=NULL` are pre-migration globals and are still searchable. `search()`, `get_recent()` and `search_with_scores()` always filter `deleted=0`. `reconciled=0` marks entries pending reconciliation; entries created by a `merge` action are born with `reconciled=1` to prevent re-processing until new neighbors appear.
+> Memory is **scoped** by `(agent_id, channel, chat_id)`. `get_recent()` and `search_with_scores()` take those three as optional filters (`None` = no filter on that field); the similarity search applies them before the `top_k` cut. Entries with `channel=NULL, chat_id=NULL` are globals: a read without identity (scheduler, `[bg-N]`) sees them along with the rest of the agent. `get_recent()` and `search_with_scores()` always filter `deleted=0`. `reconciled=0` marks entries pending reconciliation; entries created by a `merge` action are born with `reconciled=1` to prevent re-processing until new neighbors appear.
 > `created_at` reflects when the fact occurred in conversation — the LLM extractor includes it in the JSON as a `timestamp` field.
 
 **History SQLite schema** (`data/history.db`):
@@ -262,7 +262,7 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 | Port | File | Main Methods |
 |------|------|--------------|
 | `ILLMProvider` | `llm_port.py` | `complete(messages, system_prompt, tools?)` |
-| `IMemoryRepository` | `memory_port.py` | `store`, `search`, `search_with_scores`, `get_recent`, `delete`, `update`, `load_unreconciled`, `mark_reconciled` |
+| `IMemoryRepository` | `memory_port.py` | `store`, `search_with_scores`, `get_recent`, `delete`, `update`, `load_unreconciled`, `mark_reconciled` |
 | `IEmbeddingProvider` | `embedding_port.py` | `embed_query(text)`, `embed_passage(text)` |
 | `ITool` / `IToolExecutor` | `tool_port.py` | `execute(**kwargs) -> ToolResult`, `get_schemas_relevant(...)` |
 | `ISkillRepository` | `skill_port.py` | `list_all`, `retrieve`, `retrieve_with_scores` |

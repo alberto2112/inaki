@@ -119,9 +119,9 @@ async def test_search_excludes_soft_deleted(repo):
 
     embedder = _FakeEmbedder()
     qvec = await embedder.embed_query("borrame")
-    results = await repo.search(qvec, top_k=5)
+    results = await repo.search_with_scores(qvec, top_k=5)
 
-    assert all(r.id != e.id for r in results)
+    assert all(r.id != e.id for r, _ in results)
 
 
 # ---------------------------------------------------------------------------

@@ -22,10 +22,11 @@ Flujo:
        f. Marcar como reconciliados todos los ids del cluster que no fueron borrados.
   3. Devolver resumen con contadores.
 
-Limitación V1: ``search_with_scores`` NO filtra por scope nativamente — el filtro
-por (channel, chat_id) se aplica en este use case luego del resultado de la búsqueda.
-Se usa un ``reconcile_top_k`` generoso para compensar. No se modifica el puerto de
-búsqueda — esto quedó documentado para V2 si la performance de la búsqueda importa.
+Vecinos: ``search_with_scores`` filtra por el agente y por el scope del seed
+ANTES del corte de ``top_k`` (el fichero de memoria es compartido entre agentes:
+un recuerdo ajeno nunca entra al cluster). El filtro de abajo se repite en Python:
+cubre el seed "global" (``channel``/``chat_id`` en ``None``, que para la búsqueda
+es "sin filtro") y defiende la regla si un repo no la cumple.
 
 Anti-loop: los MemoryEntry nuevos creados por la acción «merge» se persisten con
 ``reconciled=True``. Así no re-entran al ciclo como seeds en la próxima corrida.
@@ -205,15 +206,21 @@ class ReconcileMemoryUseCase:
             if seed.id in processed:
                 continue
 
-            # Vecinos por similitud coseno — search_with_scores no filtra por
-            # scope (limitación V1 documentada en el módulo). Filtramos manualmente.
-            scored_neighbors = await self._memory.search_with_scores(seed.embedding, top_k=top_k)
+            # Vecinos del mismo agente y del mismo scope (ver docstring del módulo).
+            scored_neighbors = await self._memory.search_with_scores(
+                seed.embedding,
+                top_k=top_k,
+                agent_id=self._agent_id,
+                channel=seed.channel,
+                chat_id=seed.chat_id,
+            )
             cluster = [
                 m
                 for m, score in scored_neighbors
                 if score >= threshold
                 and m.id != seed.id
                 and m.id not in processed
+                and m.agent_id == self._agent_id
                 and m.channel == seed.channel
                 and m.chat_id == seed.chat_id
             ]

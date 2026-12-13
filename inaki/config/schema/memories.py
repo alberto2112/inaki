@@ -148,8 +148,8 @@ class ReconciliationConfig(_ConfigBaseModel):
 
     top_k: int = 10
     """
-    Vecinos máximos por seed al armar un cluster. Un valor generoso compensa que
-    ``search_with_scores`` no filtra por scope nativamente (limitación V1).
+    Vecinos máximos por seed al armar un cluster. La búsqueda ya viene filtrada por
+    el agente y el scope del seed, así que todos los vecinos son candidatos.
     """
 
     agent_id: str | None = None

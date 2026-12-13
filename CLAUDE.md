@@ -276,9 +276,11 @@ Cada una salió de un fallo en producción. El caso completo está en
   existe. → `tool-config-protocol`
 - **NUNCA** pinnear builtins en bloque: ~25 schemas por turno degradan la selección del
   LLM y el presupuesto de tokens. → `docs/semantic-routing.md`
-- **NUNCA** fusionar o deduplicar recuerdos contra `search_with_scores` sin filtrar por
-  `agent_id`: el fichero de memoria es compartido entre agentes y el vecino mejor
-  rankeado puede ser de otro. → `memory-tool-unificada`
+- **NUNCA** leer, fusionar ni deduplicar recuerdos sin filtrar por agente y por scope, ni
+  filtrar DESPUÉS del corte de top-k: el filtro va dentro de `search_with_scores`. El fichero
+  es compartido entre agentes, y lo que entra al prompt de un grupo o de un invitado no
+  puede ser la memoria de otra persona. Ver todos los scopes es `search_all`/`list_all`,
+  solo del operador. → `busqueda-de-memoria-por-scope`
 - **NUNCA** purgar los módulos de las extensiones fuera del ciclo de reload del
   runner: `discover_extensions` corre por agente, y purgar ahí duplica los
   singletons de nivel módulo. Pero un reload SIN purga mezcla la skill nueva con

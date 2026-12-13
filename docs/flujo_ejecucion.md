@@ -542,12 +542,13 @@ ReconcileMemoryUseCase.execute()
 │
 ├── For each seed (SEED-BASED mode, best-effort):
 │   │
-│   ├── neighbors ← memory.search_with_scores(seed.embedding, top_k=top_k)
-│   │   # KNN via sqlite-vec; returns list of (MemoryEntry, score)
+│   ├── neighbors ← memory.search_with_scores(seed.embedding, top_k=top_k,
+│   │                 agent_id=agent, channel=seed.channel, chat_id=seed.chat_id)
+│   │   # exact distance over the rows that match the filters; (MemoryEntry, score)
 │   │
 │   ├── Filter: score < similarity_threshold → discard
-│   ├── Filter: channel or chat_id ≠ seed's scope → discard
-│   │   (scope filter done in use case — search_with_scores has no native scope support)
+│   ├── Filter: agent, channel or chat_id ≠ seed's → discard
+│   │   (repeated in Python: covers a "global" seed, whose None means "no filter")
 │   │
 │   ├── cluster ← [seed] + filtered_neighbors
 │   │   └── If cluster size == 1: mark seed reconciled, continue (no LLM call needed)
@@ -580,4 +581,4 @@ ReconcileMemoryUseCase.execute()
 
 **Best-effort:** unlike consolidation (which is transactional), a cluster failure does not abort the rest. Seeds from a failed cluster remain `reconciled=0` and are retried in the next scheduled run.
 
-**Scope filtering:** `search_with_scores` does not filter by `(channel, chat_id)` natively (V1 limitation). The use case retrieves `top_k` neighbors and discards those outside the seed's scope in application code. The `top_k` must be generous enough to find enough in-scope neighbors despite the oversample.
+**Scope filtering:** `search_with_scores` filters by agent and by the seed's `(channel, chat_id)` before the `top_k` cut, so neighbors from other agents or conversations never take the slots. The use case repeats the filter in Python for the "global" seed (`channel`/`chat_id` = `None`, which the search reads as "no filter").

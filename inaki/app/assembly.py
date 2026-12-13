@@ -461,7 +461,13 @@ def _build_agent(
 
     # Tools built-in: cada módulo arma las suyas; acá solo se registran.
     workspace = resolve_workspace(cfg)
-    knowledge = build_knowledge(global_cfg, cfg, memory=memory, embedder=embedder)
+    knowledge = build_knowledge(
+        global_cfg,
+        cfg,
+        memory=memory,
+        embedder=embedder,
+        get_identity=turn_context.get_identity,
+    )
     # El outbound se crea ANTES que las tools: `config` (operación `set`) lo consulta
     # (perezosamente, al aceptar un cambio) para saber si el chat de origen puede recibir el aviso.
     outbounds = ChannelOutboundRegistry()

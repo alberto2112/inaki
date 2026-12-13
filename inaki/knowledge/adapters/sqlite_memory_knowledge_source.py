@@ -3,15 +3,22 @@ SqliteMemoryKnowledgeSource — adapta IMemoryRepository como fuente de conocimi
 
 Wraps search_with_scores() de IMemoryRepository y expone IKnowledgeSource.
 Aplica un umbral mínimo de score (min_score) para descartar resultados poco relevantes.
+
+Lee SOLO los recuerdos del agente en el scope del turno (la persona o el grupo de
+la conversación, el mismo ``get_identity()`` que la tool ``memory``): lo que entra
+en el prompt de un grupo o de un invitado nunca son los recuerdos de otra persona.
+Sin identidad ni contexto (scheduler, ``[bg-N]``) lee todo el agente.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from inaki.kernel.domain.knowledge_chunk import KnowledgeChunk
 from inaki.kernel.ports.knowledge_port import IKnowledgeSource
 from inaki.kernel.ports.memory_port import IMemoryRepository
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +26,16 @@ logger = logging.getLogger(__name__)
 class SqliteMemoryKnowledgeSource(IKnowledgeSource):
     """Fuente de conocimiento que consulta la memoria SQLite del agente."""
 
-    def __init__(self, memory: IMemoryRepository) -> None:
+    def __init__(
+        self,
+        memory: IMemoryRepository,
+        *,
+        agent_id: str,
+        get_identity: Callable[[], IdentityScope | None],
+    ) -> None:
         self._memory = memory
+        self._agent_id = agent_id
+        self._get_identity = get_identity
 
     @property
     def source_id(self) -> str:
@@ -48,7 +63,14 @@ class SqliteMemoryKnowledgeSource(IKnowledgeSource):
         Returns:
             Lista de KnowledgeChunk filtrada por min_score, ordenada por score desc.
         """
-        pairs = await self._memory.search_with_scores(query_vec, top_k=top_k)
+        identity = self._get_identity()
+        pairs = await self._memory.search_with_scores(
+            query_vec,
+            top_k=top_k,
+            agent_id=self._agent_id,
+            channel=identity.channel if identity is not None else None,
+            chat_id=identity.chat_id if identity is not None else None,
+        )
 
         fragments: list[KnowledgeChunk] = []
         for entry, score in pairs:

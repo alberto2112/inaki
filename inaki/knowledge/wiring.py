@@ -10,6 +10,7 @@ reconstruir nada.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,7 @@ from inaki.knowledge.tools.knowledge_admin_tool import KnowledgeAdminTool
 from inaki.knowledge.tools.knowledge_search_tool import KnowledgeSearchTool
 from inaki.knowledge.use_cases.manage_knowledge import ManageKnowledgeUseCase
 from inaki.shared.errors import KnowledgeConfigError
+from inaki.shared.identity import IdentityScope
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,7 @@ def build_knowledge(
     *,
     memory: IMemoryRepository,
     embedder: IEmbeddingProvider,
+    get_identity: Callable[[], IdentityScope | None],
 ) -> KnowledgeBundle:
     knowledge_cfg = getattr(global_cfg, "knowledge", None)
     include_memory = True
@@ -64,7 +67,11 @@ def build_knowledge(
 
     sources: list[IKnowledgeSource] = []
     if include_memory:
-        sources.append(SqliteMemoryKnowledgeSource(memory=memory))
+        sources.append(
+            SqliteMemoryKnowledgeSource(
+                memory=memory, agent_id=agent_cfg.id, get_identity=get_identity
+            )
+        )
         logger.debug("Agente '%s': SqliteMemoryKnowledgeSource registrada", agent_cfg.id)
     if knowledge_cfg is not None:
         for source_cfg in getattr(knowledge_cfg, "sources", []) or []:

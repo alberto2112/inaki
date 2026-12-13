@@ -81,6 +81,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`busqueda-de-memoria-por-scope`](#busqueda-de-memoria-por-scope) | El agente deja de ver, en un grupo o con otra persona, los recuerdos de las demás conversaciones: la búsqueda de la tool `memory` y los recuerdos que entran solos al prompt se limitan al agente y a la conversación. El operador pide los de todas con `search_all`/`list_all`. `update`/`delete` rechazan ids de otro agente |
 | [`scope-de-historial-por-canal`](#scope-de-historial-por-canal) | Un `agent_send` con `output_channel` persiste su turno en el scope que dice el canal destino (en `gateway`, la sesión) y lo persiste también en una corrida manual (`scheduler run`). Las sesiones del gateway dejan de recibir avisos y no leídos de mensajes que no se podían leer |
 | [`identificadores-en-ingles`](#identificadores-en-ingles) | Las trazas de `inaki --debug daemon` (`<home>/debug/turns/`) llaman `is_operator` al campo que se llamaba `es_operador`. Las extensiones que importen nombres internos de `inaki.*` en español los encuentran en inglés (p. ej. `Rol` → `UserRole`) |
 | [`logs-sin-contenido`](#logs-sin-contenido) | Los logs INFO ya no llevan fragmentos del texto del usuario ni del modelo (args y salida de tools, respuestas de los providers): pasaron a DEBUG, y se ven con `inaki --debug daemon`. Afecta a TODOS los canales |
@@ -154,7 +155,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `telegram-photo-recognition`, `drop-per-agent-rest`
 - **Contexto per-entidad**: `channel-contextid`, `group-context-by-chat-id`
   *(superseded)*, `per-user-context-files` *(superseded)*
-- **Memoria**: `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
+- **Memoria**: `busqueda-de-memoria-por-scope`, `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
@@ -170,6 +171,43 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `busqueda-de-memoria-por-scope`
+
+*2026-12-13.* La búsqueda semántica de memorias no filtraba por nada: `search_with_scores`
+solo excluía las filas borradas. Los recuerdos se GUARDABAN con su agente y su
+conversación, pero se LEÍAN de todos. Lo pagaban tres lectores:
+
+- La fuente `memory` del RAG, que mete recuerdos en el prompt de cada turno sin que nadie
+  los pida. En un grupo o en el privado de un invitado entraban los recuerdos del
+  operador, y los de cualquier otro agente que compartiera el fichero.
+- La operación `search` de la tool `memory`, que mostraba además el scope de cada
+  recuerdo. `list` sí filtraba: las dos lecturas de la misma tool seguían reglas distintas.
+- La reconciliación nocturna, que filtraba el cluster por scope pero no por agente.
+
+Además `update` y `delete` aceptaban el id de un recuerdo de otro agente.
+
+**Cambio.** `IMemoryRepository.search_with_scores` aceptó `agent_id`, `channel` y `chat_id`,
+con la semántica de `get_recent`. Con algún filtro, el adapter SQLite recorre solo las filas
+que lo cumplen y calcula la distancia exacta (`vec_distance_l2`). El KNN de `vec0` cortaba
+el top-k antes de filtrar: diez recuerdos de un grupo más cercanos a la consulta dejaban
+fuera el único de la persona.
+
+La regla es una para todos los lectores, la de `list`: el agente propio y el scope exacto
+del turno (`get_identity()`, la misma clave que el digest y la memoria caliente). Sin
+identidad ni contexto (scheduler, `[bg-N]`), todo el agente. La fuente del RAG recibe
+`agent_id` y `get_identity` en su constructor; la reconciliación busca con el agente y el
+scope del seed, y el dedup de `create` con el agente y el scope del turno.
+
+Leer todos los scopes del agente quedó para el operador, a pedido expreso: operaciones
+`search_all` y `list_all`. La tool pasó a `requires_operator=True` con todas las demás en
+`unlocked_operations` (`privilegio-por-operacion`). `update` y `delete` siguieron sin exigir
+el scope del turno, para que el operador actúe sobre lo que encontró con `search_all`, y
+rechazaron los ids de otro agente o sin dueño.
+
+**Invariante.** NUNCA leer recuerdos sin filtrar por agente y por scope, y NUNCA filtrar
+después del corte de top-k: el filtro va dentro de la búsqueda. Lo que una conversación
+ve de otra es una decisión del operador, no un default.
 
 ### `origen-del-mensaje`
 

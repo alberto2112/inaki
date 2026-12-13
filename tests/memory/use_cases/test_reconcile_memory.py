@@ -402,7 +402,7 @@ async def test_llm_returns_garbage_skips_cluster_and_continues(
     # seed2 no tiene vecinos → se marca directamente
     mock_memory.load_unreconciled.return_value = [seed1, seed2]
 
-    def fake_search(embedding, top_k):
+    def fake_search(embedding, top_k, **_filters):
         # Para seed1: devuelve vecino1 también
         # Para seed2: devuelve solo seed2 (sin vecinos)
         if embedding == seed1.embedding:
@@ -490,7 +490,7 @@ async def test_processed_id_is_not_reprocessed(mock_llm, mock_memory, mock_embed
     seed2 = _entry("s2", "algo B")  # también es vecino de s1
     mock_memory.load_unreconciled.return_value = [seed1, seed2]
 
-    def fake_search(embedding, top_k):
+    def fake_search(embedding, top_k, **_filters):
         # s1 tiene a s2 como vecino (score alto)
         if embedding == seed1.embedding:
             return [(seed1, 0.99), (seed2, 0.92)]
@@ -587,3 +587,41 @@ async def test_reconciles_memories_of_user_scope(mock_llm, mock_memory, mock_emb
     new_value = mock_memory.store.call_args.args[0]
     assert (new_value.channel, new_value.chat_id) == ("user", "alberto")
     mock_memory.delete.assert_called_once_with("vecino-1")
+
+
+# ---------------------------------------------------------------------------
+# Scope: the cluster never crosses agents
+# ---------------------------------------------------------------------------
+
+
+async def test_neighbors_are_searched_inside_the_agent_and_the_seed_scope(
+    mock_llm, mock_memory, mock_embedder
+):
+    seed = _entry("seed-1", "me gusta el café", channel="user", chat_id="alberto")
+    mock_memory.load_unreconciled.return_value = [seed]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99)]
+
+    await _make_uc(mock_llm, mock_memory, mock_embedder).execute()
+
+    kwargs = mock_memory.search_with_scores.call_args.kwargs
+    assert (kwargs["agent_id"], kwargs["channel"], kwargs["chat_id"]) == (
+        "test",
+        "user",
+        "alberto",
+    )
+
+
+async def test_a_neighbor_of_another_agent_never_joins_the_cluster(
+    mock_llm, mock_memory, mock_embedder
+):
+    seed = _entry("seed-1", "estoy enfermo con gripe")
+    foreign = _entry("ajeno-1", "ya me recuperé de la gripe").model_copy(
+        update={"agent_id": "anacleto"}
+    )
+    mock_memory.load_unreconciled.return_value = [seed]
+    mock_memory.search_with_scores.return_value = [(seed, 0.99), (foreign, 0.95)]
+
+    await _make_uc(mock_llm, mock_memory, mock_embedder).execute()
+
+    mock_llm.complete.assert_not_called()
+    mock_memory.mark_reconciled.assert_called_once_with(["seed-1"])

@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`user-data-layout`](#user-data-layout) | **La memoria caliente y las instrucciones por canal dejan de leerse de `~/.inaki/users/`**: mover `users/user/<slug>.md` a `agents/main/<id>/people/<slug>/hot.md`, los ficheros de grupo `users/<canal>/<chat_id>.md` a `groups/<canal>/<chat_id>/hot.md` y `users/<canal>/_common.md` a `channels/<canal>.md` del agente que corresponda; en `SOUL.md`, nombrar el fichero con `{{MEMORY.HOT_FILE}}`; para que el CLI se una al resto de canales, `channels.cli.user: <slug>`. `memories.digest_filename` se quita solo del YAML y los digests se regeneran al arrancar |
 | [`transcription-enabled`](#transcription-enabled) | **Puede apagar la transcripción**: si un agente transcribía sin `voice_enabled` escrito en su YAML, agregar `transcription: {enabled: true}` (el default pasó a `false`). Los valores escritos se migran solos |
 | [`agente-como-carpeta`](#agente-como-carpeta) | **Impide el arranque hasta convertir los agentes**: cada `agents/<id>.yaml` pasa a la carpeta `agents/main/<id>/` (`system_prompt` → cuerpo de `SOUL.md`, `name`/`description` → frontmatter, el resto → `config.yaml`) y cada `agents/sub-agents/<id>.yaml` a `agents/sub/<id>/`. Antes, arrancar una vez con la versión anterior |
 | [`canal-android`](#canal-android) | Para usar la app: **reinstalar el paquete** en cada máquina (dependencia nueva `python-multipart`), declarar `channels.android` en algún agente y apuntar cloudflared a `127.0.0.1:6510`. Sin esa declaración no cambia nada |
@@ -146,7 +147,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `canal-gateway`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -171,6 +172,47 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `user-data-layout`
+
+*2026-12-13.* Lo que un agente sabía de una persona estaba repartido en tres sitios con
+tres claves distintas. La memoria caliente vivía en `~/.inaki/users/`, compartida por
+todos los agentes: `users/user/<slug>.md` para un usuario vinculado y
+`users/<canal>/<context_id>.md` para el resto. El digest vivía en `mem/` con un template
+configurable (`memories.digest_filename`) que sí era por agente. Y las instrucciones del
+canal (`users/<canal>/_common.md`) estaban mezcladas con las notas de las personas.
+
+La ruta de la memoria caliente se calculaba en dos lugares que no se hablaban: el kernel
+y el `SOUL.md` del operador, que se la dictaba al LLM con `{{CHANNEL.NAME}}` y
+`{{CHANNEL.CONTEXTID}}`. Desde `identidad-de-usuario`, con un usuario vinculado el kernel
+leía `users/user/<slug>.md` y el prompt mandaba escribir `users/telegram/<slug>.md`: lo
+que el agente aprendía no se cargaba nunca. Además el CLI no tenía identidad, así que lo
+hablado por él no se unía a Telegram ni al gateway.
+
+**Cambio.**
+- La memoria caliente y el digest pasaron a la carpeta del agente:
+  `agents/main/<id>/people/<slug>/{hot.md,digest.md}` para un usuario vinculado y
+  `groups/<canal>/<chat_id>/{hot.md,digest.md}` para cualquier otra identidad. Una sola
+  función (`inaki/kernel/domain/entity_paths.py`) calcula esas rutas para el lector del
+  turno, el digest, su regenerador y el reetiquetado. Lo que un agente sabe de alguien
+  es de ese agente.
+- Las instrucciones del canal pasaron a `agents/main/<id>/channels/<canal>.md`.
+- El prompt recibe la ruta resuelta en `{{MEMORY.HOT_FILE}}`, la misma que el turno lee.
+- `channels.cli.user` pasó a ser el slug de un usuario registrado, y el turno del CLI
+  lleva su identidad `("user", slug)`; el arranque loguea un ERROR si el slug no existe.
+- `memories.digest_filename` se retiró del schema y la migración
+  `migrate_digest_filename_removed` lo quita del YAML con un WARNING por fichero. Los
+  digests no se movieron: el arranque regenera los que faltan en la carpeta nueva.
+- Se retiraron `ensure_user_channel_dirs`, el movimiento del fichero de contexto en el
+  reetiquetado (un privado no vinculado no tenía turno, así que nunca escribió notas) y
+  el renombrado de digests de la migración `android` → `gateway`.
+- `~/.inaki/users/` dejó de leerse. Su contenido no se migró solo: con notas por agente,
+  a qué agente va cada fichero lo decide el operador.
+
+**Invariante.** NUNCA calcular la ruta de un dato de una persona en dos lugares, ni
+dictársela al LLM armada con variables del canal: se calcula una vez y el prompt la
+recibe resuelta. Y NUNCA indexar lo que se sabe de alguien por el canal por el que
+llegó: se indexa por identidad.
 
 ### `busqueda-de-memoria-por-scope`
 
@@ -208,6 +250,7 @@ rechazaron los ids de otro agente o sin dueño.
 **Invariante.** NUNCA leer recuerdos sin filtrar por agente y por scope, y NUNCA filtrar
 después del corte de top-k: el filtro va dentro de la búsqueda. Lo que una conversación
 ve de otra es una decisión del operador, no un default.
+
 
 ### `origen-del-mensaje`
 

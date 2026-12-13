@@ -16,7 +16,7 @@ Pydantic y vive en [`config-reference.md`](config-reference.md).
 | Qué significa un campo, su tipo y su default | [`config-reference.md`](config-reference.md) — **autogenerado** |
 | Relocalizar la instancia, o cómo resuelve un path | [`instance-home.md`](instance-home.md) |
 | Configurar una tool (API keys de `web_search`, `exchange`…) | [`tool-config-protocol.md`](tool-config-protocol.md) |
-| Memoria caliente por conversación (`~/.inaki/users/`) | [`contexto-por-entidad.md`](contexto-por-entidad.md) |
+| Memoria caliente e instrucciones por canal (`agents/main/<id>/people/`, `groups/`, `channels/`) | [`contexto-por-entidad.md`](contexto-por-entidad.md) |
 | Acotar a qué paths llegan las file tools | [`workspace-containment.md`](workspace-containment.md) |
 | Transcripción de voz en Telegram | [`transcripcion.md`](transcripcion.md) |
 | Endpoints HTTP del daemon | [`admin-api.md`](admin-api.md) |
@@ -80,7 +80,9 @@ secretos nunca se muestran: se escriben, y la vista solo dice si están puestos.
 
 Desde la misma página se crean y borran **agentes** (regulares o sub-agentes) y
 **providers**. Borrar un agente borra su YAML, credenciales incluidas, y nada más:
-historial, memoria y `users/` quedan. Dos guards que el loader no aplica: no se
+historial y memoria quedan. Un agente cuya carpeta tiene algo más que `SOUL.md` y
+`config.yaml` (su `ext/`, su memoria caliente en `people/` o `groups/`, sus
+`channels/`) no se borra desde acá: el error lo dice. Dos guards que el loader no aplica: no se
 borra el `app.default_agent`, ni un provider al que apunte `llm`, `embedding`,
 `transcription` o `memories.llm` en cualquier capa; el error dice quién lo usa.
 

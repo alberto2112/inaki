@@ -348,7 +348,7 @@ Cada sesión persistente (y la Bandeja) puede tener instrucciones propias, que s
 (`register_channel_instructions`, puerto `IConversationInstructions`): es el kernel quien
 las pide en TODO turno con scope `(gateway, session_id)`, así que también las ven un
 recordatorio o un `[bg-N]` que vuelven a la sesión. Entran al final del system prompt como
-`## Instructions for this conversation` y se suman a `users/user/{uid}.md`, sin reemplazarlo.
+`## Instructions for this conversation` y se suman a la memoria caliente del usuario (`agents/main/<id>/people/{uid}/hot.md`), sin reemplazarla.
 Un turno efímero no tiene. Si la lectura falla, el turno sigue sin ellas. Cambiarlas no publica
 ningún evento: valen desde el turno siguiente. Los demás canales no registran fuente y no cambian.
 

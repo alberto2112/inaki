@@ -6,8 +6,8 @@ Para relocalizar campos sueltos, ver [`config-reference.md`](config-reference.md
 ## El knob único
 
 Por defecto todo cuelga de **`~/.inaki/`**. Un solo knob relocaliza la instancia
-*entera* — config, datos (DBs), `secret.key`, `tool_config.yaml`, `users/` y el
-índice de knowledge:
+*entera* — config, agentes (con su memoria caliente), datos (DBs), `secret.key`,
+`tool_config.yaml` y el índice de knowledge:
 
 ```bash
 inaki --home /srv/inaki-deptB daemon      # flag
@@ -16,7 +16,7 @@ INAKI_HOME=/srv/inaki-deptB inaki daemon  # env var (systemd: Environment=INAKI_
 
 Orden de resolución (`inaki/config/home.py`): flag `--home` → env `INAKI_HOME`
 → default `~/.inaki`. Con `--home /foo`, los paths se re-anclan a `/foo/config`,
-`/foo/data/*.db`, `/foo/knowledge/`, `/foo/users/`, `/foo/secret.key`,
+`/foo/agents/`, `/foo/data/*.db`, `/foo/knowledge/`, `/foo/secret.key`,
 `/foo/config/tool_config.yaml`.
 
 **Este es el límite de aislamiento de los recursos harness-global.** `knowledge`,
@@ -46,11 +46,10 @@ Layout por defecto:
 ```
 ~/.inaki/
 ├── config/            # global.yaml (credenciales incluidas) + tool_config.yaml
-├── agents/            # main/<id>/ y sub/<id>/: SOUL.md + config.yaml (tokens incluidos) + ext/ privado
+├── agents/            # main/<id>/ y sub/<id>/: SOUL.md + config.yaml (tokens incluidos) + ext/ privado;
+│                      #   en main/<id>/ también channels/, people/ y groups/ (contexto-por-entidad.md)
 ├── data/              # DBs SQLite (inaki.db, history.db, scheduler.db, embedding_cache.db)
 ├── models/            # Modelos ONNX (p. ej. e5-small/)
-├── mem/               # Digest markdown — un fichero por scope (digest_{channel}_{chat_id}.md)
-├── users/             # Contexto por entidad (ver contexto-por-entidad.md)
 └── ext/               # Extensiones de usuario
 ```
 
@@ -64,7 +63,6 @@ embedding:
 
 memories:
   db_filename: "/srv/inaki/data/inaki.db"
-  digest_filename: "/srv/inaki/mem/digest_{channel}_{chat_id}.md"
 
 chat_history:
   db_filename: "/srv/inaki/data/history.db"

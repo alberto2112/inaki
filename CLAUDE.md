@@ -375,6 +375,11 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** reintentar un envío de media sin rebobinar el handle: ptb lo lee al
   CONSTRUIR el envío, así que el reintento sube un fichero vacío.
   → `formato-en-el-borde-del-transporte`
+- **NUNCA** calcular la ruta de un dato de una persona en dos lugares, ni dictársela al
+  LLM armada con variables del canal: la calcula `inaki/kernel/domain/entity_paths.py`
+  y el prompt la recibe resuelta (`{{MEMORY.HOT_FILE}}`). Lo que un agente sabe de
+  alguien vive en SU carpeta (`people/<slug>/`, `groups/<canal>/<chat>/`) y se indexa
+  por identidad, nunca por el canal por el que llegó. → `user-data-layout`
 - **NUNCA** un fichero derivado por agente sin el agente en la ruta: si el almacén de origen se
   comparte entre agentes, el último en escribir pisa al otro. → `digest-por-agente`
 
@@ -405,7 +410,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/config-reference.md`](docs/config-reference.md) | Referencia de config **autogenerada** desde el schema Pydantic (`GlobalConfig` / `AgentConfig`) |
 | [`docs/instance-home.md`](docs/instance-home.md) | `--home` / `INAKI_HOME` y resolución de paths de runtime |
 | [`docs/tool-config-protocol.md`](docs/tool-config-protocol.md) | `config/tool_config.yaml`: config de tools, cifrado en reposo, `configure` conversacional |
-| [`docs/contexto-por-entidad.md`](docs/contexto-por-entidad.md) | Memoria caliente por conversación en `~/.inaki/users/` |
+| [`docs/contexto-por-entidad.md`](docs/contexto-por-entidad.md) | Memoria caliente e instrucciones por canal en la carpeta del agente (`people/`, `groups/`, `channels/`) |
 | [`docs/workspace-containment.md`](docs/workspace-containment.md) | `workspace.containment`: qué paths ven las file tools |
 | [`docs/transcripcion.md`](docs/transcripcion.md) | Transcripción de voz en Telegram: providers, flags, flujo del handler |
 | [`docs/admin-api.md`](docs/admin-api.md) | Endpoints HTTP del daemon, bodies y códigos de error |

@@ -1,112 +1,97 @@
-# Contexto por entidad (memoria caliente) — `~/.inaki/users/`
+# Contexto por entidad (memoria caliente) — `agents/main/<id>/people/` y `groups/`
 
-Cada turno del agente inyecta un bloque opcional de "contexto de la entidad" en
-el system prompt. Antes existía un único `~/.inaki/USER.md` global; hoy se
-resuelve por canal y por **entidad de conversación**:
+Cada turno del agente inyecta un bloque opcional de contexto en el system prompt:
+las **instrucciones del canal** que escribe el operador y la **memoria caliente**
+que el propio agente mantiene sobre su interlocutor. Las dos viven en la carpeta
+del agente:
 
 ```
-~/.inaki/users/{channel_type}/_common.md       ← común al canal (se inyecta ANTES)
-~/.inaki/users/user/{slug}.md                  ← archivo del usuario vinculado, o bien
-~/.inaki/users/{channel_type}/{context_id}.md  ← archivo de la entidad de conversación
-(nada)                                         ← si ninguno existe
+agents/main/<id>/
+├── SOUL.md
+├── config.yaml
+├── channels/<canal>.md                   ← instrucciones del canal (se inyectan ANTES)
+├── people/<slug>/hot.md                  ← memoria caliente de un usuario vinculado
+├── people/<slug>/digest.md               ← digest de sus recuerdos
+├── groups/<canal>/<chat_id>/hot.md       ← memoria caliente de un grupo
+└── groups/<canal>/<chat_id>/digest.md
 ```
 
-La clave del archivo depende de la **identidad del turno**:
+## Tres reglas
 
-- **Usuario vinculado** (identidad `("user", slug)`, ver `inaki users`): el archivo
-  es `users/user/{slug}.md`. Es del usuario del arnés, no de un identificador de
-  terceros, así que el MISMO archivo se lee desde cualquier canal (un privado de
-  Telegram, el canal gateway). `_common.md` sigue siendo el del canal del turno.
-- **Cualquier otra identidad** (un grupo, CLI/REST, un turno sin identidad de
-  usuario): la clave es `context_id`, la clave estable de la conversación,
-  `chat_id or user_id` (`ChannelContext.context_id`). Un grupo no tiene "el"
-  usuario, tiene un `chat_id`; los canales que no distinguen chat de usuario
-  (CLI/REST) caen a `user_id`.
+1. **Lo que un agente sabe de alguien es de ese agente.** Cada agente principal
+   tiene sus propias notas y su propio digest; otro agente no las ve. Los
+   sub-agentes no conversan y no tienen carpeta de entidades.
+2. **Se indexa por identidad, nunca por canal.** Un usuario vinculado (identidad
+   `("user", slug)`, ver `inaki users`) es `people/<slug>/` venga por Telegram, por
+   el gateway o por el CLI: el agente lo reconoce sea cual sea el canal. Cualquier
+   otra identidad —un grupo de Telegram— es `groups/<canal>/<chat_id>/`. Un turno
+   sin identidad (el CLI sin `channels.cli.user`) no tiene memoria caliente ni
+   digest.
+3. **El LLM no arma rutas.** La ruta la calcula una sola función
+   (`inaki/kernel/domain/entity_paths.py`) que usan el lector del turno, el
+   digest, su regenerador y el reetiquetado. El prompt la recibe resuelta en
+   `{{MEMORY.HOT_FILE}}`, la MISMA ruta que el turno lee:
 
-Esa MISMA clave se expone al LLM como la variable `{{CHANNEL.CONTEXTID}}` (ver
-[`prompt_builder.md`](prompt_builder.md)): con un usuario vinculado vale el `slug`,
-si no, `context_id`. El directorio, en cambio, NO es siempre `{{CHANNEL}}`: para un
-usuario vinculado es `users/user/`. Una instrucción del system prompt que arme la
-ruta como `~/.inaki/users/{{CHANNEL}}/{{CHANNEL.CONTEXTID}}.md` solo coincide con lo
-que `_read_user_context` lee cuando el turno NO tiene identidad de usuario; con un
-usuario vinculado escribiría `users/telegram/{slug}.md`, que nadie lee.
+   ```markdown
+   Tus notas sobre quien te habla están en `{{MEMORY.HOT_FILE}}` y se inyectan en tu
+   contexto. Actualizalas con ediciones puntuales cuando aprendas algo duradero.
+   ```
 
-- **`_common.md` — contexto común al canal**: si existe, su contenido se
-  concatena **antes** del archivo de la entidad. Pensado para reglas que aplican a
-  toda entidad del canal, p. ej. formato de respuesta ("no uses tablas markdown en
-  Telegram, no las renderiza"). El prefijo `_` evita colisión con un
-  `{context_id}.md`. Se inyecta aunque no haya archivo de entidad.
-- **Scope por canal (sin identidad de usuario)**: un mismo `context_id` en
-  Telegram ≠ en CLI. Cada canal tiene su propio subdirectorio. `_common.md` es
-  SIEMPRE por canal — el de CLI no se hereda en Telegram, tampoco para un usuario
-  vinculado.
-- **Scope por usuario (con identidad de usuario)**: `users/user/{slug}.md` no
-  depende del canal; es la memoria caliente de la persona en toda la instancia.
-- **`context_id` es estable, no legible**: la clave es un ID (chat_id/user_id), no
-  el `@username`. Se prefirió estabilidad y consistencia lectura/escritura por
-  sobre legibilidad — el username muta y no existe en grupos. `username` sigue
-  poblado pero SOLO alimenta la variable `{{CHANNEL.USERNAME}}`, no el nombre del
-  archivo.
-- **Sin archivo → contexto vacío**. No hay fallback global ni warning. Pensado
-  para uso doméstico: si una entidad no tiene archivo, el agente la trata sin
-  contexto previo.
-- **Anti path traversal**: si la clave (`slug` o `context_id`) contiene `/`, `\` o `..`, el candidato
-  se descarta → contexto vacío.
+   Si el turno no tiene carpeta de entidad, la variable queda literal (ver
+   [`prompt_builder.md`](prompt_builder.md)).
 
-## Cómo cada canal resuelve `channel_type` y `context_id`
+## Instrucciones del canal — `channels/<canal>.md`
 
-| Canal | Archivo de la entidad |
+Las escribe el operador y el agente solo las lee. Aplican a todo interlocutor del
+tipo de canal del turno (`cli`, `telegram`, `gateway`), p. ej. formato de respuesta
+("no uses tablas markdown en Telegram, no las renderiza"). Se inyectan **antes** de
+la memoria caliente y aunque no la haya. Son por agente: para compartir texto entre
+agentes, usá `@include(<archivo>)` (relativo al home de instancia). Solo se leen
+cuando el turno llega por un canal; un trigger del scheduler sin canal no las tiene.
+
+## Cómo cada canal resuelve la entidad
+
+| Canal | Carpeta de la entidad |
 |-------|-----------------------|
-| Telegram (privado, usuario vinculado) | `users/user/{slug}.md` (un privado no vinculado no tiene turno) |
-| Gateway (usuario vinculado)           | `users/user/{slug}.md` |
-| Telegram (grupo)                      | `users/telegram/{chat_id}.md`, `chat_id` del grupo (negativo, p. ej. `-1001234567890`) |
-| CLI (admin chat)                      | `users/cli/{context_id}.md`: `chat_id` (si el cliente lo manda) → `channels.cli.user` (si está) → `session_id` (UUID efímero) |
-| REST `/chat/turn`                     | igual que CLI |
+| Telegram (privado, usuario vinculado) | `people/<slug>/` (un privado no vinculado no tiene turno) |
+| Gateway (usuario vinculado)           | `people/<slug>/` |
+| Telegram (grupo)                      | `groups/telegram/<chat_id>/`, `chat_id` del grupo (negativo, p. ej. `-1001234567890`) |
+| CLI / REST `/chat/turn`               | `people/<slug>/` con `channels.cli.user: <slug>`; sin él, ninguna |
+| REST con `channel` + `chat_id`        | la identidad guardada de esa conversación |
 
-## Ejemplo de archivo
+`channels.cli.user` tiene que ser el slug de un usuario registrado: si no lo es, el
+arranque lo avisa con un ERROR.
 
-`~/.inaki/users/telegram/-1001234567890.md` (un grupo) o
-`~/.inaki/users/user/alberto.md` (un usuario vinculado):
+## Detalles
 
-```markdown
-Contexto de esta conversación.
-- Stack preferido: Python + hexagonal architecture.
-- Idioma: español rioplatense (voseo).
-- Evitá disclaimers innecesarios.
-```
+- **Sin fichero → contexto vacío.** No hay fallback global ni warning.
+- **Anti path traversal**: un componente vacío, `.`, `..` o con `/` o `\` no
+  produce ruta → contexto vacío.
+- **Escritura**: el agente escribe `hot.md` con las tools de ficheros (`write_file`
+  crea las carpetas). Con `workspace.containment: strict` esas tools solo alcanzan
+  el workspace, así que la carpeta del agente queda fuera; con `warn` u `off`, no.
+- **Borrar un agente** desde el editor de config falla si su carpeta tiene algo más
+  que `SOUL.md` y `config.yaml` (por ejemplo `people/`): sus datos no se pierden
+  por accidente.
+- **Reetiquetado**: al vincular una puerta, los recuerdos y el digest pasan a la
+  identidad del usuario. La memoria caliente no se mueve: un privado no vinculado
+  no tiene turno, así que el agente nunca escribió notas para esa puerta.
 
-> El `chat_id` de un grupo se obtiene con `/chatid` dentro del grupo (ver
-> `telegram-group-auth` en `CLAUDE.md`). Para ver el `context_id` de cualquier
-> turno, `inaki inspect` imprime el prompt final ya resuelto.
-
-## Auto-creación de subdirectorios
-
-El daemon, al arrancar, crea `~/.inaki/users/{channel}/` por cada canal
-configurado en cualquier agente (`AgentConfig.channels.keys()`). No hace falta
-hacer `mkdir` manual — basta entrar a `~/.inaki/users/` y aparecen los
-subdirectorios listos para depositar archivos de contexto.
+> El `chat_id` de un grupo se obtiene con `/chatid` dentro del grupo. Para ver el
+> prompt final ya resuelto (con `{{MEMORY.HOT_FILE}}`), `inaki inspect`.
 
 ## Migración
 
-Tres cortes históricos. Los dos primeros, sin auto-migración (uso doméstico):
+Cortes históricos, del más viejo al actual:
 
-1. **Desde `~/.inaki/USER.md`** (global → por canal/entidad): el path legacy ya
-   **no se lee**.
-2. **Desde `{username}.md` → `{context_id}.md`** (clave única): los archivos
-   privados nombrados por `@username` dejan de leerse. Renombralos al `chat_id` del
-   privado y cambiá la variable del system prompt a `{{CHANNEL.CONTEXTID}}`.
-
-```bash
-# si venías de USER.md global:
-mv ~/.inaki/USER.md ~/.inaki/users/telegram/<chat_id>.md
-# si venías de la resolución por username:
-mv ~/.inaki/users/telegram/alberto.md ~/.inaki/users/telegram/<chat_id>.md
-```
-
+1. **Desde `~/.inaki/USER.md`** (global → por canal/entidad).
+2. **Desde `{username}.md` → `{context_id}.md`** (clave estable).
 3. **Desde `users/{canal}/{chat_id}.md` → `users/user/{slug}.md`** (identidad de
-   usuario, `identidad-de-usuario` en [`migraciones.md`](migraciones.md)): este SÍ
-   se migra solo. Al vincular a un usuario, el reetiquetado
-   (`inaki/identity/use_cases/relabel.py`) mueve el archivo de la conversación
-   al del usuario, y reintenta al arrancar si quedó a medias. Si el destino ya
-   existe NO lo pisa: conserva el origen y loguea un ERROR con las dos rutas para
-   que los fusiones a mano. Los archivos de grupo no se mueven.
+   usuario, `identidad-de-usuario` en [`migraciones.md`](migraciones.md)).
+4. **Desde `~/.inaki/users/` → la carpeta del agente** (`user-data-layout` en
+   [`migraciones.md`](migraciones.md)): `users/user/<slug>.md` pasa a
+   `agents/main/<id>/people/<slug>/hot.md`, `users/<canal>/<chat_id>.md` de un grupo
+   a `groups/<canal>/<chat_id>/hot.md` y `users/<canal>/_common.md` a
+   `channels/<canal>.md`. Como cada agente tiene ahora sus propias notas, la
+   migración es manual: el operador decide a qué agente va cada fichero.
+   `~/.inaki/users/` ya no se lee.

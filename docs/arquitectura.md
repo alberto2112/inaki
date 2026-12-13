@@ -132,7 +132,7 @@ regla escrita).
   solo root: `inaki/config/home.py::get_inaki_home()` lo resuelve (override de
   `set_inaki_home` ← flag `--home` → env `INAKI_HOME` → default `~/.inaki`); el validador
   `RuntimePath` y el composition root anclan contra él. **Core y los módulos NO resuelven
-  el home**: core recibe `users_dir` por `RunAgentSettings`, los módulos reciben paths
+  el home**: core recibe la carpeta del agente (`MemorySettings.agent_dir`), los módulos reciben paths
   resueltos (campos `RuntimePath`) o leen `INAKI_HOME` env directo
   (`config_repository`) — el callback de `cli.py` propaga `--home` al env. Los
   configs con `RuntimePath` usados como default de `GlobalConfig` (`scheduler`, `knowledge`)

@@ -123,7 +123,7 @@ Before the prompt is assembled, `RunAgentUseCase` expands `@include(<file>)` dir
 **Where it runs — and where it does NOT.** Inclusion is applied **only** to two trusted, operator-authored texts:
 
 1. The agent's **base system prompt** (from its YAML).
-2. The **per-user context** file (`~/.inaki/users/{channel}/...`, see `inaki/kernel/run_agent.py::_read_user_context`).
+2. The **per-entity context**: the agent's `channels/<channel>.md` and the interlocutor's `people/<slug>/hot.md` or `groups/<channel>/<chat_id>/hot.md` (see `inaki/kernel/run_agent.py::_read_user_context` and [`contexto-por-entidad.md`](contexto-por-entidad.md)).
 
 It is deliberately **never** applied to the memory digest, retrieved knowledge (RAG), skill blocks, or `extra_sections`. If it were, an `@include(~/.inaki/config/global.yaml)` planted inside a RAG document or a consolidated memory would exfiltrate that file — credentials included — straight into the prompt — a prompt-injection-to-arbitrary-file-read vector. Keeping inclusion on operator-authored text only closes that hole.
 
@@ -165,8 +165,9 @@ After concatenating all sections (base prompt, user context, memory digest, skil
 | `{{WEEKDAY_NUMBER}}` | ISO 8601 day | String `1`–`7`: Monday = 1, …, Sunday = 7. |
 | `{{CHANNEL}}` | Channel name | Alias of `{{CHANNEL.NAME}}`. E.g., `telegram`, `cli`, `rest`. If `None`, left as-is. |
 | `{{CHANNEL.NAME}}` | Channel name | Same as `{{CHANNEL}}`. |
-| `{{CHANNEL.CHATID}}` | Chat ID within the channel | E.g., `123456789` (Telegram private), `-1001234567890` (Telegram group), `default` (CLI). If `None`, left as-is. |
-| `{{CHANNEL.CONTEXTID}}` | Context-entity key | Stable key of the conversation entity: `chat_id or user_id` (`ChannelContext.context_id`). It is the filename of the per-entity hot-memory file `~/.inaki/users/{channel}/{context_id}.md` — the **same** key `_read_user_context` reads, so the operator can tell the LLM its own memory path and have it read/write the exact file the agent will load next turn. Identical resolution in private and group. Never `None` when a `ChannelContext` exists (`user_id` is always set); only left literal on channel-less turns (e.g., scheduler triggers). |
+| `{{CHANNEL.CHATID}}` | Chat ID within the channel | E.g., `123456789` (Telegram private), `-1001234567890` (Telegram group), empty (CLI without a declared scope: left as-is). If `None`, left as-is. |
+| `{{CHANNEL.CONTEXTID}}` | Context-entity key | The user's `slug` when the turn has a linked-user identity, otherwise the stable key of the conversation (`chat_id or user_id`, `ChannelContext.context_id`). Left literal on channel-less turns without a user identity (e.g., scheduler triggers). To name the hot-memory file, use `{{MEMORY.HOT_FILE}}` instead of building a path from this key. |
+| `{{MEMORY.HOT_FILE}}` | Hot-memory file of the interlocutor | Absolute path of `people/<slug>/hot.md` (linked user) or `groups/<channel>/<chat_id>/hot.md` (any other identity) inside the agent's folder — the **same** path `_read_user_context` reads and injects, computed by the same function (`inaki/kernel/domain/entity_paths.py`). The LLM reads and writes exactly the file the agent loads next turn, from any channel. Left literal when the turn has no entity folder (sub-agent, or no identity: CLI without `channels.cli.user`). |
 | `{{CHANNEL.SENDER}}` | Sender display name | Full name of the human who sent the message (e.g., `Alberto García`). Populated by the inbound adapter from `ChannelContext`. In Telegram, populated for **every** turn that has a human author: private chats, mention/reply in groups, voice/photo in groups, and **autonomous flushes in groups** (resolved to the most recent human author of the buffered batch). Stays `None` only when no human has spoken since the bot started (rare — typically only the first flush triggered exclusively by a broadcast). If `None`, left as-is. |
 | `{{CHANNEL.USERNAME}}` | Sender username | Telegram username without `@` (e.g., `alberto2112`). `None` if the user has no username set. Resolution scope identical to `{{CHANNEL.SENDER}}`. If `None`, left as-is. |
 | `{{CHANNEL.FIRST_NAME}}` | Sender first name | E.g., `Alberto`. `None` if not available. Resolution scope identical to `{{CHANNEL.SENDER}}`. If `None`, left as-is. |
@@ -179,7 +180,7 @@ After concatenating all sections (base prompt, user context, memory digest, skil
 - **Telegram private chats** — populated from `update.message.from_user`.
 - **Telegram groups, immediate paths** (voice, photo, mention/reply targeting the bot) — populated from the triggering message's `from_user`.
 - **Telegram groups, autonomous flush** (text plain or buffered mentions) — populated from the *most recent human author* of the buffered batch. The bot snapshots `from_user` on every group message arrival (`self._last_group_sender[chat_id]`) and the flush reads that snapshot. If the buffer triggers without any prior human message (rare; only when a broadcast is the sole trigger), sender stays `None`.
-- **CLI / REST admin chat** — stay `None` (no human-identity binding implemented today).
+- **CLI / REST admin chat** — `{{CHANNEL.USERNAME}}` carries `channels.cli.user` when it is set; the other sender fields stay `None`.
 
 The sender identity also remains embedded in group message content via `format_group_message` (e.g., `"@juan_dev (Juan Pérez) said: hola"` — handle first, sanitized display name in parentheses; see `format_sender`), independent of the variable resolution above. That embedded form lets the LLM disambiguate authorship turn-by-turn even when the canonical `{{CHANNEL.SENDER}}` resolves to "the most recent" author.
 
@@ -194,7 +195,7 @@ Hoy es {{WEEKDAY[ES]}} {{DATE}} ({{TIME}}). Tu workspace es {{WORKSPACE}}.
 Zona configurada: {{TIMEZONE}}
 Canal: {{CHANNEL}} | Chat: {{CHANNEL.CHATID}}
 Usuario: {{CHANNEL.SENDER}} (@{{CHANNEL.USERNAME}})
-Tu memoria caliente vive en ~/.inaki/users/{{CHANNEL}}/{{CHANNEL.CONTEXTID}}.md
+Tus notas sobre quien te habla están en {{MEMORY.HOT_FILE}}
 ```
 
 ---

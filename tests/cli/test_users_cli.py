@@ -309,3 +309,23 @@ def test_print_qr_paints_explicit_colors_regardless_of_theme(
         for line in output.splitlines()
     ]
     assert drawn == expected
+
+
+@pytest.mark.parametrize("command", ["add", "token"])
+def test_without_qr_still_prints_fingerprint(runner: CliRunner, home: Path, command: str) -> None:
+    """Sin --qr el token se teclea a mano y la app pide comparar la huella: tiene que verse."""
+    from inaki.channels.gateway.tls import cert_fingerprint
+
+    cert = _channel_cert(home)
+    if command == "token":
+        assert _users(runner, home, "add", "ana").exit_code == 0
+
+    captured, output = _captured_qr(runner, home, command, "ana")
+
+    assert captured == []
+    assert f"Huella del servidor: {cert_fingerprint(cert)}" in output
+
+
+def test_without_certificate_prints_no_fingerprint(runner: CliRunner, home: Path) -> None:
+    _, output = _captured_qr(runner, home, "add", "ana")
+    assert "Huella" not in output

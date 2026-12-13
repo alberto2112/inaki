@@ -50,8 +50,12 @@ async def test_tool_per_agent_same_use_case(tmp_path: Path) -> None:
     identity = build_identity(_cfg(tmp_path), relabeler=AsyncMock(), delivery=AsyncMock())
     sender = AsyncMock()
 
-    tool_a = build_users_tool(identity.manage, sender=sender, agent_id="a")
-    tool_b = build_users_tool(identity.manage, sender=sender, agent_id="b")
+    tool_a = build_users_tool(
+        identity.manage, sender=sender, agent_id="a", server_fingerprint=lambda: None
+    )
+    tool_b = build_users_tool(
+        identity.manage, sender=sender, agent_id="b", server_fingerprint=lambda: None
+    )
 
     assert tool_a is not tool_b
     assert tool_a._manage is tool_b._manage is identity.manage

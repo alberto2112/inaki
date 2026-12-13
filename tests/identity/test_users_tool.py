@@ -307,3 +307,30 @@ async def test_output_keys_are_a_stable_contract(tool, manage, store, private) -
         "creado_en",
         "reetiquetado_en",
     }
+
+
+async def test_delivered_token_carries_server_fingerprint(manage, sender, private) -> None:
+    tool = UsersTool(
+        manage=manage,
+        sender=sender,
+        agent_id="dev",
+        server_fingerprint=lambda: "ABCD-EFGH-JKMN-PQRS",
+    )
+    await manage.add("alberto", operator=True)
+
+    result = await tool.execute(operation="token_propio")
+
+    assert result.success
+    assert "Huella del servidor: ABCD-EFGH-JKMN-PQRS" in sender.sent[0]["text"]
+    assert _delivered_token(sender) != "ABCD-EFGH-JKMN-PQRS"
+
+
+async def test_delivered_token_without_certificate_has_no_fingerprint(
+    manage, sender, private
+) -> None:
+    tool = UsersTool(manage=manage, sender=sender, agent_id="dev", server_fingerprint=lambda: None)
+    await manage.add("alberto", operator=True)
+
+    await tool.execute(operation="token_propio")
+
+    assert "Huella" not in sender.sent[0]["text"]

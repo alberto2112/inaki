@@ -377,7 +377,7 @@ def assemble(
                 channel_name.wire(draft, global_config, harness, registries)
         _wire_send_file(draft, global_config)
     _wire_memory_sub_agents(global_config, registry, drafts)
-    relabel_link = _wire_identity(registry, drafts, harness)
+    relabel_link = _wire_identity(registry, drafts, harness, global_config)
 
     # 4. Canales
     channels = _build_channels(registry, drafts, registries, reloader, harness.identity.identify)
@@ -1034,8 +1034,23 @@ def _wire_memory_sub_agents(
         )
 
 
+def _gateway_fingerprint(global_cfg: GlobalConfig) -> Callable[[], str | None]:
+    """La huella del certificado del gateway, leída al pedirla: el canal la genera al
+    arrancar, que es DESPUÉS de cablear las tools."""
+    from inaki.channels.gateway.tls import cert_fingerprint, load_certificate
+
+    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
+    tls_dir = Path(listener.tls_dir)
+
+    def read() -> str | None:
+        cert = load_certificate(tls_dir)
+        return cert_fingerprint(cert) if cert is not None else None
+
+    return read
+
+
 def _wire_identity(
-    registry: AgentRegistry, drafts: dict[str, _Draft], harness: _Harness
+    registry: AgentRegistry, drafts: dict[str, _Draft], harness: _Harness, global_cfg: GlobalConfig
 ) -> RelabelLinkUseCase:
     """La tool ``users`` por agente regular y el reetiquetado de vínculos de TODOS.
 
@@ -1045,6 +1060,7 @@ def _wire_identity(
     reetiquetador.
     """
     relabelers: dict[str, IIdentityRelabeler] = {}
+    fingerprint = _gateway_fingerprint(global_cfg)
     for agent_id, b in drafts.items():
         if registry.is_sub_agent(agent_id):
             continue
@@ -1053,7 +1069,12 @@ def _wire_identity(
                 b.cfg, memory=b.memory, history=b.history, digest=b.digest
             )
             b.tools.register(
-                build_users_tool(harness.identity.manage, sender=harness.router, agent_id=agent_id)
+                build_users_tool(
+                    harness.identity.manage,
+                    sender=harness.router,
+                    agent_id=agent_id,
+                    server_fingerprint=fingerprint,
+                )
             )
         except Exception as exc:
             raise ConfigError(

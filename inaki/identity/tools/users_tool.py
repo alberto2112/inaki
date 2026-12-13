@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from inaki.identity.domain.token import TokenOrigin, GeneratedToken
 from inaki.identity.use_cases.manage_users import ManageUsersUseCase
@@ -104,11 +104,20 @@ class UsersTool(ITool):
     unlocked_operations = frozenset({"token_propio"})
 
     def __init__(
-        self, *, manage: ManageUsersUseCase, sender: IChannelSender, agent_id: str
+        self,
+        *,
+        manage: ManageUsersUseCase,
+        sender: IChannelSender,
+        agent_id: str,
+        server_fingerprint: Callable[[], str | None] = lambda: None,
     ) -> None:
+        """``server_fingerprint`` da la huella del certificado TLS del gateway (o ``None``
+        si nunca se generó): va junto al token para que quien lo teclee en la app pueda
+        compararla con la que la app le pide confirmar."""
         self._manage = manage
         self._sender = sender
         self._agent_id = agent_id
+        self._server_fingerprint = server_fingerprint
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         operation = self.operation_of(kwargs)
@@ -202,6 +211,12 @@ class UsersTool(ITool):
             f"Token de registro para '{for_target}': {token.display()}\n"
             f"Canjealo en la puerta a vincular con /start {token.display()}"
         )
+        fingerprint = self._fingerprint()
+        if fingerprint is not None:
+            text += (
+                f"\nHuella del servidor: {fingerprint}\n"
+                "Si lo tecleás en la app, la huella que te muestre tiene que coincidir."
+            )
         try:
             result = await self._sender.send_message(
                 target, text, agent_id=self._agent_id, record_history=False
@@ -229,6 +244,17 @@ class UsersTool(ITool):
                 "No se pudo entregar el token por la conversación; quedó invalidado. "
                 + _REFER_TO_CLI
             )
+
+    def _fingerprint(self) -> str | None:
+        """La huella, o ``None`` si no se puede leer: no tenerla no impide entregar el token."""
+        try:
+            return self._server_fingerprint()
+        except Exception as exc:
+            logger.warning(
+                "No se pudo leer la huella del gateway (%s): el token sale sin ella.",
+                type(exc).__name__,
+            )
+            return None
 
     async def _invalidate(self, token: GeneratedToken) -> None:
         try:

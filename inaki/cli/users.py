@@ -96,22 +96,24 @@ def _line(user: "User") -> str:
 
 
 def _print_token(token: "GeneratedToken", *, qr: bool = False) -> None:
+    from inaki.channels.gateway.tls import cert_fingerprint
+
+    cert = gateway_certificate()
     typer.echo(f"Token de registro: {token.display()}")
     typer.echo("Mandáselo al bot por privado para vincular esa cuenta.")
     if qr:
-        _print_pairing_qr(token.display())
-
-
-def _print_pairing_qr(token: str) -> None:
-    """QR para la app cliente: token + pin del certificado, o el token pelado si no hay."""
-    from inaki.channels.gateway.tls import qr_content, cert_fingerprint, pin
-
-    cert = gateway_certificate()
-    print_qr(qr_content(token, pin(cert) if cert is not None else None))
+        _print_pairing_qr(token.display(), cert)
     if cert is not None:
         typer.echo(f"Huella del servidor: {cert_fingerprint(cert)}")
-        typer.echo("La app la muestra al emparejar: tiene que coincidir.")
-    else:
+        typer.echo("La app la muestra al emparejar a mano: tiene que coincidir.")
+
+
+def _print_pairing_qr(token: str, cert: "x509.Certificate | None") -> None:
+    """QR para la app cliente: token + pin del certificado, o el token pelado si no hay."""
+    from inaki.channels.gateway.tls import qr_content, pin
+
+    print_qr(qr_content(token, pin(cert) if cert is not None else None))
+    if cert is None:
         typer.echo(
             "El canal gateway todavía no generó su certificado (arrancá el daemon): "
             "el QR lleva solo el token."

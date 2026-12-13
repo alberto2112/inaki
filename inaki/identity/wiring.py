@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Callable
 
 
 from inaki.config import IdentityConfig
@@ -79,10 +80,16 @@ def build_identity_cli(cfg: IdentityConfig) -> ManageUsersUseCase:
 
 
 def build_users_tool(
-    manage: ManageUsersUseCase, *, sender: IChannelSender, agent_id: str
+    manage: ManageUsersUseCase,
+    *,
+    sender: IChannelSender,
+    agent_id: str,
+    server_fingerprint: Callable[[], str | None],
 ) -> UsersTool:
     """La tool ``users`` de UN agente, sobre el use case global compartido."""
-    return UsersTool(manage=manage, sender=sender, agent_id=agent_id)
+    return UsersTool(
+        manage=manage, sender=sender, agent_id=agent_id, server_fingerprint=server_fingerprint
+    )
 
 
 def build_delivery(sender: IChannelSender) -> IMessageDelivery:

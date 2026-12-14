@@ -39,6 +39,24 @@ def session_to_json(session: Session, unread_items: int = 0) -> dict[str, Any]:
     }
 
 
+async def announce_session(
+    sessions: SqliteSessions, hub: EventHub, user_id: str, session_id: str
+) -> None:
+    """``session.updated`` con la sesión tal como quedó y sus no leídos.
+
+    Va DESPUÉS de cada ``message.created`` de la sesión: el contador sale de esos eventos y
+    ``actualizada`` del ``touch``, así la app reordena la lista, la pone en negrita y muestra
+    el contador sin pedir ``GET /v1/sessions``. Es durable: un reconectado lo recupera.
+    """
+    session = await sessions.get(user_id, session_id)
+    if session is None:  # se borró entre medias
+        return
+    unread_items = (await sessions.unread_items(user_id)).get(session_id, 0)
+    await hub.publish(
+        user_id, "session.updated", {"session": session_to_json(session, unread_items)}, True
+    )
+
+
 class SessionInstructions:
     """Fuente de instrucciones por conversación del canal (``IConversationInstructions``).
 

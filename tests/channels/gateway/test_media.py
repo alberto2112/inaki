@@ -311,7 +311,7 @@ async def test_voice_that_is_not_transcribed_leaves_audio_block_without_turn(
     # Persistencia simétrica: el bloque @audio queda aunque no haya transcripción.
     assert await env.rows(sid) == [(Role.USER, f"@audio nota.ogg (audio/ogg) at {row.path}")]
     assert env.run_agent.calls == []
-    assert env.kinds() == ["message.created"]
+    assert env.kinds() == ["message.created", "session.updated"]
 
 
 # --- fotos ---------------------------------------------------------------------------
@@ -346,8 +346,10 @@ async def test_photo_takes_slot_before_analyzing_and_runs_turn_derived_from_hist
     assert env.run_agent.calls[0]["user_input"] is None
     assert env.kinds() == [
         "message.created",
+        "session.updated",
         "turn.started",
         "message.created",
+        "session.updated",
         "turn.finished",
     ]
     user = env.payloads("message.created")[0]["message"]
@@ -399,7 +401,7 @@ async def test_photo_with_busy_scope_is_persisted_and_analysis_goes_as_delta(
         f"@photo gato.jpg (image/jpeg) at {row.path}",
         f"@analysis (for {row.path}): Se ve un gato en una ventana.",
     ]
-    assert env.kinds() == ["message.created", "inflight.ack"]
+    assert env.kinds() == ["message.created", "session.updated", "inflight.ack"]
     # El scope sigue siendo del turno que ya lo tenía.
     assert not await env.registry.try_mark_busy(("dev", "gateway", sid))
 
@@ -497,7 +499,7 @@ async def test_album_with_busy_scope_is_only_persisted(env: Env) -> None:
     assert r.json()["estado"] == "encolado"
     assert env.run_agent.calls == []
     assert len(await env.rows(sid)) == 1
-    assert env.kinds() == ["message.created", "inflight.ack"]
+    assert env.kinds() == ["message.created", "session.updated", "inflight.ack"]
 
 
 # --- otros ficheros ------------------------------------------------------------------

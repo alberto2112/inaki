@@ -94,7 +94,7 @@ async def test_user_slash_session_delivers_to_that_session(env: Env) -> None:
 
     await _text(env, f"marta/{session.session_id}", "tomá la pastilla")
 
-    (kind, payload) = env.events[-1]
+    (kind, payload) = env.events[-2]
     assert kind == "message.created"
     assert payload["session_id"] == session.session_id
     assert payload["message"]["role"] == "assistant"
@@ -118,7 +118,7 @@ async def test_bare_user_delivers_to_agent_inbox(env: Env) -> None:
 async def test_first_delivers_creates_inbox_and_announces(env: Env) -> None:
     await _text(env, "marta")
 
-    assert [t for t, _ in env.events] == ["session.created", "message.created"]
+    assert [t for t, _ in env.events] == ["session.created", "message.created", "session.updated"]
 
 
 @pytest.mark.parametrize("variant", ["borrada", "ajena", "de_otro_agente"])
@@ -255,7 +255,7 @@ async def test_record_history_false_does_not_write_history_db(env: Env) -> None:
 
     await _text(env, f"marta/{session.session_id}", "x", record_history=False)
 
-    assert [t for t, _ in env.events] == ["message.created"]
+    assert [t for t, _ in env.events] == ["message.created", "session.updated"]
     assert await env.history.load_page("dev", "gateway", session.session_id, None, 10) == []
 
 
@@ -271,7 +271,7 @@ async def test_record_history_false_looks_up_id_row_that_persisted_other(
 
     await _text(env, f"marta/{session.session_id}", "ya persistido", record_history=False)
 
-    assert env.events[-1][1]["message"]["id"] == row
+    assert env.events[-2][1]["message"]["id"] == row
 
 
 async def test_delivers_updates_session(env: Env) -> None:
@@ -281,6 +281,28 @@ async def test_delivers_updates_session(env: Env) -> None:
 
     after = await env.sessions.get("marta", session.session_id)
     assert after is not None and after.updated > session.updated
+
+
+async def test_delivered_message_announces_session_with_date_and_unread(env: Env) -> None:
+    """Sin este aviso la app solo veía el mensaje: la lista quedaba con la fecha vieja, sin
+    negrita ni contador, hasta pedir ``GET /v1/sessions`` (también tras reconectar)."""
+    session = await _persistent(env)
+
+    await _text(env, f"marta/{session.session_id}", "uno")
+    await _text(env, f"marta/{session.session_id}", "dos")
+
+    kinds = [t for t, _ in env.events]
+    assert kinds == ["message.created", "session.updated", "message.created", "session.updated"]
+    first, second = [p["session"] for t, p in env.events if t == "session.updated"]
+    after = await env.sessions.get("marta", session.session_id)
+    assert after is not None
+    assert second["session_id"] == session.session_id
+    assert second["actualizada"] == after.updated.isoformat()
+    assert second["actualizada"] > session.updated.isoformat()
+    assert (first["no_leidos"], second["no_leidos"]) == (1, 2)
+    # Durable: un reconectado con ``Last-Event-ID`` lo recupera.
+    saved = await env.sessions.events_since("marta", 0)
+    assert [e.kind for e in saved] == kinds
 
 
 async def test_user_without_device_gateway_is_error_plaintext(env: Env) -> None:

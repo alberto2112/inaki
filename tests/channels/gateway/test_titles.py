@@ -31,6 +31,11 @@ async def _title(e: Env, sid: str) -> str | None:
     return session.title if session else None
 
 
+def _titled(e: Env) -> list[dict[str, Any]]:
+    """Los ``session.updated`` que ya llevan título (cada mensaje avisa uno sin él)."""
+    return [p for t, p in e.events if t == "session.updated" and p["session"]["titulo"]]
+
+
 # --- saneado ------------------------------------------------------------------------
 
 
@@ -103,16 +108,16 @@ async def test_first_turn_titles_session_after_turn_finished(
         await asyncio.sleep(0.01)
 
     assert "turn.finished" in env.kinds()
-    assert "session.updated" not in env.kinds()
+    assert _titled(env) == []
     assert await _title(env, sid) is None
 
     env.llm.door.set()
     await env.wait_for()
 
     kinds = env.kinds()
-    assert kinds.index("session.updated") > kinds.index("turn.finished")
+    assert kinds[-1] == "session.updated" and kinds.index("turn.finished") < len(kinds) - 1
     assert await _title(env, sid) == "Receta de tortilla"
-    updated = next(p for t, p in env.events if t == "session.updated")
+    (updated,) = _titled(env)
     assert updated["session"]["session_id"] == sid
     assert updated["session"]["titulo"] == "Receta de tortilla"
     saved = await env.app.state.sessions.events_since("marta", 0)
@@ -176,7 +181,7 @@ async def test_if_llm_fails_no_title_and_turn_does_not_break(
 
     assert await _title(env, sid) is None
     assert "turn.finished" in env.kinds()
-    assert "session.updated" not in env.kinds()
+    assert _titled(env) == []
     assert "contenido-secreto" not in caplog.text
 
 
@@ -338,5 +343,5 @@ async def test_title_does_not_carry_server_paths(env: Env) -> None:
     await env.wait_for()
 
     assert await _title(env, sid) == "Foto file:f1"
-    updated = next(p for t, p in env.events if t == "session.updated")
+    (updated,) = _titled(env)
     assert "/ws/" not in updated["session"]["titulo"]

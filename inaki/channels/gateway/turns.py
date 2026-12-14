@@ -7,10 +7,13 @@ ejecutar" es el compartido del kernel (``dispatch_inbound_turn``), igual que en 
 
 Orden de los eventos de un turno que corre::
 
-    message.created (usuario) · turn.started · [turn.thinking · tool.* · turn.intermediate]*
-    · message.created (asistente) · turn.finished          (o ``turn.failed`` en vez del cierre)
+    message.created (usuario) · session.updated · turn.started
+    · [turn.thinking · tool.* · turn.intermediate]*
+    · message.created (asistente) · session.updated · turn.finished
+                                                        (o ``turn.failed`` en vez del cierre)
 
-Con el scope ocupado: ``message.created`` (usuario) y ``inflight.ack``.
+Con el scope ocupado: ``message.created`` (usuario), ``session.updated`` e ``inflight.ack``.
+Cada ``session.updated`` lleva la fecha y los no leídos tras ese mensaje (lista de la app).
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from inaki.channels.gateway.messages import (
     session_references,
 )
 from inaki.channels.gateway.ports import ReachableAgent, PhotoProcessor
-from inaki.channels.gateway.service import session_to_json
+from inaki.channels.gateway.service import announce_session, session_to_json
 from inaki.channels.gateway.sessions import PERSISTENT_TYPE, Session, SqliteSessions
 from inaki.channels.gateway.titles import generate_title
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
@@ -477,7 +480,9 @@ class TurnManager:
             status.set_result(value)
 
     async def _touch(self, user_id: str, session_id: str) -> None:
+        """Tras un ``message.created``: la sesión sube en la lista y avisa cómo quedó."""
         await self._sessions.touch(user_id, session_id, self._clock())
+        await announce_session(self._sessions, self._hub, user_id, session_id)
 
     async def _user_message(
         self,

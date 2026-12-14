@@ -187,12 +187,14 @@ async def test_post_returns_202_started_and_result_arrives_via_events(
 
     assert env.kinds() == [
         "message.created",
+        "session.updated",
         "turn.started",
         "turn.thinking",
         "tool.started",
         "tool.finished",
         "turn.intermediate",
         "message.created",
+        "session.updated",
         "turn.finished",
     ]
     user, assistant = env.payloads("message.created")
@@ -206,6 +208,21 @@ async def test_post_returns_202_started_and_result_arrives_via_events(
     assert env.payloads("tool.finished") == [{"session_id": sid, "name": "web_search", "ok": True}]
     assert env.payloads("turn.intermediate") == [{"session_id": sid, "text": "voy a buscar"}]
     assert env.payloads("turn.finished") == [{"session_id": sid}]
+
+
+async def test_assistant_message_announces_session_with_date_and_unread(env: Env) -> None:
+    """La lista de la app sube la sesión, la pone en negrita y cuenta sin ``GET /v1/sessions``."""
+    sid = await env.create_session()
+    before = await env.app.state.sessions.get("marta", sid)
+    await env.send(sid)
+    await env.wait_for()
+
+    after = await env.app.state.sessions.get("marta", sid)
+    *_, last = env.payloads("session.updated")
+    assert last["session"]["session_id"] == sid
+    assert last["session"]["actualizada"] == after.updated.isoformat()
+    assert after.updated > before.updated
+    assert last["session"]["no_leidos"] == 2  # el del usuario y la respuesta, sin leer
 
 
 async def test_assistant_message_carries_its_row_id(env: Env) -> None:
@@ -229,7 +246,9 @@ async def test_turn_durables_end_up_in_events_table(env: Env) -> None:
     assert [e.kind for e in saved] == [
         "session.created",
         "message.created",
+        "session.updated",
         "message.created",
+        "session.updated",
         "turn.finished",
     ]
 
@@ -298,7 +317,7 @@ async def test_with_busy_scope_it_is_persisted_and_replied_queued(
     assert r.status_code == 202
     assert r.json() == {"estado": "encolado"}
     assert env.run_agent.calls == []
-    assert env.kinds() == ["message.created", "inflight.ack"]
+    assert env.kinds() == ["message.created", "session.updated", "inflight.ack"]
     assert env.payloads("inflight.ack") == [{"session_id": sid}]
     # El mensaje no se perdió: quedó en el historial para que el loop vivo lo drene.
     page = await env.history.load_page("dev", "gateway", sid, None, 10)
@@ -327,7 +346,7 @@ async def test_failed_turn_publishes_classified_turn_failed_without_exception_te
     await env.wait_for()
 
     assert r.status_code == 202
-    assert env.kinds() == ["message.created", "turn.started", "turn.failed"]
+    assert env.kinds() == ["message.created", "session.updated", "turn.started", "turn.failed"]
     assert env.payloads("turn.failed") == [{"session_id": sid, "error_clase": kind}]
     assert "clave-secreta-123" not in repr(env.events)
     # El scope quedó libre: el siguiente mensaje arranca otro turno, no se encola.
@@ -506,7 +525,7 @@ async def test_drain_waits_for_in_flight_turn_to_finish(env: Env) -> None:
     asyncio.get_running_loop().call_later(0.05, env.run_agent.wait.set)
     await env.app.state.turns.drain(2.0)
 
-    assert env.kinds()[-2:] == ["message.created", "turn.finished"]
+    assert env.kinds()[-3:] == ["message.created", "session.updated", "turn.finished"]
     assert env.app.state.turns.working("dev", sid) is False
 
 

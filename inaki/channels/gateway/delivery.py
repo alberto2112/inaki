@@ -26,7 +26,7 @@ from inaki.channels.gateway.messages import (
     session_references,
 )
 from inaki.channels.gateway.ports import ReachableAgent
-from inaki.channels.gateway.service import SessionService
+from inaki.channels.gateway.service import SessionService, announce_session
 from inaki.channels.gateway.sessions import Session, SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
 from inaki.kernel.domain.identity import ResolvedUser
@@ -150,6 +150,7 @@ class ProactiveDelivery:
             },
             True,
         )
+        await announce_session(self._sessions, self._hub, user_id, session.session_id)
 
     async def _copy(
         self, agent_id: str, user_id: str, session: Session, sources: list[Path]

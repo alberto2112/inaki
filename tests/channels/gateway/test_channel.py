@@ -185,8 +185,8 @@ async def test_stop_drains_turn_in_flight_before_close_streams(tmp_path: Path, h
     await channel.stop()
 
     events = await channel._sessions.events_since("marta", 0)
-    assert [e.kind for e in events][-2:] == ["message.created", "turn.finished"]
-    assert events[-2].payload["message"]["content"] == "respuesta tardía"
+    assert [e.kind for e in events][-3:] == ["message.created", "session.updated", "turn.finished"]
+    assert events[-3].payload["message"]["content"] == "respuesta tardía"
 
 
 async def test_stop_cancels_turns_ephemeral_and_sweep() -> None:

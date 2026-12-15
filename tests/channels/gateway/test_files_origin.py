@@ -288,6 +288,34 @@ async def test_backfill_survives_a_history_store_that_fails(backfill_env) -> Non
     assert set(_origins(db_path).values()) == {None}
 
 
+async def test_backfill_survives_a_gateway_db_that_cannot_be_read(backfill_env, caplog) -> None:
+    files, agents, db_path = backfill_env
+
+    async def locked() -> list:
+        raise sqlite3.OperationalError("database is locked")
+
+    files.unresolved_origins = locked  # type: ignore[method-assign]
+
+    with caplog.at_level("ERROR"):
+        assert await backfill_origin(files, agents) == 0
+    assert set(_origins(db_path).values()) == {None}
+    assert "no se pudo rellenar el origen" in caplog.text
+
+
+async def test_backfill_survives_a_gateway_db_that_cannot_be_written(backfill_env, caplog) -> None:
+    files, agents, db_path = backfill_env
+
+    async def locked(ids: list[str], origin: str) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    files.set_origin = locked  # type: ignore[method-assign]
+
+    with caplog.at_level("ERROR"):
+        assert await backfill_origin(files, agents) == 0
+    assert set(_origins(db_path).values()) == {None}
+    assert "no se pudo rellenar el origen" in caplog.text
+
+
 async def test_channel_start_migrates_and_backfills_an_old_database(tmp_path: Path) -> None:
     import socket
 

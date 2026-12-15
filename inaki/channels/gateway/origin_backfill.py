@@ -38,9 +38,18 @@ async def backfill_origin(files: SqliteFiles, agents: Mapping[str, ReachableAgen
     """Rellena ``origen`` donde el historial lo permite; devuelve cuántas filas actualizó.
 
     Un fallo de lectura del historial de un agente se loguea (nombrando la capacidad que queda
-    sin rellenar) y no impide el arranque ni los demás agentes.
+    sin rellenar) y no impide el arranque ni los demás agentes. Lo mismo con ``gateway.db``
+    (bloqueada, por ejemplo): leer o escribir ``origen`` es best-effort y se reintenta en el
+    próximo arranque; el canal arranca igual.
     """
-    pending = await files.unresolved_origins()
+    try:
+        pending = await files.unresolved_origins()
+    except Exception as exc:  # noqa: BLE001 — el relleno es best-effort, el arranque no
+        logger.error(
+            "Gateway: no se pudo rellenar el origen de los ficheros (lectura de gateway.db: %s)",
+            type(exc).__name__,
+        )
+        return 0
     by_scope: dict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
     for file_id, agent_id, session_id, message_id in pending:
         if agent_id in agents:
@@ -66,7 +75,15 @@ async def backfill_origin(files: SqliteFiles, agents: Mapping[str, ReachableAgen
             if origin is not None:
                 by_origin[origin].append(file_id)
         for origin, ids in by_origin.items():
-            updated += await files.set_origin(ids, origin)
+            try:
+                updated += await files.set_origin(ids, origin)
+            except Exception as exc:  # noqa: BLE001 — el relleno es best-effort, el arranque no
+                logger.error(
+                    "Gateway: no se pudo rellenar el origen de los ficheros del agente %s "
+                    "(escritura de gateway.db: %s)",
+                    agent_id,
+                    type(exc).__name__,
+                )
     if updated:
         logger.info("Gateway: origen rellenado en %d ficheros anteriores a la columna", updated)
     return updated

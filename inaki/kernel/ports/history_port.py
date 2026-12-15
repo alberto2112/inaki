@@ -145,6 +145,25 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
+    async def load_page_after(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        after_id: int,
+        limit: int,
+    ) -> list[tuple[int, Message]]:
+        """La página SIGUIENTE (más nueva) a ``after_id`` de UNA conversación.
+
+        Devuelve ``(id_de_fila, mensaje)`` de las hasta ``limit`` filas con id ESTRICTAMENTE
+        mayor que ``after_id`` MÁS CERCANAS a él (las que vienen justo después), listadas del
+        más nuevo al más viejo —el mismo orden que ``load_page``—. Mismas reglas que
+        ``load_page``: por rowid, sin la ventana ``max_messages``, con el rastro protocolar.
+        El id de la primera fila sirve de ``after_id`` de la página más nueva siguiente.
+        """
+        ...
+
+    @abstractmethod
     async def load_full(self, agent_id: str) -> list[Message]:
         """Retorna el historial completo activo."""
         ...

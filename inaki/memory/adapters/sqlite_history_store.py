@@ -321,6 +321,28 @@ class SQLiteHistoryStore(IHistoryStore):
             )
         return [(int(r["id"]), self._row_to_message(r)) for r in rows]
 
+    async def load_page_after(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        after_id: int,
+        limit: int,
+    ) -> list[tuple[int, Message]]:
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            # Las MÁS CERCANAS a ``after_id`` (ASC + LIMIT) y recién después se invierten para
+            # listarlas del más nuevo al más viejo, como ``load_page``.
+            rows = list(
+                await conn.execute_fetchall(
+                    f"SELECT id, {_COLS} FROM history WHERE {filters} AND id > ? "
+                    "ORDER BY id ASC LIMIT ?",
+                    (*params, after_id, max(limit, 0)),
+                )
+            )
+        return [(int(r["id"]), self._row_to_message(r)) for r in reversed(rows)]
+
     async def load_full(self, agent_id: str) -> list[Message]:
         async with self._conn() as conn:
             await self._ensure_schema(conn)

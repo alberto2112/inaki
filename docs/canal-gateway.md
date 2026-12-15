@@ -98,7 +98,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/sessions` | | 200 `{sesiones: [...]}` (cada una con `trabajando`) | |
 | `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
-| `GET /v1/sessions/{id}/messages` | `?before=<id>&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente}` | 404 `sesion_no_encontrada` / `agente_no_disponible` |
+| `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` / `agente_no_disponible` / `mensaje_no_encontrado` (`around`), 422 |
 | `POST /v1/sessions/{id}/messages` | JSON `{texto}` o multipart (`texto`, `files[]`, `voz`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 413 `adjunto_demasiado_grande`, 422, 503 `servidor_reiniciando` |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
@@ -249,6 +249,17 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
 - **Descarga**: `GET /v1/files/{file_id}`. Audio, vídeo e imagen salen `inline`; el resto,
   `attachment`. **Un SVG nunca sale inline** (puede llevar script) y todas las respuestas
   llevan `X-Content-Type-Options: nosniff` y `Content-Security-Policy: sandbox; default-src 'none'`.
+- **Mensajes alrededor de uno** (para "ir al mensaje" desde la biblioteca): además de `before`,
+  `GET /v1/sessions/{id}/messages` acepta `around=<id>` (ese mensaje con hasta `limit // 2`
+  más viejos y el resto más nuevos; si los viejos se acaban antes, los nuevos ocupan su lugar) y
+  `after=<id>` (los `limit` mensajes justo después). Los tres son excluyentes entre sí (422
+  `solicitud_invalida`). Toda página sale del más nuevo al más viejo, con `siguiente` (el
+  `before` de la página más vieja, o `null`) y `recientes` (el `after` de la página más nueva, o
+  `null` cuando llega al último mensaje; siempre `null` sin `around`/`after`). En `around` y
+  `after` los dos cursores son exactos (no se deducen del tamaño de la página); `before` conserva
+  su regla de siempre. Un `around` que no es una fila de la sesión es `404 mensaje_no_encontrado`;
+  un `after` desconocido solo devuelve las filas con id mayor. Los mensajes que no escribió la
+  persona siguen sin listarse y la asociación de adjuntos es la misma.
 - **Biblioteca**: `GET /v1/files` lista SOLO los ficheros del usuario que tienen sesión, del
   más nuevo al más viejo por `(creado, rowid)` (índice `ficheros(usuario_id, creado)`). Cada
   item es el adjunto (`file_id`, `nombre`, `mime`, `tamano`, `ancho`/`alto` y `origen` si se

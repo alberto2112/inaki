@@ -115,6 +115,9 @@ class _FakeHistoryStore(IHistoryStore):
     async def clear(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 
+    async def load_page_after(self, *args, **kwargs) -> list[tuple[int, Message]]:  # noqa: ARG002
+        return []
+
     async def message_roles(self, *args, **kwargs) -> dict:  # noqa: ARG002
         return {}
 

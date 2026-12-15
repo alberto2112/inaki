@@ -1032,3 +1032,86 @@ async def test_is_user_message_false_for_a_row_the_person_did_not_write(history_
     )
 
     assert await history_store.is_user_message("agent1", "gateway", "s1", row_id) is False
+
+
+# --- load_page_after: la página SIGUIENTE (más nueva) a una fila ---------------------
+
+
+async def test_load_page_after_returns_the_rows_right_after_newest_first(history_store):
+    await _populate(history_store, "a", "s1", 6)
+    ids = [i for i, _ in await history_store.load_page("a", "gateway", "s1", None, 10)][::-1]
+
+    page = await history_store.load_page_after("a", "gateway", "s1", ids[1], 3)
+
+    # the NEAREST three after m1 (m2, m3, m4), listed newest first
+    assert [m.content for _, m in page] == ["m4", "m3", "m2"]
+    assert [i for i, _ in page] == [ids[4], ids[3], ids[2]]
+
+
+async def test_load_page_after_is_exclusive_chains_and_ends_empty(history_store):
+    await _populate(history_store, "a", "s1", 5)
+    ids = [i for i, _ in await history_store.load_page("a", "gateway", "s1", None, 10)][::-1]
+
+    first = await history_store.load_page_after("a", "gateway", "s1", ids[0], 2)
+    second = await history_store.load_page_after("a", "gateway", "s1", first[0][0], 2)
+    third = await history_store.load_page_after("a", "gateway", "s1", second[0][0], 2)
+
+    assert [m.content for _, m in first] == ["m2", "m1"]
+    assert [m.content for _, m in second] == ["m4", "m3"]
+    assert third == []
+    assert await history_store.load_page_after("a", "gateway", "s1", ids[-1], 5) == []
+
+
+async def test_load_page_after_isolates_per_agent_channel_and_chat(history_store):
+    await _populate(history_store, "a", "s1", 2)
+    await _populate(history_store, "a", "s2", 2)
+    await _populate(history_store, "b", "s1", 2)
+    await _populate(history_store, "a", "s1", 2, channel="telegram")
+
+    page = await history_store.load_page_after("a", "gateway", "s1", 0, 50)
+
+    assert [m.content for _, m in page] == ["m1", "m0"]
+
+
+async def test_load_page_after_with_a_zero_limit_is_empty(history_store):
+    await _populate(history_store, "a", "s1", 2)
+
+    assert await history_store.load_page_after("a", "gateway", "s1", 0, 0) == []
+
+
+# --- message_roles: quién escribió cada fila ----------------------------------------
+
+
+async def test_message_roles_returns_role_and_origin_of_the_scope_rows_only(history_store):
+    from inaki.shared.message import MessageOrigin
+
+    scope = ("gateway", "s1")
+    user = await history_store.append("a", Message(role=Role.USER, content="u"), *scope)
+    assistant = await history_store.append("a", Message(role=Role.ASSISTANT, content="r"), *scope)
+    scheduled = await history_store.append(
+        "a", Message(role=Role.USER, content="t", origin=MessageOrigin.SCHEDULER), *scope
+    )
+    other_chat = await history_store.append(
+        "a", Message(role=Role.USER, content="x"), "gateway", "s2"
+    )
+    other_agent = await history_store.append("b", Message(role=Role.USER, content="y"), *scope)
+
+    roles = await history_store.message_roles(
+        "a", "gateway", "s1", [user, assistant, scheduled, other_chat, other_agent, 9999]
+    )
+
+    assert roles == {
+        user: (Role.USER, None),
+        assistant: (Role.ASSISTANT, None),
+        scheduled: (Role.USER, "scheduler"),
+    }
+    assert await history_store.message_roles("a", "gateway", "s1", []) == {}
+
+
+async def test_message_roles_handles_more_ids_than_one_sqlite_chunk(history_store):
+    await _populate(history_store, "a", "s1", 1200)
+    ids = [i for i, _ in await history_store.load_page("a", "gateway", "s1", None, 2000)]
+
+    roles = await history_store.message_roles("a", "gateway", "s1", ids)
+
+    assert set(roles) == set(ids) and len(ids) == 1200

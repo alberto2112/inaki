@@ -209,8 +209,13 @@ Pillow al primer pedido). La caché es `<directorio de gateway.db>/gateway_thumb
 (tier global: cuelga de `app.data_dir`, nunca del workspace de un agente) y se borra con el
 último fichero que referencia ese contenido, en el mismo candado del borrado de huérfanos.
 
+**Cambio (S4, ir al mensaje).** `GET /v1/sessions/{id}/messages` suma `around` y `after` y
+todas sus páginas suman `recientes` (`null` sin ellos); `before` y `siguiente` no cambiaron.
+`IHistoryStore.load_page_after` es el método nuevo del port (las filas más cercanas después de
+un id, del más nuevo al más viejo).
+
 **Acción del operador**: ninguna. Un `IHistoryStore` propio (una extensión) debe implementar
-`message_roles`. Rollback: la columna sobrante no estorba a una versión anterior (`SELECT`
+`message_roles` y `load_page_after`. Rollback: la columna sobrante no estorba a una versión anterior (`SELECT`
 nombra las columnas que lee), así que basta volver al código previo.
 
 **Invariante que dejó**: el origen de un fichero se decide al registrarlo, nunca al listarlo.

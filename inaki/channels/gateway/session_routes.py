@@ -17,7 +17,7 @@ from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.media import MediaService
 from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.messages import message_json, references_of
-from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.ports import PaginableHistory, ReachableAgent
 from inaki.channels.gateway.service import (
     InboxNotRenamableError,
     SessionService,
@@ -28,6 +28,7 @@ from inaki.channels.gateway.sessions import Session
 from inaki.channels.gateway.uploads import read_input
 from inaki.channels.gateway.turns import TurnManager
 from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.shared.message import Message
 
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 50
@@ -92,6 +93,48 @@ def _last_event_id(header: str | None) -> tuple[int | None, bool]:
     return (value, False) if value >= 0 else (None, True)
 
 
+_Page = list[tuple[int, Message]]
+
+
+async def _anchored_page(
+    history: PaginableHistory,
+    scope: tuple[str, str, str],
+    around: int | None,
+    after: int | None,
+    limit: int,
+) -> tuple[_Page, bool, bool]:
+    """``(página, hay_más_viejas, hay_más_nuevas)`` de un ``around`` o un ``after``.
+
+    La página sale del más nuevo al más viejo. Cada lado pide UNA fila de más: que sobre es lo
+    que dice que hay otra página, sin adivinarlo por el conteo (que miente en un ajuste exacto o
+    cuando un lado se acaba antes).
+
+    Raises:
+        ErrorApi: 404 ``mensaje_no_encontrado`` si ``around`` no es una fila de la sesión.
+    """
+    if around is not None:
+        # Las filas con id <= around, de la más nueva: la primera tiene que ser el ancla.
+        older_count = limit // 2
+        head = await history.load_page(*scope, around + 1, older_count + 2)
+        if not head or head[0][0] != around:
+            raise ErrorApi(404, "mensaje_no_encontrado", "El mensaje no existe en la sesión.")
+        anchor, older = head[0], head[1 : 1 + older_count]
+        has_older = len(head) > 1 + older_count
+        # Lo que no ocupan los más viejos (porque se acabaron) lo toman los más nuevos.
+        newer_count = limit - 1 - len(older)
+        newer = await history.load_page_after(*scope, around, newer_count + 1)
+        has_newer = len(newer) > newer_count
+        newer = newer[1:] if has_newer else newer
+        return [*newer, anchor, *older], has_older, has_newer
+    assert after is not None
+    newer = await history.load_page_after(*scope, after, limit + 1)
+    has_newer = len(newer) > limit
+    newer = newer[1:] if has_newer else newer
+    # Las más viejas que la página son el ancla y todo lo anterior: se mira si queda algo.
+    has_older = bool(newer) and bool(await history.load_page(*scope, newer[-1][0], 1))
+    return newer, has_older, has_newer
+
+
 def register_session_routes(
     app: FastAPI,
     *,
@@ -151,9 +194,23 @@ def register_session_routes(
     async def messages(
         session_id: str,
         before: int | None = Query(default=None, ge=1),
+        around: int | None = Query(default=None, ge=1),
+        after: int | None = Query(default=None, ge=1),
         limit: int = Query(default=DEFAULT_LIMIT, ge=1),
         auth: Authenticated = Depends(authenticated),
     ) -> dict[str, Any]:
+        """Una página del historial de la sesión, del mensaje más nuevo al más viejo.
+
+        Sin ``around``/``after``: ``before`` (ids estrictamente menores) o el final.
+        ``around=<id>``: ese mensaje con hasta ``limit // 2`` más viejos y el resto más nuevos.
+        ``after=<id>``: los ``limit`` mensajes justo después de ese. Los tres son excluyentes.
+        ``siguiente`` es el cursor (``before``) de la página más vieja o ``null``; ``recientes``,
+        el ``after`` de la página más nueva o ``null`` (siempre ``null`` sin ``around``/``after``).
+        """
+        if sum(value is not None for value in (before, around, after)) > 1:
+            raise ErrorApi(
+                422, "solicitud_invalida", "before, around y after son excluyentes entre sí"
+            )
         try:
             session = await service.get(auth.user.user_id, session_id)
         except SessionNotFoundError:
@@ -162,11 +219,19 @@ def register_session_routes(
         if agent is None or not auth.user.allows(session.agent_id):
             raise _not_found()
         capped_limit = min(limit, MAX_LIMIT)
-        page = await agent.history_store.load_page(
-            session.agent_id, CHANNEL, session.session_id, before, capped_limit
-        )
-        # El cursor se calcula sobre la página COMPLETA: filtrar antes lo correría.
-        next_cursor = page[-1][0] if len(page) == capped_limit else None
+        scope = (session.agent_id, CHANNEL, session.session_id)
+        next_cursor: int | None
+        newer_cursor: int | None = None
+        if around is not None or after is not None:
+            page, has_older, has_newer = await _anchored_page(
+                agent.history_store, scope, around, after, capped_limit
+            )
+            next_cursor = page[-1][0] if page and has_older else None
+            newer_cursor = page[0][0] if page and has_newer else None
+        else:
+            page = await agent.history_store.load_page(*scope, before, capped_limit)
+            next_cursor = page[-1][0] if len(page) == capped_limit else None
+        # Los cursores se calculan sobre la página COMPLETA: filtrar antes los correría.
         # Un ``user`` que no escribió la persona (prompt de una tarea del scheduler,
         # resultado ``[bg-N]``) sigue en el historial como contexto del agente, pero la
         # app no lo muestra: no debe aparecer como si lo hubiera escrito el usuario.
@@ -205,6 +270,8 @@ def register_session_routes(
             ],
             # Cursor de la página siguiente: el id más viejo de esta. ``None`` = no hay más.
             "siguiente": next_cursor,
+            # Cursor (``after``) de la página más nueva: ``None`` = llega al último mensaje.
+            "recientes": newer_cursor,
         }
 
     async def _turn_session(auth: Authenticated, session_id: str) -> Session:

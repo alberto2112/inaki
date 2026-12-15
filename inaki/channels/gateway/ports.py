@@ -137,6 +137,15 @@ class PaginableHistory(Protocol):
         limit: int,
     ) -> list[tuple[int, Message]]: ...
 
+    async def load_page_after(
+        self,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        after_id: int,
+        limit: int,
+    ) -> list[tuple[int, Message]]: ...
+
     async def is_user_message(
         self, agent_id: str, channel: str, chat_id: str, message_id: int
     ) -> bool: ...

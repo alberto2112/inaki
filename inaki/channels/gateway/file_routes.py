@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import FileResponse
 
 from inaki.channels.gateway.auth import Authenticated
 from inaki.channels.gateway.errors import ErrorApi
-from inaki.channels.gateway.files import SqliteFiles
+from inaki.channels.gateway.files import ORIGIN_AGENT, ORIGIN_USER, FileKind, SqliteFiles
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,33 @@ _HEADERS = {
 }
 
 
+MAX_LIMIT = 100
+DEFAULT_LIMIT = 50
+"""Tope y default de ``GET /v1/files``: un ``limit`` mayor se acota, como en los mensajes."""
+
+_MAX_CURSOR = 200
+_ORIGINS = {"user": ORIGIN_USER, "agent": ORIGIN_AGENT}
+
+
+def encode_cursor(created: str, rowid: int) -> str:
+    """El cursor opaco de la biblioteca: la posición ``(creado, rowid)`` de la última fila."""
+    raw = json.dumps([created, rowid], separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[str, int]:
+    """Inversa de :func:`encode_cursor`; un cursor que no es nuestro es un 422."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded.encode()))
+        created, rowid = value
+        if not isinstance(created, str) or not isinstance(rowid, int) or isinstance(rowid, bool):
+            raise ValueError
+        return created, rowid
+    except (ValueError, TypeError, binascii.Error):
+        raise ErrorApi(422, "solicitud_invalida", "before: el cursor no es válido") from None
+
+
 def _inline(mime: str) -> bool:
     return mime.startswith(_INLINE) and mime not in _NEVER_INLINE
 
@@ -38,6 +69,50 @@ def register_file_routes(
     authenticated: Callable[[Request], Awaitable[Authenticated]],
     files: SqliteFiles,
 ) -> None:
+    @app.get("/v1/files")
+    async def library(
+        session_id: str | None = Query(default=None, min_length=1, max_length=100),
+        kind: FileKind | None = None,
+        origin: Literal["user", "agent"] | None = None,
+        q: str | None = Query(default=None, max_length=200),
+        before: str | None = Query(default=None, min_length=1, max_length=_MAX_CURSOR),
+        limit: int = Query(default=DEFAULT_LIMIT, ge=1),
+        auth: Authenticated = Depends(authenticated),
+    ) -> dict[str, Any]:
+        """Los ficheros del usuario (con sesión), del más nuevo al más viejo.
+
+        Filtros opcionales: ``session_id``, ``kind``, ``origin`` y ``q`` (subcadena del nombre,
+        sin distinguir mayúsculas; vacío = sin filtro). ``before`` es el ``siguiente`` de la página
+        anterior: un string opaco.
+        """
+        after = decode_cursor(before) if before is not None else None
+        capped = min(limit, MAX_LIMIT)
+        rows, more = await files.list_page(
+            auth.user.user_id,
+            session_id=session_id,
+            kind=kind,
+            origin=_ORIGINS[origin] if origin is not None else None,
+            query=(q or "").strip() or None,
+            after=after,
+            limit=capped,
+        )
+        items = [
+            {
+                **f.a_json(),
+                "session_id": f.session_id,
+                "mensaje_id": f.message_id,
+                "creado": f.created.isoformat(),
+            }
+            for f, _ in rows
+        ]
+        last = rows[-1] if rows else None
+        return {
+            "ficheros": items,
+            "siguiente": (
+                encode_cursor(last[0].created.isoformat(), last[1]) if more and last else None
+            ),
+        }
+
     @app.get("/v1/files/{file_id}")
     async def download(file_id: str, auth: Authenticated = Depends(authenticated)) -> FileResponse:
         file = await files.get(file_id)

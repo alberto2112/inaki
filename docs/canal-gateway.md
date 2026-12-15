@@ -107,6 +107,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `PUT /v1/sessions/{id}/instructions` | `{instrucciones}` (se recorta, tope 4000; `""` las borra; idempotente; también en la Bandeja) | 200 `{session_id, instrucciones}` | 404, 422 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
+| `GET /v1/files` | `?session_id=&kind=image\|video\|audio\|document&origin=user\|agent&q=&before=<cursor>&limit=` (default 50, tope 100) | 200 `{ficheros, siguiente}` (más nuevo primero) | 422 `solicitud_invalida` |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
@@ -212,6 +213,10 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   `ficheros` (subida de la app y entrega del agente) y viven en las columnas nullable
   `ficheros.ancho` / `ficheros.alto`. No hay `duracion_ms`: ningún decodificador de
   audio/vídeo es dependencia declarada del proyecto.
+  Suma `origen` (`usuario` | `agente`, quién lo envió; columna nullable `ficheros.origen`) solo
+  cuando se conoce: las subidas y las notas de voz son `usuario`, lo que entrega `send_file` es
+  `agente`; una fila anterior a la columna se rellena al arrancar desde el rol de su mensaje en
+  `history.db` y queda sin la clave si no se pudo resolver.
 - **`adjuntos` por mensaje**: la asociación fichero→mensaje se guarda al escribir el mensaje
   (`ficheros.mensaje_id`, la fila de `history.db`). Dos subidas de los mismos bytes en una
   sesión son dos adjuntos: cada mensaje lista en `adjuntos` su propio `file_id` y su
@@ -243,6 +248,17 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
 - **Descarga**: `GET /v1/files/{file_id}`. Audio, vídeo e imagen salen `inline`; el resto,
   `attachment`. **Un SVG nunca sale inline** (puede llevar script) y todas las respuestas
   llevan `X-Content-Type-Options: nosniff` y `Content-Security-Policy: sandbox; default-src 'none'`.
+- **Biblioteca**: `GET /v1/files` lista SOLO los ficheros del usuario que tienen sesión, del
+  más nuevo al más viejo por `(creado, rowid)` (índice `ficheros(usuario_id, creado)`). Cada
+  item es el adjunto (`file_id`, `nombre`, `mime`, `tamano`, `ancho`/`alto` y `origen` si se
+  conocen) más `session_id`, `mensaje_id` (entero o `null`) y `creado` (ISO-8601 con offset,
+  tal como se guardó). `kind` sale del mime (`image/*`, `video/*`, `audio/*`; todo lo demás es
+  `document`); `origin` es `user` | `agent` (equivale a `origen` `usuario` | `agente`; las filas
+  de origen desconocido solo salen sin ese filtro); `q` es una subcadena del nombre sin
+  distinguir mayúsculas (vacío = sin filtro). `siguiente` es un string opaco (la posición de
+  la última fila) que se pasa tal cual como `before`; `null` = no hay más. Un valor inválido
+  (`kind`, `origin`, `limit < 1`, cursor que no es nuestro) es 422; un `limit` mayor que 100 se
+  acota a 100, como en los mensajes.
 - Salidas del agente: todos los `OutboundKind`.
 
 ## Chat efímero

@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import aiosqlite
 from PIL import Image
@@ -55,6 +55,8 @@ _SCHEMA = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
+    # La biblioteca (``GET /v1/files``) recorre las filas del usuario de la más nueva a la más vieja.
+    "CREATE INDEX IF NOT EXISTS ix_ficheros_usuario_creado ON ficheros(usuario_id, creado)",
 )
 
 ORIGIN_USER = "usuario"
@@ -138,6 +140,16 @@ def image_dimensions(path: Path, mime: str) -> tuple[int, int] | None:
     if orientation in _TRANSPOSED:
         width, height = height, width
     return width, height
+
+
+FileKind = Literal["image", "video", "audio", "document"]
+"""Tipo de un fichero para filtrar la biblioteca: sale del mime (``image/*``, ``video/*``,
+``audio/*``; todo lo demás es ``document``)."""
+
+
+def _fold(text: str | None) -> str:
+    """Plegado de mayúsculas para buscar por nombre (Unicode, no solo ASCII)."""
+    return (text or "").casefold()
 
 
 @dataclass(frozen=True)
@@ -287,6 +299,60 @@ class SqliteFiles:
             ) as cur:
                 rows = await cur.fetchall()
         return [_row(f) for f in rows]
+
+    async def list_page(
+        self,
+        user_id: str,
+        *,
+        session_id: str | None = None,
+        kind: FileKind | None = None,
+        origin: str | None = None,
+        query: str | None = None,
+        after: tuple[str, int] | None = None,
+        limit: int,
+    ) -> tuple[list[tuple[File, int]], bool]:
+        """Una página de la biblioteca del usuario: del más nuevo al más viejo por
+        ``(creado, rowid)``. Solo filas con sesión.
+
+        ``after`` es ``(creado, rowid)`` de la última fila de la página anterior: la página
+        empieza ESTRICTAMENTE después en ese orden. Devuelve ``([(fichero, rowid)], hay_más)``;
+        se pide una fila de más para saber si hay otra página sin adivinarlo por el conteo.
+        """
+        await self.ensure_schema()
+        conditions = ["usuario_id = ?", "session_id IS NOT NULL"]
+        params: list[object] = [user_id]
+        if session_id is not None:
+            conditions.append("session_id = ?")
+            params.append(session_id)
+        if kind is not None:
+            if kind == "document":
+                conditions.append(
+                    "mime NOT LIKE 'image/%' AND mime NOT LIKE 'video/%' "
+                    "AND mime NOT LIKE 'audio/%'"
+                )
+            else:
+                conditions.append("mime LIKE ?")
+                params.append(f"{kind}/%")
+        if origin is not None:
+            conditions.append("origen = ?")
+            params.append(origin)
+        if query:
+            # ``instr`` sobre el texto plegado: sin comodines que escapar y con minúsculas
+            # también fuera de ASCII (el ``LOWER`` de SQLite solo pliega ASCII).
+            conditions.append("instr(fold(nombre), ?) > 0")
+            params.append(query.casefold())
+        if after is not None:
+            conditions.append("(creado < ? OR (creado = ? AND rowid < ?))")
+            params.extend([after[0], after[0], after[1]])
+        async with self._connect() as db:
+            await db.create_function("fold", 1, _fold, deterministic=True)
+            async with db.execute(
+                f"SELECT {_COLUMNS}, rowid FROM ficheros WHERE {' AND '.join(conditions)} "
+                "ORDER BY creado DESC, rowid DESC LIMIT ?",
+                (*params, limit + 1),
+            ) as cur:
+                rows = list(await cur.fetchall())
+        return [(_row(r), int(r[14])) for r in rows[:limit]], len(rows) > limit
 
     async def associate(self, file_ids: Sequence[str], message_id: int) -> None:
         """Guarda a qué fila de ``history.db`` pertenecen estos ficheros (al escribir el mensaje)."""

@@ -199,6 +199,11 @@ un servidor (con filtros, por servidor y por chat). La fuente es la tabla `fiche
   solo toca filas con `origen` NULL y nunca pisa uno conocido; un fallo del historial de un
   agente se loguea como ERROR y no impide el arranque.
 
+**Cambio (S2, biblioteca).** `GET /v1/files` (referencia en [`canal-gateway.md`](canal-gateway.md))
+lista los ficheros del usuario con filtros y cursor opaco. Índice nuevo
+`ix_ficheros_usuario_creado` sobre `ficheros(usuario_id, creado)`, creado con
+`CREATE INDEX IF NOT EXISTS` al abrir `gateway.db`.
+
 **Acción del operador**: ninguna. Un `IHistoryStore` propio (una extensión) debe implementar
 `message_roles`. Rollback: la columna sobrante no estorba a una versión anterior (`SELECT`
 nombra las columnas que lee), así que basta volver al código previo.

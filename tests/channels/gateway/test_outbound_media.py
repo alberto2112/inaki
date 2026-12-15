@@ -130,6 +130,7 @@ async def test_photo_is_copied_to_store_and_announced_with_attachments(env: Env)
         "nombre": "grafico.png",
         "mime": "image/png",
         "tamano": len(b"\x89PNG-datos"),
+        "origen": "agente",
     }
     expected = f"@photo grafico.png (image/png) at {row.path}\n@caption: el gráfico de hoy"
     # hacia la app la ruta del servidor sale como ``file:<file_id>``; ``history.db`` la conserva
@@ -308,4 +309,4 @@ async def test_agent_delivered_image_announces_dimensions_in_the_sse_payload(env
 
     (attachment,) = _created(env)["adjuntos"]
     assert attachment["ancho"] == 30 and attachment["alto"] == 50
-    assert set(attachment) == {"file_id", "nombre", "mime", "tamano", "ancho", "alto"}
+    assert set(attachment) == {"file_id", "nombre", "mime", "tamano", "ancho", "alto", "origen"}

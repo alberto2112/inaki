@@ -5,7 +5,7 @@ from datetime import datetime
 
 from inaki.kernel.domain.conversation_state import ConversationState
 from inaki.shared.identity import IdentityScope
-from inaki.shared.message import Message
+from inaki.shared.message import Message, Role
 
 
 @dataclass(frozen=True)
@@ -325,6 +325,18 @@ class IHistoryStore(ABC):
         """``True`` si ``message_id`` es una fila ``role='user'`` escrita por la persona
         (sin ``origin``) del scope exacto ``(agent_id, channel, chat_id)``; ``False`` si es
         de otro rol o scope, la generó el sistema (scheduler, ``[bg-N]``), o no existe."""
+        ...
+
+    @abstractmethod
+    async def message_roles(
+        self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
+    ) -> dict[int, tuple[Role, str | None]]:
+        """``{id_de_fila: (rol, origin)}`` de las filas pedidas del scope exacto
+        ``(agent_id, channel, chat_id)``. Los ids que no existen en ese scope no aparecen.
+
+        Es lectura pura (no toca la ventana ni el contenido): sirve para saber quién escribió
+        una fila sin cargar el mensaje.
+        """
         ...
 
     @abstractmethod

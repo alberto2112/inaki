@@ -569,6 +569,7 @@ async def test_file_is_saved_by_sha256_in_workspace_and_table(
         "nombre": "informe.PDF",
         "mime": "application/pdf",
         "tamano": 8,
+        "origen": "usuario",
     }
     assert len(attachment["file_id"]) >= 24  # impredecible, no el sha ni un contador
 

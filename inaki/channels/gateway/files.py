@@ -16,6 +16,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -49,11 +50,20 @@ _SCHEMA = (
         creado     TEXT NOT NULL,
         mensaje_id INTEGER,
         ancho      INTEGER,
-        alto       INTEGER
+        alto       INTEGER,
+        origen     TEXT
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
 )
+
+ORIGIN_USER = "usuario"
+ORIGIN_AGENT = "agente"
+"""Quién envió un fichero (valores persistidos en ``ficheros.origen``; no se renombran)."""
+
+_ADDED_COLUMNS = (("origen", "TEXT"),)
+"""Columnas posteriores al esquema original, todas nullable: ``ensure_schema`` las agrega a una
+``gateway.db`` que no las trae (las filas existentes se conservan con ``NULL``)."""
 
 _VALID_MIME = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$"
@@ -148,6 +158,9 @@ class File:
     height: int | None = None
     """Píxeles tras la orientación EXIF (solo imágenes que Pillow abre); ``None`` si no se sabe.
     No hay duración de audio/vídeo: ningún decodificador es dependencia declarada."""
+    origin: str | None = None
+    """``usuario`` | ``agente``: quién lo envió. ``None`` = no se sabe (fila anterior a la columna
+    cuyo mensaje no se pudo resolver); sale del JSON solo cuando se conoce."""
 
     def a_json(self) -> dict[str, object]:
         """Lo que la app necesita para listar y bajar el adjunto.
@@ -164,6 +177,8 @@ class File:
         if self.width is not None and self.height is not None:
             data["ancho"] = self.width
             data["alto"] = self.height
+        if self.origin is not None:
+            data["origen"] = self.origin
         return data
 
 
@@ -182,12 +197,13 @@ def _row(f: Any) -> File:
         message_id=int(f[10]) if f[10] is not None else None,
         width=int(f[11]) if f[11] is not None else None,
         height=int(f[12]) if f[12] is not None else None,
+        origin=str(f[13]) if f[13] is not None else None,
     )
 
 
 _COLUMNS = (
     "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
-    "mensaje_id, ancho, alto"
+    "mensaje_id, ancho, alto, origen"
 )
 
 
@@ -212,6 +228,18 @@ class SqliteFiles:
         async with self._connect() as db:
             for statement in _SCHEMA:
                 await db.execute(statement)
+            async with db.execute("PRAGMA table_info(ficheros)") as cur:
+                columns = {str(row[1]) for row in await cur.fetchall()}
+            for column, kind in _ADDED_COLUMNS:
+                if column in columns:
+                    continue
+                try:
+                    await db.execute(f"ALTER TABLE ficheros ADD COLUMN {column} {kind}")
+                except sqlite3.OperationalError as exc:
+                    # Otra instancia sobre la misma base la agregó entre el chequeo y el ALTER:
+                    # ya está, que es lo que se quería. Cualquier otro error sube.
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
             await db.commit()
         self._schema_ready = True
 
@@ -219,7 +247,7 @@ class SqliteFiles:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
-                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     file.file_id,
                     file.user_id,
@@ -234,6 +262,7 @@ class SqliteFiles:
                     file.message_id,
                     file.width,
                     file.height,
+                    file.origin,
                 ),
             )
             await db.commit()
@@ -271,6 +300,31 @@ class SqliteFiles:
                 (message_id, *file_ids),
             )
             await db.commit()
+
+    async def unresolved_origins(self) -> list[tuple[str, str, str, int]]:
+        """``(file_id, agent_id, session_id, mensaje_id)`` de las filas sin ``origen`` que tienen
+        sesión y mensaje: las únicas cuyo origen se puede deducir del historial."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT file_id, agent_id, session_id, mensaje_id FROM ficheros "
+                "WHERE origen IS NULL AND session_id IS NOT NULL AND mensaje_id IS NOT NULL"
+            ) as cur:
+                return [(str(r[0]), str(r[1]), str(r[2]), int(r[3])) for r in await cur.fetchall()]
+
+    async def set_origin(self, file_ids: Sequence[str], origin: str) -> int:
+        """Fija ``origen`` en las filas que todavía no lo tienen (nunca pisa uno conocido)."""
+        if not file_ids:
+            return 0
+        await self.ensure_schema()
+        marks = ", ".join("?" for _ in file_ids)
+        async with self._connect() as db:
+            cursor = await db.execute(
+                f"UPDATE ficheros SET origen = ? WHERE origen IS NULL AND file_id IN ({marks})",
+                (origin, *file_ids),
+            )
+            await db.commit()
+            return cursor.rowcount
 
     async def associated_messages(self, user_id: str, session_id: str) -> set[int]:
         """Las filas de ``history.db`` de la sesión que ya tienen ficheros asociados."""
@@ -424,6 +478,7 @@ class FileStore:
         agent_id: str,
         name: str,
         mime: str,
+        origin: str,
     ) -> File:
         dimensions = await asyncio.to_thread(image_dimensions, path, mime)
         file = File(
@@ -439,6 +494,7 @@ class FileStore:
             created=self._clock(),
             width=dimensions[0] if dimensions else None,
             height=dimensions[1] if dimensions else None,
+            origin=origin,
         )
         await self.files.register(file)
         return file
@@ -478,6 +534,7 @@ class FileStore:
                 agent_id=agent_id,
                 name=clean,
                 mime=kind,
+                origin=ORIGIN_USER,
             )
 
     async def copy(
@@ -513,4 +570,5 @@ class FileStore:
                 agent_id=agent_id,
                 name=clean,
                 mime=kind,
+                origin=ORIGIN_AGENT,
             )

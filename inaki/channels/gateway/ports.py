@@ -16,7 +16,7 @@ from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.shared.identity import IdentityScope
-from inaki.shared.message import Message
+from inaki.shared.message import Message, Role
 
 
 class WorkspaceConfigView(Protocol):
@@ -140,6 +140,10 @@ class PaginableHistory(Protocol):
     async def is_user_message(
         self, agent_id: str, channel: str, chat_id: str, message_id: int
     ) -> bool: ...
+
+    async def message_roles(
+        self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
+    ) -> dict[int, tuple[Role, str | None]]: ...
 
     async def delete_from(
         self, agent_id: str, channel: str, chat_id: str, from_id: int

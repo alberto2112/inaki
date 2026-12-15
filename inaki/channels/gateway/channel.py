@@ -19,6 +19,7 @@ from inaki.channels.gateway.devices import DeviceHub
 from inaki.channels.gateway.ephemerals import EphemeralManager
 from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.channels.gateway.files import FileStore, SqliteFiles
+from inaki.channels.gateway.origin_backfill import backfill_origin
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.service import SessionInstructions, SessionService
@@ -59,6 +60,7 @@ class GatewayChannel(IChannel):
         drain_wait: float = DRAIN_WAIT_SECONDS,
     ) -> None:
         self._cfg = config
+        self._agents = agents
         self._drain_wait = drain_wait
         self._store = SqliteDevices(config.db_filename)
         self._sessions = SqliteSessions(config.db_filename)
@@ -127,6 +129,7 @@ class GatewayChannel(IChannel):
         await self._store.ensure_schema()
         await self._sessions.ensure_schema()
         await self._files.ensure_schema()
+        await backfill_origin(self._files, self._agents)
         self.hub.reopen()
         self.turns.reopen()
         self.ephemerals.reopen()

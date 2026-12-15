@@ -71,6 +71,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`biblioteca-de-medios` (agrega `origen` a `ficheros` de `gateway.db` y lo rellena desde el historial),
 `origen-del-mensaje` (agrega `origin` a `history`),
 `tool-output-completo` (agrega `full_ref`/`full_content` a `history`),
 `persist-tool-calls`, `groups-vs-broadcast`, `tool-config-own-file`,
@@ -149,7 +150,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -172,6 +173,37 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `biblioteca-de-medios`
+
+*2026-12.* La app necesitaba una biblioteca con todo lo que se intercambió con los agentes de
+un servidor (con filtros, por servidor y por chat). La fuente es la tabla `ficheros` de
+`gateway.db`, que no sabía quién había enviado cada fichero.
+
+**Cambio (S1, quién envió cada fichero).**
+- `ficheros.origen` (TEXT, nullable): `usuario` | `agente`. Se fija al registrar la fila: las
+  subidas de la app y las notas de voz son `usuario`; lo que entrega `send_file` es `agente`.
+  `File.a_json()` (`GET /v1/sessions/{id}/messages`, `message.created`) suma `origen` solo
+  cuando se conoce; el resto de claves no cambió.
+- Migración en caliente: `SqliteFiles.ensure_schema` agrega la columna con `ALTER TABLE ... ADD
+  COLUMN` a una `gateway.db` que no la trae (tolera a otra instancia que la agregó entre el
+  chequeo y el `ALTER`). Las filas existentes se conservan.
+- Relleno (`inaki/channels/gateway/origin_backfill.py`), en cada arranque del canal: para cada
+  fila sin `origen` con sesión y `mensaje_id`, se lee el rol de esa fila en el `history.db` del
+  agente (`IHistoryStore.message_roles`, método nuevo del port). `user` sin `origin` → `usuario`;
+  `assistant` → `agente`. Quedan en `NULL` (desconocido): un `user` con `origin` (prompt del
+  scheduler, `[bg-N]`), un `tool`, un mensaje que ya no existe (rebobinado o recortado), una fila
+  sin sesión o sin `mensaje_id`, y los de un agente que ya no declara el canal. Es idempotente:
+  solo toca filas con `origen` NULL y nunca pisa uno conocido; un fallo del historial de un
+  agente se loguea como ERROR y no impide el arranque.
+
+**Acción del operador**: ninguna. Un `IHistoryStore` propio (una extensión) debe implementar
+`message_roles`. Rollback: la columna sobrante no estorba a una versión anterior (`SELECT`
+nombra las columnas que lee), así que basta volver al código previo.
+
+**Invariante que dejó**: el origen de un fichero se decide al registrarlo, nunca al listarlo.
 
 ---
 

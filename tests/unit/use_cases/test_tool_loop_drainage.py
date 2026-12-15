@@ -115,6 +115,9 @@ class _FakeHistoryStore(IHistoryStore):
     async def clear(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 
+    async def message_roles(self, *args, **kwargs) -> dict:  # noqa: ARG002
+        return {}
+
     async def is_user_message(self, *args, **kwargs) -> bool:  # noqa: ARG002
         return False
 

@@ -608,6 +608,27 @@ class SQLiteHistoryStore(IHistoryStore):
             )
         return bool(rows)
 
+    async def message_roles(
+        self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
+    ) -> dict[int, tuple[Role, str | None]]:
+        if not message_ids:
+            return {}
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        found: dict[int, tuple[Role, str | None]] = {}
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            # De a trozos: SQLite acota las variables de una sentencia.
+            for start in range(0, len(message_ids), 500):
+                chunk = list(message_ids[start : start + 500])
+                marks = ", ".join("?" for _ in chunk)
+                rows = await conn.execute_fetchall(
+                    f"SELECT id, role, origin FROM history WHERE {filters} AND id IN ({marks})",
+                    (*params, *chunk),
+                )
+                for r in rows:
+                    found[int(r["id"])] = (Role(r["role"]), r["origin"])
+        return found
+
     async def delete_from(
         self, agent_id: str, channel: str, chat_id: str, from_id: int
     ) -> int:

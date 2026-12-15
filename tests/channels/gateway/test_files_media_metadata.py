@@ -15,7 +15,8 @@ from PIL import Image
 
 from inaki.channels.gateway.files import FileStore, SqliteFiles
 
-BASE_KEYS = {"file_id", "nombre", "mime", "tamano"}
+# Every registered row knows its origin, so ``origen`` is part of the base attachment JSON.
+BASE_KEYS = {"file_id", "nombre", "mime", "tamano", "origen"}
 
 
 def _png(width: int, height: int) -> bytes:
@@ -67,6 +68,7 @@ async def test_uploaded_png_gets_dimensions_persisted_and_in_a_json(
         "tamano": len(_png(40, 20)),
         "ancho": 40,
         "alto": 20,
+        "origen": "usuario",
     }
 
 

@@ -204,6 +204,11 @@ lista los ficheros del usuario con filtros y cursor opaco. Índice nuevo
 `ix_ficheros_usuario_creado` sobre `ficheros(usuario_id, creado)`, creado con
 `CREATE INDEX IF NOT EXISTS` al abrir `gateway.db`.
 
+**Cambio (S3, miniaturas).** `GET /v1/files/{file_id}/thumb` (JPEG de 320 px, generado con
+Pillow al primer pedido). La caché es `<directorio de gateway.db>/gateway_thumbs/<sha256>.jpg`
+(tier global: cuelga de `app.data_dir`, nunca del workspace de un agente) y se borra con el
+último fichero que referencia ese contenido, en el mismo candado del borrado de huérfanos.
+
 **Acción del operador**: ninguna. Un `IHistoryStore` propio (una extensión) debe implementar
 `message_roles`. Rollback: la columna sobrante no estorba a una versión anterior (`SELECT`
 nombra las columnas que lee), así que basta volver al código previo.

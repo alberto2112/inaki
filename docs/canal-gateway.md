@@ -109,6 +109,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
 | `GET /v1/files` | `?session_id=&kind=image\|video\|audio\|document&origin=user\|agent&q=&before=<cursor>&limit=` (default 50, tope 100) | 200 `{ficheros, siguiente}` (más nuevo primero) | 422 `solicitud_invalida` |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
+| `GET /v1/files/{file_id}/thumb` | | 200 JPEG (lado mayor 320 px) | 404 `fichero_no_encontrado`, 404 `miniatura_no_disponible` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
 | `PUT /v1/device/tools` | `{tools: [...], shared_with_operators?: bool}` (tope 50; el flag por defecto `false`) | 200 `{tools, shared_with_operators}` (las aceptadas; las desconocidas se ignoran) | |
@@ -259,6 +260,16 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   la última fila) que se pasa tal cual como `before`; `null` = no hay más. Un valor inválido
   (`kind`, `origin`, `limit < 1`, cursor que no es nuestro) es 422; un `limit` mayor que 100 se
   acota a 100, como en los mensajes.
+- **Miniaturas**: `GET /v1/files/{file_id}/thumb` solo para imágenes que Pillow abre. JPEG con el
+  lado mayor a 320 px (una imagen más chica no se agranda), orientación EXIF aplicada y la
+  transparencia compuesta sobre blanco. Mismos 404 que la descarga para un fichero ajeno,
+  inexistente o ya no presente en disco; un vídeo, audio, documento, SVG, imagen corrupta o de
+  más de 50 millones de píxeles responde `404 miniatura_no_disponible` (la app muestra un
+  icono; no hay miniaturas de vídeo, falta ffmpeg). Se genera al primer pedido y se guarda en
+  `<directorio de gateway.db>/gateway_thumbs/<sha256>.jpg` (clave = contenido, así que no
+  caduca; cuelga de `app.data_dir`, no del workspace del agente). Se borra cuando se borra el
+  último fichero con ese contenido (borrar la sesión, rebobinar, descartar una subida).
+  Respuesta con `Cache-Control: private, max-age=31536000, immutable`.
 - Salidas del agente: todos los `OutboundKind`.
 
 ## Chat efímero

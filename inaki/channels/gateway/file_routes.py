@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse
 from inaki.channels.gateway.auth import Authenticated
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import ORIGIN_AGENT, ORIGIN_USER, FileKind, SqliteFiles
+from inaki.channels.gateway.thumbnails import ensure_thumbnail
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +59,13 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
         return created, rowid
     except (ValueError, TypeError, binascii.Error):
         raise ErrorApi(422, "solicitud_invalida", "before: el cursor no es válido") from None
+
+
+_THUMB_HEADERS = {
+    **_HEADERS,
+    # Un ``file_id`` nunca cambia de contenido: la miniatura tampoco. ``private``: es del dueño.
+    "Cache-Control": "private, max-age=31536000, immutable",
+}
 
 
 def _inline(mime: str) -> bool:
@@ -130,3 +139,26 @@ def register_file_routes(
             content_disposition_type="inline" if _inline(file.mime) else "attachment",
             headers=_HEADERS,
         )
+
+    @app.get("/v1/files/{file_id}/thumb")
+    async def thumbnail(file_id: str, auth: Authenticated = Depends(authenticated)) -> FileResponse:
+        """Miniatura JPEG (lado mayor 320 px, orientación EXIF aplicada) de una imagen.
+
+        Mismos 404 que la descarga para un fichero ajeno, inexistente o ya no presente en disco;
+        ``404 miniatura_no_disponible`` si no es una imagen que Pillow pueda abrir (vídeo, audio,
+        documento, SVG, imagen corrupta). Se genera al primer pedido y queda cacheada en disco.
+        """
+        file = await files.get(file_id)
+        if file is None or file.user_id != auth.user.user_id:
+            raise ErrorApi(404, "fichero_no_encontrado", "El fichero no existe.")
+        path = Path(file.path)
+        if not path.is_file():
+            logger.warning("Gateway: el fichero %s ya no está en disco", file.file_id)
+            raise ErrorApi(404, "fichero_no_encontrado", "El fichero no existe.")
+        unavailable = ErrorApi(404, "miniatura_no_disponible", "El fichero no tiene miniatura.")
+        if not file.mime.startswith("image/") or file.mime in _NEVER_INLINE:
+            raise unavailable
+        thumb = await asyncio.to_thread(ensure_thumbnail, path, files.thumbs_dir, file.sha256)
+        if thumb is None:
+            raise unavailable
+        return FileResponse(thumb, media_type="image/jpeg", headers=_THUMB_HEADERS)

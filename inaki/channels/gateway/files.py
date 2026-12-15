@@ -27,6 +27,8 @@ from typing import Any, Literal
 import aiosqlite
 from PIL import Image
 
+from inaki.channels.gateway.thumbnails import remove_thumbnails
+
 logger = logging.getLogger(__name__)
 
 MAX_NAME = 120
@@ -58,6 +60,9 @@ _SCHEMA = (
     # La biblioteca (``GET /v1/files``) recorre las filas del usuario de la más nueva a la más vieja.
     "CREATE INDEX IF NOT EXISTS ix_ficheros_usuario_creado ON ficheros(usuario_id, creado)",
 )
+
+THUMBS_DIRNAME = "gateway_thumbs"
+"""Subdirectorio (junto a ``gateway.db``) de la caché de miniaturas; ver ``thumbnails``."""
 
 ORIGIN_USER = "usuario"
 ORIGIN_AGENT = "agente"
@@ -229,6 +234,11 @@ class SqliteFiles:
         """Serializa "escribir el fichero + registrar su fila" (guardar) contra "contar
         referencias + desvincular huérfanos" (borrar): sin él, un borrado que cuenta 0 entre
         las dos mitades de un guardado deduplicado borra el fichero al que la fila va a apuntar."""
+
+    @property
+    def thumbs_dir(self) -> Path:
+        """Donde viven las miniaturas: junto a ``gateway.db`` (``app.data_dir``)."""
+        return Path(self._db_path).parent / THUMBS_DIRNAME
 
     def _connect(self) -> aiosqlite.Connection:
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -403,42 +413,57 @@ class SqliteFiles:
             ) as cur:
                 return {int(f[0]) for f in await cur.fetchall()}
 
-    async def _delete_rows(self, where: str, params: tuple[object, ...]) -> list[str]:
-        """Borra las filas que cumplen ``donde`` y devuelve las rutas que quedaron HUÉRFANAS.
+    async def _delete_rows(
+        self, where: str, params: tuple[object, ...]
+    ) -> tuple[list[str], list[str]]:
+        """Borra las filas que cumplen ``donde`` y devuelve ``(rutas, hashes)`` HUÉRFANOS.
 
         El disco es por contenido y se comparte entre filas, sesiones y usuarios: una ruta
-        solo es huérfana si, tras borrar, NINGUNA fila (de nadie) la sigue referenciando.
+        solo es huérfana si, tras borrar, NINGUNA fila (de nadie) la sigue referenciando. Un
+        hash lo es cuando ninguna fila conserva ese contenido (de él cuelga la miniatura).
         Todo en una transacción, así que el conteo ve el estado ya borrado.
         """
         await self.ensure_schema()
         async with self._connect() as db:
             async with db.execute(
-                f"SELECT DISTINCT ruta FROM ficheros WHERE {where}", params
+                f"SELECT DISTINCT ruta, sha256 FROM ficheros WHERE {where}", params
             ) as cur:
-                paths = [str(row[0]) for row in await cur.fetchall()]
+                found = [(str(row[0]), str(row[1])) for row in await cur.fetchall()]
             await db.execute(f"DELETE FROM ficheros WHERE {where}", params)
             orphans = []
-            for path in paths:
+            for path in {p for p, _ in found}:
                 async with db.execute(
                     "SELECT COUNT(*) FROM ficheros WHERE ruta = ?", (path,)
                 ) as cur2:
                     row = await cur2.fetchone()
                 if row is not None and int(row[0]) == 0:
                     orphans.append(path)
+            orphan_hashes = []
+            for sha in {h for _, h in found}:
+                async with db.execute(
+                    "SELECT COUNT(*) FROM ficheros WHERE sha256 = ?", (sha,)
+                ) as cur3:
+                    row = await cur3.fetchone()
+                if row is not None and int(row[0]) == 0:
+                    orphan_hashes.append(sha)
             await db.commit()
-        return orphans
+        return orphans, orphan_hashes
 
     async def delete_by_session(self, user_id: str, session_id: str) -> list[str]:
         """Borra las filas de ``ficheros`` de la sesión y devuelve las rutas HUÉRFANAS."""
-        return await self._delete_rows("usuario_id = ? AND session_id = ?", (user_id, session_id))
+        orphans, _ = await self._delete_rows(
+            "usuario_id = ? AND session_id = ?", (user_id, session_id)
+        )
+        return orphans
 
     async def _delete_and_unlink(
         self, where: str, params: tuple[object, ...], directory: Path
     ) -> None:
         async with self.lock:
-            orphans = await self._delete_rows(where, params)
+            orphans, orphan_hashes = await self._delete_rows(where, params)
             for path in orphans:
                 await asyncio.to_thread(unlink, path, directory)
+            await asyncio.to_thread(remove_thumbnails, self.thumbs_dir, orphan_hashes)
 
     async def delete_session_with_disk(
         self, user_id: str, session_id: str, directory: Path

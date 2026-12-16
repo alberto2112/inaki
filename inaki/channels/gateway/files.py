@@ -53,7 +53,8 @@ _SCHEMA = (
         mensaje_id INTEGER,
         ancho      INTEGER,
         alto       INTEGER,
-        origen     TEXT
+        origen     TEXT,
+        voz        INTEGER
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_ficheros_sesion ON ficheros(usuario_id, session_id)",
@@ -68,7 +69,7 @@ ORIGIN_USER = "usuario"
 ORIGIN_AGENT = "agente"
 """Quién envió un fichero (valores persistidos en ``ficheros.origen``; no se renombran)."""
 
-_ADDED_COLUMNS = (("origen", "TEXT"),)
+_ADDED_COLUMNS = (("origen", "TEXT"), ("voz", "INTEGER"))
 """Columnas posteriores al esquema original, todas nullable: ``ensure_schema`` las agrega a una
 ``gateway.db`` que no las trae (las filas existentes se conservan con ``NULL``)."""
 
@@ -178,6 +179,9 @@ class File:
     origin: str | None = None
     """``usuario`` | ``agente``: quién lo envió. ``None`` = no se sabe (fila anterior a la columna
     cuyo mensaje no se pudo resolver); sale del JSON solo cuando se conoce."""
+    voice: bool | None = None
+    """``True`` si llegó como nota de voz (la parte ``voz``), ``False`` si no. ``None`` = fila
+    anterior a la columna: se infiere con :func:`is_voice_note`."""
 
     def a_json(self) -> dict[str, object]:
         """Lo que la app necesita para listar y bajar el adjunto.
@@ -215,13 +219,30 @@ def _row(f: Any) -> File:
         width=int(f[11]) if f[11] is not None else None,
         height=int(f[12]) if f[12] is not None else None,
         origin=str(f[13]) if f[13] is not None else None,
+        voice=bool(f[14]) if f[14] is not None else None,
     )
 
 
 _COLUMNS = (
     "file_id, usuario_id, session_id, agent_id, ruta, nombre, mime, sha256, tamano, creado, "
-    "mensaje_id, ancho, alto, origen"
+    "mensaje_id, ancho, alto, origen, voz"
 )
+_ROWID = 15
+"""Índice del ``rowid`` que ``list_page`` agrega detrás de :data:`_COLUMNS`."""
+
+LEGACY_VOICE_NAME = "voice.m4a"
+"""El nombre con el que la app sube sus notas de voz: reconoce las filas anteriores a ``voz``."""
+
+
+def is_voice_note(file: File) -> bool:
+    """Si el fichero es una nota de voz.
+
+    Las filas nuevas lo dicen (``voz``); las anteriores a la columna se reconocen por cómo las
+    sube la app: un audio llamado ``voice.m4a``. No se reescriben (sin migración de datos).
+    """
+    if file.voice is not None:
+        return file.voice
+    return file.mime.startswith("audio/") and file.name == LEGACY_VOICE_NAME
 
 
 class SqliteFiles:
@@ -269,7 +290,7 @@ class SqliteFiles:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute(
-                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO ficheros ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     file.file_id,
                     file.user_id,
@@ -285,6 +306,7 @@ class SqliteFiles:
                     file.width,
                     file.height,
                     file.origin,
+                    None if file.voice is None else int(file.voice),
                 ),
             )
             await db.commit()
@@ -319,13 +341,14 @@ class SqliteFiles:
         origin: str | None = None,
         query: str | None = None,
         after: tuple[str, int] | None = None,
+        oldest_first: bool = False,
         limit: int,
     ) -> tuple[list[tuple[File, int]], bool]:
-        """Una página de la biblioteca del usuario: del más nuevo al más viejo por
-        ``(creado, rowid)``. Solo filas con sesión.
+        """Una página de la biblioteca del usuario por ``(creado, rowid)``: del más nuevo al más
+        viejo, o al revés con ``oldest_first``. Solo filas con sesión.
 
-        ``after`` es ``(creado, rowid)`` de la última fila de la página anterior: la página
-        empieza ESTRICTAMENTE después en ese orden. Devuelve ``([(fichero, rowid)], hay_más)``;
+        ``after`` es ``(creado, rowid)`` de la última fila de la página anterior (o de un fichero
+        dado): la página empieza ESTRICTAMENTE después en el orden pedido. Devuelve ``([(fichero, rowid)], hay_más)``;
         se pide una fila de más para saber si hay otra página sin adivinarlo por el conteo.
         """
         await self.ensure_schema()
@@ -352,17 +375,31 @@ class SqliteFiles:
             conditions.append("instr(fold(nombre), ?) > 0")
             params.append(query.casefold())
         if after is not None:
-            conditions.append("(creado < ? OR (creado = ? AND rowid < ?))")
+            beyond = ">" if oldest_first else "<"
+            conditions.append(f"(creado {beyond} ? OR (creado = ? AND rowid {beyond} ?))")
             params.extend([after[0], after[0], after[1]])
+        direction = "" if oldest_first else " DESC"
         async with self._connect() as db:
             await db.create_function("fold", 1, _fold, deterministic=True)
             async with db.execute(
                 f"SELECT {_COLUMNS}, rowid FROM ficheros WHERE {' AND '.join(conditions)} "
-                "ORDER BY creado DESC, rowid DESC LIMIT ?",
+                f"ORDER BY creado{direction}, rowid{direction} LIMIT ?",
                 (*params, limit + 1),
             ) as cur:
                 rows = list(await cur.fetchall())
-        return [(_row(r), int(r[14])) for r in rows[:limit]], len(rows) > limit
+        return [(_row(r), int(r[_ROWID])) for r in rows[:limit]], len(rows) > limit
+
+    async def position(self, user_id: str, file_id: str) -> tuple[str, int] | None:
+        """``(creado, rowid)`` de un fichero del usuario con sesión; ``None`` si no lo es."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT creado, rowid FROM ficheros "
+                "WHERE file_id = ? AND usuario_id = ? AND session_id IS NOT NULL",
+                (file_id, user_id),
+            ) as cur:
+                row = await cur.fetchone()
+        return (str(row[0]), int(row[1])) if row is not None else None
 
     async def associate(self, file_ids: Sequence[str], message_id: int) -> None:
         """Guarda a qué fila de ``history.db`` pertenecen estos ficheros (al escribir el mensaje)."""
@@ -570,6 +607,7 @@ class FileStore:
         name: str,
         mime: str,
         origin: str,
+        voice: bool = False,
     ) -> File:
         dimensions = await asyncio.to_thread(image_dimensions, path, mime)
         file = File(
@@ -586,6 +624,7 @@ class FileStore:
             width=dimensions[0] if dimensions else None,
             height=dimensions[1] if dimensions else None,
             origin=origin,
+            voice=voice,
         )
         await self.files.register(file)
         return file
@@ -608,8 +647,9 @@ class FileStore:
         name: str | None,
         mime: str | None,
         data: bytes,
+        voice: bool = False,
     ) -> File:
-        """Guarda los bytes de un adjunto subido por la app."""
+        """Guarda los bytes de un adjunto subido por la app (``voice``: llegó como nota de voz)."""
         clean = safe_name(name)
         kind = safe_mime(mime, clean)
         async with self.files.lock:
@@ -626,6 +666,7 @@ class FileStore:
                 name=clean,
                 mime=kind,
                 origin=ORIGIN_USER,
+                voice=voice,
             )
 
     async def copy(

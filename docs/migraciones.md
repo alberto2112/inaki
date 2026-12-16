@@ -72,6 +72,7 @@ existe este documento— y la contradicción no queda flotando.
 ### Migración automática en caliente — sin acción
 
 `biblioteca-de-medios` (agrega `origen` a `ficheros` de `gateway.db` y lo rellena desde el historial),
+`cascada-de-audios` (agrega `voz` a `ficheros` de `gateway.db`; las filas viejas no se reescriben),
 `origen-del-mensaje` (agrega `origin` a `history`),
 `tool-output-completo` (agrega `full_ref`/`full_content` a `history`),
 `persist-tool-calls`, `groups-vs-broadcast`, `tool-config-own-file`,
@@ -150,7 +151,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -219,6 +220,31 @@ un id, del más nuevo al más viejo).
 nombra las columnas que lee), así que basta volver al código previo.
 
 **Invariante que dejó**: el origen de un fichero se decide al registrarlo, nunca al listarlo.
+
+---
+
+### `cascada-de-audios`
+
+*2026-12.* La app reproduce en cascada los audios de una sesión (y de su biblioteca): al terminar
+uno empieza el siguiente. Necesitaba pedir "los audios que vienen después de este" sin paginar
+la sesión entera, y la biblioteca necesitaba distinguir una nota de voz de un audio subido.
+
+**Cambio.** `GET /v1/files` suma `order=newest|oldest` (default `newest`, el de siempre; el
+cursor vale en los dos órdenes), `after_file=<file_id>` (empieza justo después de ese fichero;
+404 si no es del usuario, 422 junto con `before`) y, en cada item, `voz` (booleano). Referencia
+en [`canal-gateway.md`](canal-gateway.md).
+- `ficheros.voz` (INTEGER, nullable): `1` si llegó como la parte `voz` del multipart, `0` si no.
+  Se fija al registrar la fila (`FileStore.save(voice=...)`). Migración en caliente con el mismo
+  `ALTER TABLE ... ADD COLUMN` de `origen`.
+- Las filas anteriores quedan en `NULL` y no se reescriben: al listarlas, `is_voice_note`
+  reconoce como nota de voz un audio llamado `voice.m4a` (el nombre con el que la app sube sus
+  notas de voz).
+
+**Acción del operador**: ninguna. Rollback: la columna sobrante no estorba a una versión
+anterior; la app vieja ignora `voz` y no manda los parámetros nuevos.
+
+**Invariante que dejó**: si un fichero es una nota de voz se decide al registrarlo; la regla del
+nombre solo cubre las filas anteriores a la columna.
 
 ---
 

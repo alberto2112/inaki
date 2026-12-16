@@ -89,6 +89,8 @@ class MediaService:
         session: Session,
         upload: Upload,
         saved: list[File],
+        *,
+        voice: bool = False,
     ) -> File:
         agent = self._agents[session.agent_id]
         file = await self._file_store.save(
@@ -99,6 +101,7 @@ class MediaService:
             name=upload.name,
             mime=upload.mime,
             data=upload.data,
+            voice=voice,
         )
         saved.append(file)
         return file
@@ -178,7 +181,7 @@ class MediaService:
         (persistencia simétrica): sin él el agente no tendría forma de saber qué le mandaron.
         """
         upload = Upload(voice.name, voice.mime or DEFAULT_VOICE_MIME, voice.data)
-        file = await self._save(user, session, upload, saved)
+        file = await self._save(user, session, upload, saved, voice=True)
         attachments = [file.a_json()]
         att = _attachment(file, "audio")
         marker = format_attachment(att, caption=text or "")

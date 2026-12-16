@@ -784,3 +784,19 @@ async def test_svg_is_not_served_inline(env: Env) -> None:
 
     assert d.headers["content-disposition"].startswith("attachment")
     assert "sandbox" in d.headers["content-security-policy"]
+
+
+async def test_the_library_marks_a_voice_note_but_not_an_audio_file(env: Env) -> None:
+    sid = await env.create_session()
+
+    voice = await env.post(sid, files=[("voz", ("nota.ogg", OGG, "audio/ogg"))])
+    await env.wait_for()
+    song = await env.post(sid, files=[("files", ("tema.ogg", OGG, "audio/ogg"))])
+    await env.wait_for()
+
+    listing = await env.http.get(f"/v1/files?session_id={sid}", headers=env.headers)
+    flags = {f["file_id"]: f["voz"] for f in listing.json()["ficheros"]}
+    assert flags == {
+        voice.json()["adjuntos"][0]["file_id"]: True,
+        song.json()["adjuntos"][0]["file_id"]: False,
+    }

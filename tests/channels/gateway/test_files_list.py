@@ -36,6 +36,7 @@ async def _add(
     size: int = 10,
     width: int | None = None,
     height: int | None = None,
+    voice: bool | None = None,
 ) -> None:
     await env.app.state.files.register(
         File(
@@ -53,6 +54,7 @@ async def _add(
             width=width,
             height=height,
             origin=origin,
+            voice=voice,
         )
     )
 
@@ -104,6 +106,7 @@ async def test_item_shape_is_the_attachment_json_plus_session_message_and_create
             "session_id": "s1",
             "mensaje_id": 7,
             "creado": "2026-03-01T12:05:00+00:00",
+            "voz": False,
         },
         {
             "file_id": "f2",
@@ -113,6 +116,7 @@ async def test_item_shape_is_the_attachment_json_plus_session_message_and_create
             "session_id": "s1",
             "mensaje_id": None,
             "creado": "2026-03-01T12:01:00+00:00",
+            "voz": False,
         },
     ]
     assert r.json()["siguiente"] is None
@@ -281,6 +285,9 @@ async def test_limit_defaults_to_50_and_is_capped_at_100(env: Env) -> None:
         "?before=no-es-un-cursor",
         "?before=",
         "?before=" + "A" * 5000,
+        "?order=asc",
+        "?order=",
+        "?after_file=",
     ],
     ids=lambda q: q if len(q) < 40 else "huge-cursor",
 )
@@ -333,3 +340,106 @@ async def test_index_on_user_and_created_exists_and_is_used(env: Env) -> None:
     assert "ix_ficheros_usuario_creado" in indexes
     assert columns == ["usuario_id", "creado"]
     assert "ix_ficheros_usuario_creado" in plan
+
+
+# --- order, start after a file, voice notes (audio cascade) ---------------------------
+
+
+async def test_oldest_first_by_created_then_rowid(env: Env) -> None:
+    await _add(env, "old", minutes=0)
+    await _add(env, "tie-a", minutes=5)
+    await _add(env, "tie-b", minutes=5)
+    await _add(env, "new", minutes=9)
+
+    assert await _ids(env, "?order=oldest") == ["old", "tie-a", "tie-b", "new"]
+    assert await _ids(env, "?order=newest") == ["new", "tie-b", "tie-a", "old"]
+
+
+async def test_cursor_pages_oldest_first_without_gaps_or_repeats(env: Env) -> None:
+    for i in range(7):
+        await _add(env, f"f{i}", minutes=i // 2)
+
+    seen: list[str] = []
+    cursor: str | None = None
+    while True:
+        query = "?order=oldest&limit=3" + (f"&before={cursor}" if cursor else "")
+        body = (await env.http.get(f"/v1/files{query}", headers=env.headers)).json()
+        seen += [f["file_id"] for f in body["ficheros"]]
+        cursor = body["siguiente"]
+        if cursor is None:
+            break
+    assert seen == [f"f{i}" for i in range(7)]
+
+
+async def test_after_file_lists_a_sessions_later_audios_in_time_order(env: Env) -> None:
+    await _add(env, "a1", mime="audio/mp4", minutes=1)
+    await _add(env, "a2", mime="audio/mp4", minutes=2)
+    await _add(env, "img", mime="image/png", minutes=3)
+    await _add(env, "other-session", session="s2", mime="audio/mp4", minutes=4)
+    await _add(env, "a3", mime="audio/ogg", minutes=5)
+    await _add(env, "a4", mime="audio/ogg", minutes=6)
+
+    query = "?session_id=s1&kind=audio&order=oldest&after_file=a2"
+    assert await _ids(env, query) == ["a3", "a4"]
+    first = (await env.http.get(f"/v1/files{query}&limit=1", headers=env.headers)).json()
+    assert [f["file_id"] for f in first["ficheros"]] == ["a3"]
+    # The next page goes on from the cursor, in the same order and filters.
+    paged = f"?session_id=s1&kind=audio&order=oldest&before={first['siguiente']}"
+    rest = (await env.http.get(f"/v1/files{paged}", headers=env.headers)).json()
+    assert [f["file_id"] for f in rest["ficheros"]] == ["a4"]
+
+
+async def test_after_file_newest_first_lists_the_older_ones(env: Env) -> None:
+    for i in range(4):
+        await _add(env, f"f{i}", minutes=i)
+
+    assert await _ids(env, "?after_file=f2") == ["f1", "f0"]
+
+
+async def test_after_the_last_file_is_empty(env: Env) -> None:
+    await _add(env, "f0", minutes=0)
+    await _add(env, "f1", minutes=1)
+
+    body = (await env.http.get("/v1/files?order=oldest&after_file=f1", headers=env.headers)).json()
+    assert body == {"ficheros": [], "siguiente": None}
+
+
+async def test_after_a_file_that_is_not_the_callers_is_404(env: Env) -> None:
+    await _add(env, "luis-file", user="luis")
+
+    for file_id in ("luis-file", "missing"):
+        r = await env.http.get(f"/v1/files?after_file={file_id}", headers=env.headers)
+        assert r.status_code == 404, r.text
+        assert r.json()["error"] == "fichero_no_encontrado"
+
+
+async def test_after_file_together_with_a_cursor_is_422(env: Env) -> None:
+    await _add(env, "f0", minutes=0)
+    await _add(env, "f1", minutes=1)
+    body = (await env.http.get("/v1/files?limit=1", headers=env.headers)).json()
+
+    r = await env.http.get(
+        f"/v1/files?after_file=f0&before={body['siguiente']}", headers=env.headers
+    )
+
+    assert r.status_code == 422, r.text
+    assert r.json()["error"] == "solicitud_invalida"
+
+
+async def test_each_item_says_whether_it_is_a_voice_note(env: Env) -> None:
+    await _add(env, "note", name="voice.m4a", mime="audio/mp4", voice=True, minutes=1)
+    await _add(env, "song", name="voice.m4a", mime="audio/mp4", voice=False, minutes=2)
+    await _add(env, "legacy-note", name="voice.m4a", mime="audio/mp4", minutes=3)
+    await _add(env, "legacy-song", name="tema.mp3", mime="audio/mpeg", minutes=4)
+    await _add(env, "legacy-image", name="voice.m4a", mime="image/png", minutes=5)
+
+    r = await env.http.get("/v1/files?order=oldest", headers=env.headers)
+
+    flags = {f["file_id"]: f["voz"] for f in r.json()["ficheros"]}
+    assert flags == {
+        "note": True,
+        "song": False,
+        "legacy-note": True,
+        "legacy-song": False,
+        "legacy-image": False,
+    }

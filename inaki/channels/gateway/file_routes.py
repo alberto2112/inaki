@@ -16,7 +16,13 @@ from fastapi.responses import FileResponse
 
 from inaki.channels.gateway.auth import Authenticated
 from inaki.channels.gateway.errors import ErrorApi
-from inaki.channels.gateway.files import ORIGIN_AGENT, ORIGIN_USER, FileKind, SqliteFiles
+from inaki.channels.gateway.files import (
+    ORIGIN_AGENT,
+    ORIGIN_USER,
+    FileKind,
+    SqliteFiles,
+    is_voice_note,
+)
 from inaki.channels.gateway.thumbnails import ensure_thumbnail
 
 logger = logging.getLogger(__name__)
@@ -85,16 +91,27 @@ def register_file_routes(
         origin: Literal["user", "agent"] | None = None,
         q: str | None = Query(default=None, max_length=200),
         before: str | None = Query(default=None, min_length=1, max_length=_MAX_CURSOR),
+        after_file: str | None = Query(default=None, min_length=1, max_length=100),
+        order: Literal["newest", "oldest"] = "newest",
         limit: int = Query(default=DEFAULT_LIMIT, ge=1),
         auth: Authenticated = Depends(authenticated),
     ) -> dict[str, Any]:
-        """Los ficheros del usuario (con sesión), del más nuevo al más viejo.
+        """Los ficheros del usuario (con sesión), del más nuevo al más viejo (``order=oldest``:
+        al revés).
 
         Filtros opcionales: ``session_id``, ``kind``, ``origin`` y ``q`` (subcadena del nombre,
         sin distinguir mayúsculas; vacío = sin filtro). ``before`` es el ``siguiente`` de la página
-        anterior: un string opaco.
+        anterior: un string opaco, válido en el mismo ``order``. ``after_file`` empieza justo
+        después de ese fichero en el orden pedido (404 si no es del usuario); no va con ``before``.
+        Cada item dice si es una nota de voz (``voz``).
         """
+        if after_file is not None and before is not None:
+            raise ErrorApi(422, "solicitud_invalida", "after_file y before no van juntos")
         after = decode_cursor(before) if before is not None else None
+        if after_file is not None:
+            after = await files.position(auth.user.user_id, after_file)
+            if after is None:
+                raise ErrorApi(404, "fichero_no_encontrado", "El fichero no existe.")
         capped = min(limit, MAX_LIMIT)
         rows, more = await files.list_page(
             auth.user.user_id,
@@ -103,6 +120,7 @@ def register_file_routes(
             origin=_ORIGINS[origin] if origin is not None else None,
             query=(q or "").strip() or None,
             after=after,
+            oldest_first=order == "oldest",
             limit=capped,
         )
         items = [
@@ -111,6 +129,7 @@ def register_file_routes(
                 "session_id": f.session_id,
                 "mensaje_id": f.message_id,
                 "creado": f.created.isoformat(),
+                "voz": is_voice_note(f),
             }
             for f, _ in rows
         ]

@@ -107,7 +107,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `PUT /v1/sessions/{id}/instructions` | `{instrucciones}` (se recorta, tope 4000; `""` las borra; idempotente; también en la Bandeja) | 200 `{session_id, instrucciones}` | 404, 422 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
-| `GET /v1/files` | `?session_id=&kind=image\|video\|audio\|document&origin=user\|agent&q=&before=<cursor>&limit=` (default 50, tope 100) | 200 `{ficheros, siguiente}` (más nuevo primero) | 422 `solicitud_invalida` |
+| `GET /v1/files` | `?session_id=&kind=image\|video\|audio\|document&origin=user\|agent&q=&order=newest\|oldest&before=<cursor>&after_file=<file_id>&limit=` (default 50, tope 100) | 200 `{ficheros, siguiente}` (más nuevo primero salvo `order=oldest`) | 404 `fichero_no_encontrado` (`after_file`), 422 `solicitud_invalida` |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
 | `GET /v1/files/{file_id}/thumb` | | 200 JPEG (lado mayor 320 px) | 404 `fichero_no_encontrado`, 404 `miniatura_no_disponible` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
@@ -271,6 +271,15 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   la última fila) que se pasa tal cual como `before`; `null` = no hay más. Un valor inválido
   (`kind`, `origin`, `limit < 1`, cursor que no es nuestro) es 422; un `limit` mayor que 100 se
   acota a 100, como en los mensajes.
+  `order=oldest` da la vuelta al orden (del más viejo al más nuevo; `newest` es el default) y
+  el cursor sigue valiendo en ese mismo orden. `after_file=<file_id>` empieza justo después de
+  ese fichero en el orden pedido, con los filtros que se pasen: con
+  `session_id&kind=audio&order=oldest` son los audios siguientes de la sesión (la reproducción
+  en cascada de la app). Un fichero que no es del usuario (o sin sesión) es 404
+  `fichero_no_encontrado`; junto con `before` es 422. Cada item lleva `voz` (booleano): si llegó
+  como nota de voz (la parte `voz` del multipart, columna `ficheros.voz`). Las filas anteriores
+  a esa columna (`NULL`) no se reescriben: se reconocen al leerlas como un audio llamado
+  `voice.m4a`, el nombre con el que la app sube sus notas de voz.
 - **Miniaturas**: `GET /v1/files/{file_id}/thumb` solo para imágenes que Pillow abre. JPEG con el
   lado mayor a 320 px (una imagen más chica no se agranda), orientación EXIF aplicada y la
   transparencia compuesta sobre blanco. Mismos 404 que la descarga para un fichero ajeno,

@@ -155,13 +155,14 @@ async def test_old_database_keeps_every_row_and_gains_the_column(tmp_path: Path)
     with sqlite3.connect(db_path) as db:
         columns = [r[1] for r in db.execute("PRAGMA table_info(ficheros)")]
         rows = db.execute(
-            "SELECT file_id, session_id, mensaje_id, ancho, alto, origen FROM ficheros "
+            "SELECT file_id, session_id, mensaje_id, ancho, alto, origen, voz FROM ficheros "
             "ORDER BY file_id"
         ).fetchall()
-    assert columns[-1] == "origen"
-    assert rows == [("f1", "s1", 7, 4, 3, None), ("f2", None, None, 4, 3, None)]
+    assert columns[-2:] == ["origen", "voz"]
+    assert rows == [("f1", "s1", 7, 4, 3, None, None), ("f2", None, None, 4, 3, None, None)]
     f1 = await files.get("f1")
     assert f1 is not None and f1.origin is None and "origen" not in f1.a_json()
+    assert f1.voice is None
 
 
 async def test_migration_is_idempotent_and_tolerates_a_concurrent_alter(tmp_path: Path) -> None:

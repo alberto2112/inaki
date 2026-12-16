@@ -377,3 +377,53 @@ def test_multiple_dirs_order(tmp_path: Path) -> None:
 
     del sys.modules["_test_tool_a_mod"]
     del sys.modules["_test_tool_b_mod"]
+
+
+def test_one_info_summary_per_agent_details_at_debug(tmp_path: Path, caplog) -> None:
+    """Each agent logs ONE INFO summary; the per-tool and per-skill lines go to DEBUG.
+
+    The daemon builds every agent (main and sub-agents) and each one registers the
+    extensions again: one INFO line per item flooded the log with the same block per agent.
+    """
+    import logging
+
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+
+    fake_mod = types.ModuleType("_test_fake_tool_mod_summary")
+    setattr(fake_mod, "FakeTool", FakeTool)
+    sys.modules["_test_fake_tool_mod_summary"] = fake_mod
+
+    _write_skill_yaml(ext_dir, "myext", "myext.yaml", "my_skill")
+    _write_manifest(
+        ext_dir,
+        "myext",
+        "from _test_fake_tool_mod_summary import FakeTool\n"
+        "TOOLS = [FakeTool]\nSKILLS = ['myext.yaml']\n",
+    )
+
+    container = _make_container(tmp_path)
+    with caplog.at_level(logging.DEBUG, logger="inaki.app.extensions"):
+        _register(container, [str(ext_dir)])
+
+    records = [r for r in caplog.records if r.name == "inaki.app.extensions"]
+    infos = [r.getMessage() for r in records if r.levelno == logging.INFO]
+    debugs = [r.getMessage() for r in records if r.levelno == logging.DEBUG]
+    assert infos == ["Agente 'test-agent': extensiones → 1 tools, 1 skills, 0 knowledge sources"]
+    assert "Extensión 'myext': tool 'fake_tool' registrada" in debugs
+    assert "Extensión 'myext': skill 'myext.yaml' añadida" in debugs
+
+    del sys.modules["_test_fake_tool_mod_summary"]
+
+
+def test_no_extensions_no_info_summary(tmp_path: Path, caplog) -> None:
+    """Without extensions there is nothing to summarize: no INFO line."""
+    import logging
+
+    container = _make_container(tmp_path)
+    with caplog.at_level(logging.DEBUG, logger="inaki.app.extensions"):
+        _register(container, [str(tmp_path / "nonexistent")])
+
+    assert not [
+        r for r in caplog.records if r.name == "inaki.app.extensions" and r.levelno >= logging.INFO
+    ]

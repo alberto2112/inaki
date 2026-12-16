@@ -43,8 +43,14 @@ def register_extensions(
     reconstruirlo. Una tool que colisiona con una ya registrada se saltea con
     ``WARNING``: los builtins ganan. Lo mismo una que el registry rechaza por una
     declaración de privilegio incoherente (``unlocked_operations``).
+
+    Corre una vez por agente (principales y sub-agentes): el detalle por tool, skill y
+    fuente va a DEBUG y cada agente deja UNA línea INFO con el resumen.
     """
+    found = False
+    n_tools = n_skills = n_sources = 0
     for ext in discover_extensions(ext_dirs):
+        found = True
         for tool_cls in ext.tools:
             try:
                 tool = instantiate_tool(tool_cls, config_store=config_store)
@@ -75,10 +81,12 @@ def register_extensions(
                     exc,
                 )
                 continue
-            logger.info("Extensión '%s': tool '%s' registrada", ext.name, tool.name)
+            n_tools += 1
+            logger.debug("Extensión '%s': tool '%s' registrada", ext.name, tool.name)
         for skill_path in ext.skills:
             skills.add_file(skill_path)
-            logger.info("Extensión '%s': skill '%s' añadida", ext.name, skill_path.name)
+            n_skills += 1
+            logger.debug("Extensión '%s': skill '%s' añadida", ext.name, skill_path.name)
         for factory in ext.knowledge_sources:
             try:
                 source = factory(agent_cfg, global_cfg, embedder)
@@ -90,9 +98,18 @@ def register_extensions(
                 )
                 continue
             knowledge_sources.append(source)
-            logger.info(
+            n_sources += 1
+            logger.debug(
                 "Extensión '%s': knowledge source '%s' registrada", ext.name, source.source_id
             )
+    if found:
+        logger.info(
+            "Agente '%s': extensiones → %d tools, %d skills, %d knowledge sources",
+            agent_cfg.id,
+            n_tools,
+            n_skills,
+            n_sources,
+        )
 
 
 def verify_private_exts(

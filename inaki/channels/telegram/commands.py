@@ -20,8 +20,6 @@ no mutan nada propio: son atajos de la tool ``config`` del agente (``get`` sin a
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -34,64 +32,16 @@ from inaki.channels.telegram.message_mapper import _GROUP_TYPES, split_message
 from inaki.channels.telegram.ports import TelegramBotPorts, TelegramBotSettings
 from inaki.channels.telegram.rate_limit import GroupRateLimit
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
-from inaki.scheduler.domain.task import ScheduledTask
+from inaki.scheduler.domain.format import format_task_detail, format_task_list
 from inaki.shared.channel_context import (
     ChannelContext,
     reset_current_channel_context,
     set_current_channel_context,
 )
+from inaki.shared.config_shortcuts import EFFORT, MODEL, TEMPERATURE, ConfigShortcut
 from inaki.shared.errors import TaskNotFoundError
 
 logger = logging.getLogger(__name__)
-
-_EFFORT_OFF = frozenset({"off", "none", "null"})
-"""Palabras con las que ``/effort`` desactiva el razonamiento (``reasoning_effort: null``)."""
-
-
-def _set_model(args: list[str]) -> tuple[str, Any]:
-    """``<modelo>`` cambia solo ``llm.model``; ``<provider> <modelo>`` cambia los dos.
-
-    Los dos van en UN solo ``set`` sobre el bloque ``llm``: el id de un modelo solo
-    tiene sentido dentro de su provider, y dos ``set`` seguidos validarían (y
-    reiniciarían el daemon con) un par intermedio que nadie pidió.
-    """
-    if len(args) == 1:
-        return "llm.model", args[0]
-    provider, model = args
-    return "llm", {"provider": provider, "model": model}
-
-
-def _set_effort(args: list[str]) -> tuple[str, Any]:
-    normalized = args[0].strip().lower()
-    return "llm.reasoning_effort", None if normalized in _EFFORT_OFF else normalized
-
-
-def _set_temperature(args: list[str]) -> tuple[str, Any]:
-    # Coma decimal aceptada: es lo que sale natural en un teclado en español.
-    return "llm.temperature", float(args[0].replace(",", "."))
-
-
-@dataclass(frozen=True)
-class _ConfigShortcut:
-    """Un slash que es atajo de la tool ``config``.
-
-    ``lectura`` son los paths que muestra sin argumentos; ``escritura`` traduce de 1 a
-    ``max_args`` argumentos a ``(path, valor)`` del ``set`` (``ValueError`` si el valor
-    no se puede interpretar).
-    """
-
-    command: str
-    usage: str
-    reading: tuple[str, ...]
-    max_args: int
-    write: Callable[[list[str]], tuple[str, Any]]
-
-
-_MODEL = _ConfigShortcut(
-    "/model", "[provider] <modelo>", ("llm.provider", "llm.model"), 2, _set_model
-)
-_EFFORT = _ConfigShortcut("/effort", "<nivel|off>", ("llm.reasoning_effort",), 1, _set_effort)
-_TEMPERATURE = _ConfigShortcut("/temperature", "<valor>", ("llm.temperature",), 1, _set_temperature)
 
 
 class _Requires(Enum):
@@ -406,21 +356,21 @@ class SlashCommands:
 
     async def cmd_model(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/model [[provider] modelo]` — muestra o cambia ``llm.model`` (y ``llm.provider``)."""
-        await self._config_slash(update, context, _MODEL)
+        await self._config_slash(update, context, MODEL)
 
     async def cmd_effort(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/effort [nivel|off]` — muestra o cambia ``llm.reasoning_effort`` (``off`` = null)."""
-        await self._config_slash(update, context, _EFFORT)
+        await self._config_slash(update, context, EFFORT)
 
     async def cmd_temperature(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """`/temperature [valor]` — muestra o cambia ``llm.temperature``."""
-        await self._config_slash(update, context, _TEMPERATURE)
+        await self._config_slash(update, context, TEMPERATURE)
 
     async def _config_slash(
         self,
         update: Update,
         context: ContextTypes.DEFAULT_TYPE,
-        shortcut: _ConfigShortcut,
+        shortcut: ConfigShortcut,
     ) -> None:
         """Atajo de la tool ``config``: sin argumentos ``get``, con ellos ``set``.
 
@@ -634,7 +584,7 @@ class SlashCommands:
             if not tasks:
                 await message.reply_text("No hay tareas programadas.")
                 return
-            await message.reply_text(self._format_task_list(tasks))
+            await message.reply_text(format_task_list(tasks))
             return
 
         if sub in {"show", "enable", "disable", "run"}:
@@ -650,7 +600,7 @@ class SlashCommands:
             try:
                 if sub == "show":
                     task = await uc.get_task(task_id)
-                    await message.reply_text(self._format_task_detail(task))
+                    await message.reply_text(format_task_detail(task))
                 elif sub == "enable":
                     await uc.enable_task(task_id)
                     await message.reply_text(f"Tarea {task_id} habilitada.")
@@ -699,35 +649,6 @@ class SlashCommands:
         if result.output:
             for chunk in split_message(result.output):
                 await message.reply_text(chunk)
-
-    @staticmethod
-    def _format_task_list(tasks: list[ScheduledTask]) -> str:
-        lines = ["Tareas programadas:", ""]
-        for t in tasks:
-            flag = "✓" if t.enabled else "✗"
-            next_run = t.next_run.isoformat() if t.next_run else "-"
-            lines.append(
-                f"{flag} [{t.id}] {t.name}\n"
-                f"   kind={t.task_kind.value}, trigger={t.trigger_type.value}, next={next_run}"
-            )
-        return "\n".join(lines)
-
-    @staticmethod
-    def _format_task_detail(task: ScheduledTask) -> str:
-        lines = [
-            f"Tarea {task.id} — {task.name}",
-            f"Descripción: {task.description or '-'}",
-            f"Kind: {task.task_kind.value}",
-            f"Trigger: {task.trigger_type.value}",
-            f"Schedule: {task.schedule}",
-            f"Enabled: {'sí' if task.enabled else 'no'}",
-            f"Status: {task.status.value}",
-            f"Next run: {task.next_run.isoformat() if task.next_run else '-'}",
-            f"Last run: {task.last_run.isoformat() if task.last_run else '-'}",
-        ]
-        if task.executions_remaining is not None:
-            lines.append(f"Executions remaining: {task.executions_remaining}")
-        return "\n".join(lines)
 
     async def setup_commands(self) -> None:
         """Registra el menú de comandos en Telegram. Reemplaza cualquier lista previa

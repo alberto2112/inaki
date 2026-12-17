@@ -130,7 +130,7 @@ Notas de forma:
   `siguiente` igual sigue siendo válido.
 - `POST .../messages` responde 202 al instante: el turno corre en una tarea que posee el
   canal, no la petición. `estado` dice qué pasó con el mensaje (turno lanzado, en vuelo,
-  depositado sin turno). Con voz sin transcripción hay `aviso`.
+  depositado sin turno, `comando`). Con voz sin transcripción hay `aviso`.
 
 ## SSE: `GET /v1/events`
 
@@ -173,6 +173,21 @@ message.created (usuario) · turn.started · [turn.thinking · tool.* · turn.in
 - **Fallo**: `turn.failed` lleva `error_clase` (clasificada, nunca el texto de la excepción).
 - **Reinicio**: durante `stop()` un mensaje nuevo recibe 503 `servidor_reiniciando`; el
   drenaje espera los turnos en vuelo y su entrega.
+
+## Comandos slash
+
+Un texto puro (sin ficheros ni voz) que empieza por un comando conocido no es un turno: el
+canal lo responde sin LLM, guarda el comando y su respuesta en la sesión (dos
+`message.created`, sin `turn.started`/`turn.finished`) y responde `estado: "comando"`. Un
+`/algo` que no es un comando va al LLM como texto. Lógica en `channels/gateway/commands.py`;
+los atajos de `config` se comparten con Telegram (`shared/config_shortcuts.py`).
+
+| Comando | Operador | Invitado |
+|---|---|---|
+| `/help` | lista los seis | lista `/model`, `/effort`, `/temperature`, `/help` |
+| `/model [[provider] modelo]`, `/effort [nivel\|off]`, `/temperature [valor]` | ver (`config get`) o cambiar (`config set`, efímero) | solo ver; con argumentos, "Solo lectura" |
+| `/scheduler list\|show\|enable\|disable\|run [id]` | sí | "no está disponible para tu rol" |
+| `/reload` | reinicia el daemon y descarta los cambios de runtime | "no está disponible para tu rol" |
 
 ## Entrega proactiva
 

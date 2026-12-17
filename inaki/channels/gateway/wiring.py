@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 
 from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.channel import GatewayChannel
+from inaki.channels.gateway.commands import Reloader
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.channels.gateway.outbound import GatewayChannelOutbound
@@ -23,13 +24,16 @@ def build_gateway_channel(
     listener: GatewayListenerConfig,
     agents: Mapping[str, ReachableAgent],
     identity_gate: IIdentityGate,
+    reloader: Reloader | None = None,
 ) -> IChannel:
     """Un ``GatewayChannel`` por proceso, con SOLO los agentes que declaran el canal.
+
+    ``reloader`` es el ``DaemonReloader`` del proceso: sin él, ``/reload`` lo dice.
 
     Registra en cada uno la fuente de instrucciones por sesión: así todo turno de una
     sesión del gateway (también un recordatorio o un ``[bg-N]`` que vuelve a ella) las ve.
     """
-    channel = GatewayChannel(listener, agents, identity_gate)
+    channel = GatewayChannel(listener, agents, identity_gate, reloader=reloader)
     for agent in agents.values():
         agent.run_agent.register_channel_instructions(CHANNEL, channel.instructions)
     return channel

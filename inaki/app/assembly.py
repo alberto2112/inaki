@@ -383,7 +383,9 @@ def assemble(
     for agent_id, draft in drafts.items():
         registries.agents[agent_id] = _freeze(draft)
     channels.extend(
-        _build_global_channels(global_config, registry, registries, harness.identity.identify)
+        _build_global_channels(
+            global_config, registry, registries, harness.identity.identify, reloader
+        )
     )
     return HarnessRuntime(
         global_config=global_config,
@@ -866,12 +868,12 @@ class _PerAgentChannel:
 @dataclass(frozen=True)
 class _GlobalChannel:
     """Constructor de un canal GLOBAL (un listener por proceso, config en
-    ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate)`` recibe
-    el bloque del listener, SOLO los agentes regulares que declaran el canal y la
-    compuerta de identidad; devuelve el ``IChannel`` que el daemon arranca."""
+    ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate, reloader)`` recibe
+    el bloque del listener, SOLO los agentes regulares que declaran el canal, la
+    compuerta de identidad y el ``DaemonReloader`` del proceso; devuelve el ``IChannel`` que el daemon arranca."""
 
     name: str
-    build: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate], IChannel]
+    build: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate, DaemonReloader], IChannel]
 
 
 def _wire_telegram_tools(
@@ -1102,6 +1104,7 @@ def _build_global_channels(
     registry: AgentRegistry,
     registries: _Registries,
     identity_gate: IIdentityGate,
+    reloader: DaemonReloader,
 ) -> list[IChannel]:
     """Un ``IChannel`` por canal global, construido UNA vez por proceso. Un canal
     que ningún agente declara no se construye; uno que no se puede construir se
@@ -1132,7 +1135,7 @@ def _build_global_channels(
             listener = global_config.listener(channel_name.name, registered.global_model)
             if listener is None:
                 listener = registered.global_model()
-            channel = channel_name.build(listener, agents, identity_gate)
+            channel = channel_name.build(listener, agents, identity_gate, reloader)
         except ValueError as exc:
             startup_event(logger, channel_name.name, status="error", reason=str(exc))
             continue

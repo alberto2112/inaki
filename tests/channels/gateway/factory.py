@@ -183,6 +183,10 @@ async def build(
     *,
     delete_wait: float = 5.0,
     with_llm: bool = True,
+    tools: object | None = None,
+    schedule_task: object | None = None,
+    manual_task_runner: object | None = None,
+    reloader: object | None = None,
 ) -> AsyncIterator[Env]:
     db_history = tmp_path / "history.db"
     history = SQLiteHistoryStore(HistoryStoreSettings(db_filename=str(db_history)))
@@ -203,6 +207,9 @@ async def build(
             workspace=workspace,
             consolidate_memory=consolidator,
             llm=llm if with_llm else None,
+            tools=tools,
+            schedule_task=schedule_task,
+            manual_task_runner=manual_task_runner,
         )
         for aid in ("dev", "ana")
     }
@@ -212,6 +219,7 @@ async def build(
         agents=agents,  # type: ignore[arg-type]
         rate_limit_per_minute=10000,
         delete_wait=delete_wait,
+        reloader=reloader,  # type: ignore[arg-type]
     )
     events: list[tuple[str, dict[str, Any]]] = []
     hub = app.state.hub

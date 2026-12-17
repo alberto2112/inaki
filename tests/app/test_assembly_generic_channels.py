@@ -124,7 +124,7 @@ def test_global_channel_built_once_with_filtered_agents_and_gate(
     calls: list[tuple[Any, Mapping[str, AgentRuntime], Any]] = []
     channel = _FakeChannel()
 
-    def _build(listener, agents, identity_gate):
+    def _build(listener, agents, identity_gate, reloader):
         calls.append((listener, agents, identity_gate))
         return channel
 
@@ -168,7 +168,7 @@ def test_global_channel_without_listener_block_uses_model_defaults(
 ) -> None:
     seen: list[Any] = []
 
-    def _build(listener, agents, gate):
+    def _build(listener, agents, gate, reloader):
         seen.append(listener)
         return _FakeChannel()
 

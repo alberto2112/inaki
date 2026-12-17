@@ -1,0 +1,236 @@
+"""Comandos slash del gateway (``/help``, ``/model``, ``/effort``, ``/temperature``,
+``/scheduler``, ``/reload``): el panel de Telegram, escrito en el texto del mensaje.
+
+Deterministas, sin LLM: el mensaje que empieza por un comando conocido no llega al agente;
+su respuesta queda en la sesión como un mensaje del asistente. Un ``/algo`` que no es un
+comando sigue siendo texto para el LLM.
+
+Quién puede cada uno lo decide el rol del usuario autenticado:
+
+- operador: todos; ``/model`` ``/effort`` ``/temperature`` leen sin argumentos y cambian
+  con ellos (``config set``, efímero: se pierde con ``/reload``);
+- invitado: solo lectura de ``/model`` ``/effort`` ``/temperature``, y un ``/help`` que
+  lista solo esos tres.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from inaki.channels.gateway.auth import CHANNEL
+from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.sessions import Session
+from inaki.kernel.domain.identity import ResolvedUser, UserRole
+from inaki.scheduler.domain.format import format_task_detail, format_task_list
+from inaki.shared.channel_context import (
+    ChannelContext,
+    reset_current_channel_context,
+    set_current_channel_context,
+)
+from inaki.shared.config_shortcuts import EFFORT, MODEL, TEMPERATURE, ConfigShortcut
+from inaki.shared.errors import TaskNotFoundError
+
+logger = logging.getLogger(__name__)
+
+_SHORTCUTS: dict[str, ConfigShortcut] = {
+    "model": MODEL,
+    "effort": EFFORT,
+    "temperature": TEMPERATURE,
+}
+_OPERATOR_ONLY = frozenset({"scheduler", "reload"})
+COMMANDS = frozenset({"help", *_SHORTCUTS, *_OPERATOR_ONLY})
+"""Los nombres que el gateway intercepta; cualquier otro ``/xxx`` va al LLM."""
+
+_HELP_CONFIG = (
+    "/model [[provider] modelo] — Ver o cambiar el modelo del LLM; con provider "
+    "cambia los dos juntos (en caliente, sin persistir)\n"
+    "/effort [nivel|off] — Ver o cambiar el reasoning effort (en caliente, sin persistir)\n"
+    "/temperature [valor] — Ver o cambiar la temperatura (en caliente, sin persistir)\n"
+)
+_HELP_GUEST = (
+    "/model — Ver el modelo del LLM\n"
+    "/effort — Ver el reasoning effort\n"
+    "/temperature — Ver la temperatura\n"
+    "/help — Este mensaje"
+)
+_HELP_OPERATOR = (
+    _HELP_CONFIG + "/scheduler list — Listar tareas programadas\n"
+    "/scheduler show <id> — Detalle de una tarea\n"
+    "/scheduler enable <id> — Habilitar una tarea\n"
+    "/scheduler disable <id> — Deshabilitar una tarea\n"
+    "/scheduler run <id> — Disparar una tarea AHORA (no toca su agenda)\n"
+    "/reload — Reiniciar el daemon (cierra y vuelve a levantar todos los canales)\n"
+    "/help — Este mensaje"
+)
+_SCHEDULER_USAGE = (
+    "Uso:\n"
+    "/scheduler list\n"
+    "/scheduler show <id>\n"
+    "/scheduler enable <id>\n"
+    "/scheduler disable <id>\n"
+    "/scheduler run <id>"
+)
+
+
+class Reloader(Protocol):
+    """El ``DaemonReloader``: el reload MANUAL descarta los overrides y dice cuáles."""
+
+    def request_reload(self) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class Command:
+    name: str
+    args: list[str]
+
+
+def parse(text: str | None) -> Command | None:
+    """``/nombre arg...`` si ``nombre`` es un comando del gateway; si no, ``None``."""
+    if text is None:
+        return None
+    words = text.strip().split()
+    if not words or not words[0].startswith("/"):
+        return None
+    name = words[0][1:].lower()
+    if name not in COMMANDS:
+        return None
+    return Command(name, words[1:])
+
+
+class SlashCommands:
+    """Ejecuta un ``Command`` para un usuario y una sesión; devuelve el texto de la respuesta."""
+
+    def __init__(
+        self, agents: Mapping[str, ReachableAgent], reloader: Reloader | None = None
+    ) -> None:
+        self._agents = agents
+        self._reloader = reloader
+
+    async def run(self, user: ResolvedUser, session: Session, command: Command) -> str:
+        operator = user.role == UserRole.OPERATOR
+        if command.name == "help":
+            return _HELP_OPERATOR if operator else _HELP_GUEST
+        if command.name in _OPERATOR_ONLY and not operator:
+            return f"/{command.name} no está disponible para tu rol."
+        agent = self._agents[session.agent_id]
+        if command.name in _SHORTCUTS:
+            return await self._config(
+                user, session, agent, _SHORTCUTS[command.name], command.args, operator
+            )
+        if command.name == "scheduler":
+            return await self._scheduler(agent, command.args)
+        return self._reload(user)
+
+    async def _config(
+        self,
+        user: ResolvedUser,
+        session: Session,
+        agent: ReachableAgent,
+        shortcut: ConfigShortcut,
+        args: list[str],
+        operator: bool,
+    ) -> str:
+        """Atajo de la tool ``config``: sin argumentos ``get``, con ellos ``set``.
+
+        Igual que en Telegram: la validación, la denylist, el no-op y el reload que aplica el
+        cambio son los de ``config set``. El ``set`` corre con el ``ChannelContext`` de esta
+        sesión publicado, para que la tool agende el aviso de "volví" tras el reinicio.
+        """
+        tools = agent.tools
+        if tools is None:
+            return "La tool config no está disponible en este proceso."
+        if not args:
+            outputs = [
+                (await tools.execute("config", operation="get", path=path)).output
+                for path in shortcut.reading
+            ]
+            return "\n".join(outputs)
+        if not operator:
+            return (
+                f"Solo lectura: tu rol no puede cambiar la configuración. "
+                f"Sin argumentos, {shortcut.command} muestra el valor actual."
+            )
+        if len(args) > shortcut.max_args:
+            return f"Uso: {shortcut.command} {shortcut.usage}"
+        try:
+            path, value = shortcut.write(args)
+        except ValueError:
+            return f"Valor inválido para {shortcut.command}: '{' '.join(args)}'."
+        token = set_current_channel_context(
+            ChannelContext(channel_type=CHANNEL, user_id=user.user_id, chat_id=session.session_id)
+        )
+        try:
+            result = await tools.execute("config", operation="set", path=path, value=value)
+        finally:
+            reset_current_channel_context(token)
+        logger.info(
+            "%s vía gateway",
+            shortcut.command,
+            extra={"agent_id": session.agent_id, "user_id": user.user_id, "path": path},
+        )
+        return str(result.output)
+
+    async def _scheduler(self, agent: ReachableAgent, args: list[str]) -> str:
+        """``/scheduler {list|show|enable|disable|run} [id]``; ``run`` no toca la agenda."""
+        uc = agent.schedule_task
+        if uc is None:
+            return "El scheduler no está inicializado en este proceso."
+        if not args:
+            return _SCHEDULER_USAGE
+        sub = args[0].lower()
+        if sub == "list":
+            tasks = await uc.list_tasks()
+            return format_task_list(tasks) if tasks else "No hay tareas programadas."
+        if sub not in {"show", "enable", "disable", "run"}:
+            return f"Sub-comando desconocido: {sub}. Usá list, show, enable, disable o run."
+        if len(args) < 2:
+            return f"Uso: /scheduler {sub} <id>"
+        try:
+            task_id = int(args[1])
+        except ValueError:
+            return f"ID inválido: {args[1]}"
+        try:
+            if sub == "show":
+                return format_task_detail(await uc.get_task(task_id))
+            if sub == "enable":
+                await uc.enable_task(task_id)
+                return f"Tarea {task_id} habilitada."
+            if sub == "disable":
+                await uc.disable_task(task_id)
+                return f"Tarea {task_id} deshabilitada."
+            return await self._run_task(agent, task_id)
+        except TaskNotFoundError:
+            return f"Tarea {task_id} no encontrada."
+        except Exception as exc:
+            logger.exception("Error en /scheduler %s %s", sub, task_id)
+            return f"Error: {exc}"
+
+    @staticmethod
+    async def _run_task(agent: ReachableAgent, task_id: int) -> str:
+        runner = agent.manual_task_runner
+        if runner is None:
+            return "El disparo manual no está disponible en este proceso."
+        result = await runner.run_task_now(task_id)
+        if not result.success:
+            return f"Tarea {task_id} falló: {result.error}"
+        text = f"Tarea {task_id} ejecutada — agenda intacta."
+        return f"{text}\n\n{result.output}" if result.output else text
+
+    def _reload(self, user: ResolvedUser) -> str:
+        """Pide el reload ANTES de responder: necesita la lista de overrides descartados."""
+        if self._reloader is None:
+            return "Reload no disponible en este proceso."
+        discarded: list[Any] = self._reloader.request_reload() or []
+        logger.info(
+            "Reload solicitado vía /reload gateway",
+            extra={"user_id": user.user_id, "overrides_descartados": len(discarded)},
+        )
+        text = "Reiniciando daemon..."
+        if discarded:
+            text += "\nSe descartan los cambios de runtime:\n" + "\n".join(
+                f"- {line}" for line in discarded
+            )
+        return text

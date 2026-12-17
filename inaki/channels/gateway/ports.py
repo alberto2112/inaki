@@ -14,8 +14,11 @@ from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.domain.identity import UserRole
 from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
+from inaki.kernel.ports.tool_port import IToolExecutor
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.shared.identity import IdentityScope
+from inaki.scheduler.ports.use_case import IManualTaskRunner
+from inaki.scheduler.use_cases.schedule_task import ScheduleTaskUseCase
 from inaki.shared.message import Message, Role
 
 
@@ -124,6 +127,21 @@ class ReachableAgent(Protocol):
 
     """``None`` si el agente no analiza fotos."""
 
+    @property
+    def tools(self) -> IToolExecutor | None: ...
+
+    """Las tools del agente: ``/model``, ``/effort`` y ``/temperature`` usan ``config``."""
+
+    @property
+    def schedule_task(self) -> ScheduleTaskUseCase | None: ...
+
+    """``None`` si el scheduler no está inicializado: ``/scheduler`` lo dice."""
+
+    @property
+    def manual_task_runner(self) -> IManualTaskRunner | None: ...
+
+    """``None`` si no hay disparo manual: ``/scheduler run`` lo dice."""
+
 
 class PaginableHistory(Protocol):
     """Lectura paginada del historial de una conversación (``IHistoryStore.load_page``)."""
@@ -154,9 +172,7 @@ class PaginableHistory(Protocol):
         self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
     ) -> dict[int, tuple[Role, str | None]]: ...
 
-    async def delete_from(
-        self, agent_id: str, channel: str, chat_id: str, from_id: int
-    ) -> int: ...
+    async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int: ...
 
 
 class DirectoryUser(Protocol):

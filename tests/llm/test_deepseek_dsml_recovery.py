@@ -135,6 +135,29 @@ def test_strip_dsml_leaves_readable_text() -> None:
     assert cleaned.startswith("Acá tenés:")
 
 
+# V4.1 markup (DeepSeek-V3 issue #1678, hosted API): single fullwidth pipes, a
+# space after the DSML token, and the wrapper is named ``calls``.
+DSML_V41 = (
+    "Voy a buscarlo.\n"
+    "<｜DSML｜ calls>\n"
+    '<｜DSML｜ invoke name="package_tracker_lookup">\n'
+    '<｜DSML｜ parameter name="tracking_number" string="true">TRK-9902-C</｜DSML｜ parameter>\n'
+    "</｜DSML｜ invoke>\n"
+    "</｜DSML｜ calls>"
+)
+
+
+def test_parse_v41_markup() -> None:
+    calls = _parse_dsml_tool_calls(DSML_V41)
+
+    assert [c["function"]["name"] for c in calls] == ["package_tracker_lookup"]
+    assert json.loads(calls[0]["function"]["arguments"]) == {"tracking_number": "TRK-9902-C"}
+
+
+def test_strip_v41_markup_does_not_leak_parameter_values() -> None:
+    assert _strip_dsml(DSML_V41) == "Voy a buscarlo."
+
+
 # ---------------------------------------------------------------------------
 # complete() — camino 1: parse exitoso, SIN retry
 # ---------------------------------------------------------------------------

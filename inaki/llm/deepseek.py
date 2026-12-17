@@ -55,9 +55,9 @@ _PARAM_RE = re.compile(
     r'parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?[^>]*?>(.*?)</[^>]*?parameter>',
     re.DOTALL,
 )
-_DSML_WRAPPER_RE = re.compile(
-    r"<[^>]*?DSML[^>]*?tool_calls>.*?</[^>]*?DSML[^>]*?tool_calls>", re.DOTALL
-)
+# The wrapper is ``tool_calls`` in V4 and ``calls`` (with a space after the DSML
+# token) in V4.1: ``<｜DSML｜ calls>``. Both end in ``calls>``.
+_DSML_WRAPPER_RE = re.compile(r"<[^>]*?DSML[^>]*?calls>.*?</[^>]*?DSML[^>]*?calls>", re.DOTALL)
 _DSML_TAG_RE = re.compile(r"<[^>]*?DSML[^>]*?>")
 # Tag DSML colgante, sin ``>`` de cierre: el modelo lo truncó por max_tokens.
 # Va hasta el final del texto (un tag sin cerrar implica que no hay más nada).

@@ -58,6 +58,7 @@ ficheros para ese mensaje los descarta."""
 STATUS_STARTED = "iniciado"
 STATUS_QUEUED = "encolado"
 STATUS_DEPOSITED = "depositado"
+STATUS_COMMAND = "comando"
 """El mensaje quedó en el historial SIN turno (un fichero sin instrucción, una voz que no se
 transcribió): la app lo ve en la sesión y el próximo turno lo lee en su contexto."""
 
@@ -400,6 +401,50 @@ class TurnManager:
         row_id = await find_recent_id(agent.history_store, session.agent_id, sid, Role.USER, block)
         await self._user_message(user.user_id, sid, block, row_id, attachments)
         return STATUS_DEPOSITED
+
+    async def command(
+        self, user: ResolvedUser, session: Session, text: str, reply: Callable[[], Awaitable[str]]
+    ) -> str:
+        """Un comando slash: el texto y su respuesta quedan en la sesión, sin turno ni LLM.
+
+        La respuesta se calcula DESPUÉS de anunciar el mensaje del usuario (en la app, el
+        comando aparece antes que su resultado) y se publica como cualquier respuesta.
+
+        Corre como tarea del canal: el drenaje la espera, así la respuesta de ``/reload``
+        (que dispara el reinicio antes de existir) se guarda y se publica antes de cerrar.
+        """
+        await self._admit(session)
+        self._check_admission(session)  # sin ``await`` hasta registrar la tarea
+        task = asyncio.create_task(
+            self._command(user, session, text, reply), name=f"gateway-comando-{session.session_id}"
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        await asyncio.shield(task)
+        return STATUS_COMMAND
+
+    async def _command(
+        self, user: ResolvedUser, session: Session, text: str, reply: Callable[[], Awaitable[str]]
+    ) -> None:
+        agent = self._agents[session.agent_id]
+        uid, sid = user.user_id, session.session_id
+        await agent.history.record_user_message(text, channel=CHANNEL, chat_id=sid)
+        row_id = await find_recent_id(agent.history_store, session.agent_id, sid, Role.USER, text)
+        await self._user_message(uid, sid, text, row_id)
+        response = await reply()
+        await agent.history.record_assistant_message(response, channel=CHANNEL, chat_id=sid)
+        row_id = await find_recent_id(
+            agent.history_store, session.agent_id, sid, Role.ASSISTANT, response
+        )
+        message = Message(role=Role.ASSISTANT, content=response, timestamp=self._clock())
+        references = await self._references(uid, sid)
+        await self._hub.publish(
+            uid,
+            "message.created",
+            {"session_id": sid, "message": message_json(row_id, message, None, references)},
+            True,
+        )
+        await self._touch(uid, sid)
 
     async def _launch(
         self, session: Session, run: Callable[[asyncio.Future[str]], Coroutine[Any, Any, None]]

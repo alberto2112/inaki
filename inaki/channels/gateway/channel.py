@@ -12,6 +12,7 @@ from pathlib import Path
 
 import uvicorn
 
+from inaki.channels.gateway.commands import Reloader
 from inaki.channels.gateway.app import create_app
 from inaki.channels.gateway.ephemeral_attachments import EphemeralStore
 from inaki.channels.gateway.config import GatewayListenerConfig
@@ -57,6 +58,7 @@ class GatewayChannel(IChannel):
         agents: Mapping[str, ReachableAgent],
         identity_gate: IIdentityGate,
         *,
+        reloader: Reloader | None = None,
         drain_wait: float = DRAIN_WAIT_SECONDS,
     ) -> None:
         self._cfg = config
@@ -108,6 +110,7 @@ class GatewayChannel(IChannel):
             file_store=file_store,
             max_upload_mb=config.max_upload_mb,
             trust_cf_connecting_ip=_is_loopback(config.host),
+            reloader=reloader,
         )
         self._purge: asyncio.Task[None] | None = None
         self._sweep: asyncio.Task[None] | None = None

@@ -28,6 +28,9 @@ def fake_agent(
     process_photo: object | None = None,
     consolidate_memory: object | None = None,
     llm: object | None = None,
+    tools: object | None = None,
+    schedule_task: object | None = None,
+    manual_task_runner: object | None = None,
 ) -> SimpleNamespace:
     """Lo mínimo que el canal lee de un ``AgentRuntime``: ``agent_config.{id,name,description}``,
     ``history_store`` y, para el turno, ``run_agent``, ``scope_registry`` e ``history``.
@@ -49,6 +52,9 @@ def fake_agent(
         process_photo=process_photo,
         consolidate_memory=consolidate_memory,
         llm=llm,
+        tools=tools,
+        schedule_task=schedule_task,
+        manual_task_runner=manual_task_runner,
     )
 
 

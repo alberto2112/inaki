@@ -32,6 +32,7 @@ from inaki.channels.gateway.ephemerals import EphemeralManager
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import FileStore, SqliteFiles
 from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.commands import Reloader, SlashCommands
 from inaki.channels.gateway.media import MediaService
 from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.ports import ReachableAgent
@@ -124,6 +125,7 @@ def create_app(
     max_upload_mb: int = 50,
     delete_wait: float = TURN_WAIT_SECONDS,
     trust_cf_connecting_ip: bool = True,
+    reloader: Reloader | None = None,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.gateway``."""
     if not agents:
@@ -287,7 +289,12 @@ def create_app(
         turns=turns,
         hub=hub,
         sse_heartbeat_seconds=sse_heartbeat_seconds,
-        media=MediaService(agents=agents, file_store=file_store, turns=turns),
+        media=MediaService(
+            agents=agents,
+            file_store=file_store,
+            turns=turns,
+            commands=SlashCommands(agents, reloader),
+        ),
         files=file_store.files,
         max_upload_mb=max_upload_mb,
         rewind=RewindService(

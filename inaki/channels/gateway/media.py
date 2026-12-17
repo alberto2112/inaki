@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from inaki.channels.gateway.commands import SlashCommands, parse
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import FileStore, File, attachment_type
 from inaki.channels.gateway.ports import ReachableAgent
@@ -78,10 +79,14 @@ class MediaService:
         agents: Mapping[str, ReachableAgent],
         file_store: FileStore,
         turns: TurnManager,
+        commands: SlashCommands | None = None,
     ) -> None:
+        """``commands``: los slashes del gateway; un texto puro que empieza por uno no es un
+        turno (``None`` = todo texto va al LLM)."""
         self._agents = agents
         self._file_store = file_store
         self._turns = turns
+        self._commands = commands
 
     async def _save(
         self,
@@ -133,6 +138,14 @@ class MediaService:
             return await self._voice(user, session, entry.voice, entry.text, saved)
         if not entry.files:
             assert entry.text is not None  # leer_entrada exige texto, ficheros o voz
+            command = parse(entry.text) if self._commands is not None else None
+            if command is not None and self._commands is not None:
+                commands = self._commands
+                return Result(
+                    await self._turns.command(
+                        user, session, entry.text, lambda: commands.run(user, session, command)
+                    )
+                )
             return Result(await self._turns.start(user, session, entry.text))
 
         uploaded = [await self._save(user, session, s, saved) for s in entry.files]

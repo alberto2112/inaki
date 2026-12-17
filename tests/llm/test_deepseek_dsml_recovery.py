@@ -83,7 +83,7 @@ def test_parse_extracts_tool_call_with_openai_shape() -> None:
 
     assert len(calls) == 1
     tc = calls[0]
-    assert tc["id"] == "call_dsml_0"
+    assert tc["id"].startswith("call_dsml_")
     assert tc["type"] == "function"
     assert tc["function"]["name"] == "exchange_mail"
     # arguments es JSON string (lo que el tool loop y la re-serialización esperan).
@@ -103,7 +103,9 @@ def test_parse_multiple_invokes_get_unique_ids() -> None:
     double = DSML_INBOX + "\n" + DSML_INBOX.replace("exchange_mail", "web_search")
     calls = _parse_dsml_tool_calls(double)
 
-    assert [c["id"] for c in calls] == ["call_dsml_0", "call_dsml_1"]
+    ids = [c["id"] for c in calls]
+    assert all(i.startswith("call_dsml_") for i in ids)
+    assert len(set(ids)) == 2
     assert calls[1]["function"]["name"] == "web_search"
 
 

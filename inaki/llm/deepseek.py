@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import re
+import uuid
 
 from inaki.llm.openai_compatible import OpenAICompatibleProvider
 from inaki.kernel.domain.llm_response import LLMResponse
@@ -108,6 +109,9 @@ def _parse_dsml_tool_calls(content: str) -> list[dict]:
     — el caller decide el fallback.
     """
     calls: list[dict] = []
+    # Unique per parse: the API rejects duplicate tool_call ids, and the same
+    # conversation can go through several DSML recoveries.
+    batch = uuid.uuid4().hex[:8]
     for idx, invoke in enumerate(_INVOKE_RE.finditer(content)):
         name = invoke.group(1)
         body = invoke.group(2)
@@ -116,7 +120,7 @@ def _parse_dsml_tool_calls(content: str) -> list[dict]:
             args[param.group(1)] = _coerce_param(param.group(3).strip(), param.group(2))
         calls.append(
             {
-                "id": f"call_dsml_{idx}",
+                "id": f"call_dsml_{batch}_{idx}",
                 "type": "function",
                 "function": {
                     "name": name,
@@ -138,6 +142,58 @@ def _strip_dsml(content: str) -> str:
     cleaned = _DSML_TAG_RE.sub("", cleaned)
     cleaned = _DSML_DANGLING_RE.sub("", cleaned)
     return cleaned.strip()
+
+
+def _object_arguments(raw: object) -> str:
+    """``function.arguments`` as a JSON string that encodes an object.
+
+    The API documents ``arguments`` as a JSON string "that may be invalid", and the
+    kernel runs ``tools.execute(name, **kwargs)`` with the decoded value: anything
+    that is not an object (``null``, a list, truncated JSON) becomes ``{}`` so the
+    tool reports its missing parameters instead of the whole turn crashing.
+    """
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except (json.JSONDecodeError, ValueError):
+            value = None
+    if not isinstance(value, dict):
+        return "{}"
+    return raw if isinstance(raw, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _normalize_tool_calls(tool_calls: list[dict]) -> list[dict]:
+    """Make a (possibly parallel) batch of tool calls protocol-safe.
+
+    Since DeepSeek-V4.1-Flash-1214 the model returns several independent calls
+    in one response. Each one must be answered by one ``tool`` message with a
+    matching ``tool_call_id`` and the API rejects duplicate ids, so every call
+    keeps its order and gets a non-empty id unique within the batch.
+    """
+    normalized: list[dict] = []
+    seen: set[str] = set()
+    for tc in tool_calls:
+        call_id = tc.get("id") or ""
+        if not call_id or call_id in seen:
+            if call_id:
+                logger.warning("DeepSeek repitió el tool_call id %s; se reemplaza", call_id)
+            call_id = f"call_ds_{uuid.uuid4().hex[:12]}"
+        seen.add(call_id)
+        function = tc.get("function") or {}
+        normalized.append(
+            {
+                **tc,
+                "id": call_id,
+                "type": tc.get("type") or "function",
+                "function": {
+                    **function,
+                    "name": function.get("name") or "",
+                    "arguments": _object_arguments(function.get("arguments")),
+                },
+            }
+        )
+    return normalized
 
 
 class DeepSeekProvider(OpenAICompatibleProvider):
@@ -237,6 +293,9 @@ class DeepSeekProvider(OpenAICompatibleProvider):
         # de comentario arriba. Solo aplica a DeepSeek — no es feature de core.
         if not tool_calls and _has_dsml(content):
             content, tool_calls, message = await self._recover_dsml(content, message, payload)
+
+        # Parallel tool calls (V4.1-Flash-1214): one response can carry several.
+        tool_calls = _normalize_tool_calls(tool_calls)
 
         reasoning = message.get("reasoning_content") or None
         self._log_response("DeepSeek", content, tool_calls)

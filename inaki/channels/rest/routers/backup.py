@@ -2,6 +2,7 @@
 
   POST /admin/backup/exports                 — lanza una exportación (con o sin datos sensibles)
   GET  /admin/backup/exports/{job_id}/download — el ZIP de una exportación terminada
+  GET  /admin/backup/ui                       — la pantalla web (HTML estático, sin auth)
 
 Catálogo, estado y cancelación son la tool ``backup`` por ``POST /admin/tool/invoke``
 (canal THIN: una capacidad, una implementación). Requieren ``X-Admin-Key``.
@@ -15,10 +16,11 @@ from __future__ import annotations
 
 import json
 import logging
+from importlib import resources
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from inaki.channels.rest.routers.deps import check_admin_auth
 from inaki.shared.errors import BackupError, BackupInProgressError
@@ -31,6 +33,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/admin/backup", tags=["backup"], dependencies=[Depends(check_admin_auth)]
 )
+
+# La página va aparte: es HTML estático sin datos y pide todo con la key, como
+# ``/admin/config/ui``. El resto del router exige ``X-Admin-Key``.
+ui_router = APIRouter(prefix="/admin/backup", tags=["backup"])
+
+
+@ui_router.get("/ui", response_class=HTMLResponse, include_in_schema=False)
+async def ui() -> str:
+    return resources.files("inaki.channels.rest").joinpath("static/backup.html").read_text("utf-8")
+
 
 _HEADERS = {
     "X-Content-Type-Options": "nosniff",

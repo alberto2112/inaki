@@ -63,6 +63,7 @@
   <input id="filter" type="text" placeholder="filtrar por path o texto…" size="32">
   <label><input id="only-overrides" type="checkbox"> solo lo escrito en esta capa</label>
   <span class="grow"></span>
+  <a id="backup-link" href="/admin/backup/ui" hidden>Copias de seguridad</a>
   <label id="key-wrap" hidden>X-Admin-Key <input id="key" type="password" size="20"></label>
   <button id="new-agent">＋ agente</button>
   <button id="delete-agent" class="danger" hidden>borrar agente</button>
@@ -149,6 +150,7 @@
       state.subAgents.map(a => `<option value="sub_agent:${a}">sub-agente · ${a}</option>`).join('');
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
     $('#reload-daemon').hidden = !state.daemon;
+    $('#backup-link').hidden = !state.daemon; // backups exist only in the daemon
   }
 
   async function load() {

@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
 | [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
 | [`backup-selective`](#backup-selective) | `inaki backup export` exporta una parte (`--agent`, `--sub-agent`, `--db`, `--workspace`, `--ext`, `--no-config`) recortando cada base compartida a los agentes elegidos, y con `--include-sensitive` cifra las credenciales en `secrets.enc`. Comando nuevo `inaki backup inspect`. El bloque `selection` del manifest gana campos; los workspaces dejan de llevar `gateway/efimeras/` y `dwss/` también en la copia completa (ver [`backup.md`](backup.md)) |
 | [`backup-export`](#backup-export) | Comando nuevo `inaki backup export`: la instancia entera en un ZIP sin credenciales, en `<home>/backups/` (ver [`backup.md`](backup.md)). Las tres bases sin clave propia toman su nombre de `inaki/app/instance_files.py` |
@@ -167,7 +168,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -179,6 +180,20 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-web`
+
+*2026-12-19.* Hacer una copia desde el daemon exigía la tool (un chat o `inaki tool`) o
+`curl` contra `/admin/backup`, y el nivel sensible solo salía del CLI o de un `POST` armado
+a mano.
+
+**Cambio.** Pantalla `/admin/backup/ui` servida por el daemon (HTML estático, como la de
+config) con atajos, casillas por categoría con tamaños, sugerencias con su motivo, la
+advertencia del nivel sensible con contraseña doble, cachés, tamaño estimado y la lista de
+copias con sondeo corto, descarga y cancelación. No tuvo endpoints propios: usó la tool
+`backup` por la invocación admin y `POST /admin/backup/exports`. La descarga pidió el ZIP
+con `fetch` y la key en cabecera: un enlace no podía mandarla y en la URL habría quedado en
+el log de accesos. La importación quedó para cuando existiera su backend.
 
 ### `backup-surfaces`
 

@@ -59,6 +59,29 @@ inaki tool backup -a operation=cancel -a job_id=bk-1a2b3c4d5e6f
 - El catálogo del daemon sí sugiere extensiones: sabe qué extensión compartida registró cada
   tool. `inaki backup inspect` no lo sabe sin ejecutar los `manifest.py`.
 
+## La pantalla web (`/admin/backup/ui`)
+
+El daemon sirve una pantalla para hacer copias sin CLI: `http://<host>:<puerto del admin>/admin/backup/ui`,
+enlazada desde la web de config (`/admin/config/ui`). Pide la `X-Admin-Key` igual que esa.
+
+- **Atajos**: «Copia completa», «Un agente con sus datos» (el agente, sus sub-agentes y
+  extensiones sugeridos y sus bases recortadas, workspace solo con lo que cita) y «Solo
+  configuración» (`global.yaml`, carpetas de agentes y extensiones; sin bases ni workspace).
+  Después se ajusta casilla a casilla.
+- **Sugerencias**: lo que un agente elegido probablemente necesita (un sub-agente al que
+  delega, una extensión que provee una tool suya, `identity`), con el motivo y un botón
+  para añadirlo.
+- **Datos sensibles**: el interruptor abre la misma advertencia que el CLI. Rechazarla lo
+  deja apagado; aceptarla pide la contraseña dos veces. La contraseña solo viaja en el
+  `POST`, nunca se guarda en el navegador y el formulario la borra al enviar.
+- **Copias**: la lista de exportaciones con su estado (se actualiza sola mientras alguna
+  corre), tamaño, caducidad, avisos y lo que no viajó; «Descargar» y «Cancelar».
+- La descarga pide el ZIP con la key en una cabecera y lo guarda como fichero: un enlace no
+  puede mandar la cabecera, y la key en la URL quedaría en el log de accesos.
+- La pantalla no tiene lógica propia: catálogo, estado y cancelación son la tool `backup`
+  (`POST /admin/tool/invoke`, con el primer agente principal) y la exportación es `POST
+  /admin/backup/exports`. Importar llega con la importación (fase 2).
+
 ## Retención (`backup.retention_days`)
 
 Cada copia de `<home>/backups` caduca a los `backup.retention_days` días de creada (7 por

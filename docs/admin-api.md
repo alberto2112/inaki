@@ -37,6 +37,7 @@ servidor REST por agente.
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
 | GET | `/admin/config/ui` | La UI web de config (HTML, sin auth: los datos los pide con la key) |
 | POST | `/admin/backup/exports` | Lanza una exportación en segundo plano; con `password`, incluye las credenciales cifradas. `202` con el job. Ver [Backup](#backup) |
+| GET | `/admin/backup/ui` | La pantalla web de copias (HTML, sin auth: los datos los pide con la key) |
 | GET | `/admin/backup/exports/{id}/download` | El ZIP de una exportación terminada (adjunto); `404` si no existe, no terminó o caducó |
 
 > `POST /admin/tool/invoke` es la **invocación admin única** de la regla del canal

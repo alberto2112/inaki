@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from inaki.channels.rest.routers.admin import router
 from inaki.channels.rest.routers.backup import router as backup_router
+from inaki.channels.rest.routers.backup import ui_router as backup_ui_router
 from inaki.channels.rest.routers.chat import router as chat_router
 from inaki.channels.rest.routers.config import router as config_router
 from inaki.channels.rest.routers.tools import router as tools_router
@@ -50,5 +51,6 @@ def create_admin_app(
     app.include_router(tools_router)
     app.include_router(config_router)
     app.include_router(backup_router)
+    app.include_router(backup_ui_router)
 
     return app

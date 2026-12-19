@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inaki — Copias de seguridad</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --muted:#777; --line:#e3e3e3; --acc:#2a6df4; --warn:#b35c00; --err:#b00020; --ok:#1b7f3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  header { position:sticky; top:0; background:#fff; border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; z-index:2; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  header a { color:var(--acc); text-decoration:none; }
+  input, select, button { font:inherit; }
+  input[type=password], select { padding:5px 7px; border:1px solid #bbb; border-radius:4px; background:#fff; }
+  button { padding:6px 12px; border:1px solid #bbb; border-radius:4px; background:#fff; cursor:pointer; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.danger { color:var(--err); border-color:#f4b6bd; }
+  button.link { border:0; background:none; color:var(--acc); padding:0 4px; font-size:12px; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { padding: 12px 16px 40px; max-width: 1100px; margin: 0 auto; }
+  .msg { padding:10px 12px; border-radius:6px; margin:10px 0; white-space:pre-wrap; }
+  .msg.err { background:#fde8ea; color:var(--err); border:1px solid #f4b6bd; }
+  .msg.ok { background:#e6f4ea; color:var(--ok); border:1px solid #b7dfc2; }
+  .msg.warn { background:#fff3e0; color:var(--warn); border:1px solid #f5cf9a; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin:12px 0; }
+  .panel > h2 { font-size:15px; margin:0 0 10px; }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .presets button.on { border-color:var(--acc); color:var(--acc); background:#eef3fe; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  fieldset { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin:0; min-width:0; }
+  legend { font-weight:600; font-size:13px; padding:0 4px; }
+  legend .bulk { font-weight:normal; }
+  .item { display:flex; gap:6px; align-items:baseline; padding:2px 0; }
+  .item .name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; word-break:break-all; }
+  .item .size, .hint, .muted { color:var(--muted); font-size:12px; }
+  .hint { display:block; margin-left:22px; }
+  .empty { color:var(--muted); font-size:12px; font-style:italic; }
+  .options { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+  .switch { display:flex; gap:8px; align-items:baseline; }
+  .suggestions { margin-top:12px; }
+  .suggestions li { margin:3px 0; }
+  .sensitive { border:1px solid #f5cf9a; background:#fffaf2; border-radius:6px; padding:10px 12px; }
+  .sensitive pre { white-space:pre-wrap; font: 13px/1.45 inherit; margin:0 0 8px; }
+  .pw { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; }
+  .pw label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  .submit { display:flex; gap:12px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { font-weight:600; color:var(--muted); font-size:12px; }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .badge.queued, .badge.running { color:#1b5e9e; border-color:#9ec3e6; background:#eef5fc; }
+  .badge.done { color:var(--ok); border-color:#b7dfc2; background:#e6f4ea; }
+  .badge.failed, .badge.interrupted { color:var(--err); border-color:#f4b6bd; background:#fde8ea; }
+  .badge.cancelled { color:var(--warn); border-color:#f5cf9a; background:#fff7ea; }
+  td details summary { cursor:pointer; color:var(--acc); font-size:12px; }
+  td details ul { margin:4px 0 0; padding-left:18px; font-size:12px; }
+  .row-actions { display:flex; gap:6px; flex-wrap:wrap; }
+  dialog { border:1px solid var(--line); border-radius:8px; max-width:560px; padding:16px 18px; }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  dialog pre { white-space:pre-wrap; font: 13.5px/1.5 system-ui, sans-serif; margin:0 0 14px; }
+  dialog .row-actions { justify-content:flex-end; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Inaki · Copias de seguridad</h1>
+  <a href="/admin/config/ui">Config</a>
+  <span style="flex:1"></span>
+  <label id="key-wrap" hidden>X-Admin-Key <input id="key" type="password" size="20"></label>
+  <button id="refresh">Actualizar</button>
+</header>
+
+<main>
+  <div id="msg" hidden></div>
+
+  <section class="panel" id="new-panel" hidden>
+    <h2>Nueva copia</h2>
+    <div class="presets">
+      <span class="muted">Empezar por:</span>
+      <button type="button" data-preset="full">Copia completa</button>
+      <button type="button" data-preset="agent">Un agente con sus datos</button>
+      <select id="preset-agent" hidden></select>
+      <button type="button" data-preset="config">Solo configuración</button>
+    </div>
+    <p id="preset-hint" class="muted" hidden></p>
+
+    <div class="grid" id="tree"></div>
+
+    <div class="suggestions" id="suggestions" hidden>
+      <strong>Sugerencias</strong> <span class="muted">— lo elegido probablemente necesita esto:</span>
+      <ul id="suggestion-list"></ul>
+    </div>
+
+    <div class="options">
+      <label class="switch"><input type="checkbox" id="opt-config"> <span>Configuración global (<code>global.yaml</code>, sin credenciales) <span class="size" id="config-size"></span></span></label>
+      <label class="switch"><span>Workspace <span class="size" id="workspace-size"></span></span>
+        <select id="opt-workspace">
+          <option value="">automático (entero en una copia completa; si elegís agentes, solo lo que citan)</option>
+          <option value="all">entero</option>
+          <option value="referenced">solo los ficheros que citan los agentes elegidos</option>
+          <option value="none">nada</option>
+        </select>
+      </label>
+      <label class="switch"><input type="checkbox" id="opt-caches"> <span>Incluir cachés (índices y embeddings; se pueden reconstruir) <span class="size" id="caches-size"></span></span></label>
+      <label class="switch"><input type="checkbox" id="opt-sensitive"> <span><strong>Incluir datos sensibles</strong> <span class="muted">(credenciales, cifradas con una contraseña)</span></span></label>
+      <div class="sensitive" id="sensitive-box" hidden>
+        <span>Las credenciales viajan cifradas en <code>secrets.enc</code>. Si olvidás la contraseña, no se pueden recuperar.</span>
+        <div class="pw">
+          <label>Contraseña (mínimo 8) <input type="password" id="pw1" autocomplete="new-password"></label>
+          <label>Repetila <input type="password" id="pw2" autocomplete="new-password"></label>
+        </div>
+      </div>
+    </div>
+
+    <div class="submit">
+      <button class="primary" id="create">Crear copia</button>
+      <span id="estimate" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="panel" id="jobs-panel" hidden>
+    <h2>Copias <span class="muted" id="retention" style="font-weight:normal"></span></h2>
+    <table>
+      <thead><tr><th>Creada</th><th>Estado</th><th>Contenido</th><th>Tamaño</th><th>Disponible hasta</th><th></th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table>
+    <p class="empty" id="no-jobs" hidden>Todavía no hay copias.</p>
+  </section>
+</main>
+
+<dialog id="sensitive-dialog">
+<pre>ATENCIÓN: vas a incluir datos sensibles en la copia.
+
+Viajan cifrados con tu contraseña, dentro de secrets.enc:
+  • las credenciales de la configuración (API keys, tokens de bots, contraseñas);
+  • secret.key y config/tool_config.yaml (la config cifrada de las tools);
+  • el certificado TLS del gateway y los dispositivos emparejados;
+  • los tokens de registro de usuarios;
+  • las tareas programadas con comandos o webhooks;
+  • el estado de las extensiones en data/ (sesiones, cookies).
+
+Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, esos datos no se pueden recuperar. Guardá la copia en un lugar seguro.</pre>
+  <div class="row-actions">
+    <button id="sensitive-reject">Rechazar</button>
+    <button class="primary" id="sensitive-accept">Aceptar</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const LISTS = ['agents', 'sub_agents', 'databases', 'extensions'];
+  const TITLES = { agents: 'Agentes', sub_agents: 'Sub-agentes', databases: 'Bases de datos', extensions: 'Extensiones' };
+  const KIND_LABEL = { history: 'historial', memories: 'recuerdos' };
+  const CATEGORY = { agent: 'agents', sub_agent: 'sub_agents', database: 'databases', extension: 'extensions' };
+  const STATES = { queued: 'en cola', running: 'en curso', done: 'lista', failed: 'falló', cancelled: 'cancelada', interrupted: 'interrumpida' };
+  // Global kinds hold every person's rows: with a subset of agents they stay out unless named.
+  const GLOBAL_KINDS = new Set(['faces']);
+  const state = { agent: null, catalog: null, chosen: {}, jobs: [], poll: null };
+
+  // -- transport ---------------------------------------------------------------
+  const key = () => localStorage.getItem('inaki.adminKey') || '';
+  $('#key').value = key();
+  $('#key').addEventListener('change', (e) => { localStorage.setItem('inaki.adminKey', e.target.value); init(); });
+
+  function authHeaders() { return key() ? { 'X-Admin-Key': key() } : {}; }
+
+  async function api(path, opts = {}) {
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, authHeaders(), opts.headers || {});
+    const r = await fetch(path, Object.assign({}, opts, { headers }));
+    let body = null;
+    try { body = await r.json(); } catch (_) {}
+    if (r.status === 401 || r.status === 403) { $('#key-wrap').hidden = false; }
+    if (!r.ok) {
+      const d = body && body.detail;
+      throw new Error(typeof d === 'string' ? d : (d && d.mensaje) || `HTTP ${r.status}`);
+    }
+    return body;
+  }
+
+  // Catalog, status and cancel are the `backup` tool, through the single admin invocation.
+  async function tool(args) {
+    const r = await api('/admin/tool/invoke', { method: 'POST', body: JSON.stringify({ agent_id: state.agent, tool_name: 'backup', args }) });
+    let out = null;
+    try { out = JSON.parse(r.output); } catch (_) {}
+    if (!r.success) throw new Error((out && out.error) || r.error || 'La tool backup falló.');
+    return out;
+  }
+
+  // -- helpers -----------------------------------------------------------------
+  function msg(kind, text) { const m = $('#msg'); m.hidden = !text; m.className = 'msg ' + kind; m.textContent = text || ''; }
+  const esc = (s) => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  function human(n) {
+    if (!n) return '0 B';
+    const u = ['B', 'KB', 'MB', 'GB']; let i = 0; let v = n;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? v : v.toFixed(1)) + ' ' + u[i];
+  }
+  const when = (iso) => iso ? new Date(iso).toLocaleString() : '—';
+  const items = (list) => (state.catalog && state.catalog[list]) || [];
+  const allChosen = (list) => items(list).every(it => state.chosen[list].has(it.id));
+
+  // -- catalog and tree ----------------------------------------------------------
+  function preset(name) {
+    const c = state.catalog; const ids = (list) => new Set(items(list).map(it => it.id));
+    document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === name));
+    $('#preset-agent').hidden = name !== 'agent';
+    const hint = $('#preset-hint'); hint.hidden = false;
+    if (name === 'full') {
+      LISTS.forEach(l => state.chosen[l] = ids(l));
+      $('#opt-config').checked = true; $('#opt-workspace').value = ''; $('#opt-caches').checked = false;
+      hint.textContent = 'Toda la instancia: agentes, sub-agentes, bases de datos, extensiones, configuración y workspace.';
+    } else if (name === 'agent') {
+      const agent = $('#preset-agent').value || (c.agents[0] && c.agents[0].id);
+      if (!agent) { hint.textContent = 'No hay agentes principales.'; return; }
+      $('#preset-agent').value = agent;
+      const it = c.agents.find(a => a.id === agent);
+      state.chosen.agents = new Set([agent]);
+      state.chosen.sub_agents = new Set(); state.chosen.extensions = new Set();
+      state.chosen.databases = new Set([...ids('databases')].filter(k => !GLOBAL_KINDS.has(k)));
+      (it.suggests || []).forEach(s => { const l = CATEGORY[s.category]; if (l) state.chosen[l].add(s.id); });
+      $('#opt-config').checked = true; $('#opt-workspace').value = 'referenced'; $('#opt-caches').checked = false;
+      hint.textContent = `«${agent}» con sus conversaciones, recuerdos y lo que necesita (las sugerencias ya están marcadas). Las bases compartidas se recortan a sus filas.`;
+    } else {
+      state.chosen.agents = ids('agents'); state.chosen.sub_agents = ids('sub_agents');
+      state.chosen.extensions = ids('extensions'); state.chosen.databases = new Set();
+      $('#opt-config').checked = true; $('#opt-workspace').value = 'none'; $('#opt-caches').checked = false;
+      hint.textContent = 'global.yaml, las carpetas de los agentes (prompt, config, personas) y las extensiones. Sin bases de datos ni workspace.';
+    }
+    renderTree();
+  }
+
+  function itemHint(list, it) {
+    if (list === 'agents' && it.counts) {
+      const parts = Object.entries(it.counts).map(([k, n]) => `${KIND_LABEL[k] || k}: ${n}`);
+      if (parts.length) return parts.join(' · ');
+    }
+    if (list === 'databases' && GLOBAL_KINDS.has(it.id)) return 'viaja entera, con todas las personas';
+    return '';
+  }
+
+  function renderTree() {
+    $('#tree').innerHTML = LISTS.map(list => {
+      const rows = items(list).map(it => {
+        const hint = itemHint(list, it);
+        return `<div><label class="item"><input type="checkbox" data-list="${list}" data-id="${esc(it.id)}" ${state.chosen[list].has(it.id) ? 'checked' : ''}>`
+          + `<span class="name">${esc(it.id)}</span><span class="size">${human(it.size)}</span></label>`
+          + (hint ? `<span class="hint">${esc(hint)}</span>` : '') + '</div>';
+      }).join('');
+      const bulk = items(list).length ? ` <span class="bulk"><button type="button" class="link" data-bulk="${list}" data-on="1">todos</button><button type="button" class="link" data-bulk="${list}" data-on="0">ninguno</button></span>` : '';
+      return `<fieldset><legend>${TITLES[list]}${bulk}</legend>${rows || '<span class="empty">No hay.</span>'}</fieldset>`;
+    }).join('');
+    renderSuggestions(); renderEstimate();
+  }
+
+  function renderSuggestions() {
+    const out = [];
+    ['agents', 'sub_agents'].forEach(list => items(list).forEach(it => {
+      if (!state.chosen[list].has(it.id)) return;
+      (it.suggests || []).forEach(s => {
+        const target = CATEGORY[s.category];
+        if (!target || state.chosen[target].has(s.id) || !items(target).some(x => x.id === s.id)) return;
+        out.push(`<li><span class="name">${esc(it.id)}</span> → ${esc(TITLES[target].toLowerCase())} <strong>${esc(s.id)}</strong> <span class="muted">(${esc(s.reason)})</span> `
+          + `<button type="button" class="link" data-add="${target}" data-id="${esc(s.id)}">añadir</button></li>`);
+      });
+    }));
+    $('#suggestion-list').innerHTML = out.join('');
+    $('#suggestions').hidden = !out.length;
+  }
+
+  function workspaceMode() {
+    const v = $('#opt-workspace').value;
+    if (v) return v;
+    return allChosen('agents') ? 'all' : 'referenced';
+  }
+
+  function renderEstimate() {
+    const c = state.catalog; if (!c) return;
+    let total = 0;
+    LISTS.forEach(list => items(list).forEach(it => { if (state.chosen[list].has(it.id)) total += it.size; }));
+    if ($('#opt-config').checked) total += c.config_size;
+    if ($('#opt-caches').checked) total += c.caches_size;
+    const ws = workspaceMode();
+    if (ws === 'all') total += c.workspaces.reduce((a, w) => a + w.size, 0);
+    const cut = !allChosen('agents');
+    $('#estimate').textContent = `Tamaño estimado sin comprimir: ${cut ? 'hasta ' : ''}${human(total)}`
+      + (ws === 'referenced' ? ' + los ficheros citados del workspace' : '')
+      + (cut ? ' (las bases compartidas se recortan a los agentes elegidos)' : '') + '.';
+  }
+
+  $('#tree').addEventListener('change', (e) => {
+    const el = e.target; if (!el.dataset.list) return;
+    const set = state.chosen[el.dataset.list];
+    el.checked ? set.add(el.dataset.id) : set.delete(el.dataset.id);
+    document.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('on'));
+    renderSuggestions(); renderEstimate();
+  });
+  $('#tree').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-bulk]'); if (!b) return;
+    const list = b.dataset.bulk;
+    state.chosen[list] = b.dataset.on === '1' ? new Set(items(list).map(it => it.id)) : new Set();
+    renderTree();
+  });
+  $('#suggestion-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    state.chosen[b.dataset.add].add(b.dataset.id); renderTree();
+  });
+  document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => preset(b.dataset.preset)));
+  $('#preset-agent').addEventListener('change', () => preset('agent'));
+  ['#opt-config', '#opt-workspace', '#opt-caches'].forEach(s => $(s).addEventListener('change', renderEstimate));
+
+  // -- sensitive tier ----------------------------------------------------------
+  const dialog = $('#sensitive-dialog');
+  function clearPasswords() { $('#pw1').value = ''; $('#pw2').value = ''; }
+  function setSensitive(on) {
+    $('#opt-sensitive').checked = on; $('#sensitive-box').hidden = !on;
+    if (!on) clearPasswords(); else $('#pw1').focus();
+  }
+  $('#opt-sensitive').addEventListener('change', (e) => {
+    if (!e.target.checked) { setSensitive(false); return; }
+    e.target.checked = false; // on only after the warning is accepted
+    dialog.showModal();
+  });
+  $('#sensitive-accept').addEventListener('click', () => { dialog.close(); setSensitive(true); });
+  $('#sensitive-reject').addEventListener('click', () => { dialog.close(); setSensitive(false); });
+  dialog.addEventListener('cancel', () => setSensitive(false));
+
+  // -- export ------------------------------------------------------------------
+  function selectionFields() {
+    const fields = {};
+    const cut = !allChosen('agents');
+    LISTS.forEach(list => {
+      // Every item chosen means "all" (omitted). Databases are named explicitly in a cut:
+      // there the default leaves the global kinds out.
+      if (allChosen(list) && !(list === 'databases' && cut)) return;
+      fields[list] = [...state.chosen[list]].sort();
+    });
+    fields.config = $('#opt-config').checked;
+    if ($('#opt-workspace').value) fields.workspace = $('#opt-workspace').value;
+    fields.include_caches = $('#opt-caches').checked;
+    return fields;
+  }
+
+  $('#create').addEventListener('click', async () => {
+    const body = selectionFields();
+    if ($('#opt-sensitive').checked) {
+      const pw = $('#pw1').value;
+      if (pw.length < 8) { msg('err', 'La contraseña debe tener al menos 8 caracteres.'); return; }
+      if (pw !== $('#pw2').value) { msg('err', 'Las contraseñas no coinciden.'); return; }
+      body.password = pw;
+    }
+    $('#create').disabled = true;
+    try {
+      const job = await api('/admin/backup/exports', { method: 'POST', body: JSON.stringify(body) });
+      msg('ok', `Copia ${job.id} en marcha. Aparece abajo cuando termine.`);
+      setSensitive(false);
+      await loadJobs();
+    } catch (e) {
+      msg('err', 'No se creó la copia.\n' + e.message);
+    } finally {
+      delete body.password;
+      $('#create').disabled = false;
+    }
+  });
+
+  // -- jobs ----------------------------------------------------------------------
+  function contents(sel) {
+    if (!sel) return '';
+    const list = (v) => v === 'all' ? 'todos' : (v.length ? v.join(', ') : 'ninguno');
+    const parts = sel.scope === 'full' ? ['copia completa'] : [`agentes: ${list(sel.agents)}`];
+    if (sel.sensitive) parts.push('con datos sensibles');
+    if (sel.caches) parts.push('con cachés');
+    return parts.join(' · ');
+  }
+
+  function renderJobs() {
+    const rows = state.jobs.map(j => {
+      const details = [];
+      if (j.error) details.push(`<div class="msg err" style="margin:4px 0">${esc(j.error)}</div>`);
+      if (j.note) details.push(`<div class="muted">${esc(j.note)}</div>`);
+      const extra = [...(j.warnings || []).map(w => 'Aviso: ' + w), ...(j.omissions || []).map(o => `No incluido: ${o.what} (${o.reason})`)];
+      if (extra.length) details.push(`<details><summary>${extra.length} detalle(s)</summary><ul>${extra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`);
+      const actions = [];
+      if (j.available) actions.push(`<button data-download="${esc(j.id)}">Descargar</button>`);
+      if (j.state === 'queued' || j.state === 'running') actions.push(`<button class="danger" data-cancel="${esc(j.id)}">Cancelar</button>`);
+      return `<tr><td>${esc(when(j.created_at))}<br><span class="muted">${esc(j.id)}</span></td>`
+        + `<td><span class="badge ${esc(j.state)}">${esc(STATES[j.state] || j.state)}</span></td>`
+        + `<td>${esc(contents(j.selection))}${details.join('')}</td>`
+        + `<td>${j.size_human ? esc(j.size_human) : '—'}</td>`
+        + `<td>${j.available ? esc(when(j.expires_at)) : '—'}</td>`
+        + `<td><div class="row-actions">${actions.join('')}</div></td></tr>`;
+    }).join('');
+    $('#jobs').innerHTML = rows;
+    $('#no-jobs').hidden = !!state.jobs.length;
+  }
+
+  async function loadJobs() {
+    clearTimeout(state.poll);
+    try {
+      state.jobs = (await tool({ operation: 'status' })).jobs || [];
+      renderJobs();
+    } catch (e) { msg('err', 'No pude leer las copias.\n' + e.message); return; }
+    // Short polling only while something runs: the job API has no push.
+    if (state.jobs.some(j => j.state === 'queued' || j.state === 'running')) state.poll = setTimeout(loadJobs, 2000);
+  }
+
+  $('#jobs').addEventListener('click', async (e) => {
+    const down = e.target.closest('[data-download]');
+    const cancel = e.target.closest('[data-cancel]');
+    if (cancel) {
+      try { await tool({ operation: 'cancel', job_id: cancel.dataset.cancel }); await loadJobs(); }
+      catch (err) { msg('err', err.message); }
+    }
+    if (down) await download(down.dataset.download, down);
+  });
+
+  // The key goes in a header, never in the URL: a link cannot send it, so fetch the file.
+  async function download(id, button) {
+    button.disabled = true; const label = button.textContent; button.textContent = 'Descargando…';
+    try {
+      const r = await fetch(`/admin/backup/exports/${encodeURIComponent(id)}/download`, { headers: authHeaders() });
+      if (!r.ok) {
+        let d = null; try { d = (await r.json()).detail; } catch (_) {}
+        throw new Error(typeof d === 'string' ? d : `HTTP ${r.status}`);
+      }
+      const name = /filename="?([^";]+)"?/.exec(r.headers.get('content-disposition') || '');
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = name ? name[1] : 'inaki-backup.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      msg('err', 'No se pudo descargar.\n' + err.message);
+      await loadJobs();
+    } finally { button.disabled = false; button.textContent = label; }
+  }
+
+  // -- start -------------------------------------------------------------------
+  async function init() {
+    msg('', '');
+    try {
+      const agents = await api('/admin/config/agents');
+      state.agent = (agents.agents || [])[0] || null;
+      if (!state.agent) { msg('err', 'No hay agentes principales: la tool backup vive en ellos.'); return; }
+      state.catalog = await tool({ operation: 'catalog' });
+    } catch (e) { msg('err', e.message); return; }
+    const c = state.catalog;
+    LISTS.forEach(l => state.chosen[l] = new Set());
+    $('#preset-agent').innerHTML = c.agents.map(a => `<option value="${esc(a.id)}">${esc(a.id)}</option>`).join('');
+    $('#config-size').textContent = human(c.config_size);
+    $('#caches-size').textContent = human(c.caches_size);
+    $('#workspace-size').textContent = human(c.workspaces.reduce((a, w) => a + w.size, 0));
+    $('#retention').textContent = c.retention_days > 0
+      ? `— cada copia se borra a los ${c.retention_days} días, en la siguiente exportación`
+      : '— se conservan hasta que las borres';
+    $('#new-panel').hidden = false; $('#jobs-panel').hidden = false;
+    preset('full');
+    if (c.warnings && c.warnings.length) msg('warn', c.warnings.join('\n'));
+    await loadJobs();
+  }
+  $('#refresh').addEventListener('click', init);
+  init();
+})();
+</script>
+</body>
+</html>

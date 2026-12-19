@@ -135,3 +135,27 @@ async def test_every_endpoint_requires_the_admin_key(backup: FakeBackup) -> None
 async def test_without_the_service_the_endpoints_answer_503() -> None:
     async with _client(None) as client:
         assert (await client.post("/admin/backup/exports", headers=KEY)).status_code == 503
+
+
+async def test_the_page_is_served_without_the_key_and_uses_only_existing_surfaces(
+    backup: FakeBackup,
+) -> None:
+    async with _client(backup) as client:
+        response = await client.get("/admin/backup/ui")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    page = response.text
+    for surface in ("/admin/tool/invoke", "/admin/backup/exports", "/admin/config/agents"):
+        assert surface in page
+
+
+def test_the_page_keeps_the_password_out_of_storage_and_urls() -> None:
+    from importlib import resources
+
+    page = resources.files("inaki.channels.rest").joinpath("static/backup.html").read_text()
+    # The only thing it stores is the admin key, as the config page does.
+    assert page.count("localStorage.setItem(") == 1
+    assert "localStorage.setItem('inaki.adminKey'" in page
+    # The download sends the key in a header: no key or password in a query string.
+    assert "?key=" not in page and "password=" not in page
+    assert "headers: authHeaders()" in page

@@ -85,7 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
-| [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
+| [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app (con `agentes=todos\|a,b`); `listeners.gateway.max_agent_file_mb` pasa de 50 a 150 MB por defecto; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
 | [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
 | [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
 | [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
@@ -198,6 +198,12 @@ pantalla no tuvo interruptor de cachés: en la copia de un agente solo habrían 
 interruptor pasó a "Incluir datos regenerables", con un texto que dijo qué contenía.
 `arquitectura.md` dejó de decir que el panel de slash no se replicaba: el gateway ya lo
 tenía.
+
+*Ampliado después (2026-12-19):* `/backup export` aceptó `agentes=todos|a,b`; sin esa
+palabra siguió copiando el agente de la sesión. El default de
+`listeners.gateway.max_agent_file_mb` pasó de 50 a 150 MB, para que una copia de varios
+agentes cupiera en la app. Una instalación que tenía el 50 escrito en su `global.yaml`
+conservó su valor.
 
 ### `backup-send`
 

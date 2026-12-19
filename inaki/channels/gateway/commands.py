@@ -17,7 +17,8 @@ El rol lo comprueba ESTE módulo: los comandos llaman a las tools sin pasar por 
 del kernel, que es quien hace cumplir ``requires_operator`` en un turno.
 
 ``/backup`` es el atajo de la tool ``backup`` para la pantalla de exportar de la app: copia
-el agente de la sesión con las partes que nombra y la entrega en la misma sesión.
+los agentes elegidos (por defecto, el de la sesión) con las partes que nombra y la entrega
+en la misma sesión.
 """
 
 from __future__ import annotations
@@ -70,8 +71,8 @@ _HELP_OPERATOR = (
     "/scheduler enable <id> — Habilitar una tarea\n"
     "/scheduler disable <id> — Deshabilitar una tarea\n"
     "/scheduler run <id> — Disparar una tarea AHORA (no toca su agenda)\n"
-    "/backup export [subagentes] [extensiones] [datos] [config] [workspace] — Copia de este "
-    "agente, entregada aquí\n"
+    "/backup export [agentes=todos|a,b] [subagentes] [extensiones] [datos] [config] "
+    "[workspace] — Copia de agentes (por defecto, este), entregada aquí\n"
     "/backup send <id> — Recibir aquí una copia ya hecha\n"
     "/reload — Reiniciar el daemon (cierra y vuelve a levantar todos los canales)\n"
     "/help — Este mensaje"
@@ -88,28 +89,37 @@ _SCHEDULER_USAGE = (
 
 _BACKUP_USAGE = (
     "Uso:\n"
-    "/backup export [subagentes] [extensiones] [datos] [config] [workspace]\n"
+    "/backup export [agentes=todos|a,b] [subagentes] [extensiones] [datos] [config] "
+    "[workspace]\n"
     "/backup send <id>\n"
-    "Cada palabra incluye esa parte; la que falta, no viaja."
+    "Sin agentes=, se copia el agente de esta sesión. Cada palabra incluye esa parte; la "
+    "que falta, no viaja."
 )
 _BACKUP_PARTS = frozenset({"subagentes", "extensiones", "datos", "config", "workspace"})
+_AGENTS_PREFIX = "agentes="
+_ALL_AGENTS = "todos"
 
 
-def backup_fields(agent_id: str, parts: frozenset[str]) -> dict[str, object]:
-    """La selección de ``/backup export``: ESTE agente y lo que nombran ``parts``.
+def backup_fields(agents: list[str] | None, parts: frozenset[str]) -> dict[str, object]:
+    """La selección de ``/backup export``: ``agents`` (``None``: todos) y lo que nombran
+    ``parts``.
 
-    ``subagentes`` y ``extensiones`` son los que el agente usa (``"needed"``, resuelto por
-    el servicio); ``datos`` son sus bases con el recorte por defecto (sin el campo);
-    ``workspace``, solo los ficheros que cita. Las cachés nunca: en la copia de un agente
-    solo sumarían lo que es de todos (índices de conocimiento, el modelo).
+    ``subagentes`` y ``extensiones`` son los que los agentes usan (``"needed"``, resuelto
+    por el servicio); ``datos`` son sus bases con el recorte por defecto (sin el campo);
+    ``workspace``, entero con todos los agentes y, si no, solo los ficheros que citan. Las
+    cachés nunca: no caben en la app (el modelo solo pesa cientos de MB) y en una copia de
+    algunos agentes solo sumarían lo que es de todos.
     """
     fields: dict[str, object] = {
-        "agents": [agent_id],
         "sub_agents": "needed" if "subagentes" in parts else [],
         "extensions": "needed" if "extensiones" in parts else [],
         "config": "config" in parts,
-        "workspace": "referenced" if "workspace" in parts else "none",
+        "workspace": ("all" if agents is None else "referenced")
+        if "workspace" in parts
+        else "none",
     }
+    if agents is not None:
+        fields = {"agents": agents, **fields}
     if "datos" not in parts:
         fields["databases"] = []
     return fields
@@ -260,13 +270,22 @@ class SlashCommands:
             return "La tool backup no está disponible en este proceso."
         sub = args[0].lower() if args else ""
         if sub == "export":
-            words = [w.lower() for w in args[1:]]
+            lists = [w for w in args[1:] if w.lower().startswith(_AGENTS_PREFIX)]
+            words = [w.lower() for w in args[1:] if w not in lists]
             unknown = [w for w in words if w not in _BACKUP_PARTS]
             if unknown:
                 return f"Opción desconocida: {', '.join(unknown)}.\n{_BACKUP_USAGE}"
+            agents: list[str] | None = [session.agent_id]
+            if lists:
+                names = lists[0][len(_AGENTS_PREFIX) :].split(",")
+                if len(lists) > 1 or not all(names):
+                    return f"Lista de agentes inválida: {' '.join(lists)}.\n{_BACKUP_USAGE}"
+                # Los nombres no se pasan a minúsculas: son carpetas. Uno que no existe lo
+                # rechaza el servicio, con su nombre.
+                agents = None if names == [_ALL_AGENTS] else names
             kwargs: dict[str, object] = {
                 "operation": "export",
-                **backup_fields(session.agent_id, frozenset(words)),
+                **backup_fields(agents, frozenset(words)),
                 "send": True,
             }
         elif sub == "send" and len(args) == 2:

@@ -69,10 +69,13 @@ class GatewayListenerConfig(_ConfigBaseModel):
     documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a
     cada petición. Debe ser mayor que 0."""
 
-    max_agent_file_mb: int = Field(default=50, gt=0)
+    max_agent_file_mb: int = Field(default=150, gt=0)
     """Tamaño máximo, en MB, de un fichero que el agente entrega a la app con las tools
-    ``send_file`` (cada fichero de un álbum cuenta por separado) y ``send_artifact`` (el
-    ``.iart`` ya empaquetado). Pasado el tope la tool
+    ``send_file`` (cada fichero de un álbum cuenta por separado), ``send_artifact`` (el
+    ``.iart`` ya empaquetado) y ``backup`` (el ZIP de una copia). No es el tope de 100 MB
+    de Cloudflare: ese rige para cada petición (las subidas, ``max_upload_mb``) y la app
+    recibe estos ficheros descargándolos. Cada entrega se copia al almacén del gateway,
+    así que ocupa su tamaño en disco otra vez. Pasado el tope la tool
     falla sin entregar nada y el error nombra el límite. Solo rige para el gateway:
     Telegram tiene sus propios límites. Debe ser mayor que 0."""
 

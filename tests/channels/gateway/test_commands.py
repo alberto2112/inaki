@@ -280,6 +280,42 @@ async def test_operator_backup_still_running_says_how_to_get_it(env: Env, tools:
     assert tools.calls[-1] == {"tool": "backup", "operation": "send", "job_id": "bk-000000000002"}
 
 
+async def test_operator_backup_of_every_agent(env: Env, tools: FakeTools) -> None:
+    await _send(env, "/backup export agentes=todos subagentes datos workspace")
+    assert tools.calls[-1] == {
+        "tool": "backup",
+        "operation": "export",
+        "sub_agents": "needed",
+        "extensions": [],
+        "config": False,
+        "workspace": "all",
+        "send": True,
+    }
+
+
+async def test_operator_backup_of_chosen_agents(env: Env, tools: FakeTools) -> None:
+    await _send(env, "/backup export agentes=dev,Ana datos")
+    call = tools.calls[-1]
+    assert call["agents"] == ["dev", "Ana"]  # names keep their case, in order
+    assert call["workspace"] == "none" and "databases" not in call
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/backup export agentes=",
+        "/backup export agentes=dev,",
+        "/backup export agentes=a agentes=b",
+    ],
+)
+async def test_operator_backup_rejects_a_bad_agent_list(
+    env: Env, tools: FakeTools, text: str
+) -> None:
+    _, reply = await _send(env, text)
+    assert reply.startswith("Lista de agentes inválida")
+    assert tools.calls == []
+
+
 async def test_operator_backup_errors_and_usage(env: Env, tools: FakeTools) -> None:
     tools.backup_error = "'x.zip' supera el límite de 50 MB. No se envió nada."
     assert (await _send(env, "/backup export datos"))[1] == tools.backup_error

@@ -1,14 +1,17 @@
 """Tools proxy de dispositivo: ``notify``, ``get_location``, ``send_sms`` y ``find_contact``.
 
 Cada una manda la llamada al teléfono del usuario del turno a través de la
-``DeviceHub`` del canal y devuelve lo que el teléfono contestó. El usuario sale
+``DeviceHub`` del canal y devuelve lo que el teléfono contestó. Cada instancia es de UN
+agente (``agent``) y la llamada solo llega a un teléfono que otorgó esa tool a ese agente
+(``not_granted`` si no), venga el turno del canal que venga: gateway, Telegram, scheduler
+o CLI. Un subagente delegado llama con sus propias tools, o sea como él mismo. El usuario sale
 de la identidad del turno (``("user", <usuario_id>)``): un turno sin usuario vinculado (un
 grupo, el scheduler) no tiene teléfono al que llamar y recibe ``device_unavailable``.
 
 Con ``owner`` la llamada va al teléfono de OTRO usuario, resuelto por nombre (sin
 mayúsculas ni tildes) o por id en el directorio de usuarios. Solo un operador puede
 hacerlo (``not_operator``), y la central solo llega a un teléfono que comparte sus tools
-(``not_shared``). Un ``owner`` que es el propio usuario es la llamada de siempre.
+(``not_shared``) las tools de ese agente. Un ``owner`` que es el propio usuario es la llamada de siempre.
 
 La central es del canal global (pasada 5 del ensamblado); las tools son por agente
 (pasada 3), así que la resuelven por enlace tardío (``get_central``).
@@ -22,9 +25,11 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from inaki.channels.gateway.devices import (
+    ERROR_NOT_GRANTED,
     ERROR_NOT_SHARED,
     ERROR_UNAVAILABLE,
     ERROR_TIMEOUT,
+    AgentRef,
     DeviceHub,
     DeviceResponse,
     Requester,
@@ -46,20 +51,27 @@ _OWNER_SCHEMA = {
     "description": (
         "Name (or user id) of ANOTHER user whose phone to use. Omit it for the phone of the "
         "user in this conversation. Only operators may use it, and only if that user shares "
-        "their device tools."
+        "their device tools with this agent."
     ),
 }
 
 _OWNER_ERRORS = (
     "When 'owner' is used: not_operator (only operators can reach another user's phone; "
     "explain that, do not guess other causes), not_shared (that user does not share their "
-    "device tools), unknown_owner, ambiguous_owner (several users match: ask which one and "
+    "device tools with this agent), unknown_owner, ambiguous_owner (several users match: ask which one and "
     "call again with the id listed)."
+)
+
+_GRANT_ERRORS = (
+    "device_unavailable (no phone of the user is connected), not_granted (the phone does "
+    "not let you, this agent, use this tool: only the user can enable it for you in the "
+    "Inaki app; do not retry)"
 )
 
 _NON_RETRYABLE = frozenset(
     {
         ERROR_UNAVAILABLE,
+        ERROR_NOT_GRANTED,
         ERROR_NOT_SHARED,
         ERROR_NOT_OPERATOR,
         ERROR_UNKNOWN_OWNER,
@@ -104,7 +116,9 @@ class _DeviceTool(ITool):
         get_central: Callable[[], DeviceHub | None],
         get_turn_scope: Callable[[], TurnScope | None],
         get_directory: Callable[[], UserDirectory | None] | None = None,
+        agent: AgentRef,
     ) -> None:
+        self._agent = agent
         self._get_central = get_central
         self._get_turn_scope = get_turn_scope
         self._get_directory = get_directory or (lambda: None)
@@ -186,9 +200,11 @@ class _DeviceTool(ITool):
         else:
             owner_user, requester = user, None
         if requester is None:
-            response = await central.call_device(owner_user, self.name, args)
+            response = await central.call_device(owner_user, self._agent, self.name, args)
         else:
-            response = await central.call_device(owner_user, self.name, args, requester=requester)
+            response = await central.call_device(
+                owner_user, self._agent, self.name, args, requester=requester
+            )
         if not response.ok:
             return self._failure(response)
         return ToolResult(
@@ -228,8 +244,7 @@ class NotifyTool(_DeviceTool):
     description = (
         "Show a notification on the user's phone (the Inaki Android app). Use it when the user "
         'asks to be notified or reminded on their phone. Returns {"shown": true} on success. '
-        "Errors: device_unavailable (no phone connected with this tool enabled), "
-        "device_timeout, tool_disabled, permission_denied."
+        "Errors: " + _GRANT_ERRORS + ", device_timeout, tool_disabled, permission_denied."
         " " + _OWNER_ERRORS
     )
     routing_keywords = (
@@ -258,8 +273,8 @@ class GetLocationTool(_DeviceTool):
     description = (
         "Get the current location of the user's phone (the Inaki Android app). Returns "
         '{"lat", "lon", "accuracy_m", "time"} with time in ISO-8601 UTC. Errors: '
-        "device_unavailable (no phone connected with this tool enabled), device_timeout, "
-        "tool_disabled, permission_denied, location_unavailable."
+        + _GRANT_ERRORS
+        + ", device_timeout, tool_disabled, permission_denied, location_unavailable."
         " " + _OWNER_ERRORS
     )
     routing_keywords = (
@@ -280,7 +295,7 @@ class SendSmsTool(_DeviceTool):
         f"recipients (1 to {MAX_SMS_RECIPIENTS} phone numbers). The phone applies its own "
         "policy: it may ask the user to confirm, and may refuse numbers that are not in the "
         'contacts. Returns {"results": [{"to", "status"}]} with status sent, failed or '
-        "not_in_contacts per recipient. Errors: device_unavailable, device_timeout, "
+        "not_in_contacts per recipient. Errors: " + _GRANT_ERRORS + ", device_timeout, "
         "tool_disabled, permission_denied, invalid_args, rejected_by_user (the user said no), "
         "confirmation_timeout (the user did not answer the confirmation in time; nothing was "
         "sent and it is not a refusal: ask the user before trying again). Never resend after "
@@ -335,7 +350,7 @@ class FindContactTool(_DeviceTool):
         'app). Returns {"contacts": [{"name", "numbers"}]} with at most 10 contacts that have '
         "a phone number; an empty list when nothing matches. Use it to get the number before "
         "send_sms when the user gives a name. If several contacts or numbers match, ask the "
-        "user which one before sending anything. Errors: device_unavailable, device_timeout, "
+        "user which one before sending anything. Errors: " + _GRANT_ERRORS + ", device_timeout, "
         "tool_disabled, permission_denied, invalid_args."
         " " + _OWNER_ERRORS
     )
@@ -370,8 +385,14 @@ def build_device_tools(
     get_central: Callable[[], DeviceHub | None],
     get_turn_scope: Callable[[], TurnScope | None],
     get_directory: Callable[[], UserDirectory | None] | None = None,
+    agent: AgentRef,
 ) -> list[ITool]:
     return [
-        cls(get_central=get_central, get_turn_scope=get_turn_scope, get_directory=get_directory)
+        cls(
+            get_central=get_central,
+            get_turn_scope=get_turn_scope,
+            get_directory=get_directory,
+            agent=agent,
+        )
         for cls in (NotifyTool, GetLocationTool, SendSmsTool, FindContactTool)
     ]

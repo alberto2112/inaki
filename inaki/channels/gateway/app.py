@@ -313,5 +313,5 @@ def create_app(
     register_ephemeral_routes(
         app, authenticated=authenticated, ephemerals=ephemerals, max_upload_mb=max_upload_mb
     )
-    register_device_routes(app, authenticated=authenticated, central=devices)
+    register_device_routes(app, authenticated=authenticated, central=devices, agents=agents)
     return app

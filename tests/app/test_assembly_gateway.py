@@ -118,6 +118,40 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
     assert channel.devices.in_flight() == 0
 
 
+async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) -> None:
+    """Cada agente registra SUS tools de dispositivo: la llamada lleva su id y nombre, que es
+    con lo que la central busca lo que el teléfono le otorgó a él."""
+    from inaki.channels.gateway.devices import AgentRef, DeviceResponse
+    from inaki.shared.channel_context import (
+        TurnScope,
+        reset_current_turn_scope,
+        set_current_turn_scope,
+    )
+    from inaki.shared.identity import USER_CHANNEL, IdentityScope
+    from tests.app.conftest import agent_cfg
+    from tests.app.test_assembly_generic_channels import _assemble
+
+    h = _assemble(
+        home, agent_cfg("a2", channels={"gateway": {}}), agent_cfg("a3", channels={"gateway": {}})
+    )
+    channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
+    seen: list[AgentRef] = []
+
+    async def spy(user_id: str, agent: AgentRef, tool: str, args: dict, **_: object):
+        seen.append(agent)
+        return DeviceResponse.failure("not_granted")
+
+    channel.devices.call_device = spy  # type: ignore[method-assign]
+    token = set_current_turn_scope(TurnScope("telegram", "1", IdentityScope(USER_CHANNEL, "marta")))
+    try:
+        for agent_id in ("a2", "a3"):
+            await h.agents[agent_id].tools.execute("get_location")
+    finally:
+        reset_current_turn_scope(token)
+
+    assert seen == [AgentRef(id=a, name=h.agents[a].agent_config.name) for a in ("a2", "a3")]
+
+
 def test_instructions_per_session_registered_only_in_whoever_declares_channel(
     home, fake_edges
 ) -> None:

@@ -1,16 +1,20 @@
-"""Central de tools de dispositivo: qué anuncia cada teléfono y las llamadas en vuelo.
+"""Central de tools de dispositivo: qué otorga cada teléfono a cada agente y las llamadas
+en vuelo.
 
-La app anuncia su conjunto COMPLETO de tools habilitadas (``PUT /v1/device/tools``) y el
-servidor lo guarda por ``device_id``, pisando lo anterior. Cuando el agente llama una tool
-de dispositivo, la central elige el destino (el dispositivo del usuario con la tool
-anunciada y flujo SSE abierto que se conectó más recientemente), le manda un
-``device.tool_call`` SOLO a él y espera su respuesta (``POST /v1/device/tool-calls/{id}``)
-hasta el timeout de la tool.
+La app otorga cada tool a UN agente (``PUT /v1/device/agent-tools``): manda su conjunto
+COMPLETO por agente y el servidor lo guarda por ``(device_id, agent_id)``, pisando todo lo
+anterior de ese dispositivo. Cuando un agente llama una tool de dispositivo, la central
+elige el destino (el dispositivo del usuario que otorgó esa tool A ESE AGENTE, con flujo
+SSE abierto, conectado más recientemente), le manda un ``device.tool_call`` SOLO a él y
+espera su respuesta (``POST /v1/device/tool-calls/{id}``) hasta el timeout de la tool. Sin
+destino, la llamada no sale: ``not_granted`` si algún dispositivo del usuario está
+conectado pero ninguno la otorgó a ese agente, ``device_unavailable`` si no hay ninguno.
 
-Un dispositivo puede COMPARTIR sus tools con los operadores (``shared_with_operators`` en
-el anuncio). Una llamada pedida por otro usuario (``solicitante``) solo llega a un
-dispositivo que comparte, y el evento lleva ``requested_by`` para que el teléfono muestre
-quién la pidió. Quién puede pedirla (solo operadores) lo decide la tool, no la central.
+Un dispositivo puede COMPARTIR con los operadores las tools que otorgó a un agente
+(``shared_with_operators`` de ese agente en el anuncio). Una llamada pedida por otro
+usuario (``solicitante``) solo llega a un dispositivo que la otorgó a ese agente Y la
+comparte, y el evento lleva ``requested_by`` para que el teléfono muestre quién la pidió.
+Quién puede pedirla (solo operadores) lo decide la tool, no la central.
 
 Lo anunciado vive en memoria: la app lo reenvía en cada (re)conexión del SSE, y sin flujo
 abierto un dispositivo nunca es destino. Las políticas (solo contactos, confirmación) las
@@ -23,7 +27,7 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -46,6 +50,34 @@ CALL_EVENT = "device.tool_call"
 ERROR_UNAVAILABLE = "device_unavailable"
 ERROR_TIMEOUT = "device_timeout"
 ERROR_NOT_SHARED = "not_shared"
+ERROR_NOT_GRANTED = "not_granted"
+
+
+@dataclass(frozen=True)
+class AgentRef:
+    """El agente que pide la llamada: viaja en el evento para que el teléfono aplique los
+    permisos de ESE agente y muestre quién la pide."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class AgentGrant:
+    """Lo que un dispositivo otorga a un agente: las tools y si las comparte con los
+    operadores."""
+
+    tools: frozenset[str]
+    shared: bool = False
+
+
+@dataclass(frozen=True)
+class Announcement:
+    """Lo que quedó de un anuncio: lo aceptado por agente (sin los agentes que se quedaron
+    sin ninguna tool) y las tools desconocidas que se ignoraron, por agente."""
+
+    accepted: dict[str, AgentGrant]
+    ignored_tools: dict[str, list[str]]
 
 
 @dataclass(frozen=True)
@@ -104,44 +136,58 @@ class DeviceHub:
         self._hub = hub
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._timeouts = dict(timeouts or TIMEOUTS_SECONDS)
-        self._announced: dict[str, frozenset[str]] = {}
-        self._shared: set[str] = set()
+        self._grants: dict[str, dict[str, AgentGrant]] = {}
         self._calls: dict[str, _Call] = {}
 
     # --- anuncio ------------------------------------------------------------------
 
-    def announce(self, device_id: str, tools: Iterable[str], *, shared: bool = False) -> list[str]:
-        """Guarda el conjunto habilitado del dispositivo y si lo comparte (pisa lo anterior).
+    def announce(self, device_id: str, agents: Mapping[str, AgentGrant]) -> Announcement:
+        """Guarda lo que el dispositivo otorga a cada agente, pisando TODO lo anterior.
 
-        Devuelve los nombres aceptados, ordenados; los desconocidos se ignoran.
+        Las tools desconocidas se ignoran; un agente que se queda sin ninguna no se guarda.
+        Qué agentes puede otorgar el usuario lo filtra la ruta, antes de llegar acá.
         """
-        accepted = sorted({t for t in tools if t in self._timeouts})
-        self._announced[device_id] = frozenset(accepted)
-        if shared:
-            self._shared.add(device_id)
-        else:
-            self._shared.discard(device_id)
+        accepted: dict[str, AgentGrant] = {}
+        ignored: dict[str, list[str]] = {}
+        for agent_id, grant in agents.items():
+            known = frozenset(t for t in grant.tools if t in self._timeouts)
+            unknown = sorted(set(grant.tools) - known)
+            if unknown:
+                ignored[agent_id] = unknown
+            if known:
+                accepted[agent_id] = AgentGrant(known, grant.shared)
+        self._grants[device_id] = accepted
         logger.info(
-            "Gateway: el dispositivo %s anunció %d tools (compartidas: %s).",
+            "Gateway: el dispositivo %s otorgó tools a %d agentes (%s).",
             device_id,
             len(accepted),
-            "sí" if shared else "no",
+            ", ".join(
+                f"{a}: {len(g.tools)}{' compartidas' if g.shared else ''}"
+                for a, g in sorted(accepted.items())
+            )
+            or "ninguno",
         )
-        return accepted
+        return Announcement(accepted, ignored)
 
-    def shared(self, device_id: str) -> bool:
-        return device_id in self._shared
+    def clear(self, device_id: str) -> None:
+        """Borra todo lo que el dispositivo otorgó (el anuncio plano retirado lo usa)."""
+        self._grants.pop(device_id, None)
 
-    def announced(self, device_id: str) -> frozenset[str]:
-        return self._announced.get(device_id, frozenset())
+    def granted(self, device_id: str, agent_id: str) -> frozenset[str]:
+        grant = self._grants.get(device_id, {}).get(agent_id)
+        return grant.tools if grant else frozenset()
 
-    def target(self, user_id: str, tool: str, *, shared: bool = False) -> str | None:
-        """El dispositivo del usuario con ``tool`` anunciada y flujo abierto más reciente.
+    def shared(self, device_id: str, agent_id: str) -> bool:
+        grant = self._grants.get(device_id, {}).get(agent_id)
+        return grant.shared if grant else False
 
-        Con ``compartido`` solo cuenta un dispositivo que comparte sus tools.
-        """
+    def target(self, user_id: str, agent_id: str, tool: str, *, shared: bool = False) -> str | None:
+        """El dispositivo del usuario con flujo abierto más reciente que otorgó ``tool`` a
+        ``agent_id``. Con ``shared`` solo cuenta uno que además la comparte."""
         for device_id in self._hub.connected_devices(user_id):
-            if tool in self.announced(device_id) and (not shared or self.shared(device_id)):
+            if tool in self.granted(device_id, agent_id) and (
+                not shared or self.shared(device_id, agent_id)
+            ):
                 return device_id
         return None
 
@@ -150,38 +196,29 @@ class DeviceHub:
     async def call_device(
         self,
         user_id: str,
+        agent: AgentRef,
         tool: str,
         args: dict[str, Any],
         *,
         requester: Requester | None = None,
     ) -> DeviceResponse:
-        """Manda la llamada al dispositivo destino y espera su respuesta o el timeout.
+        """Manda la llamada de ``agent`` al dispositivo destino y espera su respuesta o el
+        timeout.
 
-        ``solicitante`` marca una llamada pedida por otro usuario: solo llega a un
-        dispositivo que comparte, y el evento lleva ``requested_by``.
+        ``requester`` marca una llamada pedida por otro usuario: solo llega a un
+        dispositivo que comparte las tools de ese agente, y el evento lleva
+        ``requested_by``.
         """
         if tool not in self._timeouts:
             raise ValueError(f"Tool de dispositivo desconocida: {tool!r}")
-        device_id = self.target(user_id, tool, shared=requester is not None)
+        device_id = self.target(user_id, agent.id, tool, shared=requester is not None)
         if device_id is None:
-            if requester is not None and self.target(user_id, tool) is not None:
-                return DeviceResponse.failure(
-                    ERROR_NOT_SHARED,
-                    f"This user's phone has '{tool}' enabled but does not share its device "
-                    "tools with operators. Only the owner can turn sharing on in the app.",
-                )
-            if requester is not None:
-                return DeviceResponse.failure(
-                    ERROR_UNAVAILABLE,
-                    f"No phone of this user is connected with '{tool}' enabled right now.",
-                )
-            return DeviceResponse.failure(
-                ERROR_UNAVAILABLE,
-                f"No connected phone of this user has '{tool}' enabled. This is about the "
-                "phone of the user in this conversation; to reach another user's phone pass "
-                "'owner' (operators only, and only if that user shares their device tools).",
-            )
-        event: dict[str, Any] = {"tool": tool, "args": args}
+            return self._no_target(user_id, agent, tool, requester)
+        event: dict[str, Any] = {
+            "tool": tool,
+            "args": args,
+            "agent": {"id": agent.id, "name": agent.name},
+        }
         if requester is not None:
             event["requested_by"] = {"id": requester.id, "name": requester.name}
         wait = self._timeouts[tool]
@@ -195,7 +232,7 @@ class DeviceHub:
                 user_id,
                 device_id,
                 CALL_EVENT,
-                {"call_id": call_id, **event, "expira": _iso(expires)},
+                {"call_id": call_id, **event, "expires_at": _iso(expires)},
             )
             if not delivered:
                 # El flujo se cerró entre elegir el destino y publicar.
@@ -223,11 +260,42 @@ class DeviceHub:
             return response
         finally:
             # Sin respuesta (timeout, cancelación): se olvida y una respuesta tardía es 404.
-            # Con respuesta: queda hasta ``expira`` para contestar 409 a un duplicado.
+            # Con respuesta: queda hasta ``expires_at`` para contestar 409 a un duplicado.
             if not future.done():
                 future.cancel()
                 self._calls.pop(call_id, None)
             self._purge()
+
+    def _no_target(
+        self, user_id: str, agent: AgentRef, tool: str, requester: Requester | None
+    ) -> DeviceResponse:
+        """Por qué no hay destino: sin compartir, sin otorgar o sin teléfono conectado."""
+        if requester is not None and self.target(user_id, agent.id, tool) is not None:
+            return DeviceResponse.failure(
+                ERROR_NOT_SHARED,
+                f"This user's phone lets the agent '{agent.name}' use '{tool}' but does not "
+                "share it with operators. Only the owner can turn sharing on for this agent "
+                "in the app.",
+            )
+        if self._hub.connected_devices(user_id):
+            whose = "This user's phone" if requester is not None else "The user's phone"
+            return DeviceResponse.failure(
+                ERROR_NOT_GRANTED,
+                f"{whose} is connected but does not let the agent '{agent.name}' use "
+                f"'{tool}'. Only the owner of the phone can enable it for this agent in the "
+                "Inaki app; do not retry.",
+            )
+        if requester is not None:
+            return DeviceResponse.failure(
+                ERROR_UNAVAILABLE, "No phone of this user is connected right now."
+            )
+        return DeviceResponse.failure(
+            ERROR_UNAVAILABLE,
+            "No phone of this user is connected right now. This is about the phone of the "
+            "user in this conversation; to reach another user's phone pass 'owner' "
+            "(operators only, and only if that user shares their device tools with this "
+            "agent).",
+        )
 
     def resolver(self, device_id: str, call_id: str, response: DeviceResponse) -> None:
         """Entrega la respuesta del dispositivo a la llamada que la espera."""

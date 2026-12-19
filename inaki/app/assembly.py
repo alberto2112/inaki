@@ -989,7 +989,11 @@ def _wire_gateway(
 
     b.outbounds.register(build_gateway_outbound(_channel, history=b.history, agent_id=b.cfg.id))
     for tool in build_gateway_device_tools(
-        _channel, turn_context.get_turn_scope, directory=harness.identity.store
+        _channel,
+        turn_context.get_turn_scope,
+        directory=harness.identity.store,
+        agent_id=b.cfg.id,
+        agent_name=b.cfg.name,
     ):
         b.tools.register(tool)
 

@@ -1,13 +1,17 @@
 # Copias de seguridad (`inaki backup`)
 
-`inaki backup export` empaqueta los datos de la instancia en un ZIP. Por ahora exporta la
-instancia **completa** y **sin credenciales**. La importación todavía no existe: el formato
-ya trae lo que necesita para restaurar una copia y para añadir agentes a otra instalación
-(nota `backup-export` en [`migraciones.md`](migraciones.md)).
+`inaki backup export` empaqueta los datos de la instancia en un ZIP: entera o la parte que
+elijas, sin credenciales salvo que pidas el nivel sensible, que las cifra con una
+contraseña. La importación todavía no existe: el formato ya trae lo que necesita para
+restaurar una copia y para añadir agentes a otra instalación (notas `backup-export` y
+`backup-selective` en [`migraciones.md`](migraciones.md)).
 
 ```bash
+inaki backup inspect                   # qué hay: tamaños, filas por agente, dependencias
 inaki backup export                    # → <home>/backups/inaki-backup-<host>-<fecha>.zip
+inaki backup export --agent bot        # un agente con sus datos (ver "Exportar una parte")
 inaki backup export --include-caches   # también las cachés reconstruibles
+inaki backup export --include-sensitive  # también las credenciales, cifradas
 inaki backup export -o /media/usb      # otra carpeta de salida
 ```
 
@@ -16,6 +20,101 @@ la copia arrastraría los backups anteriores. El export se niega con un mensaje.
 
 Funciona con el daemon corriendo o parado. Antes de empaquetar valida la config con el
 mismo loader del arranque: una instancia que no arranca no se exporta.
+
+## Qué hay en la instancia (`inaki backup inspect`)
+
+Antes de elegir, `inaki backup inspect` lista lo que se puede exportar: agentes con el
+tamaño de su carpeta y sus filas de historial y recuerdos, subagentes, bases de datos,
+extensiones compartidas y workspaces, más el tamaño de la configuración y de las cachés.
+Por cada agente sugiere lo que probablemente necesita, con el motivo:
+
+- los subagentes de `delegation.allowed_targets` (todos si la lista está vacía) y los de
+  `memories.consolidation.agent_id` / `memories.reconciliation.agent_id`;
+- la base `identity` si el agente tiene carpetas `people/<usuario>` o conversaciones con
+  usuarios vinculados.
+
+No sugiere extensiones: saber qué extensión provee una tool obliga a ejecutar su
+`manifest.py`, y el catálogo no ejecuta código de usuario. `--json` da la misma información
+para una interfaz. Es de solo lectura: abre las bases en modo `ro` y no escribe nada.
+
+## Exportar una parte
+
+Cada selector empieza en "todo"; nombrarlo recorta.
+
+| Flag | Qué elige |
+|---|---|
+| `--agent ID` (repetible) / `--no-agents` | Agentes principales. Con un subconjunto, **cada base compartida se recorta a sus filas** |
+| `--sub-agent ID` / `--no-sub-agents` | Subagentes (solo su carpeta: no tienen filas propias) |
+| `--no-config` | Deja fuera `config/global.yaml` y los ficheros que traen los `@include(...)` (cada agente lleva su `config.yaml`) |
+| `--db KIND` / `--no-dbs` | Bases: `memories`, `history`, `identity`, `scheduler`, `gateway`, `faces`, `telegram_files` |
+| `--workspace all\|referenced\|none` | El workspace entero, solo los ficheros que mencionan las filas exportadas, o nada |
+| `--ext NOMBRE` / `--no-ext` | Extensiones compartidas (las privadas viajan con su agente) |
+
+Un nombre que no existe aborta con la lista de los que hay; un subagente pasado como
+`--agent` (o al revés) también. Sin `--agent`, nada se recorta: los otros selectores solo
+dejan fuera carpetas, ficheros o bases enteras. Nombrar con `--agent` a todos los agentes
+principales es lo mismo que no nombrar ninguno: copia completa, sin recorte. Una base que
+la selección deja fuera figura en `omitted` como `no elegida`, y nunca entra a la copia (ni
+siquiera a `secrets.enc`).
+
+Con `--agent`, el recorte sigue estas reglas (cada módulo dueño de una base las declara
+junto a su DDL, en un `DatabaseSpec` de `inaki/shared/backup_spec.py`):
+
+- **Historial y recuerdos**: las filas de los agentes elegidos. Los recuerdos sin agente y
+  los borrados no viajan. El índice vectorial se reconstruye con los recuerdos que quedan:
+  ningún vector de otro agente queda en el fichero.
+- **Identidad**: solo los usuarios que nombran los datos de los agentes elegidos (sus
+  conversaciones, sus recuerdos, sus sesiones del gateway, sus carpetas `people/` y el
+  `channels.cli.user`). Su acceso se acota a los agentes elegidos: un usuario con acceso a
+  todos pasa a la lista explícita, para que la copia no otorgue acceso a agentes que no
+  trae. Los vínculos del gateway no viajan (sus dispositivos tampoco). Con el nivel sensible,
+  solo viajan los tokens de registro de los usuarios que viajan.
+- **Gateway**: las sesiones de los agentes elegidos con sus ficheros, instrucciones y
+  marcas de no leído.
+- **Scheduler**: una tarea pertenece al agente que la EJECUTA (`agent_id` del payload, o
+  quien la creó si no lo tiene). Las que creó un agente elegido (o el CLI) y no ejecuta
+  ninguno de los elegidos salen listadas como `otro agente`.
+- **Caras** (`faces`): no tienen columna de agente, así que viajan enteras o no viajan. Con
+  `--agent` quedan fuera salvo que las pidas con `--db faces`, y entonces la copia avisa que
+  nombran a todas las personas que reconoce, de todos los agentes.
+- **Cachés compartidas** (la de embeddings y las miniaturas del gateway): no se pueden
+  recortar por agente, así que con `--agent` quedan fuera aunque pidas `--include-caches`;
+  el destino las reconstruye.
+- Lo que no viaja de una tabla que abarca a todos los agentes (eventos del gateway, tareas
+  builtin) no se cuenta en `omitted`: el número diría cuánto tienen los otros agentes.
+- Una tabla que el recorte no conoce (una versión vieja, una extensión) se borra de la copia
+  y queda en `omitted`; el contador de ids se ajusta a lo que queda.
+- Con `--no-agents`, las bases por agente quedan fuera con la nota "sin agentes elegidos".
+
+`--workspace referenced` (el default con `--agent`) copia entero el workspace propio de cada
+agente elegido (`workspace.path` en su `config.yaml`) y, del compartido, solo los ficheros
+que nombran las líneas de adjunto (`@photo at /ruta`, `@file … at /ruta`, `@analysis (for
+/ruta)`) de su historial y los ficheros de sus sesiones del gateway. Una ruta que sale del
+workspace, un enlace simbólico o una ruta a algo que nunca viaja se ignoran; los ficheros
+que el historial menciona pero ya no existen se cuentan en un aviso.
+
+## Datos sensibles (`--include-sensitive`)
+
+Apagado por defecto. Al pedirlo, el comando muestra qué entra y pide aceptarlo; rechazar
+equivale a no haberlo pedido (la copia sale sin ellos). Aceptado, pide una contraseña dos
+veces (mínimo 8 caracteres; `--password-file` para automatizar, `--yes` acepta la
+advertencia sin preguntar). Nunca hay un `--password`: quedaría en el historial del shell.
+
+Todo lo sensible va a `secrets.enc`, cifrado con una clave derivada de la contraseña
+(scrypt, n=2¹⁵, r=8, p=1, con sal aleatoria → Fernet). Dentro:
+
+- `config/secrets.json`: los valores `secret` de cada capa YAML, por ruta (`{"config/global.yaml":
+  {"providers.groq.api_key": "…"}}`);
+- `secret.key` y `config/tool_config.yaml` (el par: uno descifra al otro);
+- `gateway_tls/` (el certificado; reemplazarlo obliga a re-emparejar los dispositivos);
+- `data/<base>.sensitive.db`: las filas sensibles de cada base (tokens de registro,
+  dispositivos emparejados, tareas `shell_exec` y `webhook`), recortadas igual que el resto;
+- los ficheros sueltos de `data/` (estado de extensiones: sesiones, cookies).
+
+El resto del ZIP trae lo mismo que una copia sin el nivel sensible; solo cambia el
+manifest, que lleva
+`vault` (formato, parámetros de scrypt, sal y la lista de entradas, nunca un valor). Sin la
+contraseña, esos datos no se recuperan.
 
 ## Qué hay en el ZIP
 
@@ -54,7 +153,8 @@ destino.
 
   Lo borrado no sobrevive en páginas libres, porque la copia se vuelve a compactar.
   `secret.key`, `tool_config.yaml`, `gateway_tls/` y los ficheros sueltos de `data/`
-  (estado de extensiones) no viajan.
+  (estado de extensiones) no viajan en claro. Con `--include-sensitive`, todo esto viaja
+  cifrado en `secrets.enc` y nada de ello en el resto del ZIP.
 - **El historial puede contener credenciales.** Si alguien escribió una clave en un chat,
   esa clave viaja con el historial.
 - **Privacidad del fichero.** La carpeta de salida tiene permisos 0700 y el ZIP 0600.
@@ -73,8 +173,9 @@ destino.
 
 ## `@include` y workspaces
 
-- Solo se miran los ficheros que el arranque expande: `SOUL.md`, `channels/<tipo>.md` y los
-  `hot.md` de `people/` y `groups/`. Un `@include` en otro `.md` (un digest) no se expande
+- Solo se miran los ficheros que el arranque expande, y solo de los agentes principales (el
+  prompt de un subagente se usa tal cual): `SOUL.md`, `channels/<tipo>.md` y los `hot.md`
+  de `people/` y `groups/`. Un `@include` en otro `.md` (un digest) no se expande
   y no trae nada.
 - Un include solo trae ficheros del home que no son parte de la instancia (una carpeta tuya
   como `prompts/`). Un include que apunta a `config/`, `data/`, `secret.key` o cualquier
@@ -94,6 +195,9 @@ destino.
 - **Enlaces simbólicos.** No se siguen. Se saltan y el manifest los avisa.
 - **Estado de esta máquina.** El buffer de eventos del gateway (`eventos`, `meta`,
   `leidos`), `background_tasks.db` (delegaciones en curso) y `debug/`.
+- **Carpetas transitorias de los workspaces.** `gateway/efimeras/` (adjuntos de chat con
+  caducidad, de otros usuarios) y `dwss/` (carpetas de trabajo de delegaciones, que el
+  arranque barre).
 - **Restos de una exportación cortada.** La carpeta de staging (copias de las bases sin
   limpiar) y el ZIP temporal se borran al empezar la exportación siguiente del mismo home a
   esa carpeta. Sus nombres llevan una marca del home, así que dos instancias que copian a la
@@ -101,7 +205,9 @@ destino.
 - **Tareas builtin del scheduler.** El destino crea las suyas al arrancar.
 
 Lo que existe pero no viaja aparece en `manifest.json → omitted`, con el motivo
-(`sensible`, `nunca`, `transitorio`, `externo`, `caché`, `no reconocido`). Las carpetas del home que Inaki no
+(`sensible`, `nunca`, `transitorio`, `externo`, `caché`, `no reconocido`, `otro agente`,
+`sin agentes elegidos`, `no elegida`, `caché compartida`). Con el nivel sensible, lo que entró a `secrets.enc` ya no figura
+como omitido. Las carpetas del home que Inaki no
 usa (restos de versiones viejas) salen ahí como `no reconocido`.
 
 ## Cachés (`--include-caches`)
@@ -122,11 +228,12 @@ que re-indexar.
 |---|---|
 | `format_version` | Versión del formato. Una importación rechaza una versión más nueva que la suya |
 | `inaki_version`, `source` | Versión de Inaki, host, plataforma, Python y SQLite de origen |
-| `selection` | `scope` (`full`), `sensitive` (`false`), `caches` |
+| `selection` | `scope` (`full` o `partial`), `agents`, `sub_agents`, `extensions` (`all` o la lista), `config`, `databases`, `workspace`, `caches`, `sensitive` |
 | `roots` | Home, `data_dir`, workspaces, `ext_dirs` y fuentes de knowledge de origen: sirven para rebasear rutas absolutas al importar |
 | `databases` | Por base: tipo, ruta en el ZIP, ruta de origen y el DDL de cada tabla e índice (las bases no tienen versión de schema propia) |
 | `redacted` | Por capa YAML, las rutas de los secretos que se quitaron (nunca sus valores) |
 | `omitted`, `warnings` | Lo que no viajó y por qué; avisos (enlaces, includes fuera del home, dependencias de extensiones) |
 | `inventory` | Cada entrada del ZIP con tipo, tamaño y sha256 |
+| `vault` | Solo con el nivel sensible: formato, `kdf` y sus parámetros, sal y nombres de las entradas de `secrets.enc` |
 
 Las extensiones viajan **sin sus dependencias de Python**: hay que instalarlas en el destino.

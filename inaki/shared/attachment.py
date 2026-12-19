@@ -31,13 +31,32 @@ REFERENCIA al original por su path en vez de repetirlo::
 
 from __future__ import annotations
 
-from typing import Literal
+import re
+from typing import Literal, cast
 
 from pydantic import BaseModel
 
 #: Tipos atómicos de attachment. ``album`` NO es un tipo: es una agrupación
 #: (ver ``format_album``), igual que en ``telegram_file.py``.
 AttachmentType = Literal["photo", "audio", "video", "file"]
+
+_PENDING_SUFFIX = " — retrieve with download_from_telegram"
+_MIME = r"\((?P<mime>[^\s()]+/[^\s()]+)\)"
+# El name no puede empezar en el propio "(mime) at|pending": sin esta guarda, una
+# línea sin name ("@video (video/mp4) at /x") lee el mime como name.
+_PREFIX = (
+    r"^@(?P<type>photo|audio|video|file)"
+    r"(?: (?!\([^\s()]+/[^\s()]+\) (?:at /|pending))(?P<name>.+?))?"
+    r"(?: " + _MIME + r")?"
+)
+_HEADER_AT = re.compile(_PREFIX + r" at (?P<path>/.*)$")
+_HEADER_PENDING = re.compile(
+    _PREFIX + r" pending(?: \(id: (?P<ref>[^()]+)\))?" + re.escape(_PENDING_SUFFIX) + "$"
+)
+_HEADER_BARE = re.compile(
+    r"^@(?P<type>photo|audio|video|file) pending" + re.escape(_PENDING_SUFFIX) + "$"
+)
+_ANALYSIS_FOR = re.compile(r"^@analysis \(for (?P<path>/[^\n]*?)\): ")
 
 
 class IncomingAttachment(BaseModel, frozen=True):
@@ -155,3 +174,50 @@ def format_album(
     lines.extend(m.header_line() for m in members)
     lines.extend(_aux_lines(caption=caption))
     return "\n".join(lines)
+
+
+def parse_header_line(line: str) -> IncomingAttachment | None:
+    """Inversa de ``IncomingAttachment.header_line``: lee una línea principal.
+
+    Devuelve ``None`` si la línea no es una línea principal de la gramática
+    (texto libre, líneas auxiliares, encabezado de álbum, tipo desconocido o
+    path no absoluto). El round-trip ``parse_header_line(a.header_line()) == a``
+    vale mientras el ``name`` no contenga `` at /`` ni termine en ``(x/y)``:
+    la gramática no escapa, así que esos nombres son ambiguos por diseño y el
+    parser se queda con la primera lectura.
+    """
+    if match := _HEADER_AT.match(line):
+        return IncomingAttachment(
+            type=cast(AttachmentType, match["type"]),
+            name=match["name"],
+            mime=match["mime"],
+            path=match["path"],
+        )
+    if match := _HEADER_BARE.match(line):
+        return IncomingAttachment(type=cast(AttachmentType, match["type"]))
+    if match := _HEADER_PENDING.match(line):
+        return IncomingAttachment(
+            type=cast(AttachmentType, match["type"]),
+            name=match["name"],
+            mime=match["mime"],
+            file_ref=match["ref"],
+        )
+    return None
+
+
+def attachment_paths(text: str) -> list[str]:
+    """Paths locales que un bloque de historial referencia, en orden y sin repetir.
+
+    Lee las líneas principales (sueltas o dentro de un álbum) y las referencias
+    de un análisis tardío (``@analysis (for /abs/path): ...``). Un path en texto
+    libre no cuenta: solo lo que la gramática escribió.
+    """
+    found: list[str] = []
+    for line in text.splitlines():
+        attachment = parse_header_line(line)
+        path = attachment.path if attachment else None
+        if path is None and (match := _ANALYSIS_FOR.match(line)):
+            path = match["path"]
+        if path and path not in found:
+            found.append(path)
+    return found

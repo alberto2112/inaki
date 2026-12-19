@@ -61,3 +61,18 @@ def test_repeated_key_is_refused_without_quoting_any_value() -> None:
     summary = parse_error_summary(info.value)
     assert "repetida" in summary and "línea 4" in summary
     assert "gsk-" not in summary
+
+
+def test_redact_yaml_with_values_returns_nested_plain_values() -> None:
+    from inaki.backup.redaction import redact_yaml, redact_yaml_with_values
+
+    text = "a:\n  token: 'abc'\n  port: 5\n  keys:\n    - x\n    - y\nb: 1\n"
+
+    def secret(p: str) -> bool:
+        return p in {"a.token", "a.port", "a.keys"}
+
+    out, values = redact_yaml_with_values(text, secret)
+    assert values == {"a.token": "abc", "a.port": 5, "a.keys": ["x", "y"]}
+    assert type(values["a.token"]) is str and type(values["a.keys"]) is list
+    assert "abc" not in out and "b: 1" in out
+    assert redact_yaml(text, secret) == (out, ["a.token", "a.port", "a.keys"])

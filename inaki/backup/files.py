@@ -9,7 +9,7 @@ the instance (or at another agent's data), so it is skipped and reported.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 _SKIPPED_DIRS = frozenset({"__pycache__", ".git"})
@@ -86,3 +86,24 @@ def walk(
             if not path.is_file():
                 continue
             yield path, rel
+
+
+def under_any(path: Path, roots: Iterable[Path]) -> bool:
+    """``True`` if ``path`` is one of ``roots`` or lies below one.
+
+    Compared by FILE IDENTITY, not by spelling: on a case-insensitive filesystem (macOS)
+    ``Secret.key`` and ``CONFIG/`` open ``secret.key`` and ``config/``, and ``resolve()``
+    keeps the case as written. Neither an include nor a path read from a history row may get past
+    the rules by changing case.
+    """
+    existing = [r for r in roots if r.exists()]
+    for candidate in (path, *path.parents):
+        for root in existing:
+            if candidate == root:
+                return True
+            try:
+                if os.path.samefile(candidate, root):
+                    return True
+            except OSError:
+                continue
+    return False

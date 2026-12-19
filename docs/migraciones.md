@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-selective`](#backup-selective) | `inaki backup export` exporta una parte (`--agent`, `--sub-agent`, `--db`, `--workspace`, `--ext`, `--no-config`) recortando cada base compartida a los agentes elegidos, y con `--include-sensitive` cifra las credenciales en `secrets.enc`. Comando nuevo `inaki backup inspect`. El bloque `selection` del manifest gana campos; los workspaces dejan de llevar `gateway/efimeras/` y `dwss/` también en la copia completa (ver [`backup.md`](backup.md)) |
 | [`backup-export`](#backup-export) | Comando nuevo `inaki backup export`: la instancia entera en un ZIP sin credenciales, en `<home>/backups/` (ver [`backup.md`](backup.md)). Las tres bases sin clave propia toman su nombre de `inaki/app/instance_files.py` |
 | [`migraciones-retiradas`](#migraciones-retiradas) | Una instalación anterior a 2026-12-13 que no arrancó nunca con la versión que la migraba deja de convertirse sola: una clave vieja del YAML aborta como clave desconocida, una base en su sitio viejo se crea vacía y una base SQLite con el schema viejo falla al usarse. Antes, arrancar una vez con la versión anterior (commit `2441865`) |
 | [`busqueda-de-memoria-por-scope`](#busqueda-de-memoria-por-scope) | El agente deja de ver, en un grupo o con otra persona, los recuerdos de las demás conversaciones: la búsqueda de la tool `memory` y los recuerdos que entran solos al prompt se limitan al agente y a la conversación. El operador pide los de todas con `search_all`/`list_all`. `update`/`delete` rechazan ids de otro agente |
@@ -165,7 +166,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -177,6 +178,49 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-selective`
+
+*2026-12-19.* `inaki backup export` solo sabía copiar la instancia entera y sin
+credenciales. Para llevarse un agente suelto había que llevarse a todos: el historial, los
+recuerdos, la identidad y el scheduler son ficheros compartidos entre agentes (la columna
+`agent_id` los separa), y copiarlos enteros arrastraba las conversaciones de los demás. Y
+mudar la instancia obligaba a reescribir a mano cada credencial en el destino.
+
+**Cambio.**
+- Selectores nuevos en `inaki backup export` (`--agent`, `--sub-agent`, `--db`,
+  `--workspace all|referenced|none`, `--ext`, `--no-config` y sus `--no-*`). Con un
+  subconjunto de agentes, cada base compartida se RECORTÓ a sus filas.
+- El recorte quedó declarativo: cada módulo dueño escribió, junto a su DDL, un `DatabaseSpec`
+  (`inaki/shared/backup_spec.py`) con qué filas no viajan nunca, cuáles son sensibles,
+  cuáles son de un agente y qué se reescribe. Los scrubbers de `backup-export` pasaron a ser
+  specs con el mismo efecto. El motor (`inaki/backup/slicing.py`) copió cada base con
+  `VACUUM INTO`, calculó antes de cortar lo que una base necesitaba de otra (los usuarios que
+  nombran el historial, los recuerdos y el gateway) y reconstruyó los índices `vec0` con los
+  ids que quedaban: sus rowids internos no viajaron.
+- Una tarea del scheduler pasó a ser del agente que la ejecuta (`agent_id` del payload), no
+  de quien la creó. `faces` no tiene columna de agente: con `--agent` quedó fuera salvo
+  `--db faces`.
+- Los usuarios de identidad viajaron con su acceso acotado a los agentes elegidos: un acceso
+  a "todos" (`agentes` NULL) pasó a la lista explícita.
+- `--workspace referenced` leyó las rutas de las líneas de adjunto del historial con un
+  parser nuevo de la gramática (`parse_header_line` / `attachment_paths` en
+  `inaki/shared/attachment.py`).
+- `gateway/efimeras/` y `dwss/` dejaron de viajar dentro de un workspace en cualquier modo:
+  son adjuntos con caducidad de otros usuarios y carpetas que el arranque barre.
+- Una base que la selección dejaba fuera quedó en `omitted` como `no elegida` y siguió
+  protegida: ni el barrido de `data/` ni un workspace que contenía el home la empaquetaron
+  suelta. Las cachés compartidas (embeddings, miniaturas del gateway) no viajaron en un
+  recorte. Nombrar a todos los agentes principales con `--agent` fue una copia completa.
+- En un recorte, lo que no viajaba de una tabla de todos los agentes dejó de contarse en
+  `omitted`, y el nivel sensible solo llevó los tokens de los usuarios exportados.
+- `--include-sensitive` (advertencia a aceptar, contraseña dos veces o `--password-file`)
+  metió las credenciales en `secrets.enc`: scrypt → Fernet sobre un ZIP interno con los
+  valores `secret` de las capas YAML, `secret.key`, `tool_config.yaml`, `gateway_tls/`, las
+  filas sensibles de cada base y los ficheros sueltos de `data/` (`inaki/backup/vault.py`).
+- Comando nuevo `inaki backup inspect [--json]`: tamaños, filas por agente y dependencias
+  sugeridas con su motivo. No sugirió extensiones: averiguar qué extensión provee una tool
+  exige ejecutar su `manifest.py`.
 
 ### `backup-export`
 

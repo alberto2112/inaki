@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from inaki.shared.attachment import (
     IncomingAttachment,
+    attachment_paths,
     format_album,
     format_analysis_delta,
     format_attachment,
+    parse_header_line,
 )
 
 # ---------------------------------------------------------------------------
@@ -148,3 +150,69 @@ def test_analysis_delta_no_carries_caption():
 
     assert "@caption" not in block
     assert block.endswith("una terraza"), "el análisis se normaliza con strip()"
+
+
+# ---------------------------------------------------------------------------
+# parse_header_line / attachment_paths (lectura de la gramática)
+# ---------------------------------------------------------------------------
+
+
+_ROUND_TRIP = [
+    IncomingAttachment(type="photo", path="/ws/telegram/abc.jpg"),
+    IncomingAttachment(type="audio", name="voz.ogg", mime="audio/ogg", path="/ws/t/v.ogg"),
+    IncomingAttachment(
+        type="file", name="informe final.pdf", mime="application/pdf", path="/ws/g/a b.pdf"
+    ),
+    IncomingAttachment(type="video", mime="video/mp4", path="/ws/v.mp4"),
+    IncomingAttachment(type="file", name="notas.txt", path="/ws/notas.txt"),
+    IncomingAttachment(type="photo", file_ref="AgADxyz"),
+    IncomingAttachment(type="file", name="x.pdf", mime="application/pdf", file_ref="Q1"),
+    IncomingAttachment(type="photo"),
+]
+
+
+def test_parse_header_line_round_trips_every_shape():
+    for att in _ROUND_TRIP:
+        assert parse_header_line(att.header_line()) == att, att.header_line()
+
+
+def test_parse_header_line_rejects_other_lines():
+    for line in [
+        "hola",
+        "@caption: mirá esto at /tmp/x",
+        "@transcription: hola",
+        "@analysis (for /ws/a.jpg): se ve algo",
+        "@album (3 items):",
+        "@sticker at /ws/a.webp",
+        "@photo at relative/path.jpg",
+        "  @photo at /ws/a.jpg",
+    ]:
+        assert parse_header_line(line) is None, line
+
+
+def test_attachment_paths_finds_headers_album_members_and_analysis():
+    content = "\n".join(
+        [
+            "mirá estas",
+            format_album(
+                [
+                    IncomingAttachment(type="photo", path="/ws/1.jpg"),
+                    IncomingAttachment(type="photo", path="/ws/2.jpg"),
+                ],
+                caption="vacaciones",
+            ),
+            format_attachment(
+                IncomingAttachment(
+                    type="file", name="a.pdf", mime="application/pdf", path="/ws/a.pdf"
+                ),
+                analysis="un contrato",
+            ),
+            format_analysis_delta(IncomingAttachment(type="photo", path="/ws/3.jpg"), "Alberto"),
+            "@photo pending (id: Q) — retrieve with download_from_telegram",
+        ]
+    )
+    assert attachment_paths(content) == ["/ws/1.jpg", "/ws/2.jpg", "/ws/a.pdf", "/ws/3.jpg"]
+
+
+def test_attachment_paths_ignores_paths_in_free_text():
+    assert attachment_paths("el fichero está at /etc/passwd, @photo de ayer") == []

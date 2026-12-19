@@ -3,8 +3,8 @@
 The backup module never decides WHERE an instance keeps its data: the composition root
 reads the effective config and hands over an ``ExportPlan`` with absolute source paths and
 the path each one takes inside the ZIP (its ``arcname``). Table knowledge stays in the
-module that owns the table: a database arrives with an optional ``scrub`` callable written
-by that module.
+module that owns the table: a database arrives with an optional ``DatabaseSpec`` written
+by that module (``inaki.shared.backup_spec``) and the slicing engine applies it.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from inaki.backup.selection import Selection
+from inaki.shared.backup_spec import DatabaseSpec
 
 FORMAT_VERSION = 1
 """Version of the ZIP layout and ``manifest.json``. An importer refuses a newer one."""
@@ -37,14 +40,15 @@ class DatabaseSource:
             a kind when an agent isolates its data in its own file.
         path: Absolute path of the live database.
         arcname: Path inside the ZIP (``data/history.db``).
-        scrub: Optional cleanup applied to the snapshot before it is packed.
+        spec: How the module cuts this database (never/sensitive/per-agent rules); ``None``
+            packs the snapshot as is.
         tier: ``data`` (always) or ``cache`` (only with ``include_caches``).
     """
 
     kind: str
     path: Path
     arcname: str
-    scrub: Scrubber | None = None
+    spec: DatabaseSpec | None = None
     tier: str = "data"
 
 
@@ -83,6 +87,28 @@ class Omission:
 
 
 @dataclass(frozen=True)
+class SensitiveSource:
+    """A file or folder that only travels inside the encrypted vault (``secrets.enc``).
+
+    Without the sensitive tier it is reported as ``Omission(what, reason)``, exactly as a
+    plain omission; with it, its files go into the vault under ``arcname``.
+    """
+
+    what: str
+    reason: str
+    path: Path
+    arcname: str
+
+
+@dataclass(frozen=True)
+class ReferencedRoot:
+    """A workspace whose files travel only if a kept row names them (``referenced``)."""
+
+    label: str
+    root: Path
+
+
+@dataclass(frozen=True)
 class ExportPlan:
     """Everything one export packs, already resolved to absolute paths.
 
@@ -103,6 +129,22 @@ class ExportPlan:
     warnings: list[str] = field(default_factory=list)
     include_caches: bool = False
     protected: tuple[Path, ...] = ()
+    selection: Selection = field(default_factory=Selection)
+    """What the user chose. A subset of main agents makes the export cut every database."""
+    agents: tuple[str, ...] = ()
+    """The selected main agents, resolved (every one when the selection names none)."""
+    known_users: tuple[str, ...] = ()
+    """Identity users the plan already knows the selected agents name (``people/<slug>``,
+    ``channels.cli.user``); the databases' closures add the rest."""
+    referenced_roots: tuple[ReferencedRoot, ...] = ()
+    sensitive: tuple[SensitiveSource, ...] = ()
+    closure_sources: tuple[DatabaseSource, ...] = ()
+    """Every database with a spec that holds the selected agents' rows, exported or not:
+    a cut reads their closures (users, paths) before cutting any file."""
+
+    @property
+    def cutting(self) -> bool:
+        return self.selection.cuts_agents
 
 
 @dataclass(frozen=True)

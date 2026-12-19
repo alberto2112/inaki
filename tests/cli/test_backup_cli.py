@@ -266,7 +266,27 @@ def test_full_export_packs_what_travels_and_nothing_else(home: Path, tmp_path: P
 
     manifest = json.loads(contents["manifest.json"])
     assert manifest["format_version"] == FORMAT_VERSION
-    assert manifest["selection"] == {"scope": "full", "sensitive": False, "caches": False}
+    assert manifest["selection"] == {
+        "scope": "full",
+        "agents": "all",
+        "sub_agents": "all",
+        "config": True,
+        "databases": [
+            "faces",
+            "gateway",
+            "history",
+            "identity",
+            "memories",
+            "scheduler",
+            "telegram_files",
+        ],
+        "workspace": "all",
+        "extensions": "all",
+        "caches": False,
+        "sensitive": False,
+    }
+    assert "vault" not in manifest
+    assert "secrets.enc" not in contents
     assert manifest["roots"]["home"] == str(home.resolve())
     assert manifest["roots"]["workspaces"] == {
         "workspace": str((tmp_path / "ws").resolve()),

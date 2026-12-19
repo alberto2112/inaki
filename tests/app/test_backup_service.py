@@ -187,3 +187,70 @@ async def test_the_sender_refuses_without_a_live_conversation_or_over_the_limit(
     small, adapter = _sender(_CTX, limit=1024)
     assert "supera el límite" in (await small.send(zip_path, "c") or "")
     adapter.send.assert_not_awaited()
+
+
+# -- "needed": what the chosen agents use, resolved by the server -------------------
+
+
+@pytest.fixture
+def needy(home: Path, tmp_path: Path) -> BackupService:
+    (tmp_path / "ws").mkdir()
+    ext = tmp_path / "ext"
+    (ext / "clima").mkdir(parents=True)
+    (ext / "clima" / "manifest.py").write_text("TOOLS = []\n")
+    (ext / "otra").mkdir()
+    (ext / "otra" / "manifest.py").write_text("TOOLS = []\n")
+    (home / "config" / "global.yaml").write_text(
+        f"workspace:\n  path: {tmp_path / 'ws'}\napp:\n  ext_dirs: [{ext}]\n"
+    )
+    _agent(home, "main", "bot")
+    (home / "agents" / "main" / "bot" / "config.yaml").write_text(
+        "delegation:\n  enabled: true\n  allowed_targets: [helper]\ntools:\n  pinned: [forecast]\n"
+    )
+    _agent(home, "main", "dev")
+    _agent(home, "sub", "helper")
+    _agent(home, "sub", "spare")
+    ensure_user_config(home / "config", home / "agents")
+    global_cfg, raw = load_global_config(home / "config")
+    jobs = build_backup_jobs(home)
+    jobs.start()
+    return BackupService(
+        jobs,
+        home=home,
+        global_cfg=global_cfg,
+        registry=AgentRegistry(home / "agents", raw),
+        tool_owner={"forecast": "clima"},
+        retention_days=7,
+    )
+
+
+_LEAN = {"databases": [], "workspace": "none", "config": False}
+
+
+async def test_needed_takes_the_sub_agents_and_extensions_the_agents_use(
+    needy: BackupService,
+) -> None:
+    job = await needy.export(
+        {"agents": ["bot"], "sub_agents": "needed", "extensions": "needed", **_LEAN}
+    )
+    done = await _finished(needy, str(job["id"]))
+    assert done["state"] == "done", done
+    selection = done["selection"]
+    assert isinstance(selection, dict)
+    assert selection["sub_agents"] == ["helper"]
+    assert selection["extensions"] == ["clima"]
+
+
+async def test_needed_for_an_agent_that_uses_nothing_is_none(needy: BackupService) -> None:
+    job = await needy.export(
+        {"agents": ["dev"], "sub_agents": "needed", "extensions": "needed", **_LEAN}
+    )
+    selection = (await _finished(needy, str(job["id"])))["selection"]
+    assert isinstance(selection, dict)
+    assert selection["sub_agents"] == [] and selection["extensions"] == []
+
+
+async def test_only_lists_or_needed_are_accepted(needy: BackupService) -> None:
+    with pytest.raises(BackupError, match="needed"):
+        await needy.export({"agents": ["bot"], "sub_agents": "todos"})
+    assert needy.status() == {"jobs": []}

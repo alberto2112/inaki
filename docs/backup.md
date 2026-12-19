@@ -31,7 +31,10 @@ que comparten la lógica (`inaki/app/backup_service.py`):
   `inaki backup inspect`), `export`, `status`, `cancel` y `send`. La selección son los campos
   `agents`, `sub_agents`, `databases` y `extensions` (listas de nombres: vacía es ninguno,
   sin el campo son todos), `config`, `workspace` (`all`, `referenced`, `none`) e
-  `include_caches`. Los sub-agentes no la tienen.
+  `include_caches`. `sub_agents` y `extensions` aceptan además `"needed"`: los que usan los
+  agentes elegidos, con la misma regla que las sugerencias del catálogo (a quién delega, qué
+  sub-agente consolida o reconcilia sus recuerdos, qué extensión provee sus tools). Los
+  sub-agentes no la tienen.
 - **`POST /admin/backup/exports`** y **`GET /admin/backup/exports/{id}/download`**, para lo
   que una tool no puede llevar: la contraseña del nivel sensible y el ZIP. Ver
   [`admin-api.md`](admin-api.md#backup).
@@ -75,6 +78,8 @@ agente; en Telegram, el chat). `send` con un `job_id` entrega una copia ya hecha
 - Rige el tope de peso del canal (`listeners.gateway.max_agent_file_mb` en la app): una
   copia más grande no se envía, sigue en el servidor y se descarga desde la web.
 - Nunca con datos sensibles: la contraseña no pasa por la tool.
+- La pantalla de exportar de la app manda el slash `/backup export …` a la Bandeja del
+  agente: ver [`canal-gateway.md`](canal-gateway.md#comandos-slash).
 
 ## La pantalla web (`/admin/backup/ui`)
 

@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
 | [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
 | [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
 | [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
@@ -169,7 +170,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -181,6 +182,22 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-android`
+
+*2026-12-19.* La pantalla de exportar de la app (interruptores, sin catálogo) necesitaba una
+puerta determinista en el gateway, y "lo que el agente usa" solo se resolvía en el
+JavaScript de la web.
+
+**Cambio.** Nació el slash `/backup export [subagentes] [extensiones] [datos] [config]
+[workspace]` / `/backup send <id>` en el gateway, del operador: copió el agente de la sesión
+y entregó el ZIP en esa sesión (la app lo manda a la Bandeja). `sub_agents` y `extensions`
+aceptaron `"needed"`, que `BackupService` resolvió con las sugerencias del catálogo. La
+pantalla no tuvo interruptor de cachés: en la copia de un agente solo habrían sumado los
+índices de conocimiento y el modelo de embeddings, que son de todos. En la web, el mismo
+interruptor pasó a "Incluir datos regenerables", con un texto que dijo qué contenía.
+`arquitectura.md` dejó de decir que el panel de slash no se replicaba: el gateway ya lo
+tenía.
 
 ### `backup-send`
 

@@ -27,6 +27,10 @@ from inaki.shared.errors import BackupError
 from inaki.tools.builtin.file_delivery import DeliveryFailure, FileDelivery
 
 DOWNLOAD_PATH = "/admin/backup/exports/{job_id}/download"
+NEEDED = "needed"
+"""``sub_agents`` / ``extensions`` value: the ones the chosen agents use (the catalog's
+suggestions), resolved here so a client without the catalog can ask for them."""
+_NEEDED_CATEGORY = {"sub_agents": "sub_agent", "extensions": "extension"}
 
 
 class ChannelFileSender:
@@ -117,6 +121,7 @@ class BackupService:
         """
         if password is not None:
             validate_password(password)
+        fields = await self._resolve_needed(fields)
         selection = selection_from_fields(fields, sensitive=password is not None)
         plan = await asyncio.to_thread(
             build_export_plan,
@@ -128,6 +133,36 @@ class BackupService:
         )
         job = self._jobs.submit(plan, password=password, retention_days=self._retention_days)
         return self.describe(job)
+
+    async def _resolve_needed(self, fields: Mapping[str, object]) -> Mapping[str, object]:
+        """Replaces ``"needed"`` with the names the chosen agents' suggestions give: the
+        same rule the catalog shows (delegation targets, memory jobs, extensions of their
+        tools), so the web's presets and a client without the catalog agree."""
+        asked = [key for key in _NEEDED_CATEGORY if fields.get(key) == NEEDED]
+        if not asked:
+            return fields
+        catalog = await asyncio.to_thread(
+            build_catalog,
+            self._home,
+            self._global_cfg,
+            self._registry,
+            tool_owner=self._tool_owner,
+        )
+        chosen = fields.get("agents")
+        wanted = set(chosen) if isinstance(chosen, list) else None
+        resolved = dict(fields)
+        for key in asked:
+            category = _NEEDED_CATEGORY[key]
+            resolved[key] = sorted(
+                {
+                    suggestion.id
+                    for agent in catalog.agents
+                    if wanted is None or agent.id in wanted
+                    for suggestion in agent.suggests
+                    if suggestion.category == category
+                }
+            )
+        return resolved
 
     def status(self, job_id: str | None = None) -> dict[str, object]:
         if job_id is None:

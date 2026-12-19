@@ -37,6 +37,7 @@ _WHERE = (
     "La copia sigue en el servidor: descargala desde la web de administración (/admin/backup/ui)."
 )
 _NAME_LIST = {"type": "array", "items": {"type": "string"}}
+_NAME_LIST_OR_NEEDED = {"anyOf": [_NAME_LIST, {"type": "string", "enum": ["needed"]}]}
 _SELECTION_KEYS = (
     "agents",
     "sub_agents",
@@ -82,7 +83,7 @@ class BackupTool(ITool):
         "workspaces, sizes and suggested dependencies), 'export' (starts a background "
         "export and returns its job id at once; optional selection: 'agents', "
         "'sub_agents', 'databases', 'extensions' as lists of names — omitted means all, "
-        "empty means none —, 'config', 'workspace' ('all', 'referenced', 'none'), "
+        "empty means none; 'sub_agents' and 'extensions' also take 'needed' —, 'config', 'workspace' ('all', 'referenced', 'none'), "
         "'include_caches'; 'send': true waits for it and delivers the ZIP to this "
         "conversation), 'status' (one job with 'job_id', or the list), 'cancel' "
         "('job_id'), 'send' (deliver a finished job's ZIP to this conversation, "
@@ -109,9 +110,18 @@ class BackupTool(ITool):
                 "description": "'status' / 'cancel' / 'send': the job id.",
             },
             "agents": {**_NAME_LIST, "description": "Main agents to export."},
-            "sub_agents": {**_NAME_LIST, "description": "Sub-agents to export."},
+            "sub_agents": {
+                **_NAME_LIST_OR_NEEDED,
+                "description": "Sub-agents to export, or 'needed': the ones the chosen agents use.",
+            },
             "databases": {**_NAME_LIST, "description": "Database kinds to export."},
-            "extensions": {**_NAME_LIST, "description": "Shared extensions to export."},
+            "extensions": {
+                **_NAME_LIST_OR_NEEDED,
+                "description": (
+                    "Shared extensions to export, or 'needed': the ones whose tools the "
+                    "chosen agents use."
+                ),
+            },
             "config": {"type": "boolean", "description": "Include global.yaml (default true)."},
             "workspace": {"type": "string", "enum": ["all", "referenced", "none"]},
             "include_caches": {

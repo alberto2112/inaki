@@ -90,6 +90,14 @@ explícita del operador, con la capacidad ya disponible vía la tool `scheduler`
 una capacidad nueva NO: eso es la explosión N×M. Y NUNCA replicar estos slash en un canal
 nuevo — un Slack que nazca mañana hereda las TOOLS, no `/scheduler`.
 
+**El gateway (la app) tiene el mismo panel** (`channels/gateway/commands.py`): `/model`,
+`/effort`, `/temperature`, `/scheduler`, `/backup` y `/reload`, con las mismas reglas. La app es
+la otra puerta del operador, como Telegram, y una pantalla de la app que necesita CERTEZA
+(los interruptores de exportar) manda el slash como texto. Sigue rigiendo lo mismo: atajos
+de una tool que ya existe, nunca una capacidad nueva, y el rol lo comprueba el canal antes
+de invocar. `/backup` (2026-12-19, decisión explícita del operador) es el atajo de la tool
+`backup` (`export` con `send`) para la pantalla de exportar. → `backup-android`
+
 `/model`, `/effort` y `/temperature` (2026-10-18, decisión explícita del operador) son
 slash nuevos pero NO una capacidad nueva: son atajos de la tool `config` sobre
 `llm.model`, `llm.reasoning_effort` y `llm.temperature`. El bot recibe el `IToolExecutor`

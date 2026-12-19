@@ -184,10 +184,28 @@ los atajos de `config` se comparten con Telegram (`shared/config_shortcuts.py`).
 
 | Comando | Operador | Invitado |
 |---|---|---|
-| `/help` | lista los seis | lista `/model`, `/effort`, `/temperature`, `/help` |
+| `/help` | lista los siete | lista `/model`, `/effort`, `/temperature`, `/help` |
 | `/model [[provider] modelo]`, `/effort [nivel\|off]`, `/temperature [valor]` | ver (`config get`) o cambiar (`config set`, efímero) | solo ver; con argumentos, "Solo lectura" |
 | `/scheduler list\|show\|enable\|disable\|run [id]` | sí | "no está disponible para tu rol" |
+| `/backup export [subagentes] [extensiones] [datos] [config] [workspace]`, `/backup send <id>` | copia del agente de la sesión, entregada en esa misma sesión (atajo de la tool `backup`) | "no está disponible para tu rol" |
 | `/reload` | reinicia el daemon y descarta los cambios de runtime | "no está disponible para tu rol" |
+
+`/backup` es lo que manda la pantalla de exportar de la app, a la Bandeja del agente.
+`export` copia SOLO el agente de la sesión, y cada palabra incluye una parte; la que falta
+no viaja:
+
+- `subagentes` y `extensiones`: los que el agente usa (`"needed"`, que resuelve el
+  servidor con la misma regla que las sugerencias del catálogo);
+- `datos`: sus bases recortadas a sus filas (historial, recuerdos, tareas, ficheros de la
+  app, usuarios vinculados);
+- `config`: `global.yaml` sin credenciales;
+- `workspace`: solo los ficheros que el agente cita.
+
+No hay cachés: en la copia de un agente solo sumarían lo que es de todos. La tool espera la
+copia hasta un minuto dentro del mismo POST y entrega el ZIP en la sesión. Si sigue en curso,
+la respuesta dice cómo pedirla (`/backup send <id>`). Más grande que
+`listeners.gateway.max_agent_file_mb`, no se envía: se descarga desde la web de
+administración. → `backup-android`
 
 ## Entrega proactiva
 

@@ -1,6 +1,6 @@
 """Comandos slash del gateway: interceptados del texto del mensaje, sin turno ni LLM.
 
-Operador: ``/help`` ``/model`` ``/effort`` ``/temperature`` ``/scheduler`` ``/reload``.
+Operador: ``/help`` ``/model`` ``/effort`` ``/temperature`` ``/scheduler`` ``/backup`` ``/reload``.
 Invitado: solo lectura de ``/model`` ``/effort`` ``/temperature`` y un ``/help`` con esos tres.
 """
 
@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+
+import json
 
 import pytest
 
@@ -27,10 +29,23 @@ class FakeTools:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.contexts: list[Any] = []
+        self.backup: dict[str, Any] = {
+            "id": "bk-000000000001",
+            "state": "done",
+            "sent": True,
+            "size_human": "3.3 KB",
+        }
+        self.backup_error: str | None = None
 
     async def execute(self, tool_name: str, **kw: Any) -> ToolResult:
         self.calls.append({"tool": tool_name, **kw})
         self.contexts.append(current_channel_context())
+        if tool_name == "backup":
+            if self.backup_error:
+                return ToolResult(
+                    tool_name=tool_name, output="{}", success=False, error=self.backup_error
+                )
+            return ToolResult(tool_name=tool_name, output=json.dumps(self.backup), success=True)
         if kw["operation"] == "get":
             return ToolResult(tool_name=tool_name, output=f"{kw['path']}: actual", success=True)
         return ToolResult(
@@ -124,6 +139,7 @@ async def _send(e: Env, text: str, *, guest: bool = False) -> tuple[dict[str, An
         ("/model", ("model", [])),
         ("  /Model openai gpt-5 ", ("model", ["openai", "gpt-5"])),
         ("/scheduler run 3", ("scheduler", ["run", "3"])),
+        ("/backup export datos config", ("backup", ["export", "datos", "config"])),
         ("/foo bar", None),
         ("hola /model", None),
         ("/", None),
@@ -161,9 +177,9 @@ async def test_unknown_slash_goes_to_the_llm(env: Env) -> None:
 # --- operador ---------------------------------------------------------------------------
 
 
-async def test_operator_help_lists_all_six(env: Env) -> None:
+async def test_operator_help_lists_all_seven(env: Env) -> None:
     _, reply = await _send(env, "/help")
-    for name in ("/model", "/effort", "/temperature", "/scheduler", "/reload", "/help"):
+    for name in ("/model", "/effort", "/temperature", "/scheduler", "/backup", "/reload", "/help"):
         assert name in reply
 
 
@@ -211,6 +227,69 @@ async def test_operator_scheduler(env: Env, scheduler: FakeScheduler) -> None:
     assert (await _send(env, "/scheduler"))[1].startswith("Uso:")
 
 
+async def test_operator_backup_exports_this_agent_and_delivers_it_here(
+    env: Env, tools: FakeTools
+) -> None:
+    sid = await env.create_session()
+    r = await env.http.post(
+        f"/v1/sessions/{sid}/messages",
+        json={"texto": "/backup export subagentes extensiones datos config workspace"},
+        headers=env.headers,
+    )
+    assert r.json() == {"estado": "comando"}
+    assert tools.calls[-1] == {
+        "tool": "backup",
+        "operation": "export",
+        "agents": ["dev"],
+        "sub_agents": "needed",
+        "extensions": "needed",
+        "config": True,
+        "workspace": "referenced",
+        "send": True,
+    }
+    context = tools.contexts[-1]
+    assert (context.channel_type, context.user_id, context.chat_id) == ("gateway", "marta", sid)
+    assert context.reply_to == f"marta/{sid}"
+    stored = env.query(env.db_history, "SELECT role, content FROM history ORDER BY id")
+    assert stored[-1] == ("assistant", "Copia bk-000000000001 enviada (3.3 KB).")
+
+
+async def test_operator_backup_with_every_switch_off(env: Env, tools: FakeTools) -> None:
+    await _send(env, "/backup export")
+    assert tools.calls[-1] == {
+        "tool": "backup",
+        "operation": "export",
+        "agents": ["dev"],
+        "sub_agents": [],
+        "extensions": [],
+        "databases": [],
+        "config": False,
+        "workspace": "none",
+        "send": True,
+    }
+
+
+async def test_operator_backup_still_running_says_how_to_get_it(env: Env, tools: FakeTools) -> None:
+    tools.backup = {"id": "bk-000000000002", "state": "running", "sent": False}
+    _, reply = await _send(env, "/backup export datos")
+    assert reply == (
+        "La copia bk-000000000002 sigue en curso. Cuando termine, mandá "
+        "/backup send bk-000000000002 para recibirla aquí."
+    )
+    _, reply = await _send(env, "/backup send bk-000000000002")
+    assert tools.calls[-1] == {"tool": "backup", "operation": "send", "job_id": "bk-000000000002"}
+
+
+async def test_operator_backup_errors_and_usage(env: Env, tools: FakeTools) -> None:
+    tools.backup_error = "'x.zip' supera el límite de 50 MB. No se envió nada."
+    assert (await _send(env, "/backup export datos"))[1] == tools.backup_error
+    calls = len(tools.calls)
+    assert (await _send(env, "/backup export fotos"))[1].startswith("Opción desconocida: fotos.")
+    assert (await _send(env, "/backup"))[1].startswith("Uso:")
+    assert (await _send(env, "/backup send"))[1].startswith("Uso:")
+    assert len(tools.calls) == calls
+
+
 async def test_operator_reload(env: Env, reloader: FakeReloader) -> None:
     _, reply = await _send(env, "/reload")
     assert reloader.calls == 1
@@ -227,6 +306,7 @@ async def test_guest_help_lists_only_the_three(env: Env) -> None:
     for name in ("/model", "/effort", "/temperature", "/help"):
         assert name in reply
     assert "/scheduler" not in reply
+    assert "/backup" not in reply
     assert "/reload" not in reply
 
 
@@ -244,13 +324,14 @@ async def test_guest_cannot_set(env: Env, tools: FakeTools, command: str) -> Non
     assert tools.calls == []
 
 
-@pytest.mark.parametrize("command", ["/reload", "/scheduler list"])
+@pytest.mark.parametrize("command", ["/reload", "/scheduler list", "/backup export datos"])
 async def test_guest_operator_only(
-    env: Env, reloader: FakeReloader, scheduler: FakeScheduler, command: str
+    env: Env, reloader: FakeReloader, scheduler: FakeScheduler, tools: FakeTools, command: str
 ) -> None:
     _, reply = await _send(env, command, guest=True)
     assert reply == f"{command.split()[0]} no está disponible para tu rol."
     assert reloader.calls == 0
+    assert tools.calls == []
 
 
 async def test_drain_waits_for_a_command_reply(env: Env) -> None:

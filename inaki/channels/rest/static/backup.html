@@ -102,7 +102,8 @@
           <option value="none">nada</option>
         </select>
       </label>
-      <label class="switch"><input type="checkbox" id="opt-caches"> <span>Incluir cachés (índices y embeddings; se pueden reconstruir) <span class="size" id="caches-size"></span></span></label>
+      <label class="switch"><input type="checkbox" id="opt-caches"> <span>Incluir datos regenerables <span class="size" id="caches-size"></span>
+        <span class="hint" style="margin-left:0">El modelo de embeddings, los índices de conocimiento, la caché de embeddings y las miniaturas. No hacen falta: el destino los vuelve a crear, pero tarda (descarga el modelo y reindexa). En la copia de algunos agentes, la caché y las miniaturas no viajan porque son de todos.</span></span></label>
       <label class="switch"><input type="checkbox" id="opt-sensitive"> <span><strong>Incluir datos sensibles</strong> <span class="muted">(credenciales, cifradas con una contraseña)</span></span></label>
       <div class="sensitive" id="sensitive-box" hidden>
         <span>Las credenciales viajan cifradas en <code>secrets.enc</code>. Si olvidás la contraseña, no se pueden recuperar.</span>

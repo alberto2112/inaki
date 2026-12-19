@@ -1,5 +1,6 @@
 """Comandos slash del gateway (``/help``, ``/model``, ``/effort``, ``/temperature``,
-``/scheduler``, ``/reload``): el panel de Telegram, escrito en el texto del mensaje.
+``/scheduler``, ``/backup``, ``/reload``): el panel de Telegram, escrito en el texto del
+mensaje.
 
 Deterministas, sin LLM: el mensaje que empieza por un comando conocido no llega al agente;
 su respuesta queda en la sesión como un mensaje del asistente. Un ``/algo`` que no es un
@@ -11,10 +12,17 @@ Quién puede cada uno lo decide el rol del usuario autenticado:
   con ellos (``config set``, efímero: se pierde con ``/reload``);
 - invitado: solo lectura de ``/model`` ``/effort`` ``/temperature``, y un ``/help`` que
   lista solo esos tres.
+
+El rol lo comprueba ESTE módulo: los comandos llaman a las tools sin pasar por el tool loop
+del kernel, que es quien hace cumplir ``requires_operator`` en un turno.
+
+``/backup`` es el atajo de la tool ``backup`` para la pantalla de exportar de la app: copia
+el agente de la sesión con las partes que nombra y la entrega en la misma sesión.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -40,7 +48,7 @@ _SHORTCUTS: dict[str, ConfigShortcut] = {
     "effort": EFFORT,
     "temperature": TEMPERATURE,
 }
-_OPERATOR_ONLY = frozenset({"scheduler", "reload"})
+_OPERATOR_ONLY = frozenset({"scheduler", "backup", "reload"})
 COMMANDS = frozenset({"help", *_SHORTCUTS, *_OPERATOR_ONLY})
 """Los nombres que el gateway intercepta; cualquier otro ``/xxx`` va al LLM."""
 
@@ -62,6 +70,9 @@ _HELP_OPERATOR = (
     "/scheduler enable <id> — Habilitar una tarea\n"
     "/scheduler disable <id> — Deshabilitar una tarea\n"
     "/scheduler run <id> — Disparar una tarea AHORA (no toca su agenda)\n"
+    "/backup export [subagentes] [extensiones] [datos] [config] [workspace] — Copia de este "
+    "agente, entregada aquí\n"
+    "/backup send <id> — Recibir aquí una copia ya hecha\n"
     "/reload — Reiniciar el daemon (cierra y vuelve a levantar todos los canales)\n"
     "/help — Este mensaje"
 )
@@ -73,6 +84,35 @@ _SCHEDULER_USAGE = (
     "/scheduler disable <id>\n"
     "/scheduler run <id>"
 )
+
+
+_BACKUP_USAGE = (
+    "Uso:\n"
+    "/backup export [subagentes] [extensiones] [datos] [config] [workspace]\n"
+    "/backup send <id>\n"
+    "Cada palabra incluye esa parte; la que falta, no viaja."
+)
+_BACKUP_PARTS = frozenset({"subagentes", "extensiones", "datos", "config", "workspace"})
+
+
+def backup_fields(agent_id: str, parts: frozenset[str]) -> dict[str, object]:
+    """La selección de ``/backup export``: ESTE agente y lo que nombran ``parts``.
+
+    ``subagentes`` y ``extensiones`` son los que el agente usa (``"needed"``, resuelto por
+    el servicio); ``datos`` son sus bases con el recorte por defecto (sin el campo);
+    ``workspace``, solo los ficheros que cita. Las cachés nunca: en la copia de un agente
+    solo sumarían lo que es de todos (índices de conocimiento, el modelo).
+    """
+    fields: dict[str, object] = {
+        "agents": [agent_id],
+        "sub_agents": "needed" if "subagentes" in parts else [],
+        "extensions": "needed" if "extensiones" in parts else [],
+        "config": "config" in parts,
+        "workspace": "referenced" if "workspace" in parts else "none",
+    }
+    if "datos" not in parts:
+        fields["databases"] = []
+    return fields
 
 
 class Reloader(Protocol):
@@ -122,6 +162,8 @@ class SlashCommands:
             )
         if command.name == "scheduler":
             return await self._scheduler(agent, command.args)
+        if command.name == "backup":
+            return await self._backup(user, session, agent, command.args)
         return self._reload(user)
 
     async def _config(
@@ -207,6 +249,56 @@ class SlashCommands:
         except Exception as exc:
             logger.exception("Error en /scheduler %s %s", sub, task_id)
             return f"Error: {exc}"
+
+    async def _backup(
+        self, user: ResolvedUser, session: Session, agent: ReachableAgent, args: list[str]
+    ) -> str:
+        """``/backup export [partes]`` / ``/backup send <id>``: la tool ``backup`` con
+        ``send``, con el ``ChannelContext`` de ESTA sesión, para que el ZIP llegue aquí."""
+        tools = agent.tools
+        if tools is None:
+            return "La tool backup no está disponible en este proceso."
+        sub = args[0].lower() if args else ""
+        if sub == "export":
+            words = [w.lower() for w in args[1:]]
+            unknown = [w for w in words if w not in _BACKUP_PARTS]
+            if unknown:
+                return f"Opción desconocida: {', '.join(unknown)}.\n{_BACKUP_USAGE}"
+            kwargs: dict[str, object] = {
+                "operation": "export",
+                **backup_fields(session.agent_id, frozenset(words)),
+                "send": True,
+            }
+        elif sub == "send" and len(args) == 2:
+            kwargs = {"operation": "send", "job_id": args[1]}
+        else:
+            return _BACKUP_USAGE
+        token = set_current_channel_context(
+            ChannelContext(
+                channel_type=CHANNEL,
+                user_id=user.user_id,
+                chat_id=session.session_id,
+                reply_to=f"{user.user_id}/{session.session_id}",
+            )
+        )
+        try:
+            result = await tools.execute("backup", **kwargs)
+        finally:
+            reset_current_channel_context(token)
+        logger.info(
+            "/backup %s vía gateway",
+            sub,
+            extra={"agent_id": session.agent_id, "user_id": user.user_id, "ok": result.success},
+        )
+        if not result.success:
+            return result.error or "La copia falló."
+        job = json.loads(result.output)
+        if job.get("sent"):
+            return f"Copia {job['id']} enviada ({job.get('size_human', '?')})."
+        return (
+            f"La copia {job['id']} sigue en curso. Cuando termine, mandá "
+            f"/backup send {job['id']} para recibirla aquí."
+        )
 
     @staticmethod
     async def _run_task(agent: ReachableAgent, task_id: int) -> str:

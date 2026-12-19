@@ -130,8 +130,13 @@ def selection_from_fields(fields: Mapping[str, object], *, sensitive: bool = Fal
             names[key] = None
             continue
         if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+            needed = (
+                ', o "needed": los que usan los agentes elegidos'
+                if key in ("sub_agents", "extensions")
+                else ""
+            )
             raise BackupError(
-                f"'{key}' es una lista de nombres (vacía: ninguno; sin el campo: todos)."
+                f"'{key}' es una lista de nombres (vacía: ninguno; sin el campo: todos){needed}."
             )
         names[key] = frozenset(cast("list[str]", value))
     flags: dict[str, bool] = {}

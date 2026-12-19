@@ -236,3 +236,14 @@ async def test_a_send_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
     result = await tool.execute(operation="export", send="true")
     assert not result.success and "'send'" in (result.error or "")
     assert service.exported == [] and sender.sent == []
+
+
+async def test_needed_reaches_the_service_as_is() -> None:
+    tool, service = _tool()
+    result = await tool.execute(
+        operation="export", agents=["bot"], sub_agents="needed", extensions="needed"
+    )
+    assert result.success
+    assert service.exported == [{"agents": ["bot"], "sub_agents": "needed", "extensions": "needed"}]
+    schema = tool.parameters_schema["properties"]
+    assert {"type": "string", "enum": ["needed"]} in schema["sub_agents"]["anyOf"]

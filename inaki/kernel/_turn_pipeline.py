@@ -50,6 +50,22 @@ _INCLUDE_LINE_RE = re.compile(r"^\s*@include\((.+?)\)\s*$")
 _INCLUDE_TOKEN_RE = re.compile(r"@include\((.+?)\)")
 
 
+def resolve_include(raw_path: str, base_dir: str) -> Path:
+    """The file an ``@include(<raw_path>)`` reads: absolute as is, relative to ``base_dir``."""
+    raw_path = raw_path.strip()
+    return Path(raw_path) if raw_path.startswith("/") else Path(base_dir) / raw_path
+
+
+def include_targets(text: str, base_dir: str) -> list[Path]:
+    """The files the CLEAN ``@include`` lines of ``text`` would read (same rule as
+    ``expand_includes``; dirty tokens are never expanded, so they are not listed)."""
+    return [
+        resolve_include(match.group(1), base_dir)
+        for line in text.split("\n")
+        if (match := _INCLUDE_LINE_RE.match(line))
+    ]
+
+
 def expand_includes(text: str, base_dir: str) -> str:
     """Expande directivas ``@include(<archivo>)`` en ``text`` — un solo nivel.
 
@@ -83,7 +99,7 @@ def expand_includes(text: str, base_dir: str) -> str:
         clean = _INCLUDE_LINE_RE.match(line)
         if clean:
             raw_path = clean.group(1).strip()
-            resolved = Path(raw_path) if raw_path.startswith("/") else Path(base_dir) / raw_path
+            resolved = resolve_include(raw_path, base_dir)
             try:
                 # Verbatim y sin re-escanear: esto garantiza la profundidad 1.
                 out.append(resolved.read_text(encoding="utf-8"))

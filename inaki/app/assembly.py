@@ -52,7 +52,17 @@ from inaki.agents.wiring import (
     build_discovery_section,
     build_ephemeral_child,
 )
+from inaki.app.backup_service import BackupService, ChannelFileSender
 from inaki.app.extensions import register_extensions, verify_private_exts
+from inaki.backup.jobs import BackupJobs
+from inaki.backup.wiring import build_backup_tool
+from inaki.extensions.loader import extensions_in
+from inaki.app.instance_files import (
+    BACKGROUND_TASKS_DB,
+    FACES_DB,
+    TELEGRAM_FILES_DB,
+    data_db_path,
+)
 from inaki.app.reloader import DaemonReloader
 from inaki.app.runtime import AgentRuntime, HarnessRuntime
 from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
@@ -147,6 +157,7 @@ from inaki.shared.channel_context import (
 from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
+from inaki.tools.builtin.file_delivery import FileDelivery
 from inaki.tools.builtin.send_artifact import SendArtifactTool
 from inaki.tools.builtin.send_file import SendFileTool
 from inaki.tools.registry import ToolRegistry
@@ -304,8 +315,15 @@ def assemble(
     registry: AgentRegistry,
     config_dir: Path | None = None,
     overrides: RuntimeOverrides | None = None,
+    backup_jobs: BackupJobs | None = None,
 ) -> HarnessRuntime:
     """Construye el proceso entero a partir de la config validada. Ver el módulo.
+
+    ``backup_jobs`` son las exportaciones en segundo plano: estado del PROCESO como
+    ``overrides`` (las crea ``run_daemon_mode`` y sobreviven al reload, así una
+    exportación en curso no se corta). Con ellas, los agentes regulares reciben la tool
+    ``backup`` y el admin server los endpoints de descarga; sin ellas (``inaki chat``,
+    tests) no hay tool ``backup``: el CLI tiene ``inaki backup``.
 
     ``overrides`` es el store de ``config set`` (estado del PROCESO, no
     del runtime: lo crea ``run_daemon_mode`` y sobrevive al reload). Con store, los agentes
@@ -324,6 +342,22 @@ def assemble(
     )
     reloader = DaemonReloader(overrides)
     registries = _Registries()
+    # ``tool -> extensión compartida`` de las tools que de verdad se registraron: lo llena
+    # la pasada 1 y lo lee el catálogo del backup para sugerir extensiones.
+    tool_owner: dict[str, str] = {}
+    backup = (
+        BackupService(
+            backup_jobs,
+            home=get_inaki_home(),
+            global_cfg=global_config,
+            registry=registry,
+            tool_owner=tool_owner,
+            retention_days=global_config.backup.retention_days,
+        )
+        if backup_jobs is not None
+        else None
+    )
+    registered_owners: dict[str, str] = {}
 
     # 1. Por agente
     # Antes de construir: un choque de nombres entre extensiones aborta sin
@@ -350,6 +384,8 @@ def assemble(
                 overrides=overrides,
                 reloader=reloader,
                 with_config_set=not registry.is_sub_agent(agent_cfg.id),
+                backup=None if registry.is_sub_agent(agent_cfg.id) else backup,
+                tool_owner=registered_owners,
             )
             logger.info("Agente '%s' construido", agent_cfg.id)
         except Exception as exc:
@@ -358,6 +394,12 @@ def assemble(
                 f"El agente quedaría declarado pero inexistente. Detalle: {exc}"
             ) from exc
     registries.outbounds.update({aid: b.outbounds for aid, b in drafts.items()})
+    # Solo las compartidas: una extensión privada viaja con su agente, y ``--ext`` (o el
+    # campo ``extensions``) solo acepta las compartidas.
+    shared_exts = {
+        name for ext_dir in global_config.app.ext_dirs for name in extensions_in(Path(ext_dir))
+    }
+    tool_owner.update({t: e for t, e in registered_owners.items() if e in shared_exts})
 
     # 2. Harness
     harness = _build_harness(global_config, registry, drafts, registries)
@@ -405,6 +447,7 @@ def assemble(
         telegram_bots=registries.bots,
         identity=harness.identity,
         relabel_link=relabel_link,
+        backup=backup,
         digest_regenerators=tuple(
             build_digest_regenerator(b.cfg, memory=b.memory, digest=b.digest)
             for agent_id, b in drafts.items()
@@ -450,6 +493,8 @@ def _build_agent(
     overrides: RuntimeOverrides | None = None,
     reloader: DaemonReloader | None = None,
     with_config_set: bool = False,
+    backup: BackupService | None = None,
+    tool_owner: dict[str, str] | None = None,
 ) -> _Draft:
     embedder = EmbeddingProviderFactory.create(cfg.embedding, cfg.providers)
     cache = SqliteEmbeddingCache(cfg.embedding.cache_filename)
@@ -501,6 +546,21 @@ def _build_agent(
         ),
     ):
         tools.register(tool)
+    if backup is not None:
+        # Con los builtins, ANTES de las extensiones: en un agente regular, una extensión
+        # que se llame ``backup`` se saltea por colisión (gana el builtin). Un sub-agente no
+        # tiene builtin ``backup``, así que ahí sí la carga y ``tool_owner`` se la atribuye.
+        # La entrega del ZIP a la conversación usa el núcleo de ``send_file``: el registro
+        # de outbounds se llena después (cableado por canal) y se lee al ejecutar.
+        sender = ChannelFileSender(
+            FileDelivery(
+                outbounds,
+                turn_context.get_channel_context,
+                tool_calls_persisted=cfg.chat_history.persist_tool_calls,
+                max_bytes_by_channel=_file_limits(global_cfg),
+            )
+        )
+        tools.register(build_backup_tool(backup, sender))
     # Las compartidas primero: ante una tool con el mismo nombre gana la
     # compartida (`register_extensions` saltea la segunda con WARNING).
     ext_dirs = [*global_cfg.app.ext_dirs, *([str(private_ext)] if private_ext else [])]
@@ -513,6 +573,7 @@ def _build_agent(
         agent_cfg=cfg,
         global_cfg=global_cfg,
         embedder=embedder,
+        owners=tool_owner,
     )
 
     transcription = resolve_transcription(cfg)
@@ -631,7 +692,7 @@ def _build_harness(
         dispatcher=dispatcher,
         one_shot_resolver=_resolve_one_shot,
         result_sender=router,
-        store=build_background_task_store(_data_db_path(global_cfg, "background_tasks.db")),
+        store=build_background_task_store(data_db_path(global_cfg, BACKGROUND_TASKS_DB)),
         workspaces={aid: b.workspace for aid, b in regular.items()},
         with_workdir=[
             aid
@@ -658,7 +719,7 @@ def _build_harness(
     if photos_cfg is not None and photos_cfg.enabled:
         try:
             photos = build_photos_singletons(
-                photos_cfg, faces_db_path=_data_db_path(global_cfg, "faces.db")
+                photos_cfg, faces_db_path=data_db_path(global_cfg, FACES_DB)
             )
             logger.info("Photos singletons inicializados (vision=lazy)")
         except Exception as exc:
@@ -673,9 +734,7 @@ def _build_harness(
     if any(
         (tg := telegram_config(cfg)) is not None and tg.token for cfg in registry.list_regular()
     ):
-        telegram_file_repo = build_telegram_file_repo(
-            _data_db_path(global_cfg, "telegram_files.db")
-        )
+        telegram_file_repo = build_telegram_file_repo(data_db_path(global_cfg, TELEGRAM_FILES_DB))
 
     late_relabeler = _LateRelabeler()
     identity = build_identity(
@@ -695,15 +754,6 @@ def _build_harness(
         identity=identity,
         late_relabeler=late_relabeler,
     )
-
-
-def _data_db_path(global_cfg: GlobalConfig, filename: str) -> str:
-    """Una base harness-global sin clave propia: vive en ``app.data_dir``.
-
-    NUNCA se deriva de la config de un agente: antes colgaba del ``history.db`` del
-    primer agente cargado, y mover ese fichero movía estas bases en silencio.
-    """
-    return str(Path(global_cfg.app.data_dir) / filename)
 
 
 # ---------------------------------------------------------------------------
@@ -949,6 +999,14 @@ _SEND_FILE_CHANNELS = ("gateway", "telegram")
 ficheros al usuario)."""
 
 
+def _file_limits(global_cfg: GlobalConfig) -> dict[str, int]:
+    """Tope de peso por canal de las tools que entregan ficheros (``send_file``,
+    ``send_artifact``, ``backup``): el del gateway sale de
+    ``listeners.gateway.max_agent_file_mb``."""
+    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
+    return {"gateway": listener.max_agent_file_mb * 1024 * 1024}
+
+
 def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
     """``send_file`` y ``send_artifact``: las tools agnósticas de canal que entregan ficheros,
     para el agente con outbound de gateway y/o Telegram (corre DESPUÉS de los cableados por
@@ -957,8 +1015,7 @@ def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
     channels = set(b.outbounds.list_channels())
     if not channels & set(_SEND_FILE_CHANNELS):
         return
-    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
-    max_bytes_by_channel = {"gateway": listener.max_agent_file_mb * 1024 * 1024}
+    max_bytes_by_channel = _file_limits(global_cfg)
     b.tools.register(
         SendFileTool(
             registry=b.outbounds,

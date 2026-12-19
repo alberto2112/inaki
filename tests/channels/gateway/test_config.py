@@ -39,7 +39,7 @@ def test_defaults_listener(tmp_path: Path) -> None:
     # broadcast de Telegram: el listener no choca con ninguno.
     assert (cfg.host, cfg.port) == ("127.0.0.1", 6510)
     assert cfg.max_upload_mb == 50
-    assert cfg.max_agent_file_mb == 50
+    assert cfg.max_agent_file_mb == 150
     assert cfg.rate_limit_per_minute == 60
     assert cfg.sse_heartbeat_seconds == 20
     assert cfg.event_retention_hours == 72

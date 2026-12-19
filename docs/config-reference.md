@@ -21,7 +21,7 @@ Cumple dos roles que conviene no confundir:
    ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
    campos que declara.
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-   ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
+   ``identity``, ``backup``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
    escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
@@ -41,6 +41,7 @@ Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.au
 | `semantic_routing` | `SemanticRoutingConfig` | _(sub-config)_ |  |
 | `scheduler` | `SchedulerConfig` | _(default factory)_ |  |
 | `identity` | `IdentityConfig` | _(default factory)_ |  |
+| `backup` | `BackupConfig` | _(sub-config)_ |  |
 | `workspace` | `WorkspaceConfig` | _(sub-config)_ |  |
 | `delegation` | `DelegationConfig` | _(sub-config)_ |  |
 | `admin` | `AdminConfig` | _(sub-config)_ |  |
@@ -82,6 +83,10 @@ Solo corre bajo ``inaki daemon``. Para aislar agendas hay que levantar otra inst
 **`identity`** — Identidad de usuario: TTL de los tokens de registro y límite de canjes fallidos.
 
 Recurso HARNESS-GLOBAL: una sola ``identity.db`` para todos los agentes. Bloque nuevo con defaults: una instalación que no lo declara sigue arrancando igual.
+
+**`backup`** — Copias de seguridad de la instancia: cuántos días se conserva cada una.
+
+Recurso HARNESS-GLOBAL, sin per-agente. Bloque nuevo con defaults: una instalación que no lo declara conserva cada copia 7 días.
 
 **`workspace`** — Sandbox de filesystem por DEFECTO para las tools. Heredable por agente.
 
@@ -665,6 +670,20 @@ Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se u
 **`canjes_fallidos_por_hora`** — Canjes fallidos tolerados por ``(canal, id_externo)`` y por hora.
 
 Superado el límite, el intento siguiente no se valida y no recibe respuesta durante el resto de la hora. El contador vive en memoria del proceso: un reinicio lo resetea. Debe ser mayor que 0.
+
+### `BackupConfig`
+
+Copias de seguridad de la instancia (``inaki backup export``, la tool ``backup`` y ``POST /admin/backup/exports``).
+
+Recurso HARNESS-GLOBAL: las copias quedan en ``<home>/backups`` y se declara SOLO en ``global.yaml``. Ver ``docs/backup.md``.
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `retention_days` | `int` | `7` |  |
+
+**`retention_days`** — Días que se conserva cada copia de ``<home>/backups`` antes de caducar.
+
+Una copia caducada se borra en la siguiente exportación, sea del daemon o de ``inaki backup export`` (solo en ``<home>/backups``, no en un ``--output`` propio), y deja de poder descargarse. ``0`` desactiva la retención: las copias quedan hasta que las borres a mano. Entre 0 y 36500 (cien años).
 
 ### `WorkspaceConfig`
 
@@ -1313,7 +1332,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `host` | `str` | `'127.0.0.1'` |  |
 | `port` | `int` | `6510` |  |
 | `max_upload_mb` | `int` | `50` |  |
-| `max_agent_file_mb` | `int` | `50` |  |
+| `max_agent_file_mb` | `int` | `150` |  |
 | `rate_limit_per_minute` | `int` | `60` |  |
 | `sse_heartbeat_seconds` | `int` | `20` |  |
 | `event_retention_hours` | `int` | `72` |  |
@@ -1327,7 +1346,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 
 **`max_upload_mb`** — Tamaño máximo, en MB, de un fichero subido desde la app (foto, audio, documento). Debe quedar por debajo del tope de 100 MB que Cloudflare impone a cada petición. Debe ser mayor que 0.
 
-**`max_agent_file_mb`** — Tamaño máximo, en MB, de un fichero que el agente entrega a la app con las tools ``send_file`` (cada fichero de un álbum cuenta por separado) y ``send_artifact`` (el ``.iart`` ya empaquetado). Pasado el tope la tool falla sin entregar nada y el error nombra el límite. Solo rige para el gateway: Telegram tiene sus propios límites. Debe ser mayor que 0.
+**`max_agent_file_mb`** — Tamaño máximo, en MB, de un fichero que el agente entrega a la app con las tools ``send_file`` (cada fichero de un álbum cuenta por separado), ``send_artifact`` (el ``.iart`` ya empaquetado) y ``backup`` (el ZIP de una copia). No es el tope de 100 MB de Cloudflare: ese rige para cada petición (las subidas, ``max_upload_mb``) y la app recibe estos ficheros descargándolos. Cada entrega se copia al almacén del gateway, así que ocupa su tamaño en disco otra vez. Pasado el tope la tool falla sin entregar nada y el error nombra el límite. Solo rige para el gateway: Telegram tiene sus propios límites. Debe ser mayor que 0.
 
 **`rate_limit_per_minute`** — Peticiones por minuto y por IP de cliente a cualquier ruta de ``/v1``. La IP sale de ``CF-Connecting-IP`` si viene en la petición y, si no, del socket; con un ``host`` no loopback la cabecera se ignora y manda siempre el socket. Superado el límite se responde 429 hasta que pasa la ventana. ``/v1/pair`` aplica además un límite propio más estricto y fijo. Debe ser mayor que 0.
 

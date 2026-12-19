@@ -367,7 +367,7 @@ async def test_send_file_gateway_cap_comes_from_the_listener_config(tmp_path: Pa
     gateway.send.assert_not_awaited()
 
 
-async def test_send_file_default_gateway_cap_is_50_mb(tmp_path: Path) -> None:
+async def test_send_file_default_gateway_cap_is_150_mb(tmp_path: Path) -> None:
     b = draft(agent_cfg("a"))
     b.workspace = tmp_path
     b.outbounds.register(_outbound("gateway"))
@@ -375,7 +375,7 @@ async def test_send_file_default_gateway_cap_is_50_mb(tmp_path: Path) -> None:
 
     tool = cast(SendFileTool, b.tools._tools["send_file"])
 
-    assert tool._max_bytes_by_channel == {"gateway": 50 * 1024 * 1024}
+    assert tool._max_bytes_by_channel == {"gateway": 150 * 1024 * 1024}
 
 
 def test_send_artifact_registered_with_send_file() -> None:

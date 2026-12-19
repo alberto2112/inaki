@@ -20,6 +20,8 @@ inaki service install            # unidad systemd generada desde el paquete (sin
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
+inaki backup export              # la instancia (o --agent X…) en un ZIP; credenciales solo cifradas con --include-sensitive (ver docs/backup.md)
+inaki backup inspect             # qué se puede exportar: tamaños, filas por agente, dependencias
 inaki                            # interactive chat (default agent)
 inaki --debug daemon             # modo diagnóstico: nivel DEBUG + trazas de turno en <home>/debug/turns/
 inaki chat --agent dev           # specific agent
@@ -289,6 +291,15 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 **Datos y dominio**
 
+- **NUNCA** copiar una base SQLite viva con `cp`: un backup la copia con `VACUUM INTO`
+  (consistente con WAL y con el daemon escribiendo). Y un valor `secret` del schema NUNCA
+  entra a un backup ni se cambia por un valor de relleno: se borra la clave. Lo que una base
+  pierde al viajar (tokens, dispositivos, tareas con comandos) y cómo se recorta por agente
+  lo declara su módulo dueño en un `DatabaseSpec` junto a su DDL, no el módulo backup; y un
+  recorte NUNCA copia los rowids internos de un `vec0`: lo reconstruye con los ids que
+  quedan. Y la contraseña del nivel sensible NUNCA pasa por una tool (lo que ve el LLM
+  queda en `history.db`): sale del CLI o de `POST /admin/backup/exports`, y la tool rechaza
+  todo argumento que no declara. → `backup-export`, `backup-selective`, `backup-surfaces`
 - **NUNCA** separar el dedup de un almacén por hash del `unlink` de sus huérfanos: ambos
   corren bajo el MISMO candado, o un borrado concurrente elimina el fichero que otra fila
   acaba de reutilizar. → `canal-android`
@@ -426,6 +437,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/knowledge.md`](docs/knowledge.md) | Fuentes de conocimiento, ingest y extensiones |
 | [`docs/tools_y_skills.md`](docs/tools_y_skills.md) | Cómo escribir una tool y una skill, con ejemplos completos |
 | [`docs/face-recognition.md`](docs/face-recognition.md) | Reconocimiento facial: `faces.db`, enrolado, cambio de modelo |
+| [`docs/backup.md`](docs/backup.md) | `inaki backup export`, la tool `backup` y `/admin/backup`: formato del ZIP, `manifest.json`, qué viaja y qué no, jobs del daemon, retención, garantías de consistencia y credenciales |
 
 ### Operación y pruebas manuales
 

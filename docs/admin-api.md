@@ -36,10 +36,48 @@ servidor REST por agente.
 | PUT | `/admin/config/providers/{key}` | Crea o edita un provider (`{type, base_url, api_key}`; `api_key` vacía no toca la existente) |
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
 | GET | `/admin/config/ui` | La UI web de config (HTML, sin auth: los datos los pide con la key) |
+| POST | `/admin/backup/exports` | Lanza una exportación en segundo plano; con `password`, incluye las credenciales cifradas. `202` con el job. Ver [Backup](#backup) |
+| GET | `/admin/backup/ui` | La pantalla web de copias (HTML, sin auth: los datos los pide con la key) |
+| GET | `/admin/backup/exports/{id}/download` | El ZIP de una exportación terminada (adjunto); `404` si no existe, no terminó o caducó |
 
 > `POST /admin/tool/invoke` es la **invocación admin única** de la regla del canal
 > THIN: una capacidad se implementa una vez y se expone por use case, tool del
 > LLM y esta invocación. Ver [`arquitectura.md`](arquitectura.md).
+
+## Backup
+
+Lo que la tool `backup` no puede llevar: la contraseña y el ZIP. Catálogo, estado y
+cancelación son la tool, por `POST /admin/tool/invoke` (`{"agent_id": "<regular>",
+"tool_name": "backup", "args": {"operation": "status"}}`). Detalle en
+[`backup.md`](backup.md#desde-el-daemon-la-tool-backup-y-adminbackup). Sin daemon
+(`inaki config web`), `503`.
+
+**POST `/admin/backup/exports`** — cuerpo: los campos de la selección de la tool (`agents`,
+`sub_agents`, `databases`, `extensions`, `config`, `workspace`, `include_caches`) y,
+opcional, `password` (mínimo 8 caracteres) para el nivel sensible. Un cuerpo vacío es la
+copia completa sin credenciales.
+
+```json
+{"agents": ["bot"], "password": "una contraseña larga"}
+```
+
+| Código | Cuándo |
+|---|---|
+| `202` | Job creado, en `queued`: `{"id": "bk-…", "state": "queued", "selection": {…}, …}` |
+| `400` | Cuerpo que no es un objeto JSON, campo desconocido o mal tipado, nombre que no existe en la instancia, contraseña corta |
+| `409` | Ya hay una exportación o importación en curso, del daemon o del CLI |
+
+El cuerpo se lee a mano, sin modelo de pydantic, para que ningún error devuelva la
+contraseña: el mensaje nunca cita lo que llegó.
+
+**GET `/admin/backup/exports/{id}/download`** — el ZIP como adjunto (`application/zip`,
+`nosniff`, `Content-Security-Policy: sandbox`). `404` igual para un id inexistente, un job
+sin terminar o fallido, y una copia caducada o borrada.
+
+Al apagar el daemon, uvicorn espera como mucho 5 s a las peticiones en curso
+(`timeout_graceful_shutdown`): una descarga lenta no retiene el proceso hasta que systemd lo
+mata a los 30 s. En un reload no hay tope: un turno de `inaki chat` que pidió el reload
+(`config set`) termina su respuesta.
 
 ## POST `/admin/reload`
 

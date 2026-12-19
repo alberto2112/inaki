@@ -85,6 +85,12 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app (con `agentes=todos\|a,b`); `listeners.gateway.max_agent_file_mb` pasa de 50 a 150 MB por defecto; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
+| [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
+| [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
+| [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
+| [`backup-selective`](#backup-selective) | `inaki backup export` exporta una parte (`--agent`, `--sub-agent`, `--db`, `--workspace`, `--ext`, `--no-config`) recortando cada base compartida a los agentes elegidos, y con `--include-sensitive` cifra las credenciales en `secrets.enc`. Comando nuevo `inaki backup inspect`. El bloque `selection` del manifest gana campos; los workspaces dejan de llevar `gateway/efimeras/` y `dwss/` también en la copia completa (ver [`backup.md`](backup.md)) |
+| [`backup-export`](#backup-export) | Comando nuevo `inaki backup export`: la instancia entera en un ZIP sin credenciales, en `<home>/backups/` (ver [`backup.md`](backup.md)). Las tres bases sin clave propia toman su nombre de `inaki/app/instance_files.py` |
 | [`migraciones-retiradas`](#migraciones-retiradas) | Una instalación anterior a 2026-12-13 que no arrancó nunca con la versión que la migraba deja de convertirse sola: una clave vieja del YAML aborta como clave desconocida, una base en su sitio viejo se crea vacía y una base SQLite con el schema viejo falla al usarse. Antes, arrancar una vez con la versión anterior (commit `2441865`) |
 | [`busqueda-de-memoria-por-scope`](#busqueda-de-memoria-por-scope) | El agente deja de ver, en un grupo o con otra persona, los recuerdos de las demás conversaciones: la búsqueda de la tool `memory` y los recuerdos que entran solos al prompt se limitan al agente y a la conversación. El operador pide los de todas con `search_all`/`list_all`. `update`/`delete` rechazan ids de otro agente |
 | [`scope-de-historial-por-canal`](#scope-de-historial-por-canal) | Un `agent_send` con `output_channel` persiste su turno en el scope que dice el canal destino (en `gateway`, la sesión) y lo persiste también en una corrida manual (`scheduler run`). Las sesiones del gateway dejan de recibir avisos y no leídos de mensajes que no se podían leer |
@@ -164,7 +170,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -176,6 +182,178 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-android`
+
+*2026-12-19.* La pantalla de exportar de la app (interruptores, sin catálogo) necesitaba una
+puerta determinista en el gateway, y "lo que el agente usa" solo se resolvía en el
+JavaScript de la web.
+
+**Cambio.** Nació el slash `/backup export [subagentes] [extensiones] [datos] [config]
+[workspace]` / `/backup send <id>` en el gateway, del operador: copió el agente de la sesión
+y entregó el ZIP en esa sesión (la app lo manda a la Bandeja). `sub_agents` y `extensions`
+aceptaron `"needed"`, que `BackupService` resolvió con las sugerencias del catálogo. La
+pantalla no tuvo interruptor de cachés: en la copia de un agente solo habrían sumado los
+índices de conocimiento y el modelo de embeddings, que son de todos. En la web, el mismo
+interruptor pasó a "Incluir datos regenerables", con un texto que dijo qué contenía.
+`arquitectura.md` dejó de decir que el panel de slash no se replicaba: el gateway ya lo
+tenía.
+
+*Ampliado después (2026-12-19):* `/backup export` aceptó `agentes=todos|a,b`; sin esa
+palabra siguió copiando el agente de la sesión. El default de
+`listeners.gateway.max_agent_file_mb` pasó de 50 a 150 MB, para que una copia de varios
+agentes cupiera en la app. Una instalación que tenía el 50 escrito en su `global.yaml`
+conservó su valor.
+
+### `backup-send`
+
+*2026-12-19.* Desde una conversación, la tool `backup` dejaba el ZIP en el servidor y solo
+contaba su ruta: el usuario de la app no tenía cómo recibirlo.
+
+**Cambio.** `export` con `send: true` esperaba al job (hasta un minuto) y entregaba el ZIP en
+la misma llamada, y la operación `send` entregaba una copia ya hecha. La entrega fue la de
+`send_file` (`FileDelivery`, inyectada por el composition root como `ChannelFileSender`,
+porque `inaki/backup` no puede importar `inaki/tools`): mismo destino, mismo tope de peso,
+mismo dueño de la fila del historial. Se descartó la entrega asíncrona "cuando termine",
+que habría sido un segundo escritor del historial fuera del turno. Una conversación que no
+podía recibir el fichero no creaba el job.
+
+### `backup-web`
+
+*2026-12-19.* Hacer una copia desde el daemon exigía la tool (un chat o `inaki tool`) o
+`curl` contra `/admin/backup`, y el nivel sensible solo salía del CLI o de un `POST` armado
+a mano.
+
+**Cambio.** Pantalla `/admin/backup/ui` servida por el daemon (HTML estático, como la de
+config) con atajos, casillas por categoría con tamaños, sugerencias con su motivo, la
+advertencia del nivel sensible con contraseña doble, cachés, tamaño estimado y la lista de
+copias con sondeo corto, descarga y cancelación. No tuvo endpoints propios: usó la tool
+`backup` por la invocación admin y `POST /admin/backup/exports`. La descarga pidió el ZIP
+con `fetch` y la key en cabecera: un enlace no podía mandarla y en la URL habría quedado en
+el log de accesos. La importación quedó para cuando existiera su backend.
+
+### `backup-surfaces`
+
+*2026-12-19.* La exportación solo existía en el CLI: para hacer una copia había que entrar
+por SSH a la Pi, y la futura web de administración no tenía por dónde pedirla. Una copia
+grande tarda minutos, más que el timeout de 300 s del cliente de `inaki tool`. Y las copias
+se acumulaban en `<home>/backups` sin límite.
+
+**Cambio.**
+- Una capacidad, tres superficies: `BackupService` (`inaki/app/backup_service.py`) detrás
+  de la tool `backup` (`catalog`, `export`, `status`, `cancel`; toda del operador) y de dos
+  endpoints para lo que una tool no debe llevar: la contraseña (`POST
+  /admin/backup/exports`) y el binario (`GET /admin/backup/exports/{id}/download`).
+- La exportación del daemon pasó a ser un job en un hilo (`inaki/backup/jobs.py`):
+  `export` devolvió el id al instante y el estado quedó en `<home>/backups/jobs/<id>.json`.
+  Los jobs fueron estado del proceso (creados en `run_daemon_mode`, como `RuntimeOverrides`):
+  un `/reload` no los cortó. Al detenerse, el daemon canceló el job vivo y lo dejó
+  `interrupted`; el arranque siguiente marcó así los que dejó vivos un proceso muerto.
+- El use case de exportación ganó un `cancelled` que consultó entre bases y por MiB escrito:
+  una exportación cancelada no dejó ZIP, temporal ni staging (`BackupCancelledError`).
+- La tool no tuvo parámetro de contraseña y rechazó cualquier argumento no declarado: un
+  `password` inventado por el modelo, descartado en silencio, le habría hecho creer que la
+  copia iba cifrada. El POST leyó el cuerpo a mano para que un 422 no devolviera la
+  contraseña.
+- Retención: `backup.retention_days` (7 por defecto, `0` la apaga). La siguiente exportación
+  borró antes las copias caducadas de `<home>/backups`, nunca de un `--output` ajeno.
+- `register_extensions` empezó a devolver qué extensión registró cada tool: el catálogo del
+  daemon sugirió extensiones, cosa que `inaki backup inspect` no podía sin ejecutar los
+  `manifest.py`.
+- uvicorn recibió `timeout_graceful_shutdown=5` solo en el apagado del proceso: sin tope, una
+  descarga lenta retenía el shutdown hasta el `TimeoutStopSec=30` de la unidad. En un reload
+  siguió sin tope: un primer intento lo aplicaba también ahí y cortaba el turno de `inaki
+  chat` que había pedido el reload con `config set` antes de su última llamada al LLM.
+- Una copia caducada dejó de descargarse aunque la siguiente exportación todavía no la
+  hubiera borrado.
+- El contrato de import-linter de `inaki/backup` se partió en dos, como el de `identity`:
+  solo `inaki.backup.tools` y su wiring conocieron el port de tools del kernel.
+
+**Invariante.** NUNCA una contraseña por una tool: lo que ve el LLM queda en `history.db`.
+Una tool que recibe un argumento que no declara lo rechaza, no lo descarta.
+
+### `backup-selective`
+
+*2026-12-19.* `inaki backup export` solo sabía copiar la instancia entera y sin
+credenciales. Para llevarse un agente suelto había que llevarse a todos: el historial, los
+recuerdos, la identidad y el scheduler son ficheros compartidos entre agentes (la columna
+`agent_id` los separa), y copiarlos enteros arrastraba las conversaciones de los demás. Y
+mudar la instancia obligaba a reescribir a mano cada credencial en el destino.
+
+**Cambio.**
+- Selectores nuevos en `inaki backup export` (`--agent`, `--sub-agent`, `--db`,
+  `--workspace all|referenced|none`, `--ext`, `--no-config` y sus `--no-*`). Con un
+  subconjunto de agentes, cada base compartida se RECORTÓ a sus filas.
+- El recorte quedó declarativo: cada módulo dueño escribió, junto a su DDL, un `DatabaseSpec`
+  (`inaki/shared/backup_spec.py`) con qué filas no viajan nunca, cuáles son sensibles,
+  cuáles son de un agente y qué se reescribe. Los scrubbers de `backup-export` pasaron a ser
+  specs con el mismo efecto. El motor (`inaki/backup/slicing.py`) copió cada base con
+  `VACUUM INTO`, calculó antes de cortar lo que una base necesitaba de otra (los usuarios que
+  nombran el historial, los recuerdos y el gateway) y reconstruyó los índices `vec0` con los
+  ids que quedaban: sus rowids internos no viajaron.
+- Una tarea del scheduler pasó a ser del agente que la ejecuta (`agent_id` del payload), no
+  de quien la creó. `faces` no tiene columna de agente: con `--agent` quedó fuera salvo
+  `--db faces`.
+- Los usuarios de identidad viajaron con su acceso acotado a los agentes elegidos: un acceso
+  a "todos" (`agentes` NULL) pasó a la lista explícita.
+- `--workspace referenced` leyó las rutas de las líneas de adjunto del historial con un
+  parser nuevo de la gramática (`parse_header_line` / `attachment_paths` en
+  `inaki/shared/attachment.py`).
+- `gateway/efimeras/` y `dwss/` dejaron de viajar dentro de un workspace en cualquier modo:
+  son adjuntos con caducidad de otros usuarios y carpetas que el arranque barre.
+- Una base que la selección dejaba fuera quedó en `omitted` como `no elegida` y siguió
+  protegida: ni el barrido de `data/` ni un workspace que contenía el home la empaquetaron
+  suelta. Las cachés compartidas (embeddings, miniaturas del gateway) no viajaron en un
+  recorte. Nombrar a todos los agentes principales con `--agent` fue una copia completa.
+- En un recorte, lo que no viajaba de una tabla de todos los agentes dejó de contarse en
+  `omitted`, y el nivel sensible solo llevó los tokens de los usuarios exportados.
+- `--include-sensitive` (advertencia a aceptar, contraseña dos veces o `--password-file`)
+  metió las credenciales en `secrets.enc`: scrypt → Fernet sobre un ZIP interno con los
+  valores `secret` de las capas YAML, `secret.key`, `tool_config.yaml`, `gateway_tls/`, las
+  filas sensibles de cada base y los ficheros sueltos de `data/` (`inaki/backup/vault.py`).
+- Comando nuevo `inaki backup inspect [--json]`: tamaños, filas por agente y dependencias
+  sugeridas con su motivo. No sugirió extensiones: averiguar qué extensión provee una tool
+  exige ejecutar su `manifest.py`.
+
+### `backup-export`
+
+*2026-12-19.* No existía forma de sacar los datos de una instancia: ni backup, ni
+`sqlite3.backup`, ni `VACUUM INTO`. Mudar Inaki del Mac a la Pi significaba copiar ficheros a
+mano, y un `cp` de una base en modo WAL con el daemon escribiendo podía perder lo que estaba
+todavía en el `-wal`. Además, las credenciales vivían en claro en `global.yaml` y en los
+`config.yaml` de los agentes, así que copiar la config era copiar todas las claves.
+
+**Cambio.**
+- Módulo nuevo `inaki/backup/` (harness-global) y comando `inaki backup export`. Empaqueta la
+  instancia ENTERA en `<home>/backups/inaki-backup-<host>-<fecha>.zip` con un
+  `manifest.json` (formato, origen, DDL por base, sha256 por entrada, lo omitido y por qué).
+  El formato está en [`backup.md`](backup.md).
+- Las bases se copiaron con `VACUUM INTO`, consistente con WAL y con un escritor vivo. Las
+  rutas salieron de la config EFECTIVA validada con el loader del arranque, no de suponer
+  `data/`.
+- Los campos `secret` del schema se BORRARON de las capas YAML con la misma política que
+  `inaki config show` (`is_secret_path`), sin dejar un valor de relleno.
+- Cada módulo dueño escribió qué pierde su base al viajar: `identity` los tokens de registro,
+  `gateway` los dispositivos y el buffer de eventos, `scheduler` las tareas builtin, las
+  `shell_exec` y las `webhook` (la credencial suele ir en la URL) con sus registros. El composition root (`inaki/app/backup_plan.py`) se lo pasó al
+  módulo backup. `secret.key`, `tool_config.yaml`, `gateway_tls/`, `background_tasks.db` y los
+  ficheros sueltos de `data/` quedaron fuera y listados en el manifest.
+- `inaki.backup` entró en la lista prohibida de todos los contratos de `import-linter`: solo
+  el composition root lo importa.
+- Los nombres de `background_tasks.db`, `faces.db` y `telegram_files.db` pasaron a una única
+  definición (`inaki/app/instance_files.py`), compartida por el ensamblador y el backup.
+- El kernel ganó `include_targets()`, junto a `expand_includes()`, para que el backup
+  encontrara los ficheros que trae un `@include` usando la misma regla. Solo se leyeron
+  los ficheros que el arranque expande (`SOUL.md`, `channels/*.md`, `hot.md`), y un include
+  hacia `config/`, `data/` o `secret.key` quedó como aviso: un `hot.md` lo escribe el modelo.
+- Un workspace que contenía el home se recorrió sin la config, las bases ni las claves
+  (`ExportPlan.protected`): `workspace.path: ~` con un home visible empaquetaba la
+  instancia cruda junto a su copia limpia.
+
+**Invariante.** NUNCA copiar una base SQLite viva con `cp`/`shutil.copy`: se copia con
+`VACUUM INTO`. NUNCA meter en un backup un valor `secret` del schema, ni sustituirlo por un
+valor de relleno: se borra la clave. NUNCA describir las tablas de un módulo desde el módulo
+backup: lo que una base pierde al viajar lo escribe su módulo dueño.
 
 ### `biblioteca-de-medios`
 

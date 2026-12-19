@@ -18,6 +18,7 @@ from inaki.config.schema.channels import ChannelsGlobalConfig
 from inaki.config.schema.chat_history import ChatHistoryConfig
 from inaki.config.schema.delegation import AgentDelegationConfig, DelegationConfig
 from inaki.config.schema.embedding import EmbeddingConfig
+from inaki.config.schema.backup import BackupConfig
 from inaki.config.schema.identity import IdentityConfig
 from inaki.config.schema.knowledge import KnowledgeConfig
 from inaki.config.schema.llm import LLMConfig
@@ -238,7 +239,7 @@ class GlobalConfig(_ConfigBaseModel):
        ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
        campos que declara.
     2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-       ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
+       ``identity``, ``backup``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
        contraparte per-agente. Son recursos del arnés o políticas del proceso;
        escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
        rechaza como clave desconocida o se filtra.
@@ -302,6 +303,12 @@ class GlobalConfig(_ConfigBaseModel):
 
     Recurso HARNESS-GLOBAL: una sola ``identity.db`` para todos los agentes. Bloque
     nuevo con defaults: una instalación que no lo declara sigue arrancando igual."""
+
+    backup: BackupConfig = BackupConfig()
+    """Copias de seguridad de la instancia: cuántos días se conserva cada una.
+
+    Recurso HARNESS-GLOBAL, sin per-agente. Bloque nuevo con defaults: una instalación
+    que no lo declara conserva cada copia 7 días."""
 
     workspace: WorkspaceConfig = WorkspaceConfig()
     """Sandbox de filesystem por DEFECTO para las tools. Heredable por agente."""

@@ -263,3 +263,15 @@ class UserAlreadyExistsError(IdentityError):
 
 class UserNotFoundError(IdentityError):
     """El usuario pedido no existe."""
+
+
+class BackupError(InakiError):
+    """Base de los errores de exportación/importación de datos de la instancia."""
+
+
+class BackupInProgressError(BackupError):
+    """Ya hay otra exportación o importación en curso sobre este home."""
+
+
+class BackupCancelledError(BackupError):
+    """La exportación se canceló a pedido antes de terminar; no quedó ningún ZIP."""

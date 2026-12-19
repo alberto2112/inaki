@@ -23,6 +23,7 @@ from inaki.config.schema.channels import (
 from inaki.config.schema.chat_history import ChatHistoryConfig
 from inaki.config.schema.delegation import AgentDelegationConfig, DelegationConfig
 from inaki.config.schema.embedding import EmbeddingConfig
+from inaki.config.schema.backup import BackupConfig
 from inaki.config.schema.identity import IdentityConfig
 from inaki.config.schema.knowledge import KnowledgeConfig, KnowledgeSourceConfig
 from inaki.config.schema.llm import LLMConfig
@@ -69,6 +70,7 @@ __all__ = [
     "ExpandedPathList",
     "FacesConfig",
     "GlobalConfig",
+    "BackupConfig",
     "IdentityConfig",
     "KnowledgeConfig",
     "KnowledgeSourceConfig",

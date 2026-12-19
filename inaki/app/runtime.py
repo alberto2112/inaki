@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
 from inaki.agents.dispatcher import LLMDispatcherAdapter
+from inaki.app.backup_service import BackupService
 from inaki.app.reloader import DaemonReloader
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
@@ -150,6 +151,9 @@ class HarnessRuntime:
     # (``IIdentityGate``) que la pasada de canales entregará a cada bot.
     identity: Identity
     relabel_link: RelabelLinkUseCase
+    # Las copias de seguridad del daemon (tool ``backup`` y endpoints de descarga). ``None``
+    # fuera del daemon: sin las exportaciones de proceso de ``run_daemon_mode``.
+    backup: BackupService | None = None
     # Un regenerador de digests por agente regular: recrea al arrancar los de la ruta por agente.
     digest_regenerators: tuple[RegenerateMissingDigests, ...] = ()
 

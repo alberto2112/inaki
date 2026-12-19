@@ -35,6 +35,7 @@ def register_extensions(
     agent_cfg: AgentConfig,
     global_cfg: GlobalConfig,
     embedder: IEmbeddingProvider,
+    owners: dict[str, str] | None = None,
 ) -> None:
     """Tools (con el Tool Config Protocol), skills y fuentes de knowledge de nivel (3).
 
@@ -46,6 +47,10 @@ def register_extensions(
 
     Corre una vez por agente (principales y sub-agentes): el detalle por tool, skill y
     fuente va a DEBUG y cada agente deja UNA línea INFO con el resumen.
+
+    ``owners`` recibe ``tool -> extensión`` de cada tool que SÍ quedó registrada (no las
+    salteadas por colisión ni las rechazadas): el catálogo del backup lo usa para
+    sugerir la extensión de una tool que un agente usa.
     """
     found = False
     n_tools = n_skills = n_sources = 0
@@ -82,6 +87,8 @@ def register_extensions(
                 )
                 continue
             n_tools += 1
+            if owners is not None:
+                owners[tool.name] = ext.name
             logger.debug("Extensión '%s': tool '%s' registrada", ext.name, tool.name)
         for skill_path in ext.skills:
             skills.add_file(skill_path)

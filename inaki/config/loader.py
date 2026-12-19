@@ -23,6 +23,7 @@ from inaki.config.channels import registered_channels
 from inaki.config.home import set_data_dir
 from inaki.config.merge import deep_merge, resolver_inherit
 from inaki.config.schema import (
+    BackupConfig,
     AdminConfig,
     AgentConfig,
     AgentDelegationConfig,
@@ -350,6 +351,7 @@ def _render_default_global_yaml() -> str:
         "tools": _dump_defaults(ToolsConfig),
         "scheduler": _dump_defaults(SchedulerConfig),
         "identity": _dump_defaults(IdentityConfig),
+        "backup": _dump_defaults(BackupConfig),
         "workspace": _dump_defaults(WorkspaceConfig),
         "transcription": _dump_defaults(TranscriptionConfig),
         "user": _dump_defaults(UserConfig),
@@ -563,6 +565,15 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     semantic_routing = SemanticRoutingConfig(**merged.get("semantic_routing", {}))
     scheduler = SchedulerConfig(**merged.get("scheduler", {}))
     identity = IdentityConfig(**merged.get("identity", {}))
+    backup_raw = merged.get("backup")
+    if backup_raw is not None and not isinstance(backup_raw, dict):
+        from inaki.shared.errors import ConfigError
+
+        raise ConfigError(
+            "config/global.yaml: 'backup' es un bloque (por ejemplo `backup:` con "
+            "`retention_days: 0` debajo para no borrar copias)."
+        )
+    backup = BackupConfig(**(backup_raw or {}))
     workspace = WorkspaceConfig(**merged.get("workspace", {}))
     delegation = DelegationConfig(**merged.get("delegation", {}))
     admin = AdminConfig(**merged.get("admin", {}))
@@ -628,6 +639,7 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
             semantic_routing=semantic_routing,
             scheduler=scheduler,
             identity=identity,
+            backup=backup,
             workspace=workspace,
             delegation=delegation,
             admin=admin,

@@ -184,10 +184,30 @@ los atajos de `config` se comparten con Telegram (`shared/config_shortcuts.py`).
 
 | Comando | Operador | Invitado |
 |---|---|---|
-| `/help` | lista los seis | lista `/model`, `/effort`, `/temperature`, `/help` |
+| `/help` | lista los siete | lista `/model`, `/effort`, `/temperature`, `/help` |
 | `/model [[provider] modelo]`, `/effort [nivel\|off]`, `/temperature [valor]` | ver (`config get`) o cambiar (`config set`, efímero) | solo ver; con argumentos, "Solo lectura" |
 | `/scheduler list\|show\|enable\|disable\|run [id]` | sí | "no está disponible para tu rol" |
+| `/backup export [agentes=todos\|a,b] [subagentes] [extensiones] [datos] [config] [workspace]`, `/backup send <id>` | copia de agentes (por defecto, el de la sesión), entregada en esa misma sesión (atajo de la tool `backup`) | "no está disponible para tu rol" |
 | `/reload` | reinicia el daemon y descarta los cambios de runtime | "no está disponible para tu rol" |
+
+`/backup` es lo que manda la pantalla de exportar de la app, a la Bandeja del agente.
+`agentes=` elige qué agentes copiar: `todos` (la instancia entera, también los que no usan
+la app) o una lista separada por comas (la pantalla ofrece los de `/v1/me`). Sin `agentes=`
+se copia el agente de la sesión. Cada palabra incluye una parte; la que falta no viaja:
+
+- `subagentes` y `extensiones`: los que esos agentes usan (`"needed"`, que resuelve el
+  servidor con la misma regla que las sugerencias del catálogo);
+- `datos`: sus bases recortadas a sus filas (historial, recuerdos, tareas, ficheros de la
+  app, usuarios vinculados); con `todos`, enteras;
+- `config`: `global.yaml` sin credenciales;
+- `workspace`: con `todos`, entero; si no, solo los ficheros que citan.
+
+No hay cachés: el modelo de embeddings solo pesa cientos de MB, y en una copia de algunos
+agentes las demás solo sumarían lo que es de todos. La tool espera la
+copia hasta un minuto dentro del mismo POST y entrega el ZIP en la sesión. Si sigue en curso,
+la respuesta dice cómo pedirla (`/backup send <id>`). Más grande que
+`listeners.gateway.max_agent_file_mb`, no se envía: se descarga desde la web de
+administración. → `backup-android`
 
 ## Entrega proactiva
 
@@ -253,7 +273,7 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   Telegram (`_wire_send_file`); `send_to_telegram` sigue igual. Falla sin entregar nada, con
   `retryable=false`, cuando: el turno es efímero (`ChannelContext.ephemeral`; fuera de alcance
   por ahora), el canal no declara ese `content_type` en `capabilities()`, o un fichero pesa más
-  de `listeners.gateway.max_agent_file_mb` (default 50; cada fichero de un álbum cuenta por
+  de `listeners.gateway.max_agent_file_mb` (default 150; cada fichero de un álbum cuenta por
   separado; solo rige para el gateway).
 - **Artifacts / lienzos (`send_artifact`)**: una página web que la app muestra dentro del
   chat. El agente arma una carpeta en su workspace (p. ej. `artifacts/<slug>/`) con

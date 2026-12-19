@@ -24,6 +24,7 @@ from inaki.app.instance_files import (
     data_db_path,
 )
 from inaki.backup.domain import (
+    BACKUPS_DIRNAME,
     DatabaseSource,
     ExportPlan,
     FileSource,
@@ -50,7 +51,6 @@ from inaki.perception.adapters.faces.backup import FACES_BACKUP_SPEC
 from inaki.scheduler.adapters.backup import SCHEDULER_BACKUP_SPEC
 from inaki.shared.errors import BackupError
 
-BACKUPS_DIRNAME = "backups"
 # Workspace folders that never travel, in any mode: chat attachments with a TTL (another
 # user's files) and the workdirs of background delegations (swept at startup).
 _TRANSIENT_WORKSPACE_DIRS = ("gateway/efimeras", "dwss")

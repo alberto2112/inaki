@@ -21,7 +21,7 @@ Cumple dos roles que conviene no confundir:
    ``delegation``) son DEFAULTS — cada agente los hereda y pisa solo los
    campos que declara.
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
-   ``identity``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
+   ``identity``, ``backup``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
    escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
    rechaza como clave desconocida o se filtra.
@@ -41,6 +41,7 @@ Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.au
 | `semantic_routing` | `SemanticRoutingConfig` | _(sub-config)_ |  |
 | `scheduler` | `SchedulerConfig` | _(default factory)_ |  |
 | `identity` | `IdentityConfig` | _(default factory)_ |  |
+| `backup` | `BackupConfig` | _(sub-config)_ |  |
 | `workspace` | `WorkspaceConfig` | _(sub-config)_ |  |
 | `delegation` | `DelegationConfig` | _(sub-config)_ |  |
 | `admin` | `AdminConfig` | _(sub-config)_ |  |
@@ -82,6 +83,10 @@ Solo corre bajo ``inaki daemon``. Para aislar agendas hay que levantar otra inst
 **`identity`** — Identidad de usuario: TTL de los tokens de registro y límite de canjes fallidos.
 
 Recurso HARNESS-GLOBAL: una sola ``identity.db`` para todos los agentes. Bloque nuevo con defaults: una instalación que no lo declara sigue arrancando igual.
+
+**`backup`** — Copias de seguridad de la instancia: cuántos días se conserva cada una.
+
+Recurso HARNESS-GLOBAL, sin per-agente. Bloque nuevo con defaults: una instalación que no lo declara conserva cada copia 7 días.
 
 **`workspace`** — Sandbox de filesystem por DEFECTO para las tools. Heredable por agente.
 
@@ -665,6 +670,20 @@ Relativo a ``app.data_dir`` (``<home>/data`` por defecto); un path absoluto se u
 **`canjes_fallidos_por_hora`** — Canjes fallidos tolerados por ``(canal, id_externo)`` y por hora.
 
 Superado el límite, el intento siguiente no se valida y no recibe respuesta durante el resto de la hora. El contador vive en memoria del proceso: un reinicio lo resetea. Debe ser mayor que 0.
+
+### `BackupConfig`
+
+Copias de seguridad de la instancia (``inaki backup export``, la tool ``backup`` y ``POST /admin/backup/exports``).
+
+Recurso HARNESS-GLOBAL: las copias quedan en ``<home>/backups`` y se declara SOLO en ``global.yaml``. Ver ``docs/backup.md``.
+
+| Field | Type | Default | Secret |
+|---|---|---|---|
+| `retention_days` | `int` | `7` |  |
+
+**`retention_days`** — Días que se conserva cada copia de ``<home>/backups`` antes de caducar.
+
+Una copia caducada se borra en la siguiente exportación, sea del daemon o de ``inaki backup export`` (solo en ``<home>/backups``, no en un ``--output`` propio), y deja de poder descargarse. ``0`` desactiva la retención: las copias quedan hasta que las borres a mano. Entre 0 y 36500 (cien años).
 
 ### `WorkspaceConfig`
 

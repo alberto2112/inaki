@@ -164,6 +164,8 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     from inaki.app.runner import run_daemon
     from inaki.app.assembly import assemble
     from inaki.config.boundary import EXIT_RESTART, config_boundary
+    from inaki.backup.wiring import build_backup_jobs
+    from inaki.config.home import get_inaki_home
     from inaki.config.runtime_overrides import RuntimeOverrides
 
     logger = logging.getLogger(__name__)
@@ -177,9 +179,26 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     # loop de reload (que reconstruye todo lo demás). El arranque y cada re-bootstrap
     # reciben este mismo objeto; si el proceso muere, muere con él (nada va a disco).
     overrides = RuntimeOverrides()
+    # Las exportaciones de backup, igual: estado del proceso, para que un ``/reload`` no
+    # corte una en curso. ``start`` marca ``interrupted`` las que dejó vivas un proceso
+    # anterior que murió (SIGKILL, OOM); ``shutdown`` cancela la viva al salir.
+    backup_jobs = build_backup_jobs(get_inaki_home())
+    swept = backup_jobs.start()
+    if swept:
+        logger.warning(
+            "Backup: %d exportación(es) quedaron a medias al detenerse el proceso anterior "
+            "(marcadas interrupted, sin ZIP)",
+            len(swept),
+        )
 
     with config_boundary(str(config_dir)):
-        initial = assemble(global_config, registry, config_dir=config_dir, overrides=overrides)
+        initial = assemble(
+            global_config,
+            registry,
+            config_dir=config_dir,
+            overrides=overrides,
+            backup_jobs=backup_jobs,
+        )
 
     # El reload sale con EXIT_REINICIAR, no EXIT_CONFIG: este proceso puede traer overrides
     # que el disco no tiene, y el reinicio leyendo disco puede arrancar sano. Si no, el
@@ -187,12 +206,22 @@ def run_daemon_mode(config_dir: Path, agents_dir: Path, global_config, registry)
     def bootstrap_fn():
         gc, reg = bootstrap(config_dir, agents_dir, overrides=overrides, exit_code=EXIT_RESTART)
         with config_boundary(str(config_dir), exit_code=EXIT_RESTART):
-            return assemble(gc, reg, config_dir=config_dir, overrides=overrides), reg
+            runtime = assemble(
+                gc, reg, config_dir=config_dir, overrides=overrides, backup_jobs=backup_jobs
+            )
+            return runtime, reg
 
-    asyncio.run(
-        run_daemon(
-            bootstrap_fn,
-            initial=(initial, registry),
-            on_startup=compose_on_startup(post_startup_warnings(overrides), background_warnings()),
+    try:
+        asyncio.run(
+            run_daemon(
+                bootstrap_fn,
+                initial=(initial, registry),
+                on_startup=compose_on_startup(
+                    post_startup_warnings(overrides), background_warnings()
+                ),
+            )
         )
-    )
+    finally:
+        # Dentro del ``TimeoutStopSec=30`` de la unidad: uvicorn ya cerró (5 s de gracia)
+        # y el hilo de la exportación, si no para en 10 s, queda marcado ``interrupted``.
+        backup_jobs.shutdown(timeout=10.0)

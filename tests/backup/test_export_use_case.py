@@ -14,7 +14,7 @@ import pytest
 from inaki.backup.domain import ExportPlan, FileSource, TreeSource
 from inaki.backup.lock import backup_lock
 from inaki.backup.use_cases.export_backup import ExportBackupUseCase, _home_tag
-from inaki.shared.errors import BackupError, BackupInProgressError
+from inaki.shared.errors import BackupCancelledError, BackupError, BackupInProgressError
 
 NOW = datetime(2026, 12, 19, 15, 4, 5, tzinfo=timezone.utc)
 
@@ -134,3 +134,26 @@ def test_a_file_that_vanished_is_reported_not_fatal(tmp_path: Path) -> None:
     result = _use_case().execute(plan)
     assert any("gone.md" in w for w in result.warnings)
     assert "gone.md" not in zipfile.ZipFile(result.path).namelist()
+
+
+def test_a_cancelled_export_leaves_no_zip_temp_or_staging(tmp_path: Path) -> None:
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"x" * (3 * 1024 * 1024))
+    plan = _plan(tmp_path, files=[FileSource("include", big, "big.bin")])
+    polls = 0
+
+    def cancelled() -> bool:
+        nonlocal polls
+        polls += 1
+        return polls > 2  # lets the export start, then stops it inside the 1 MiB chunks
+
+    with pytest.raises(BackupCancelledError):
+        _use_case().execute(plan, cancelled=cancelled)
+
+    assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_an_export_cancelled_before_it_starts_writes_nothing(tmp_path: Path) -> None:
+    with pytest.raises(BackupCancelledError):
+        _use_case().execute(_plan(tmp_path), cancelled=lambda: True)
+    assert list((tmp_path / "backups").iterdir()) == []

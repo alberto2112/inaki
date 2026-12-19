@@ -16,6 +16,7 @@ what there is).
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
@@ -156,6 +157,7 @@ def export(
     """Exporta la instancia (o la parte elegida) a un ZIP. Sin credenciales salvo
     --include-sensitive, que las cifra con una contraseña."""
     from inaki.app.backup_plan import build_export_plan
+    from inaki.backup.retention import purge_home_backups
     from inaki.backup.selection import Selection
     from inaki.backup.wiring import build_export_backup
     from inaki.shared.errors import BackupError
@@ -195,6 +197,12 @@ def export(
             output_dir=output.expanduser() if output else None,
             selection=selection,
         )
+        expired = purge_home_backups(
+            home,
+            plan.output_dir,
+            days=global_cfg.backup.retention_days,
+            now=datetime.now(timezone.utc),
+        )
         result = build_export_backup().execute(plan, password=password)
     except OSError as exc:
         typer.echo(f"Error: no pude leer la instancia: {exc}", err=True)
@@ -204,6 +212,8 @@ def export(
         raise typer.Exit(1) from exc
 
     typer.echo(f"Copia creada: {result.path}")
+    if expired:
+        typer.echo(f"Borradas {len(expired)} copia(s) caducadas (backup.retention_days).")
     typer.echo(f"{result.entries} ficheros, {_human(result.size)} comprimido.")
     if password is not None:
         typer.echo("Datos sensibles cifrados en secrets.enc.")

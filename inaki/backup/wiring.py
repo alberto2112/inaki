@@ -8,6 +8,10 @@ the other.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from inaki.backup.jobs import BackupJobs
+from inaki.backup.tools.backup_tool import BackupOperations, BackupTool
 from inaki.backup.use_cases.export_backup import ExportBackupUseCase
 
 
@@ -17,3 +21,12 @@ def build_export_backup() -> ExportBackupUseCase:
 
     patterns = secret_paths()
     return ExportBackupUseCase(is_secret=lambda path: is_secret_path(path, patterns))
+
+
+def build_backup_jobs(home: Path) -> BackupJobs:
+    """The daemon's export jobs: ONE per process (``run_daemon_mode``), never per reload."""
+    return BackupJobs(home, build_export_backup())
+
+
+def build_backup_tool(service: BackupOperations) -> BackupTool:
+    return BackupTool(service)

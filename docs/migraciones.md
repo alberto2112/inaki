@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
 | [`backup-selective`](#backup-selective) | `inaki backup export` exporta una parte (`--agent`, `--sub-agent`, `--db`, `--workspace`, `--ext`, `--no-config`) recortando cada base compartida a los agentes elegidos, y con `--include-sensitive` cifra las credenciales en `secrets.enc`. Comando nuevo `inaki backup inspect`. El bloque `selection` del manifest gana campos; los workspaces dejan de llevar `gateway/efimeras/` y `dwss/` también en la copia completa (ver [`backup.md`](backup.md)) |
 | [`backup-export`](#backup-export) | Comando nuevo `inaki backup export`: la instancia entera en un ZIP sin credenciales, en `<home>/backups/` (ver [`backup.md`](backup.md)). Las tres bases sin clave propia toman su nombre de `inaki/app/instance_files.py` |
 | [`migraciones-retiradas`](#migraciones-retiradas) | Una instalación anterior a 2026-12-13 que no arrancó nunca con la versión que la migraba deja de convertirse sola: una clave vieja del YAML aborta como clave desconocida, una base en su sitio viejo se crea vacía y una base SQLite con el schema viejo falla al usarse. Antes, arrancar una vez con la versión anterior (commit `2441865`) |
@@ -166,7 +167,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `backup-selective`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -178,6 +179,46 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-surfaces`
+
+*2026-12-19.* La exportación solo existía en el CLI: para hacer una copia había que entrar
+por SSH a la Pi, y la futura web de administración no tenía por dónde pedirla. Una copia
+grande tarda minutos, más que el timeout de 300 s del cliente de `inaki tool`. Y las copias
+se acumulaban en `<home>/backups` sin límite.
+
+**Cambio.**
+- Una capacidad, tres superficies: `BackupService` (`inaki/app/backup_service.py`) detrás
+  de la tool `backup` (`catalog`, `export`, `status`, `cancel`; toda del operador) y de dos
+  endpoints para lo que una tool no debe llevar: la contraseña (`POST
+  /admin/backup/exports`) y el binario (`GET /admin/backup/exports/{id}/download`).
+- La exportación del daemon pasó a ser un job en un hilo (`inaki/backup/jobs.py`):
+  `export` devolvió el id al instante y el estado quedó en `<home>/backups/jobs/<id>.json`.
+  Los jobs fueron estado del proceso (creados en `run_daemon_mode`, como `RuntimeOverrides`):
+  un `/reload` no los cortó. Al detenerse, el daemon canceló el job vivo y lo dejó
+  `interrupted`; el arranque siguiente marcó así los que dejó vivos un proceso muerto.
+- El use case de exportación ganó un `cancelled` que consultó entre bases y por MiB escrito:
+  una exportación cancelada no dejó ZIP, temporal ni staging (`BackupCancelledError`).
+- La tool no tuvo parámetro de contraseña y rechazó cualquier argumento no declarado: un
+  `password` inventado por el modelo, descartado en silencio, le habría hecho creer que la
+  copia iba cifrada. El POST leyó el cuerpo a mano para que un 422 no devolviera la
+  contraseña.
+- Retención: `backup.retention_days` (7 por defecto, `0` la apaga). La siguiente exportación
+  borró antes las copias caducadas de `<home>/backups`, nunca de un `--output` ajeno.
+- `register_extensions` empezó a devolver qué extensión registró cada tool: el catálogo del
+  daemon sugirió extensiones, cosa que `inaki backup inspect` no podía sin ejecutar los
+  `manifest.py`.
+- uvicorn recibió `timeout_graceful_shutdown=5` solo en el apagado del proceso: sin tope, una
+  descarga lenta retenía el shutdown hasta el `TimeoutStopSec=30` de la unidad. En un reload
+  siguió sin tope: un primer intento lo aplicaba también ahí y cortaba el turno de `inaki
+  chat` que había pedido el reload con `config set` antes de su última llamada al LLM.
+- Una copia caducada dejó de descargarse aunque la siguiente exportación todavía no la
+  hubiera borrado.
+- El contrato de import-linter de `inaki/backup` se partió en dos, como el de `identity`:
+  solo `inaki.backup.tools` y su wiring conocieron el port de tools del kernel.
+
+**Invariante.** NUNCA una contraseña por una tool: lo que ve el LLM queda en `history.db`.
+Una tool que recibe un argumento que no declara lo rechaza, no lo descarta.
 
 ### `backup-selective`
 

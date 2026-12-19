@@ -14,6 +14,7 @@ los hace covariantes.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -56,3 +57,17 @@ class AdminHarness(Protocol):
     """Lo que ``create_admin_app`` recibe — el resto se accede vía ``app.state`` (Any)."""
 
     agents: Mapping[str, AdminAgentRuntime]
+
+
+class AdminBackup(Protocol):
+    """Lo que ``/admin/backup`` necesita del ``BackupService`` del composition root.
+
+    Solo los binarios y lo que lleva una contraseña: estado y cancelación van por la
+    tool ``backup`` (``POST /admin/tool/invoke``), la misma lógica sin duplicarla.
+    """
+
+    async def export(
+        self, fields: Mapping[str, object], *, password: str | None = None
+    ) -> dict[str, object]: ...
+
+    def download(self, job_id: str) -> Path | None: ...

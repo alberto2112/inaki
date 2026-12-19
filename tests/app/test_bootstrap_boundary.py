@@ -102,6 +102,42 @@ def test_single_store_travels_startup_and_to_each_reload(monkeypatch: pytest.Mon
     assert callable(seen["al_arrancar"])
 
 
+def test_backup_jobs_live_for_the_process_and_stop_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One ``BackupJobs`` for the whole process: started before the first assembly, handed
+    to it and to every reload (an export survives ``/reload``), and shut down even when
+    the runner exits with an error."""
+    events: list[object] = []
+    jobs = MagicMock(name="jobs")
+
+    def _start() -> list[object]:
+        events.append("start")
+        return []
+
+    jobs.start.side_effect = _start
+    jobs.shutdown.side_effect = lambda timeout: events.append(("shutdown", timeout))
+    monkeypatch.setattr("inaki.backup.wiring.build_backup_jobs", lambda home: jobs)
+
+    def _assemble(*_a, backup_jobs=None, **_k):
+        events.append(backup_jobs)
+        return MagicMock(name="runtime")
+
+    monkeypatch.setattr("inaki.app.assembly.assemble", _assemble)
+    monkeypatch.setattr(bootstrap_mod, "bootstrap", lambda *_a, **_k: (MagicMock(), MagicMock()))
+
+    async def _run_daemon_that_reloads_then_dies(bootstrap_fn, initial, **kwargs):
+        bootstrap_fn()
+        raise SystemExit(1)
+
+    monkeypatch.setattr("inaki.app.runner.run_daemon", _run_daemon_that_reloads_then_dies)
+
+    with pytest.raises(SystemExit):
+        bootstrap_mod.run_daemon_mode(Path("/cfg"), Path("/cfg/agents"), MagicMock(), MagicMock())
+
+    assert events == ["start", jobs, jobs, ("shutdown", 10.0)]
+
+
 def test_reload_with_overrides_whose_assembly_fails_requests_restart_without_retry(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

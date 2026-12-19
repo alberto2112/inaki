@@ -389,6 +389,20 @@ identity:
   canjes_fallidos_por_hora: 5
 
 # -----------------------------------------------------------------------------
+# [backup]
+# -----------------------------------------------------------------------------
+#
+# Copias de seguridad de la instancia (``inaki backup export``, la tool ``backup`` y
+# ``POST /admin/backup/exports``).
+#
+# Recurso HARNESS-GLOBAL: las copias quedan en ``<home>/backups`` y se declara SOLO en
+# ``global.yaml``. Ver ``docs/backup.md``.
+
+backup:
+  # Días que se conserva cada copia de ``<home>/backups`` antes de caducar.
+  retention_days: 7
+
+# -----------------------------------------------------------------------------
 # [workspace]
 # -----------------------------------------------------------------------------
 #

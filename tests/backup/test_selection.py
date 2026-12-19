@@ -41,3 +41,10 @@ def test_manifest_block_names_only() -> None:
 def test_only_dropping_config_is_partial() -> None:
     assert not Selection(config=False).is_full
     assert Selection(workspace="all").is_full
+
+
+def test_an_explicit_null_is_the_default_for_every_field() -> None:
+    from inaki.backup.selection import selection_from_fields
+
+    nulls = {key: None for key in ("agents", "config", "workspace", "include_caches")}
+    assert selection_from_fields(nulls) == Selection()

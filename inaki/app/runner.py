@@ -43,6 +43,13 @@ BootstrapFn = Callable[[], tuple["HarnessRuntime", "AgentRegistry"]]
 OnStartupFn = Callable[["HarnessRuntime"], Awaitable[None]]
 
 
+#: Segundos que uvicorn espera a las peticiones en curso en el APAGADO del proceso. En un
+#: reload no hay tope: un turno de ``inaki chat`` que pidió el reload (``config set``) tiene
+#: que poder terminar su última llamada al LLM. Al apagar, sin tope, una descarga de backup
+#: hacia un cliente lento retiene el proceso hasta que systemd lo mata (``TimeoutStopSec=30``).
+_GRACEFUL_SHUTDOWN_SECONDS = 5
+
+
 async def _run_admin_server(app_container, admin_cfg, servers: list) -> None:
     """Arranca el admin server global del daemon."""
     import uvicorn
@@ -57,7 +64,10 @@ async def _run_admin_server(app_container, admin_cfg, servers: list) -> None:
         )
 
     app = create_admin_app(
-        app_container, admin_auth_key=admin_cfg.auth_key, config_web=build_config_web(daemon=True)
+        app_container,
+        admin_auth_key=admin_cfg.auth_key,
+        config_web=build_config_web(daemon=True),
+        backup=app_container.backup,
     )
     config = uvicorn.Config(
         app,
@@ -133,8 +143,13 @@ async def _shutdown_iteration(
     uvicorn_servers: list,
     app_container,
     channels: list | None = None,
+    *,
+    final: bool = False,
 ) -> None:
-    """Cierra una iteración del runner: canales, uvicorn graceful, tasks, app_container.shutdown."""
+    """Cierra una iteración del runner: canales, uvicorn graceful, tasks, app_container.shutdown.
+
+    ``final`` es el apagado del proceso (no un reload): solo entonces uvicorn corta las
+    peticiones que sigan en curso tras ``_GRACEFUL_SHUTDOWN_SECONDS``."""
     # Primero los canales: dejan de recibir mensajes antes de que caiga lo que
     # los atiende (scheduler, cola de background).
     await _stop_channels(channels or [])
@@ -143,6 +158,10 @@ async def _shutdown_iteration(
     # haga su propio teardown del lifespan en lugar de recibir un
     # CancelledError en mitad de starlette.routing.lifespan.
     for server in uvicorn_servers:
+        if final:
+            # uvicorn lee el tope al parar, no al construirse: fijarlo acá lo deja solo
+            # para el apagado.
+            server.config.timeout_graceful_shutdown = _GRACEFUL_SHUTDOWN_SECONDS
         server.should_exit = True
 
     # Cancelar las tasks restantes (el admin termina solo cuando should_exit
@@ -247,7 +266,15 @@ async def run_daemon(
             return_when=asyncio.FIRST_COMPLETED,
         )
 
-        await _shutdown_iteration(tasks, pending, done, uvicorn_servers, app_container, channels)
+        await _shutdown_iteration(
+            tasks,
+            pending,
+            done,
+            uvicorn_servers,
+            app_container,
+            channels,
+            final=shutdown_event.is_set() or not app_container.reloader.was_triggered(),
+        )
 
         if app_container.reloader.was_triggered() and not shutdown_event.is_set():
             logger.info("Reload solicitado — recargando config y canales")

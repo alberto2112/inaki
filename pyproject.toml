@@ -423,17 +423,47 @@ forbidden_modules = [
     "inaki.extensions", "inaki.scheduler", "inaki.agents",
 ]
 
-# inaki/backup empaqueta lo que el composition root le entrega (rutas ya resueltas y los
-# scrubbers que escribió cada módulo dueño): no conoce a nadie salvo shared. Su wiring.py
-# toma la política única de redacción de inaki.config. Y NADIE lo importa salvo el
-# composition root: está en la lista prohibida de todos los demás contratos.
+# inaki/backup empaqueta lo que el composition root le entrega (rutas ya resueltas y las
+# specs que escribió cada módulo dueño): su núcleo no conoce a nadie salvo shared. Su tool
+# (y el wiring que la arma) conoce además el port de tools del kernel; el wiring toma la
+# política única de redacción de inaki.config. Y NADIE lo importa salvo el composition
+# root: está en la lista prohibida de todos los demás contratos. El contrato se parte en
+# dos, como el de identity, para que la excepción del kernel no cubra al núcleo.
 [[tool.importlinter.contracts]]
 name = "inaki/backup solo conoce shared"
 type = "forbidden"
-source_modules = ["inaki.backup"]
+source_modules = [
+    "inaki.backup.archive", "inaki.backup.domain", "inaki.backup.files", "inaki.backup.jobs",
+    "inaki.backup.lock", "inaki.backup.redaction", "inaki.backup.retention",
+    "inaki.backup.selection", "inaki.backup.slicing", "inaki.backup.sqlite_snapshot",
+    "inaki.backup.use_cases", "inaki.backup.vault",
+]
 forbidden_modules = [
     "inaki.identity",
     "inaki.kernel",
+    "inaki.cli",
+    "inaki.app",
+    "inaki.observability",
+    "inaki.config",
+    "inaki.channels",
+    "inaki.perception",
+    "inaki.embedding",
+    "inaki.memory",
+    "inaki.knowledge",
+    "inaki.skills",
+    "inaki.tools",
+    "inaki.llm",
+    "inaki.extensions",
+    "inaki.scheduler",
+    "inaki.agents",
+]
+
+[[tool.importlinter.contracts]]
+name = "inaki/backup/tools y su wiring solo conocen el kernel, shared y (el wiring) config"
+type = "forbidden"
+source_modules = ["inaki.backup.tools", "inaki.backup.wiring"]
+forbidden_modules = [
+    "inaki.identity",
     "inaki.cli",
     "inaki.app",
     "inaki.observability",

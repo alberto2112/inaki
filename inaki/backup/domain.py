@@ -21,6 +21,9 @@ FORMAT_VERSION = 1
 """Version of the ZIP layout and ``manifest.json``. An importer refuses a newer one."""
 
 MANIFEST_NAME = "manifest.json"
+BACKUPS_DIRNAME = "backups"
+"""Default output folder, under the home: excluded from every export, and the only folder
+the daemon's retention cleans."""
 
 Scrubber = Callable[[sqlite3.Connection], list[tuple[str, str]]]
 """Runs on a private snapshot of a database and removes what must not travel.

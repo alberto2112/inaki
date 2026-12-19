@@ -14,10 +14,11 @@ from __future__ import annotations
 import hashlib
 import os
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 
-from inaki.shared.errors import BackupError
+from inaki.shared.errors import BackupCancelledError, BackupError
 
 _CHUNK = 1024 * 1024
 _FILE_MODE = (0o100600 & 0xFFFF) << 16
@@ -40,8 +41,12 @@ class BackupArchive:
         output: Path,
         date_time: tuple[int, int, int, int, int, int] = (1980, 1, 1, 0, 0, 0),
         tmp_tag: str = "",
+        cancelled: Callable[[], bool] = lambda: False,
     ) -> None:
+        """``cancelled`` is polled before every entry and every 1 MiB chunk: when it turns
+        true the archive raises ``BackupCancelledError`` and no ZIP lands at ``output``."""
         self._output = output
+        self._cancelled = cancelled
         self._date_time = date_time
         suffix = f".{tmp_tag}.tmp" if tmp_tag else ".tmp"
         self._tmp = output.with_name(f".{output.name}{suffix}")
@@ -77,7 +82,12 @@ class BackupArchive:
         else:
             self._tmp.unlink(missing_ok=True)
 
+    def check_cancelled(self) -> None:
+        if self._cancelled():
+            raise BackupCancelledError("Exportación cancelada.")
+
     def _info(self, name: str) -> zipfile.ZipInfo:
+        self.check_cancelled()
         if name in self._names:
             raise BackupError(
                 f"Dos ficheros distintos irían al mismo sitio del backup ({name}). "
@@ -107,6 +117,7 @@ class BackupArchive:
             size = 0
             with self._zip.open(info, "w", force_zip64=True) as dst:
                 while chunk := src.read(_CHUNK):
+                    self.check_cancelled()
                     digest.update(chunk)
                     size += len(chunk)
                     dst.write(chunk)

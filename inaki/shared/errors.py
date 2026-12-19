@@ -271,3 +271,7 @@ class BackupError(InakiError):
 
 class BackupInProgressError(BackupError):
     """Ya hay otra exportación o importación en curso sobre este home."""
+
+
+class BackupCancelledError(BackupError):
+    """La exportación se canceló a pedido antes de terminar; no quedó ningún ZIP."""

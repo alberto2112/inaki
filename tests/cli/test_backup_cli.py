@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import sqlite3
 import stat
 import zipfile
@@ -457,3 +458,28 @@ def test_an_include_cannot_dodge_the_rules_by_changing_case(home: Path) -> None:
     contents = _contents(_export())
     _assert_no_secrets(contents)
     assert not [n for n in contents if n.lower().startswith(("secret.key", "config/tool"))]
+
+
+def test_an_export_into_the_default_folder_deletes_expired_copies_only_there(
+    home: Path, tmp_path: Path
+) -> None:
+    backups = home / "backups"
+    backups.mkdir(exist_ok=True)
+    expired = backups / "inaki-backup-old-20260101-000000.zip"
+    expired.write_bytes(b"old")
+    stamp = time.time() - 8 * 86400
+    os.utime(expired, (stamp, stamp))
+    elsewhere = tmp_path / "mine"
+    elsewhere.mkdir()
+    theirs = elsewhere / "inaki-backup-old-20260101-000000.zip"
+    theirs.write_bytes(b"old")
+    os.utime(theirs, (stamp, stamp))
+
+    _export("--output", str(elsewhere))
+    assert expired.exists() and theirs.exists()  # an --output folder is never purged
+
+    code, output = _run()
+    assert code == 0, output
+    assert not expired.exists()
+    assert "Borradas 1 copia(s) caducadas" in output
+    assert theirs.exists()

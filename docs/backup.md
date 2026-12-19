@@ -21,6 +21,53 @@ la copia arrastraría los backups anteriores. El export se niega con un mensaje.
 Funciona con el daemon corriendo o parado. Antes de empaquetar valida la config con el
 mismo loader del arranque: una instancia que no arranca no se exporta.
 
+## Desde el daemon: la tool `backup` y `/admin/backup`
+
+Con el daemon corriendo, la misma exportación se lanza en segundo plano por dos puertas
+que comparten la lógica (`inaki/app/backup_service.py`):
+
+- **La tool `backup`**, solo del operador, desde una conversación ("hacé un backup del
+  agente bot") o con su cliente `inaki tool backup`. Operaciones: `catalog` (lo mismo que
+  `inaki backup inspect`), `export`, `status` y `cancel`. La selección son los campos
+  `agents`, `sub_agents`, `databases` y `extensions` (listas de nombres: vacía es ninguno,
+  sin el campo son todos), `config`, `workspace` (`all`, `referenced`, `none`) e
+  `include_caches`. Los sub-agentes no la tienen.
+- **`POST /admin/backup/exports`** y **`GET /admin/backup/exports/{id}/download`**, para lo
+  que una tool no puede llevar: la contraseña del nivel sensible y el ZIP. Ver
+  [`admin-api.md`](admin-api.md#backup).
+
+```bash
+inaki tool backup --json '{"operation": "export", "agents": ["bot"]}'
+inaki tool backup -a operation=status
+inaki tool backup -a operation=cancel -a job_id=bk-1a2b3c4d5e6f
+```
+
+- `export` devuelve al instante un job `bk-<12 hex>` en `queued`. `status` lo sigue:
+  `running`, `done`, `failed`, `cancelled` o `interrupted`, con tamaño, avisos, lo que no
+  viajó, la caducidad y, si el ZIP sigue en el servidor, la ruta de descarga.
+- **Ninguna contraseña pasa por la tool.** La tool no tiene ese parámetro y rechaza el que
+  no declara, en vez de descartarlo en silencio: lo que ve el modelo queda en el historial.
+  Las credenciales cifradas solo salen del CLI (`--include-sensitive`) o del POST.
+- Una exportación a la vez: el mismo `flock` que el CLI. Mientras una corre, venga del
+  daemon o del CLI, `export` se rechaza al pedirla.
+- Un `/reload` no corta una exportación en curso: los jobs son estado del proceso, como los
+  overrides de `config`. Detener el daemon la cancela (espera 10 s) y queda `interrupted`,
+  sin ZIP. Si el proceso muere sin poder hacerlo (SIGKILL, OOM), el siguiente arranque marca
+  `interrupted` lo que quedó a medias y lo avisa en el log.
+- El estado de cada job vive en `<home>/backups/jobs/<id>.json` (0600): la selección, el
+  resultado y el error, nunca la contraseña ni contenido de la instancia.
+- El catálogo del daemon sí sugiere extensiones: sabe qué extensión compartida registró cada
+  tool. `inaki backup inspect` no lo sabe sin ejecutar los `manifest.py`.
+
+## Retención (`backup.retention_days`)
+
+Cada copia de `<home>/backups` caduca a los `backup.retention_days` días de creada (7 por
+defecto) y se borra al empezar la siguiente exportación, sea del daemon o de `inaki backup
+export`. Desde que caduca no se descarga, aunque siga en disco hasta esa exportación. La retención solo mira `<home>/backups` y solo
+ficheros `inaki-backup-*.zip` regulares (nunca un enlace, un temporal de una exportación en
+curso ni `jobs/`): una carpeta `--output` tuya no se toca. El daemon borra también los
+registros de jobs terminados más viejos que ese plazo. `0` la desactiva.
+
 ## Qué hay en la instancia (`inaki backup inspect`)
 
 Antes de elegir, `inaki backup inspect` lista lo que se puede exportar: agentes con el
@@ -167,7 +214,9 @@ destino.
 - **Un fichero que desaparece no tumba la copia.** Un fichero o una carpeta que no se puede
   abrir (borrado durante la copia, sin permisos) se salta y queda como aviso.
 - **Una operación a la vez.** Un `flock` sobre `<home>/.backup.lock` impide dos
-  exportaciones simultáneas, también desde procesos distintos.
+  exportaciones simultáneas, también desde procesos distintos (el CLI y el daemon).
+- **Cancelable.** Una exportación del daemon se cancela (`cancel` o al detenerse) entre dos
+  bases y cada MiB escrito; no deja ZIP, temporal ni carpeta de staging.
 - **Espacio.** Antes de empezar se comprueba que hay sitio libre para el peor caso: cada
   base copiada dos veces más el ZIP sin comprimir. Sin sitio, la exportación no arranca.
 

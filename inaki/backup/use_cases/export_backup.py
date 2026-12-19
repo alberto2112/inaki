@@ -35,7 +35,7 @@ from inaki.backup.redaction import parse_error_summary, redact_yaml_with_values
 from inaki.backup.slicing import closure, cut, write_selection
 from inaki.backup.sqlite_snapshot import _vacuum_into, schema_of, snapshot
 from inaki.backup.vault import MAX_INNER_BYTES, seal
-from inaki.shared.errors import BackupError
+from inaki.shared.errors import BackupCancelledError, BackupError
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,11 @@ def _home_tag(home: Path) -> str:
     return hashlib.sha256(str(home.resolve()).encode()).hexdigest()[:12]
 
 
+def _check(cancelled: Callable[[], bool]) -> None:
+    if cancelled():
+        raise BackupCancelledError("Exportación cancelada.")
+
+
 def _size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -90,7 +95,13 @@ class ExportBackupUseCase:
         self._is_secret = is_secret
         self._clock = clock
 
-    def execute(self, plan: ExportPlan, *, password: str | None = None) -> ExportResult:
+    def execute(
+        self,
+        plan: ExportPlan,
+        *,
+        password: str | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> ExportResult:
         """Exports ``plan``.
 
         A selection with a subset of main agents cuts every shared database to them (see
@@ -98,6 +109,10 @@ class ExportBackupUseCase:
         required: everything sensitive goes into ``secrets.enc``, encrypted with it, and
         the rest of the ZIP is the same as without the tier. The password is never logged
         nor written anywhere but into the key derivation.
+
+        ``cancelled`` (a daemon job) is polled between databases and entries and on every
+        1 MiB written: once true, the export raises ``BackupCancelledError`` and leaves no
+        ZIP. A ``VACUUM INTO`` in progress finishes first: SQLite has no checkpoint inside it.
         """
         if plan.selection.sensitive and not password:
             raise BackupError("Los datos sensibles necesitan una contraseña para cifrarlos.")
@@ -110,7 +125,11 @@ class ExportBackupUseCase:
         try:
             plan.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             with backup_lock(plan.home):
-                return self._export(plan, password if plan.selection.sensitive else None)
+                return self._export(
+                    plan,
+                    password if plan.selection.sensitive else None,
+                    cancelled or (lambda: False),
+                )
         except OSError as exc:
             # ``str(OSError)`` is the errno text and the path: no file contents.
             raise BackupError(f"Error de disco durante la exportación: {exc}") from exc
@@ -171,7 +190,9 @@ class ExportBackupUseCase:
                 "Liberá espacio o elegí otra carpeta de salida."
             )
 
-    def _export(self, plan: ExportPlan, password: str | None) -> ExportResult:
+    def _export(
+        self, plan: ExportPlan, password: str | None, cancelled: Callable[[], bool]
+    ) -> ExportResult:
         started = time.monotonic()
         tag = _home_tag(plan.home)
         self._clean_leftovers(plan.output_dir, tag)
@@ -207,7 +228,7 @@ class ExportBackupUseCase:
             # Phase 1: every database is snapshotted before any is cut, because what a
             # cut keeps in one file (identity users) depends on rows of others (history,
             # memories, gateway). Phase 2 reads those dependencies; phase 3 cuts and packs.
-            raws = self._raw_snapshots(wanted, staging)
+            raws = self._raw_snapshots(wanted, staging, cancelled)
             sel_db = staging / "selection.db"
             write_selection(sel_db, plan.agents, ())
             paths: set[str] = set()
@@ -215,6 +236,7 @@ class ExportBackupUseCase:
                 users = set(plan.known_users)
                 exported = {db.path: index for index, db in enumerate(wanted)}
                 for db in plan.closure_sources:
+                    _check(cancelled)
                     index = exported.get(db.path)
                     names = {"users"} if plan.cutting else set()
                     if index is not None:
@@ -240,8 +262,11 @@ class ExportBackupUseCase:
                 sel_db.unlink()
                 write_selection(sel_db, plan.agents, users)
 
-            with BackupArchive(output, local.timetuple()[:6], tmp_tag=tag) as archive:
+            with BackupArchive(
+                output, local.timetuple()[:6], tmp_tag=tag, cancelled=cancelled
+            ) as archive:
                 for index, db in enumerate(wanted):
+                    archive.check_cancelled()
                     dest = staging / f"{index}.db"
                     sensitive_dest = staging / f"{index}.sensitive.db" if vault else None
                     try:
@@ -381,12 +406,15 @@ class ExportBackupUseCase:
         except sqlite3.Error as exc:
             raise BackupError(f"No pude copiar la base '{db.kind}' ({db.path}): {exc}") from exc
 
-    def _raw_snapshots(self, wanted: list[DatabaseSource], staging: Path) -> dict[int, Path]:
+    def _raw_snapshots(
+        self, wanted: list[DatabaseSource], staging: Path, cancelled: Callable[[], bool]
+    ) -> dict[int, Path]:
         """Consistent raw copies (``VACUUM INTO``) of every database that has a spec."""
         raws: dict[int, Path] = {}
         for index, db in enumerate(wanted):
             if db.spec is None:
                 continue
+            _check(cancelled)
             raw = staging / f"{index}.raw"
             self._raw_snapshot(db, raw)
             raws[index] = raw

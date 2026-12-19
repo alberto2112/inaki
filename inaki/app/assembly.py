@@ -52,7 +52,11 @@ from inaki.agents.wiring import (
     build_discovery_section,
     build_ephemeral_child,
 )
+from inaki.app.backup_service import BackupService
 from inaki.app.extensions import register_extensions, verify_private_exts
+from inaki.backup.jobs import BackupJobs
+from inaki.backup.wiring import build_backup_tool
+from inaki.extensions.loader import extensions_in
 from inaki.app.instance_files import (
     BACKGROUND_TASKS_DB,
     FACES_DB,
@@ -310,8 +314,15 @@ def assemble(
     registry: AgentRegistry,
     config_dir: Path | None = None,
     overrides: RuntimeOverrides | None = None,
+    backup_jobs: BackupJobs | None = None,
 ) -> HarnessRuntime:
     """Construye el proceso entero a partir de la config validada. Ver el módulo.
+
+    ``backup_jobs`` son las exportaciones en segundo plano: estado del PROCESO como
+    ``overrides`` (las crea ``run_daemon_mode`` y sobreviven al reload, así una
+    exportación en curso no se corta). Con ellas, los agentes regulares reciben la tool
+    ``backup`` y el admin server los endpoints de descarga; sin ellas (``inaki chat``,
+    tests) no hay tool ``backup``: el CLI tiene ``inaki backup``.
 
     ``overrides`` es el store de ``config set`` (estado del PROCESO, no
     del runtime: lo crea ``run_daemon_mode`` y sobrevive al reload). Con store, los agentes
@@ -330,6 +341,22 @@ def assemble(
     )
     reloader = DaemonReloader(overrides)
     registries = _Registries()
+    # ``tool -> extensión compartida`` de las tools que de verdad se registraron: lo llena
+    # la pasada 1 y lo lee el catálogo del backup para sugerir extensiones.
+    tool_owner: dict[str, str] = {}
+    backup = (
+        BackupService(
+            backup_jobs,
+            home=get_inaki_home(),
+            global_cfg=global_config,
+            registry=registry,
+            tool_owner=tool_owner,
+            retention_days=global_config.backup.retention_days,
+        )
+        if backup_jobs is not None
+        else None
+    )
+    registered_owners: dict[str, str] = {}
 
     # 1. Por agente
     # Antes de construir: un choque de nombres entre extensiones aborta sin
@@ -356,6 +383,8 @@ def assemble(
                 overrides=overrides,
                 reloader=reloader,
                 with_config_set=not registry.is_sub_agent(agent_cfg.id),
+                backup=None if registry.is_sub_agent(agent_cfg.id) else backup,
+                tool_owner=registered_owners,
             )
             logger.info("Agente '%s' construido", agent_cfg.id)
         except Exception as exc:
@@ -364,6 +393,12 @@ def assemble(
                 f"El agente quedaría declarado pero inexistente. Detalle: {exc}"
             ) from exc
     registries.outbounds.update({aid: b.outbounds for aid, b in drafts.items()})
+    # Solo las compartidas: una extensión privada viaja con su agente, y ``--ext`` (o el
+    # campo ``extensions``) solo acepta las compartidas.
+    shared_exts = {
+        name for ext_dir in global_config.app.ext_dirs for name in extensions_in(Path(ext_dir))
+    }
+    tool_owner.update({t: e for t, e in registered_owners.items() if e in shared_exts})
 
     # 2. Harness
     harness = _build_harness(global_config, registry, drafts, registries)
@@ -411,6 +446,7 @@ def assemble(
         telegram_bots=registries.bots,
         identity=harness.identity,
         relabel_link=relabel_link,
+        backup=backup,
         digest_regenerators=tuple(
             build_digest_regenerator(b.cfg, memory=b.memory, digest=b.digest)
             for agent_id, b in drafts.items()
@@ -456,6 +492,8 @@ def _build_agent(
     overrides: RuntimeOverrides | None = None,
     reloader: DaemonReloader | None = None,
     with_config_set: bool = False,
+    backup: BackupService | None = None,
+    tool_owner: dict[str, str] | None = None,
 ) -> _Draft:
     embedder = EmbeddingProviderFactory.create(cfg.embedding, cfg.providers)
     cache = SqliteEmbeddingCache(cfg.embedding.cache_filename)
@@ -507,6 +545,11 @@ def _build_agent(
         ),
     ):
         tools.register(tool)
+    if backup is not None:
+        # Con los builtins, ANTES de las extensiones: en un agente regular, una extensión
+        # que se llame ``backup`` se saltea por colisión (gana el builtin). Un sub-agente no
+        # tiene builtin ``backup``, así que ahí sí la carga y ``tool_owner`` se la atribuye.
+        tools.register(build_backup_tool(backup))
     # Las compartidas primero: ante una tool con el mismo nombre gana la
     # compartida (`register_extensions` saltea la segunda con WARNING).
     ext_dirs = [*global_cfg.app.ext_dirs, *([str(private_ext)] if private_ext else [])]
@@ -519,6 +562,7 @@ def _build_agent(
         agent_cfg=cfg,
         global_cfg=global_cfg,
         embedder=embedder,
+        owners=tool_owner,
     )
 
     transcription = resolve_transcription(cfg)

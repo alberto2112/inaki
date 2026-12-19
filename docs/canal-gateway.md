@@ -255,6 +255,24 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   por ahora), el canal no declara ese `content_type` en `capabilities()`, o un fichero pesa más
   de `listeners.gateway.max_agent_file_mb` (default 50; cada fichero de un álbum cuenta por
   separado; solo rige para el gateway).
+- **Artifacts / lienzos (`send_artifact`)**: una página web que la app muestra dentro del
+  chat. El agente arma una carpeta en su workspace (p. ej. `artifacts/<slug>/`) con
+  `index.html` en la raíz y sus assets con rutas relativas; la tool
+  (`inaki/tools/builtin/send_artifact.py`) la empaqueta en `artifacts/<slug>.iart` (un ZIP,
+  v1 sin manifest; se sobrescribe en cada envío y la carpeta se conserva para editarla y
+  reenviarla) y lo entrega como un `file` más por el MISMO núcleo de entrega que `send_file`
+  (`inaki/tools/builtin/file_delivery.py`: destino, topes, rastro y errores). El
+  empaquetador (`artifact_packager.py`) exige `index.html` en la raíz, resuelve la carpeta
+  con contención `strict` sea cual sea la del agente, rechaza la raíz del workspace,
+  cualquier enlace simbólico y lo que no sea un fichero normal, y acota a 500 ficheros y
+  100 MB sin comprimir; el `.iart` resultante cuenta contra `max_agent_file_mb`. El ZIP es
+  determinista (entradas ordenadas, fecha y permisos fijos): el mismo contenido da los
+  mismos bytes y el almacén por sha256 lo deduplica. El gateway lo guarda con mime
+  `application/vnd.inaki.artifact+zip` (por la extensión `.iart`; el registro de formatos
+  propios es `_OWN_MIMES` en `files.py`, la identidad del formato vive en
+  `inaki/shared/artifact.py`), y en `adjuntos` sale como cualquier fichero: la app lo
+  detecta por el `mime` y lo descomprime y muestra ella. La red dentro del artifact está
+  permitida. Telegram lo recibe como un documento `<slug>.iart`.
 - **Voz**: se transcribe con `TranscribeAudioUseCase` si el agente tiene `transcription` activo
   (`transcription.enabled`). El bloque `@audio`
   de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).

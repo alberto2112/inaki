@@ -28,6 +28,7 @@ import aiosqlite
 from PIL import Image
 
 from inaki.channels.gateway.thumbnails import remove_thumbnails
+from inaki.shared.artifact import ARTIFACT_EXTENSION, ARTIFACT_MIME
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,15 @@ _VALID_MIME = re.compile(
 )
 _VALID_EXT = re.compile(r"^[a-z0-9]{1,10}$")
 
+_OWN_MIMES: dict[str, str] = {ARTIFACT_EXTENSION: ARTIFACT_MIME}
+"""Formatos propios que ``mimetypes`` no conoce, por extensión (en minúsculas, con punto).
+Es el ÚNICO registro: ``safe_mime`` lo consulta antes que ``mimetypes``, sin tocar su tabla
+global (que comparte todo el proceso)."""
+
+
+def _guess_mime(name: str) -> str | None:
+    return _OWN_MIMES.get(Path(name).suffix.lower()) or mimetypes.guess_type(name)[0]
+
 
 def safe_name(name: str | None) -> str:
     """El nombre de un fichero para mostrar: sin rutas, sin control ni comillas, acotado.
@@ -97,7 +107,7 @@ def safe_mime(declared: str | None, name: str) -> str:
         candidate = declared.split(";", 1)[0].strip().lower()
         if _VALID_MIME.match(candidate):
             return candidate
-    return mimetypes.guess_type(name)[0] or DEFAULT_MIME
+    return _guess_mime(name) or DEFAULT_MIME
 
 
 def _extension(name: str, mime: str) -> str:

@@ -53,6 +53,12 @@ from inaki.agents.wiring import (
     build_ephemeral_child,
 )
 from inaki.app.extensions import register_extensions, verify_private_exts
+from inaki.app.instance_files import (
+    BACKGROUND_TASKS_DB,
+    FACES_DB,
+    TELEGRAM_FILES_DB,
+    data_db_path,
+)
 from inaki.app.reloader import DaemonReloader
 from inaki.app.runtime import AgentRuntime, HarnessRuntime
 from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
@@ -631,7 +637,7 @@ def _build_harness(
         dispatcher=dispatcher,
         one_shot_resolver=_resolve_one_shot,
         result_sender=router,
-        store=build_background_task_store(_data_db_path(global_cfg, "background_tasks.db")),
+        store=build_background_task_store(data_db_path(global_cfg, BACKGROUND_TASKS_DB)),
         workspaces={aid: b.workspace for aid, b in regular.items()},
         with_workdir=[
             aid
@@ -658,7 +664,7 @@ def _build_harness(
     if photos_cfg is not None and photos_cfg.enabled:
         try:
             photos = build_photos_singletons(
-                photos_cfg, faces_db_path=_data_db_path(global_cfg, "faces.db")
+                photos_cfg, faces_db_path=data_db_path(global_cfg, FACES_DB)
             )
             logger.info("Photos singletons inicializados (vision=lazy)")
         except Exception as exc:
@@ -673,9 +679,7 @@ def _build_harness(
     if any(
         (tg := telegram_config(cfg)) is not None and tg.token for cfg in registry.list_regular()
     ):
-        telegram_file_repo = build_telegram_file_repo(
-            _data_db_path(global_cfg, "telegram_files.db")
-        )
+        telegram_file_repo = build_telegram_file_repo(data_db_path(global_cfg, TELEGRAM_FILES_DB))
 
     late_relabeler = _LateRelabeler()
     identity = build_identity(
@@ -695,15 +699,6 @@ def _build_harness(
         identity=identity,
         late_relabeler=late_relabeler,
     )
-
-
-def _data_db_path(global_cfg: GlobalConfig, filename: str) -> str:
-    """Una base harness-global sin clave propia: vive en ``app.data_dir``.
-
-    NUNCA se deriva de la config de un agente: antes colgaba del ``history.db`` del
-    primer agente cargado, y mover ese fichero movía estas bases en silencio.
-    """
-    return str(Path(global_cfg.app.data_dir) / filename)
 
 
 # ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ inaki service install            # unidad systemd generada desde el paquete (sin
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
+inaki backup export              # la instancia entera en un ZIP, sin credenciales (ver docs/backup.md)
 inaki                            # interactive chat (default agent)
 inaki --debug daemon             # modo diagnóstico: nivel DEBUG + trazas de turno en <home>/debug/turns/
 inaki chat --agent dev           # specific agent
@@ -289,6 +290,11 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 **Datos y dominio**
 
+- **NUNCA** copiar una base SQLite viva con `cp`: un backup la copia con `VACUUM INTO`
+  (consistente con WAL y con el daemon escribiendo). Y un valor `secret` del schema NUNCA
+  entra a un backup ni se cambia por un valor de relleno: se borra la clave. Lo que una base
+  pierde al viajar (tokens, dispositivos, tareas con comandos) lo escribe su módulo dueño,
+  no el módulo backup. → `backup-export`
 - **NUNCA** separar el dedup de un almacén por hash del `unlink` de sus huérfanos: ambos
   corren bajo el MISMO candado, o un borrado concurrente elimina el fichero que otra fila
   acaba de reutilizar. → `canal-android`
@@ -426,6 +432,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/knowledge.md`](docs/knowledge.md) | Fuentes de conocimiento, ingest y extensiones |
 | [`docs/tools_y_skills.md`](docs/tools_y_skills.md) | Cómo escribir una tool y una skill, con ejemplos completos |
 | [`docs/face-recognition.md`](docs/face-recognition.md) | Reconocimiento facial: `faces.db`, enrolado, cambio de modelo |
+| [`docs/backup.md`](docs/backup.md) | `inaki backup export`: formato del ZIP, `manifest.json`, qué viaja y qué no, garantías de consistencia y credenciales |
 
 ### Operación y pruebas manuales
 

@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-export`](#backup-export) | Comando nuevo `inaki backup export`: la instancia entera en un ZIP sin credenciales, en `<home>/backups/` (ver [`backup.md`](backup.md)). Las tres bases sin clave propia toman su nombre de `inaki/app/instance_files.py` |
 | [`migraciones-retiradas`](#migraciones-retiradas) | Una instalación anterior a 2026-12-13 que no arrancó nunca con la versión que la migraba deja de convertirse sola: una clave vieja del YAML aborta como clave desconocida, una base en su sitio viejo se crea vacía y una base SQLite con el schema viejo falla al usarse. Antes, arrancar una vez con la versión anterior (commit `2441865`) |
 | [`busqueda-de-memoria-por-scope`](#busqueda-de-memoria-por-scope) | El agente deja de ver, en un grupo o con otra persona, los recuerdos de las demás conversaciones: la búsqueda de la tool `memory` y los recuerdos que entran solos al prompt se limitan al agente y a la conversación. El operador pide los de todas con `search_all`/`list_all`. `update`/`delete` rechazan ids de otro agente |
 | [`scope-de-historial-por-canal`](#scope-de-historial-por-canal) | Un `agent_send` con `output_channel` persiste su turno en el scope que dice el canal destino (en `gateway`, la sesión) y lo persiste también en una corrida manual (`scheduler run`). Las sesiones del gateway dejan de recibir avisos y no leídos de mensajes que no se podían leer |
@@ -164,7 +165,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -176,6 +177,46 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-export`
+
+*2026-12-19.* No existía forma de sacar los datos de una instancia: ni backup, ni
+`sqlite3.backup`, ni `VACUUM INTO`. Mudar Inaki del Mac a la Pi significaba copiar ficheros a
+mano, y un `cp` de una base en modo WAL con el daemon escribiendo podía perder lo que estaba
+todavía en el `-wal`. Además, las credenciales vivían en claro en `global.yaml` y en los
+`config.yaml` de los agentes, así que copiar la config era copiar todas las claves.
+
+**Cambio.**
+- Módulo nuevo `inaki/backup/` (harness-global) y comando `inaki backup export`. Empaqueta la
+  instancia ENTERA en `<home>/backups/inaki-backup-<host>-<fecha>.zip` con un
+  `manifest.json` (formato, origen, DDL por base, sha256 por entrada, lo omitido y por qué).
+  El formato está en [`backup.md`](backup.md).
+- Las bases se copiaron con `VACUUM INTO`, consistente con WAL y con un escritor vivo. Las
+  rutas salieron de la config EFECTIVA validada con el loader del arranque, no de suponer
+  `data/`.
+- Los campos `secret` del schema se BORRARON de las capas YAML con la misma política que
+  `inaki config show` (`is_secret_path`), sin dejar un valor de relleno.
+- Cada módulo dueño escribió qué pierde su base al viajar: `identity` los tokens de registro,
+  `gateway` los dispositivos y el buffer de eventos, `scheduler` las tareas builtin, las
+  `shell_exec` y las `webhook` (la credencial suele ir en la URL) con sus registros. El composition root (`inaki/app/backup_plan.py`) se lo pasó al
+  módulo backup. `secret.key`, `tool_config.yaml`, `gateway_tls/`, `background_tasks.db` y los
+  ficheros sueltos de `data/` quedaron fuera y listados en el manifest.
+- `inaki.backup` entró en la lista prohibida de todos los contratos de `import-linter`: solo
+  el composition root lo importa.
+- Los nombres de `background_tasks.db`, `faces.db` y `telegram_files.db` pasaron a una única
+  definición (`inaki/app/instance_files.py`), compartida por el ensamblador y el backup.
+- El kernel ganó `include_targets()`, junto a `expand_includes()`, para que el backup
+  encontrara los ficheros que trae un `@include` usando la misma regla. Solo se leyeron
+  los ficheros que el arranque expande (`SOUL.md`, `channels/*.md`, `hot.md`), y un include
+  hacia `config/`, `data/` o `secret.key` quedó como aviso: un `hot.md` lo escribe el modelo.
+- Un workspace que contenía el home se recorrió sin la config, las bases ni las claves
+  (`ExportPlan.protected`): `workspace.path: ~` con un home visible empaquetaba la
+  instancia cruda junto a su copia limpia.
+
+**Invariante.** NUNCA copiar una base SQLite viva con `cp`/`shutil.copy`: se copia con
+`VACUUM INTO`. NUNCA meter en un backup un valor `secret` del schema, ni sustituirlo por un
+valor de relleno: se borra la clave. NUNCA describir las tablas de un módulo desde el módulo
+backup: lo que una base pierde al viajar lo escribe su módulo dueño.
 
 ### `biblioteca-de-medios`
 

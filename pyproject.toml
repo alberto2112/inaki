@@ -135,6 +135,7 @@ name = "el kernel no conoce ningún módulo salvo shared"
 type = "forbidden"
 source_modules = ["inaki.kernel"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli",
     "inaki.app",
@@ -158,6 +159,7 @@ name = "inaki/shared no conoce a nadie del proyecto"
 type = "forbidden"
 source_modules = ["inaki.shared"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.kernel",
     "inaki.cli",
@@ -182,6 +184,7 @@ name = "inaki/observability solo conoce el kernel (ports) y shared"
 type = "forbidden"
 source_modules = ["inaki.observability"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli",
     "inaki.app",
@@ -206,6 +209,7 @@ name = "inaki/config solo conoce el kernel (ports) y shared"
 type = "forbidden"
 source_modules = ["inaki.config"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli",
     "inaki.app",
@@ -230,7 +234,7 @@ forbidden_modules = [
 name = "un canal no conoce el wiring ni el composition root"
 type = "forbidden"
 source_modules = ["inaki.channels"]
-forbidden_modules = ["inaki.cli", "inaki.app", "inaki.identity"]
+forbidden_modules = ["inaki.cli", "inaki.app", "inaki.identity", "inaki.backup"]
 
 [[tool.importlinter.contracts]]
 name = "los canales son independientes entre sí"
@@ -246,6 +250,7 @@ name = "inaki/perception solo conoce el kernel y shared"
 type = "forbidden"
 source_modules = ["inaki.perception"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli",
     "inaki.app",
@@ -271,6 +276,7 @@ name = "inaki/embedding solo conoce el kernel y shared"
 type = "forbidden"
 source_modules = ["inaki.embedding"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception",
@@ -286,6 +292,7 @@ name = "inaki/memory, knowledge y skills solo conocen el kernel, shared y embedd
 type = "forbidden"
 source_modules = ["inaki.memory", "inaki.knowledge", "inaki.skills"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception",
@@ -308,6 +315,7 @@ name = "inaki/tools solo conoce el kernel, shared y embedding"
 type = "forbidden"
 source_modules = ["inaki.tools"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception",
@@ -322,6 +330,7 @@ name = "inaki/llm solo conoce el kernel y shared"
 type = "forbidden"
 source_modules = ["inaki.llm"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception", "inaki.embedding",
@@ -337,6 +346,7 @@ name = "inaki/extensions no conoce a nadie del proyecto"
 type = "forbidden"
 source_modules = ["inaki.extensions"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.kernel", "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception", "inaki.embedding",
@@ -351,6 +361,7 @@ name = "inaki/scheduler solo conoce el kernel y shared"
 type = "forbidden"
 source_modules = ["inaki.scheduler"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception", "inaki.embedding",
@@ -367,6 +378,7 @@ name = "inaki/agents solo conoce el kernel y shared"
 type = "forbidden"
 source_modules = ["inaki.agents"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.identity",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception", "inaki.embedding",
@@ -392,6 +404,7 @@ source_modules = [
     "inaki.identity.use_cases",
 ]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.config", "inaki.observability", "inaki.perception", "inaki.embedding",
     "inaki.memory", "inaki.knowledge", "inaki.skills", "inaki.tools", "inaki.llm",
@@ -403,8 +416,38 @@ name = "inaki/identity/wiring solo conoce el kernel, shared y config"
 type = "forbidden"
 source_modules = ["inaki.identity.wiring"]
 forbidden_modules = [
+    "inaki.backup",
     "inaki.cli", "inaki.app", "inaki.channels",
     "inaki.observability", "inaki.perception", "inaki.embedding",
     "inaki.memory", "inaki.knowledge", "inaki.skills", "inaki.tools", "inaki.llm",
     "inaki.extensions", "inaki.scheduler", "inaki.agents",
 ]
+
+# inaki/backup empaqueta lo que el composition root le entrega (rutas ya resueltas y los
+# scrubbers que escribió cada módulo dueño): no conoce a nadie salvo shared. Su wiring.py
+# toma la política única de redacción de inaki.config. Y NADIE lo importa salvo el
+# composition root: está en la lista prohibida de todos los demás contratos.
+[[tool.importlinter.contracts]]
+name = "inaki/backup solo conoce shared"
+type = "forbidden"
+source_modules = ["inaki.backup"]
+forbidden_modules = [
+    "inaki.identity",
+    "inaki.kernel",
+    "inaki.cli",
+    "inaki.app",
+    "inaki.observability",
+    "inaki.config",
+    "inaki.channels",
+    "inaki.perception",
+    "inaki.embedding",
+    "inaki.memory",
+    "inaki.knowledge",
+    "inaki.skills",
+    "inaki.tools",
+    "inaki.llm",
+    "inaki.extensions",
+    "inaki.scheduler",
+    "inaki.agents",
+]
+ignore_imports = ["inaki.backup.wiring -> inaki.config.**"]

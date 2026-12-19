@@ -15,13 +15,14 @@ Dueño único del rastro: igual que ``send_to_telegram``, con
 ``chat_history.persist_tool_calls`` activo el tool loop ya persiste la llamada y la tool
 manda ``record_history=False`` para que el adapter no duplique la fila. Ver
 ``IChannelOutbound`` y la nota ``outbound-send-single-owner``.
+
+La entrega (contexto, destino, outbound, topes, rastro, errores) es
+:class:`~inaki.tools.builtin.file_delivery.FileDelivery`, compartida con ``send_artifact``.
 """
 
 from __future__ import annotations
 
 import json
-import logging
-import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -35,8 +36,7 @@ from inaki.shared.path_resolution import (
     WorkspaceEscapeError,
     resolve_attachment_paths,
 )
-
-logger = logging.getLogger(__name__)
+from inaki.tools.builtin.file_delivery import DeliveryFailure, FileDelivery, failure_result
 
 _CONTENT_TYPE_MAP: dict[str, OutboundKind] = {
     "photo": OutboundKind.PHOTO,
@@ -48,8 +48,6 @@ _CONTENT_TYPE_MAP: dict[str, OutboundKind] = {
 }
 
 _VALID_TYPES = tuple(_CONTENT_TYPE_MAP.keys())
-
-_MB = 1024 * 1024
 
 
 class SendFileTool(ITool):
@@ -116,16 +114,16 @@ class SendFileTool(ITool):
         tool_calls_persisted: bool = False,
         max_bytes_by_channel: Mapping[str, int] | None = None,
     ) -> None:
-        self._registry = registry
         self._workspace = workspace
         self._containment = containment
-        self._get_channel_context = get_channel_context
-        # ``chat_history.persist_tool_calls`` del agente: si está activo, el tool loop
-        # ya es dueño del rastro de este envío y el adapter no debe duplicarlo.
-        self._tool_calls_persisted = tool_calls_persisted
-        # Tope por canal (``ctx.channel_type``) del peso de CADA fichero; un canal que
-        # no figura no tiene tope propio (lo impone su transporte).
-        self._max_bytes_by_channel = dict(max_bytes_by_channel or {})
+        self._delivery = FileDelivery(
+            registry,
+            get_channel_context,
+            tool_calls_persisted=tool_calls_persisted,
+            max_bytes_by_channel=max_bytes_by_channel,
+        )
+        # Tope por canal del peso de CADA fichero (lo aplica el núcleo de entrega).
+        self._max_bytes_by_channel = self._delivery.max_bytes_by_channel
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         content_type = str(kwargs.get("content_type") or "").strip().lower()
@@ -138,38 +136,10 @@ class SendFileTool(ITool):
         if caption is not None:
             caption = str(caption).strip() or None
 
-        ctx = self._get_channel_context()
-        if ctx is None:
-            return self._fail(
-                "send_file solo funciona dentro de una conversación activa.", retryable=False
-            )
-        if ctx.ephemeral:
-            return self._fail(
-                "send_file no funciona en una conversación efímera: no hay dónde entregar "
-                "el fichero. Decíselo al usuario en el texto de la respuesta.",
-                retryable=False,
-            )
-        destination = ctx.reply_to or ctx.chat_id
-        if not destination:
-            return self._fail(
-                "no hay destino en el contexto del turno — no puedo enviar.", retryable=False
-            )
-
-        try:
-            adapter = self._registry.get(ctx.channel_type)
-        except KeyError as exc:
-            return self._fail(str(exc), retryable=False)
-
         kind = _CONTENT_TYPE_MAP[content_type]
-        if kind not in adapter.capabilities():
-            supported = sorted(
-                k.value for k in adapter.capabilities() if k is not OutboundKind.TEXT
-            )
-            return self._fail(
-                f"El canal '{ctx.channel_type}' no soporta content_type={content_type!r}. "
-                f"Soportados: {supported}",
-                retryable=False,
-            )
+        target = self._delivery.open(self.name, kind, content_type)
+        if isinstance(target, DeliveryFailure):
+            return self._fail(target.message, retryable=target.retryable)
 
         try:
             paths = resolve_attachment_paths(
@@ -178,31 +148,22 @@ class SendFileTool(ITool):
         except (ValueError, WorkspaceEscapeError, FileNotFoundError) as exc:
             return self._fail(str(exc), retryable=False)
 
-        problem = self._check_files(ctx.channel_type, paths)
-        if problem is not None:
-            return self._fail(problem, retryable=False)
-
-        try:
-            await adapter.send(
-                chat_id=destination,
-                kind=kind,
-                sources=paths,
-                caption=caption,
-                record_history=not self._tool_calls_persisted,
-            )
-        except (FileNotFoundError, ValueError) as exc:
-            return self._fail(str(exc), retryable=False)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception(
-                "send_file: error enviando %s por el canal %s", content_type, ctx.channel_type
-            )
-            return self._fail(f"transport error: {exc}", retryable=True)
+        failure = await self._delivery.send(
+            target,
+            tool_name=self.name,
+            kind=kind,
+            label=content_type,
+            paths=paths,
+            caption=caption,
+        )
+        if failure is not None:
+            return self._fail(failure.message, retryable=failure.retryable)
 
         payload = {
             "sent": True,
             "content_type": content_type,
             "count": len(paths),
-            "channel": ctx.channel_type,
+            "channel": target.channel,
         }
         return ToolResult(
             tool_name=self.name,
@@ -210,33 +171,5 @@ class SendFileTool(ITool):
             success=True,
         )
 
-    def _check_files(self, channel: str, paths: list[Path]) -> str | None:
-        """El mensaje de error del primer fichero inservible, o ``None`` si todos sirven.
-
-        Un solo ``stat`` por path: así lo que se valida es lo que se pesa, sin carrera entre
-        "existe" y "cuánto pesa". Inservible es: desaparecido, no regular (un directorio) o
-        más pesado que el tope del canal.
-        """
-        limit = self._max_bytes_by_channel.get(channel)
-        for path in paths:
-            try:
-                info = path.stat()
-            except OSError:
-                return f"archivo no encontrado: {path}"
-            if not stat.S_ISREG(info.st_mode):
-                return f"'{path.name}' no es un fichero (¿un directorio?): {path}"
-            if limit is not None and info.st_size > limit:
-                return (
-                    f"'{path.name}' supera el límite de {limit / _MB:g} MB para enviar "
-                    f"ficheros por el canal '{channel}'. No se envió nada."
-                )
-        return None
-
     def _fail(self, message: str, *, retryable: bool) -> ToolResult:
-        return ToolResult(
-            tool_name=self.name,
-            output=json.dumps({"success": False, "error": message}, ensure_ascii=False),
-            success=False,
-            error=message,
-            retryable=retryable,
-        )
+        return failure_result(self.name, message, retryable=retryable)

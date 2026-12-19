@@ -85,6 +85,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
 | [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
 | [`backup-surfaces`](#backup-surfaces) | Tool nueva `backup` (solo operador, agentes regulares del daemon) y endpoints `POST /admin/backup/exports` y `GET /admin/backup/exports/{id}/download`. Bloque nuevo `backup.retention_days` (7 por defecto): las copias de `<home>/backups` de más de 7 días se borran en la siguiente exportación, también desde `inaki backup export`. Al apagarse, uvicorn espera como mucho 5 s a las peticiones en curso (en un reload, sin tope, como antes) (ver [`backup.md`](backup.md)) |
 | [`backup-selective`](#backup-selective) | `inaki backup export` exporta una parte (`--agent`, `--sub-agent`, `--db`, `--workspace`, `--ext`, `--no-config`) recortando cada base compartida a los agentes elegidos, y con `--include-sensitive` cifra las credenciales en `secrets.enc`. Comando nuevo `inaki backup inspect`. El bloque `selection` del manifest gana campos; los workspaces dejan de llevar `gateway/efimeras/` y `dwss/` también en la copia completa (ver [`backup.md`](backup.md)) |
@@ -168,7 +169,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -180,6 +181,19 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `backup-send`
+
+*2026-12-19.* Desde una conversación, la tool `backup` dejaba el ZIP en el servidor y solo
+contaba su ruta: el usuario de la app no tenía cómo recibirlo.
+
+**Cambio.** `export` con `send: true` esperaba al job (hasta un minuto) y entregaba el ZIP en
+la misma llamada, y la operación `send` entregaba una copia ya hecha. La entrega fue la de
+`send_file` (`FileDelivery`, inyectada por el composition root como `ChannelFileSender`,
+porque `inaki/backup` no puede importar `inaki/tools`): mismo destino, mismo tope de peso,
+mismo dueño de la fila del historial. Se descartó la entrega asíncrona "cuando termine",
+que habría sido un segundo escritor del historial fuera del turno. Una conversación que no
+podía recibir el fichero no creaba el job.
 
 ### `backup-web`
 

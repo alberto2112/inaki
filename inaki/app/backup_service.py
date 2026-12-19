@@ -22,9 +22,42 @@ from inaki.backup.jobs import BackupJob, BackupJobs
 from inaki.backup.selection import selection_from_fields
 from inaki.backup.vault import validate_password
 from inaki.config import AgentRegistry, GlobalConfig
+from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.shared.errors import BackupError
+from inaki.tools.builtin.file_delivery import DeliveryFailure, FileDelivery
 
 DOWNLOAD_PATH = "/admin/backup/exports/{job_id}/download"
+
+
+class ChannelFileSender:
+    """The ``backup`` tool's sender: the ZIP goes out through the SAME delivery core as
+    ``send_file`` and ``send_artifact`` (destination from the call's channel context, the
+    channel's size limit, the single owner of the history row). The tool's module cannot
+    import the tools module, so the composition root adapts it here."""
+
+    _TOOL = "backup"
+    _LABEL = "file"
+
+    def __init__(self, delivery: FileDelivery) -> None:
+        self._delivery = delivery
+
+    def check(self) -> str | None:
+        target = self._delivery.open(self._TOOL, OutboundKind.FILE, self._LABEL)
+        return target.message if isinstance(target, DeliveryFailure) else None
+
+    async def send(self, path: Path, caption: str) -> str | None:
+        target = self._delivery.open(self._TOOL, OutboundKind.FILE, self._LABEL)
+        if isinstance(target, DeliveryFailure):
+            return target.message
+        failure = await self._delivery.send(
+            target,
+            tool_name=self._TOOL,
+            kind=OutboundKind.FILE,
+            label=self._LABEL,
+            paths=[path],
+            caption=caption,
+        )
+        return failure.message if failure is not None else None
 
 
 def _human(size: int) -> str:

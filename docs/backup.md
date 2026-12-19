@@ -28,7 +28,7 @@ que comparten la lógica (`inaki/app/backup_service.py`):
 
 - **La tool `backup`**, solo del operador, desde una conversación ("hacé un backup del
   agente bot") o con su cliente `inaki tool backup`. Operaciones: `catalog` (lo mismo que
-  `inaki backup inspect`), `export`, `status` y `cancel`. La selección son los campos
+  `inaki backup inspect`), `export`, `status`, `cancel` y `send`. La selección son los campos
   `agents`, `sub_agents`, `databases` y `extensions` (listas de nombres: vacía es ninguno,
   sin el campo son todos), `config`, `workspace` (`all`, `referenced`, `none`) e
   `include_caches`. Los sub-agentes no la tienen.
@@ -58,6 +58,23 @@ inaki tool backup -a operation=cancel -a job_id=bk-1a2b3c4d5e6f
   resultado y el error, nunca la contraseña ni contenido de la instancia.
 - El catálogo del daemon sí sugiere extensiones: sabe qué extensión compartida registró cada
   tool. `inaki backup inspect` no lo sabe sin ejecutar los `manifest.py`.
+
+### Recibir la copia en la conversación (`send`)
+
+"Mandame una copia del agente bot": `export` con `send: true` espera al job hasta un minuto y
+entrega el ZIP como fichero en la conversación que lo pidió (en la app, la bandeja del
+agente; en Telegram, el chat). `send` con un `job_id` entrega una copia ya hecha.
+
+- Se entrega **dentro de la misma llamada**, por el núcleo de `send_file` (`FileDelivery`):
+  mismo destino, mismo dueño único de la fila del historial. Nada se empuja después desde
+  fuera del turno. Si la exportación tarda más que la espera, el resultado lo dice
+  (`sent: false`, sigue `running`) y un `send` posterior la entrega.
+- Antes de lanzar nada se comprueba que la conversación pueda recibir un fichero: fuera de
+  una conversación (`inaki tool backup`) o en una efímera, `export` con `send` falla sin
+  crear el job.
+- Rige el tope de peso del canal (`listeners.gateway.max_agent_file_mb` en la app): una
+  copia más grande no se envía, sigue en el servidor y se descarga desde la web.
+- Nunca con datos sensibles: la contraseña no pasa por la tool.
 
 ## La pantalla web (`/admin/backup/ui`)
 

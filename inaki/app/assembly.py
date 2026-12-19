@@ -52,7 +52,7 @@ from inaki.agents.wiring import (
     build_discovery_section,
     build_ephemeral_child,
 )
-from inaki.app.backup_service import BackupService
+from inaki.app.backup_service import BackupService, ChannelFileSender
 from inaki.app.extensions import register_extensions, verify_private_exts
 from inaki.backup.jobs import BackupJobs
 from inaki.backup.wiring import build_backup_tool
@@ -157,6 +157,7 @@ from inaki.shared.channel_context import (
 from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
+from inaki.tools.builtin.file_delivery import FileDelivery
 from inaki.tools.builtin.send_artifact import SendArtifactTool
 from inaki.tools.builtin.send_file import SendFileTool
 from inaki.tools.registry import ToolRegistry
@@ -549,7 +550,17 @@ def _build_agent(
         # Con los builtins, ANTES de las extensiones: en un agente regular, una extensión
         # que se llame ``backup`` se saltea por colisión (gana el builtin). Un sub-agente no
         # tiene builtin ``backup``, así que ahí sí la carga y ``tool_owner`` se la atribuye.
-        tools.register(build_backup_tool(backup))
+        # La entrega del ZIP a la conversación usa el núcleo de ``send_file``: el registro
+        # de outbounds se llena después (cableado por canal) y se lee al ejecutar.
+        sender = ChannelFileSender(
+            FileDelivery(
+                outbounds,
+                turn_context.get_channel_context,
+                tool_calls_persisted=cfg.chat_history.persist_tool_calls,
+                max_bytes_by_channel=_file_limits(global_cfg),
+            )
+        )
+        tools.register(build_backup_tool(backup, sender))
     # Las compartidas primero: ante una tool con el mismo nombre gana la
     # compartida (`register_extensions` saltea la segunda con WARNING).
     ext_dirs = [*global_cfg.app.ext_dirs, *([str(private_ext)] if private_ext else [])]
@@ -988,6 +999,14 @@ _SEND_FILE_CHANNELS = ("gateway", "telegram")
 ficheros al usuario)."""
 
 
+def _file_limits(global_cfg: GlobalConfig) -> dict[str, int]:
+    """Tope de peso por canal de las tools que entregan ficheros (``send_file``,
+    ``send_artifact``, ``backup``): el del gateway sale de
+    ``listeners.gateway.max_agent_file_mb``."""
+    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
+    return {"gateway": listener.max_agent_file_mb * 1024 * 1024}
+
+
 def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
     """``send_file`` y ``send_artifact``: las tools agnósticas de canal que entregan ficheros,
     para el agente con outbound de gateway y/o Telegram (corre DESPUÉS de los cableados por
@@ -996,8 +1015,7 @@ def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
     channels = set(b.outbounds.list_channels())
     if not channels & set(_SEND_FILE_CHANNELS):
         return
-    listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
-    max_bytes_by_channel = {"gateway": listener.max_agent_file_mb * 1024 * 1024}
+    max_bytes_by_channel = _file_limits(global_cfg)
     b.tools.register(
         SendFileTool(
             registry=b.outbounds,

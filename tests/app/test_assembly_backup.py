@@ -152,3 +152,18 @@ async def test_only_the_process_shutdown_bounds_in_flight_requests(
     assert server.should_exit is True
     assert server.config.timeout_graceful_shutdown == expected
     assert 0 < _GRACEFUL_SHUTDOWN_SECONDS < 30  # inside the unit's TimeoutStopSec
+
+
+async def test_the_daemon_tool_delivers_through_the_shared_file_core(
+    home: Path, fake_edges: AsyncMock
+) -> None:
+    harness = _assemble(home, jobs=True)
+    tool = harness.agents["dev"].tools._tools["backup"]
+
+    # Outside a conversation the shared core answers (not the "no channel" fallback),
+    # and no export is started.
+    result = await tool.execute(operation="export", send=True)
+    assert not result.success
+    assert "conversación activa" in (result.error or "")
+    assert harness.backup is not None
+    assert harness.backup.status() == {"jobs": []}

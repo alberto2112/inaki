@@ -6,13 +6,18 @@ import asyncio
 import json
 import zipfile
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from inaki.app.backup_service import BackupService
+from inaki.app.backup_service import BackupService, ChannelFileSender
 from inaki.backup.wiring import build_backup_jobs
 from inaki.config import AgentRegistry, ensure_user_config, load_global_config
+from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
+from inaki.kernel.domain.outbound_kind import OutboundKind
+from inaki.shared.channel_context import ChannelContext
 from inaki.shared.errors import BackupError
+from inaki.tools.builtin.file_delivery import FileDelivery
 
 PASSWORD = "una contraseña larga"
 
@@ -127,3 +132,58 @@ async def test_the_catalog_reports_the_retention(service: BackupService) -> None
     catalog = await service.catalog()
     assert catalog["retention_days"] == 7
     assert json.dumps(catalog)  # serializable for the tool result
+
+
+# -- the tool's sender: the shared FileDelivery core ---------------------------------
+
+
+def _sender(
+    ctx: ChannelContext | None, *, persisted: bool = False, limit: int | None = None
+) -> tuple[ChannelFileSender, MagicMock]:
+    adapter = MagicMock()
+    adapter.channel_name = "gateway"
+    adapter.capabilities.return_value = set(OutboundKind)
+    adapter.send = AsyncMock()
+    registry = ChannelOutboundRegistry()
+    registry.register(adapter)
+    delivery = FileDelivery(
+        registry,
+        lambda: ctx,
+        tool_calls_persisted=persisted,
+        max_bytes_by_channel={} if limit is None else {"gateway": limit},
+    )
+    return ChannelFileSender(delivery), adapter
+
+
+_CTX = ChannelContext(channel_type="gateway", user_id="ana", chat_id="s-1", reply_to="ana/s-1")
+
+
+async def test_the_sender_delivers_the_zip_as_a_file_to_the_conversation(tmp_path: Path) -> None:
+    zip_path = tmp_path / "copy.zip"
+    zip_path.write_bytes(b"PK" * 10)
+    sender, adapter = _sender(_CTX, persisted=True)
+    assert sender.check() is None
+    assert await sender.send(zip_path, "Copia bk-1") is None
+    adapter.send.assert_awaited_once_with(
+        chat_id="ana/s-1",
+        kind=OutboundKind.FILE,
+        sources=[zip_path],
+        caption="Copia bk-1",
+        record_history=False,  # the tool loop already owns the row
+    )
+
+
+async def test_the_sender_refuses_without_a_live_conversation_or_over_the_limit(
+    tmp_path: Path,
+) -> None:
+    zip_path = tmp_path / "copy.zip"
+    zip_path.write_bytes(b"x" * 2048)
+    none, _ = _sender(None)
+    assert "conversación activa" in (none.check() or "")
+    ephemeral, _ = _sender(
+        ChannelContext(channel_type="gateway", user_id="ana", chat_id="s-1", ephemeral=True)
+    )
+    assert "efímera" in (ephemeral.check() or "")
+    small, adapter = _sender(_CTX, limit=1024)
+    assert "supera el límite" in (await small.send(zip_path, "c") or "")
+    adapter.send.assert_not_awaited()

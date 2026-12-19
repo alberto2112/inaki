@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from inaki.backup.jobs import BackupJobs
-from inaki.backup.tools.backup_tool import BackupOperations, BackupTool
+from inaki.backup.tools.backup_tool import BackupOperations, BackupTool, FileSender
 from inaki.backup.use_cases.export_backup import ExportBackupUseCase
 
 
@@ -28,5 +28,5 @@ def build_backup_jobs(home: Path) -> BackupJobs:
     return BackupJobs(home, build_export_backup())
 
 
-def build_backup_tool(service: BackupOperations) -> BackupTool:
-    return BackupTool(service)
+def build_backup_tool(service: BackupOperations, sender: FileSender | None = None) -> BackupTool:
+    return BackupTool(service, sender)

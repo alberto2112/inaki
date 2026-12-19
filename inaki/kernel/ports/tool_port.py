@@ -90,6 +90,16 @@ class ITool(ABC):
             return None
         return str(kwargs.get(self.operation_param) or "").strip().lower() or None
 
+    def available(self) -> bool:
+        """``False`` si la tool no puede servir en ESTE turno: el kernel la deja fuera de
+        los schemas del turno (routing, pinneadas, override, page-in y subagentes).
+
+        Se consulta una vez por turno, con el scope del turno ya puesto. NO es un control
+        de acceso: el page-in deja llamar cualquier tool registrada por nombre, así que la
+        tool tiene que rechazar la llamada al ejecutar igual. Default ``True``.
+        """
+        return True
+
     @abstractmethod
     async def execute(self, **kwargs) -> ToolResult: ...
 
@@ -123,6 +133,14 @@ class IToolExecutor(ABC):
         ``run_tool_loop(sin_rastro=True)``.
         """
         return True
+
+    def unavailable_names(self) -> frozenset[str]:
+        """Las tools registradas que no sirven en ESTE turno (``ITool.available``).
+
+        Default vacío: ocultar no es un control de acceso (la ejecución decide), así que
+        un executor que no lo implemente solo muestra de más.
+        """
+        return frozenset()
 
     def operation_of(self, tool_name: str, kwargs: Mapping[str, Any]) -> str | None:
         """La operación que piden estos kwargs, o ``None``. SOLO para redactar el rechazo.

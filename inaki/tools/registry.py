@@ -59,6 +59,9 @@ class ToolRegistry(IToolExecutor):
         self._embeddings_ready = False  # invalidar cache si se registran más tools
         logger.debug("Tool registrada: '%s'", tool.name)
 
+    def unavailable_names(self) -> frozenset[str]:
+        return frozenset(name for name, tool in self._tools.items() if not tool.available())
+
     def __contains__(self, name: object) -> bool:
         return name in self._tools
 

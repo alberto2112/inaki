@@ -191,6 +191,23 @@ class DeviceHub:
                 return device_id
         return None
 
+    def reachable(self, user_id: str, agent_id: str, tool: str) -> bool:
+        """Si ``agent_id`` puede usar ``tool`` en un turno de ``user_id`` ahora mismo.
+
+        Sí cuando un teléfono conectado del usuario se la otorgó, o cuando el de OTRO
+        usuario se la otorgó y la comparte (el camino de ``owner``; si quien pide no es
+        operador, la ejecución contesta ``not_operator``). Solo decide qué ve el modelo:
+        ``call_device`` vuelve a chequear todo al llamar.
+        """
+        if self.target(user_id, agent_id, tool) is not None:
+            return True
+        return any(
+            owner != user_id
+            and tool in self.granted(device_id, agent_id)
+            and self.shared(device_id, agent_id)
+            for device_id, owner in self._hub.connected_device_owners().items()
+        )
+
     # --- llamada ------------------------------------------------------------------
 
     async def call_device(

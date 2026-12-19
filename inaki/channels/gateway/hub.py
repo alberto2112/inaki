@@ -176,6 +176,15 @@ class EventHub:
                 )
         return sorted(last, key=lambda d: last[d], reverse=True)
 
+    def connected_device_owners(self) -> dict[str, str]:
+        """``device_id`` → usuario, de cada dispositivo con algún flujo abierto."""
+        return {
+            subscriptions.device_id: user_id
+            for user_id, collection in self._subs.items()
+            for subscriptions in collection
+            if subscriptions.device_id is not None
+        }
+
     def _distribute(self, user_id: str, item: tuple[str, dict[str, Any], int | None]) -> None:
         for subscriptions in list(self._subs.get(user_id, ())):
             self._enqueue(user_id, subscriptions, item)

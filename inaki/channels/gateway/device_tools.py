@@ -124,6 +124,15 @@ class _DeviceTool(ITool):
         self._get_directory = get_directory or (lambda: None)
         self.parameters_schema = _with_owner(type(self).parameters_schema)
 
+    def available(self) -> bool:
+        """Visible solo si algún teléfono conectado la otorgó a ESTE agente para este
+        usuario (o la comparte otro usuario): sin eso, la llamada sería ``not_granted``."""
+        user = self._user()
+        central = self._get_central()
+        if user is None or central is None:
+            return False
+        return central.reachable(user, self._agent.id, self.name)
+
     def _args(self, kwargs: dict[str, Any]) -> dict[str, Any] | str:
         """Los args que viajan al teléfono, o el texto del error si no son válidos."""
         return {}

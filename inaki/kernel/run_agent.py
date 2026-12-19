@@ -62,6 +62,7 @@ from inaki.kernel._turn_pipeline import (
     render_in_flight_section,
     run_semantic_routing,
     should_bypass_routing_for_short_input,
+    without_unavailable,
 )
 from inaki.shared.channel_context import (
     ChannelContext,
@@ -916,10 +917,13 @@ class RunAgentUseCase:
             ):
                 return []  # un "para" o un "dale" no amerita gastar un embedding
             query_vec = await self._embedder.embed_query(text)
-            return await self._tools.get_schemas_relevant(
-                query_vec,
-                top_k=self._settings.tools_top_k,
-                min_score=self._settings.tools_min_score,
+            return without_unavailable(
+                await self._tools.get_schemas_relevant(
+                    query_vec,
+                    top_k=self._settings.tools_top_k,
+                    min_score=self._settings.tools_min_score,
+                ),
+                routing.unavailable_tools,
             )
 
         try:
@@ -945,7 +949,13 @@ class RunAgentUseCase:
                 # el override es autoridad del caller, igual que en el pinning.
                 # El one-shot (subagentes) tampoco lo pasa: su sandbox
                 # (tools.allowed + exclusión de delegate) debe valer.
-                page_in_schemas=(self._tools.get_schemas() if tools_override is None else None),
+                # Lo que no sirve en este turno tampoco entra por page-in: la llamada se
+                # ejecuta igual (y la tool la rechaza), pero su schema no se muestra.
+                page_in_schemas=(
+                    without_unavailable(self._tools.get_schemas(), routing.unavailable_tools)
+                    if tools_override is None
+                    else None
+                ),
                 # kill-switch (/stop): el loop chequea la cancelación del scope
                 # en cada checkpoint y aborta mecánicamente con un wrap-up.
                 scope_registry=self._scope_registry,

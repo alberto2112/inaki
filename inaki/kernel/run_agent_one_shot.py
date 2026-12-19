@@ -40,6 +40,7 @@ from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.tool_port import IToolExecutor
 from inaki.kernel.ports.turn_tracer_port import ITurnTracer, NullTurnTracer
 from inaki.kernel._tool_loop import run_tool_loop
+from inaki.kernel._turn_pipeline import without_unavailable
 from inaki.shared.errors import ToolLoopMaxIterationsError
 from inaki.shared.message import Message, Role
 
@@ -156,6 +157,8 @@ class RunAgentOneShotUseCase:
             if _tool_name(s) not in _TOOLS_EXCLUDED_FROM_CHILD
             and (allowed is None or _tool_name(s) in allowed)
         ]
+        # Lo que no sirve en este turno (``ITool.available``) tampoco lo ve el hijo.
+        tool_schemas = without_unavailable(tool_schemas, frozenset(self._tools.unavailable_names()))
 
         if len(tool_schemas) < len(all_schemas):
             logger.debug(

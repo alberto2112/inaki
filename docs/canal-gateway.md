@@ -405,7 +405,11 @@ El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_loca
 de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente que
 declara `channels.gateway`, cada instancia con el id y el nombre de SU agente, y resuelven la
 `DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
-agente: un agente solo llega a las tools que el teléfono le otorgó a él. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
+agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
+de dispositivo que ningún teléfono conectado del usuario otorgó a ese agente (ni comparte otro
+usuario con él) queda fuera de los schemas del turno (`ITool.available`, ver
+[`semantic-routing.md`](semantic-routing.md#unavailable-tools--out-of-every-path)). Ocultarla
+no la niega: si el modelo la llama igual, la ejecución contesta `not_granted`. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
 fija el documento de la app; acá, lo que hace el servidor:
 
 1. **Anuncio.** La app manda TODO lo que otorga, por agente, con `PUT /v1/device/agent-tools`

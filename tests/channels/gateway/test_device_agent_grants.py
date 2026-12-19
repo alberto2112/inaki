@@ -456,3 +456,57 @@ async def test_operator_without_any_device_connected_is_device_unavailable(
     response = await central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
 
     assert response.error == ERROR_UNAVAILABLE
+
+
+# --- S6: la tool solo se muestra al agente al que se otorgó ----------------------------------
+
+
+def _location_for(central: DeviceHub | None, agent: AgentRef, user: str | None) -> GetLocationTool:
+    def scope() -> TurnScope | None:
+        return TurnScope("gateway", "s", IdentityScope(USER_CHANNEL, user)) if user else None
+
+    return GetLocationTool(get_central=lambda: central, get_turn_scope=scope, agent=agent)
+
+
+async def test_device_tool_is_available_only_where_the_users_phone_granted_it_to_that_agent(
+    tmp_path: Path,
+) -> None:
+    hub = _hub(tmp_path)
+    central = DeviceHub(hub)
+    _grant(central, "a", "dev", ["get_location"])
+    Phone(hub, "marta", "a")
+
+    assert _location_for(central, DEV, "marta").available() is True
+    assert _location_for(central, OPS, "marta").available() is False  # otro agente
+    assert _location_for(central, DEV, "pepe").available() is False  # otro usuario
+    assert _location_for(central, DEV, None).available() is False  # turno sin usuario
+    assert _location_for(None, DEV, "marta").available() is False  # canal sin arrancar
+
+
+async def test_device_tool_is_not_available_while_the_granting_phone_is_offline(
+    tmp_path: Path,
+) -> None:
+    central = DeviceHub(_hub(tmp_path))
+    _grant(central, "a", "dev", ["get_location"])
+
+    assert _location_for(central, DEV, "marta").available() is False
+
+
+async def test_device_tool_is_available_to_reach_a_phone_shared_with_that_agent(
+    tmp_path: Path,
+) -> None:
+    hub = _hub(tmp_path)
+    central = DeviceHub(hub)
+    central.announce(
+        "luis-phone",
+        {
+            "dev": AgentGrant(frozenset({"get_location"}), shared=True),
+            "ops": AgentGrant(frozenset({"get_location"}), shared=False),
+        },
+    )
+    Phone(hub, "luis", "luis-phone")
+
+    # Marta no otorgó nada, pero el teléfono de Luis comparte con ``dev``: puede pedirla
+    # con ``owner`` (si no es operadora, la ejecución contesta ``not_operator``).
+    assert _location_for(central, DEV, "marta").available() is True
+    assert _location_for(central, OPS, "marta").available() is False

@@ -70,8 +70,9 @@ class GatewayListenerConfig(_ConfigBaseModel):
     cada petición. Debe ser mayor que 0."""
 
     max_agent_file_mb: int = Field(default=50, gt=0)
-    """Tamaño máximo, en MB, de un fichero que el agente entrega a la app con la tool
-    ``send_file`` (cada fichero de un álbum cuenta por separado). Pasado el tope la tool
+    """Tamaño máximo, en MB, de un fichero que el agente entrega a la app con las tools
+    ``send_file`` (cada fichero de un álbum cuenta por separado) y ``send_artifact`` (el
+    ``.iart`` ya empaquetado). Pasado el tope la tool
     falla sin entregar nada y el error nombra el límite. Solo rige para el gateway:
     Telegram tiene sus propios límites. Debe ser mayor que 0."""
 

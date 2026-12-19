@@ -147,6 +147,7 @@ from inaki.shared.channel_context import (
 from inaki.shared.errors import ConfigError
 from inaki.shared.identity import IdentityScope
 from inaki.skills.yaml_skill_repo import YamlSkillRepository
+from inaki.tools.builtin.send_artifact import SendArtifactTool
 from inaki.tools.builtin.send_file import SendFileTool
 from inaki.tools.registry import ToolRegistry
 from inaki.tools.wiring import build_builtin_tools, build_tool_config_store, resolve_workspace
@@ -944,17 +945,20 @@ def _wire_gateway(
 
 
 _SEND_FILE_CHANNELS = ("gateway", "telegram")
-"""Canales cuyo outbound sirve ``send_file`` (los que hoy entregan ficheros al usuario)."""
+"""Canales cuyo outbound sirve ``send_file`` y ``send_artifact`` (los que hoy entregan
+ficheros al usuario)."""
 
 
 def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
-    """``send_file``: la tool agnóstica de canal, para el agente con outbound de gateway
-    y/o Telegram (corre DESPUÉS de los cableados por canal, que registran el outbound).
-    El tope de peso del gateway sale de ``listeners.gateway.max_agent_file_mb``."""
+    """``send_file`` y ``send_artifact``: las tools agnósticas de canal que entregan ficheros,
+    para el agente con outbound de gateway y/o Telegram (corre DESPUÉS de los cableados por
+    canal, que registran el outbound). Comparten el núcleo de entrega y el tope de peso del
+    gateway, que sale de ``listeners.gateway.max_agent_file_mb``."""
     channels = set(b.outbounds.list_channels())
     if not channels & set(_SEND_FILE_CHANNELS):
         return
     listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
+    max_bytes_by_channel = {"gateway": listener.max_agent_file_mb * 1024 * 1024}
     b.tools.register(
         SendFileTool(
             registry=b.outbounds,
@@ -962,7 +966,16 @@ def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
             containment=b.cfg.workspace.containment,
             get_channel_context=turn_context.get_channel_context,
             tool_calls_persisted=b.cfg.chat_history.persist_tool_calls,
-            max_bytes_by_channel={"gateway": listener.max_agent_file_mb * 1024 * 1024},
+            max_bytes_by_channel=max_bytes_by_channel,
+        )
+    )
+    b.tools.register(
+        SendArtifactTool(
+            registry=b.outbounds,
+            workspace=b.workspace,
+            get_channel_context=turn_context.get_channel_context,
+            tool_calls_persisted=b.cfg.chat_history.persist_tool_calls,
+            max_bytes_by_channel=max_bytes_by_channel,
         )
     )
 

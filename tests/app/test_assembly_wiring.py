@@ -8,6 +8,7 @@ anota en el borrador para el runtime.
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -375,6 +376,48 @@ async def test_send_file_default_gateway_cap_is_50_mb(tmp_path: Path) -> None:
     tool = cast(SendFileTool, b.tools._tools["send_file"])
 
     assert tool._max_bytes_by_channel == {"gateway": 50 * 1024 * 1024}
+
+
+def test_send_artifact_registered_with_send_file() -> None:
+    b = draft(agent_cfg("a"))
+    b.outbounds.register(_outbound("gateway"))
+
+    _wire_send_file(b, global_cfg())
+
+    assert {"send_file", "send_artifact"} <= set(b.tools._tools)
+
+
+def test_send_artifact_not_registered_without_gateway_nor_telegram_outbound() -> None:
+    b = draft(agent_cfg("a"))
+
+    _wire_send_file(b, global_cfg())
+
+    assert "send_artifact" not in b.tools._tools
+
+
+async def test_send_artifact_gateway_cap_comes_from_the_listener_config(tmp_path: Path) -> None:
+    b = draft(agent_cfg("a"))
+    b.workspace = tmp_path
+    gateway = _outbound("gateway")
+    b.outbounds.register(gateway)
+    cfg = global_cfg()
+    cfg.listeners["gateway"] = GatewayListenerConfig(max_agent_file_mb=1)
+    _wire_send_file(b, cfg)
+    folder = tmp_path / "artifacts" / "big"
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("x")
+    (folder / "data.bin").write_bytes(os.urandom(1024 * 1024 + 1))
+    ctx = ChannelContext(channel_type="gateway", user_id="marta", chat_id="s1", reply_to="marta/s1")
+
+    token = set_current_channel_context(ctx)
+    try:
+        result = await b.tools._tools["send_artifact"].execute(path="artifacts/big")
+    finally:
+        reset_current_channel_context(token)
+
+    assert result.success is False
+    assert "1 MB" in (result.error or "")
+    gateway.send.assert_not_awaited()
 
 
 # --- get_identidad: scope de la tool memory (judgment-day PR1, W2) ------------

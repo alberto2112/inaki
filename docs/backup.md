@@ -74,7 +74,8 @@ agente; en Telegram, el chat). `send` con un `job_id` entrega una copia ya hecha
   (`sent: false`, sigue `running`) y un `send` posterior la entrega.
 - Antes de lanzar nada se comprueba que la conversación pueda recibir un fichero: fuera de
   una conversación (`inaki tool backup`) o en una efímera, `export` con `send` falla sin
-  crear el job.
+  crear el job. Una tarea programada (`agent_send`) sí tiene conversación: la de su
+  `output_channel`, y ahí llega el ZIP.
 - Rige el tope de peso del canal (`listeners.gateway.max_agent_file_mb` en la app): una
   copia más grande no se envía, sigue en el servidor y se descarga desde la web.
 - Nunca con datos sensibles: la contraseña no pasa por la tool.

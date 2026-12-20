@@ -294,7 +294,10 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   `retryable=false`, cuando: el turno es efímero (`ChannelContext.ephemeral`; fuera de alcance
   por ahora), el canal no declara ese `content_type` en `capabilities()`, o un fichero pesa más
   de `listeners.gateway.max_agent_file_mb` (default 150; cada fichero de un álbum cuenta por
-  separado; solo rige para el gateway).
+  separado; solo rige para el gateway). Un turno sin remitente (`agent_send` del scheduler, `[bg-N]`)
+  no tiene `ChannelContext`: entrega a la conversación del turno (`TurnScope`; en el gateway,
+  la sesión pelada). Sin conversación tampoco, falla sin entregar nada (nota
+  `ficheros-desde-tareas` en [`migraciones.md`](migraciones.md)).
 - **Artifacts / lienzos (`send_artifact`)**: una página web que la app muestra dentro del
   chat. El agente arma una carpeta en su workspace (p. ej. `artifacts/<slug>/`) con
   `index.html` en la raíz y sus assets con rutas relativas; la tool

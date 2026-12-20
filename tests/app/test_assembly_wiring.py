@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from inaki.agents.delegation.delegate_tool import DelegateTool
 from inaki.app.assembly import (
     _Draft,
@@ -365,6 +367,35 @@ async def test_send_file_gateway_cap_comes_from_the_listener_config(tmp_path: Pa
     assert result.success is False
     assert "1 MB" in (result.error or "")
     gateway.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool_name", ["send_file", "send_artifact"])
+async def test_file_tools_read_the_turn_scope_of_a_turn_without_sender(
+    tmp_path: Path, tool_name: str
+) -> None:
+    """The wired tools fall back to the turn's conversation (a scheduled ``agent_send``)."""
+    b = draft(agent_cfg("a"))
+    b.workspace = tmp_path
+    gateway = _outbound("gateway")
+    b.outbounds.register(gateway)
+    _wire_send_file(b, global_cfg())
+    (tmp_path / "informe.pdf").write_bytes(b"%PDF")
+    (tmp_path / "artifacts" / "page").mkdir(parents=True)
+    (tmp_path / "artifacts" / "page" / "index.html").write_text("<h1>x</h1>")
+    args = (
+        {"content_type": "file", "filename": "informe.pdf"}
+        if tool_name == "send_file"
+        else {"path": "artifacts/page"}
+    )
+
+    token = set_current_turn_scope(TurnScope("gateway", "s1"))
+    try:
+        result = await b.tools._tools[tool_name].execute(**args)
+    finally:
+        reset_current_turn_scope(token)
+
+    assert result.success is True, result.error
+    assert gateway.send.await_args.kwargs["chat_id"] == "s1"
 
 
 async def test_send_file_default_gateway_cap_is_150_mb(tmp_path: Path) -> None:

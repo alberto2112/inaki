@@ -164,6 +164,6 @@ async def test_the_daemon_tool_delivers_through_the_shared_file_core(
     # and no export is started.
     result = await tool.execute(operation="export", send=True)
     assert not result.success
-    assert "conversación activa" in (result.error or "")
+    assert "solo funciona dentro de una conversación" in (result.error or "")
     assert harness.backup is not None
     assert harness.backup.status() == {"jobs": []}

@@ -86,6 +86,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`ficheros-desde-tareas`](#ficheros-desde-tareas) | `send_file`, `send_artifact` y la entrega del ZIP de `backup` funcionan en un turno sin remitente (`agent_send` del scheduler, `[bg-N]`): el fichero va a la conversación del turno. Sin conversación siguen fallando, con otro texto de error |
 | [`avatar-del-agente`](#avatar-del-agente) | Cada agente de `/v1/me` y del emparejado trae `avatar` (versión o `null`); rutas nuevas `GET`/`PUT`/`DELETE /v1/agents/{id}/avatar` (escribir, solo operadores) y comando `inaki agents avatar set\|rm`. La app Android deja de guardar la foto del agente en el teléfono: las fotos locales se descartan y se vuelven a subir desde la app |
 | [`privilegio-en-el-executor`](#privilegio-en-el-executor) | Sin cambios para los usuarios. Una extensión o un test que llamaba `IToolExecutor.execute(nombre, **kwargs)` pasa a `execute(nombre, args, operator=...)`; una llamada privilegiada sin operador devuelve el rechazo de privilegio desde cualquier caller |
 | [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app (con `agentes=todos\|a,b`); `listeners.gateway.max_agent_file_mb` pasa de 50 a 150 MB por defecto; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
@@ -171,7 +172,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   *(superseded)*, `per-user-context-files` *(superseded)*
 - **Memoria**: `busqueda-de-memoria-por-scope`, `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
-- **Scheduler**: `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
+- **Scheduler**: `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
@@ -185,6 +186,28 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `ficheros-desde-tareas`
+
+*2026-12-20.* Una tarea programada (`agent_send`) a la que se le pedía mandar el resultado
+como fichero respondía que no podía enviar ficheros a una sesión que no estaba activa. La
+tarea sí tenía destino: su `output_channel`, que por defecto era la conversación desde la que
+se agendó, y el turno ya cargaba y persistía el historial de esa conversación. Pero el turno
+corría sin `ChannelContext` (no hay remitente), y `FileDelivery`, el núcleo de `send_file`,
+`send_artifact` y la entrega del ZIP de `backup`, solo miraba ese contexto: sin él fallaba con
+"solo funciona dentro de una conversación activa".
+
+**Cambio.** Sin `ChannelContext`, `FileDelivery` tomó como destino la conversación del turno,
+su `TurnScope` (canal y `chat_id` del historial). En `agent_send` era la que resolvía
+`history_scope(output_channel)`: la sesión pelada en el gateway (`ProactiveDelivery` la
+resolvía a su dueño) y el chat en Telegram. El modelo siguió sin poder elegir el destino.
+Un turno sin contexto y sin conversación (una corrida manual de una tarea sin
+`output_channel`, el admin REST) siguió fallando como antes, con un texto que ya no hablaba
+de sesiones "activas". Con contexto de canal nada cambió, y el turno efímero se siguió
+rechazando.
+
+**Invariante.** NUNCA decidir el destino de una entrega de un turno sin remitente desde otro
+lado que la conversación del turno: lo fija quien lanza el turno, nunca el modelo.
 
 ### `avatar-del-agente`
 

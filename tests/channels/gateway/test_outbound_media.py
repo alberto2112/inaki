@@ -26,7 +26,7 @@ from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistr
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 from inaki.shared.message import Role
 from inaki.tools.builtin.send_file import SendFileTool
 from tests.channels.gateway.conftest import fake_agent, link_async
@@ -292,6 +292,31 @@ async def test_send_file_tool_delivers_through_the_real_outbound(env: Env) -> No
     assert (row.user_id, row.session_id, row.agent_id) == ("marta", env.session_id, "dev")
     page = await env.history.load_page("dev", "gateway", env.session_id, None, 10)
     assert len(page) == 1 and page[0][1].role is Role.ASSISTANT
+
+
+async def test_send_file_from_a_turn_without_sender_lands_in_its_session(env: Env) -> None:
+    """A scheduled ``agent_send`` runs with ctx=None and the bare session as its history
+    scope (what ``history_scope(output_channel)`` returns): the file reaches that session
+    of its owner, not the Inbox."""
+    env.workspace.mkdir(exist_ok=True)
+    (env.workspace / "informe.pdf").write_bytes(b"%PDF-datos")
+    registry = ChannelOutboundRegistry()
+    registry.register(env.outbound)
+    tool = SendFileTool(
+        registry=registry,
+        workspace=env.workspace,
+        containment="strict",
+        get_channel_context=lambda: None,
+        get_turn_scope=lambda: TurnScope("gateway", env.session_id),
+    )
+
+    result = await tool.execute(content_type="file", filename="informe.pdf")
+
+    assert result.success is True
+    (attachment,) = _created(env)["adjuntos"]
+    row = await env.files.get(attachment["file_id"])
+    assert row is not None
+    assert (row.user_id, row.session_id, row.agent_id) == ("marta", env.session_id, "dev")
 
 
 async def test_agent_delivered_image_announces_dimensions_in_the_sse_payload(env: Env) -> None:

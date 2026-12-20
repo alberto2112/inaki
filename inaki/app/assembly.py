@@ -560,6 +560,7 @@ def _build_agent(
             FileDelivery(
                 outbounds,
                 turn_context.get_channel_context,
+                get_turn_scope=turn_context.get_turn_scope,
                 tool_calls_persisted=cfg.chat_history.persist_tool_calls,
                 max_bytes_by_channel=_file_limits(global_cfg),
             )
@@ -1032,6 +1033,7 @@ def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
             workspace=b.workspace,
             containment=b.cfg.workspace.containment,
             get_channel_context=turn_context.get_channel_context,
+            get_turn_scope=turn_context.get_turn_scope,
             tool_calls_persisted=b.cfg.chat_history.persist_tool_calls,
             max_bytes_by_channel=max_bytes_by_channel,
         )
@@ -1041,6 +1043,7 @@ def _wire_send_file(b: _Draft, global_cfg: GlobalConfig) -> None:
             registry=b.outbounds,
             workspace=b.workspace,
             get_channel_context=turn_context.get_channel_context,
+            get_turn_scope=turn_context.get_turn_scope,
             tool_calls_persisted=b.cfg.chat_history.persist_tool_calls,
             max_bytes_by_channel=max_bytes_by_channel,
         )

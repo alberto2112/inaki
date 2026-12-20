@@ -179,7 +179,7 @@ async def test_the_sender_refuses_without_a_live_conversation_or_over_the_limit(
     zip_path = tmp_path / "copy.zip"
     zip_path.write_bytes(b"x" * 2048)
     none, _ = _sender(None)
-    assert "conversación activa" in (none.check() or "")
+    assert "solo funciona dentro de una conversación" in (none.check() or "")
     ephemeral, _ = _sender(
         ChannelContext(channel_type="gateway", user_id="ana", chat_id="s-1", ephemeral=True)
     )

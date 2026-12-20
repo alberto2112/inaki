@@ -10,6 +10,10 @@ Destino: el chat DEL TURNO, nunca elegible por el modelo. El canal lo fija en el
 ``ChannelContext``: ``reply_to`` si lo declara (el gateway: ``"<usuario>/<sesion>"``; la
 ``session_id`` pelada no basta, sin usuario no hay dueño del fichero) y si no ``chat_id``
 (Telegram). Un turno efímero (``ctx.ephemeral``) no tiene dónde entregar y se rechaza.
+Un turno sin remitente (``agent_send`` del scheduler, ``[bg-N]``) no tiene ``ChannelContext``
+pero sí conversación: entrega a la de su ``TurnScope`` (en ``agent_send``, la de su
+``output_channel``, que por defecto es la conversación desde la que se agendó). Sin
+ninguna de las dos, falla como siempre.
 
 Dueño único del rastro: igual que ``send_to_telegram``, con
 ``chat_history.persist_tool_calls`` activo el tool loop ya persiste la llamada y la tool
@@ -30,7 +34,7 @@ from typing import Any
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.tool_port import ITool, ToolResult
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 from inaki.shared.path_resolution import (
     ContainmentMode,
     WorkspaceEscapeError,
@@ -62,7 +66,8 @@ class SendFileTool(ITool):
         "photo). The destination is automatic — you cannot choose who receives the file. "
         "It fails (nothing is sent) when the file is larger than the channel's limit, "
         "when the channel cannot carry that content_type, or in a temporary (ephemeral) "
-        "conversation."
+        "conversation. In a scheduled task it goes to the conversation the task reports "
+        "to; with no conversation at all it fails."
     )
     routing_keywords = (
         "mandame el archivo, mándame el fichero, pásame el archivo, envíame el documento, "
@@ -111,6 +116,7 @@ class SendFileTool(ITool):
         workspace: Path,
         containment: ContainmentMode,
         get_channel_context: Callable[[], ChannelContext | None],
+        get_turn_scope: Callable[[], TurnScope | None] | None = None,
         tool_calls_persisted: bool = False,
         max_bytes_by_channel: Mapping[str, int] | None = None,
     ) -> None:
@@ -119,6 +125,7 @@ class SendFileTool(ITool):
         self._delivery = FileDelivery(
             registry,
             get_channel_context,
+            get_turn_scope=get_turn_scope,
             tool_calls_persisted=tool_calls_persisted,
             max_bytes_by_channel=max_bytes_by_channel,
         )

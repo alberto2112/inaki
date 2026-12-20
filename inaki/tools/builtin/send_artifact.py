@@ -22,7 +22,7 @@ from typing import Any
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.tool_port import ITool, ToolResult
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 from inaki.tools.builtin.artifact_packager import ArtifactError, pack_artifact
 from inaki.tools.builtin.file_delivery import DeliveryFailure, FileDelivery, failure_result
 
@@ -79,6 +79,7 @@ class SendArtifactTool(ITool):
         registry: ChannelOutboundRegistry,
         workspace: Path,
         get_channel_context: Callable[[], ChannelContext | None],
+        get_turn_scope: Callable[[], TurnScope | None] | None = None,
         tool_calls_persisted: bool = False,
         max_bytes_by_channel: Mapping[str, int] | None = None,
     ) -> None:
@@ -86,6 +87,7 @@ class SendArtifactTool(ITool):
         self._delivery = FileDelivery(
             registry,
             get_channel_context,
+            get_turn_scope=get_turn_scope,
             tool_calls_persisted=tool_calls_persisted,
             max_bytes_by_channel=max_bytes_by_channel,
         )

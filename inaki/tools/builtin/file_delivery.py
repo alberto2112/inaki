@@ -5,7 +5,10 @@ Una tool que entrega ficheros al chat del turno hace siempre lo mismo, en dos ti
 1. :meth:`FileDelivery.open` — ANTES de tocar ficheros: contexto del turno, rechazo de
    turnos efímeros, destino (``reply_to`` si el canal lo declara, si no ``chat_id``),
    outbound del canal en el ``ChannelOutboundRegistry`` y si el canal sabe llevar ese
-   ``kind``.
+   ``kind``. Un turno sin remitente (``agent_send`` del scheduler, ``[bg-N]``) corre sin
+   ``ChannelContext`` pero dentro de una conversación: entrega a la de su ``TurnScope``
+   (para ``agent_send``, la de su ``output_channel``). Sin ninguna de las dos, no hay
+   destino y falla.
 2. :meth:`FileDelivery.send` — con los paths ya resueltos: un ``stat`` por fichero (existe,
    es regular, no supera el tope del canal), el envío con ``record_history`` según el dueño
    único del rastro, y el mapeo de errores (los del fichero no se reintentan; los del
@@ -29,7 +32,7 @@ from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistr
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannelOutbound
 from inaki.kernel.ports.tool_port import ToolResult
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +73,14 @@ class FileDelivery:
         registry: ChannelOutboundRegistry,
         get_channel_context: Callable[[], ChannelContext | None],
         *,
+        get_turn_scope: Callable[[], TurnScope | None] | None = None,
         tool_calls_persisted: bool = False,
         max_bytes_by_channel: Mapping[str, int] | None = None,
     ) -> None:
         self._registry = registry
         self._get_channel_context = get_channel_context
+        # Respaldo para los turnos sin ``ChannelContext``: la conversación del turno.
+        self._get_turn_scope = get_turn_scope
         # ``chat_history.persist_tool_calls`` del agente: si está activo, el tool loop
         # ya es dueño del rastro de este envío y el adapter no debe duplicarlo.
         self._tool_calls_persisted = tool_calls_persisted
@@ -92,18 +98,28 @@ class FileDelivery:
         """
         ctx = self._get_channel_context()
         if ctx is None:
-            return DeliveryFailure(f"{tool_name} solo funciona dentro de una conversación activa.")
-        if ctx.ephemeral:
-            return DeliveryFailure(
-                f"{tool_name} no funciona en una conversación efímera: no hay dónde entregar "
-                "el fichero. Decíselo al usuario en el texto de la respuesta."
-            )
-        destination = ctx.reply_to or ctx.chat_id
-        if not destination:
-            return DeliveryFailure("no hay destino en el contexto del turno — no puedo enviar.")
+            scope = self._get_turn_scope() if self._get_turn_scope is not None else None
+            if scope is None or not scope.channel or not scope.chat_id:
+                return DeliveryFailure(
+                    f"{tool_name} solo funciona dentro de una conversación: este turno no "
+                    "tiene ninguna a la que entregar el fichero."
+                )
+            # Turno sin remitente: el destino es la conversación del turno, que fijó
+            # quien lo lanzó (el ``output_channel`` de la tarea), nunca el modelo.
+            channel, destination = scope.channel, scope.chat_id
+        else:
+            if ctx.ephemeral:
+                return DeliveryFailure(
+                    f"{tool_name} no funciona en una conversación efímera: no hay dónde "
+                    "entregar el fichero. Decíselo al usuario en el texto de la respuesta."
+                )
+            channel = ctx.channel_type
+            destination = ctx.reply_to or ctx.chat_id or ""
+            if not destination:
+                return DeliveryFailure("no hay destino en el contexto del turno — no puedo enviar.")
 
         try:
-            adapter = self._registry.get(ctx.channel_type)
+            adapter = self._registry.get(channel)
         except KeyError as exc:
             return DeliveryFailure(str(exc))
 
@@ -112,10 +128,9 @@ class FileDelivery:
                 k.value for k in adapter.capabilities() if k is not OutboundKind.TEXT
             )
             return DeliveryFailure(
-                f"El canal '{ctx.channel_type}' no soporta content_type={label!r}. "
-                f"Soportados: {supported}"
+                f"El canal '{channel}' no soporta content_type={label!r}. Soportados: {supported}"
             )
-        return DeliveryTarget(channel=ctx.channel_type, destination=destination, adapter=adapter)
+        return DeliveryTarget(channel=channel, destination=destination, adapter=adapter)
 
     async def send(
         self,

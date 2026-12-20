@@ -11,7 +11,7 @@ import pytest
 
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.outbound_kind import OutboundKind
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 from inaki.tools.builtin.send_artifact import SendArtifactTool
 
 
@@ -49,6 +49,7 @@ def _tool(
     adapter: MagicMock | None = None,
     tool_calls_persisted: bool = False,
     max_bytes: dict[str, int] | None = None,
+    scope: TurnScope | None = None,
 ) -> SendArtifactTool:
     registry = ChannelOutboundRegistry()
     registry.register(adapter if adapter is not None else _adapter())
@@ -56,6 +57,7 @@ def _tool(
         registry=registry,
         workspace=workspace,
         get_channel_context=lambda: ctx,
+        get_turn_scope=lambda: scope,
         tool_calls_persisted=tool_calls_persisted,
         max_bytes_by_channel=max_bytes or {},
     )
@@ -121,6 +123,19 @@ async def test_no_conversation_is_rejected(workspace: Path) -> None:
 
     assert result.success is False
     assert "conversación" in (result.error or "")
+
+
+async def test_turn_without_sender_delivers_to_the_conversation_of_its_scope(
+    workspace: Path,
+) -> None:
+    """A scheduled ``agent_send`` (ctx=None) delivers to the conversation it runs in."""
+    adapter = _adapter()
+    tool = _tool(workspace, ctx=None, adapter=adapter, scope=TurnScope("gateway", "sess-1"))
+
+    result = await tool.execute(path="artifacts/grafico")
+
+    assert result.success is True
+    assert adapter.send.await_args.kwargs["chat_id"] == "sess-1"
 
 
 async def test_channel_without_files_is_rejected(workspace: Path) -> None:

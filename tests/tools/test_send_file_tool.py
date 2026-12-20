@@ -11,7 +11,7 @@ import pytest
 from inaki.channels.telegram.tools.send_to_telegram_tool import SendToTelegramTool
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.outbound_kind import OutboundKind
-from inaki.shared.channel_context import ChannelContext
+from inaki.shared.channel_context import ChannelContext, TurnScope
 from inaki.tools.builtin.send_file import SendFileTool
 
 MB = 1024 * 1024
@@ -39,6 +39,7 @@ def _tool(
     adapters: list[MagicMock] | None = None,
     tool_calls_persisted: bool = False,
     max_bytes: dict[str, int] | None = None,
+    scope: TurnScope | None = None,
 ) -> tuple[SendFileTool, ChannelOutboundRegistry]:
     registry = ChannelOutboundRegistry()
     for adapter in adapters if adapters is not None else [_adapter("gateway")]:
@@ -48,6 +49,7 @@ def _tool(
         workspace=workspace,
         containment="strict",
         get_channel_context=lambda: ctx,
+        get_turn_scope=lambda: scope,
         tool_calls_persisted=tool_calls_persisted,
         max_bytes_by_channel=max_bytes or {},
     )
@@ -217,6 +219,90 @@ async def test_no_conversation_context_fails_not_retryable(workspace: Path) -> N
     result = await _assert_fails(tool, [gateway], False, content_type="photo", filename="foto.jpg")
 
     assert "conversación" in result.error
+
+
+# --- turns without a sender (scheduled agent_send, [bg-N]) ---------------------
+
+
+async def test_turn_without_sender_delivers_to_the_conversation_of_its_scope(
+    workspace: Path,
+) -> None:
+    """A scheduled ``agent_send`` runs with ctx=None but inside the conversation of its
+    ``output_channel``: the file goes to that conversation (the bare gateway session)."""
+    gateway = _adapter("gateway")
+    report = _file(workspace, "informe.pdf", b"%PDF")
+    tool, _ = _tool(workspace, ctx=None, adapters=[gateway], scope=TurnScope("gateway", "sess-1"))
+
+    result = await tool.execute(content_type="file", filename="informe.pdf")
+
+    assert result.success is True
+    assert _out(result)["channel"] == "gateway"
+    gateway.send.assert_awaited_once_with(
+        chat_id="sess-1",
+        kind=OutboundKind.FILE,
+        sources=[report.resolve()],
+        caption=None,
+        record_history=True,
+    )
+
+
+async def test_turn_without_sender_delivers_to_a_telegram_chat(workspace: Path) -> None:
+    telegram = _adapter("telegram")
+    report = _file(workspace, "informe.pdf", b"%PDF")
+    tool, _ = _tool(
+        workspace, ctx=None, adapters=[telegram], scope=TurnScope("telegram", "987654321")
+    )
+
+    result = await tool.execute(content_type="file", filename="informe.pdf")
+
+    assert result.success is True
+    telegram.send.assert_awaited_once_with(
+        chat_id="987654321",
+        kind=OutboundKind.FILE,
+        sources=[report.resolve()],
+        caption=None,
+        record_history=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [None, TurnScope("", ""), TurnScope("gateway", ""), TurnScope("", "sess-1")],
+)
+async def test_turn_without_sender_nor_conversation_keeps_failing(
+    workspace: Path, scope: TurnScope | None
+) -> None:
+    gateway = _adapter("gateway")
+    _file(workspace)
+    tool, _ = _tool(workspace, ctx=None, adapters=[gateway], scope=scope)
+
+    result = await _assert_fails(tool, [gateway], False, content_type="photo", filename="foto.jpg")
+
+    assert "conversación" in result.error
+
+
+async def test_the_channel_context_wins_over_the_turn_scope(workspace: Path) -> None:
+    gateway = _adapter("gateway")
+    _file(workspace)
+    tool, _ = _tool(
+        workspace,
+        ctx=_gateway_ctx(),
+        adapters=[gateway],
+        scope=TurnScope("gateway", "other-session"),
+    )
+
+    result = await tool.execute(content_type="photo", filename="foto.jpg")
+
+    assert result.success is True
+    assert gateway.send.await_args.kwargs["chat_id"] == "marta/sess-1"
+
+
+async def test_turn_scope_on_a_channel_without_outbound_fails(workspace: Path) -> None:
+    gateway = _adapter("gateway")
+    _file(workspace)
+    tool, _ = _tool(workspace, ctx=None, adapters=[gateway], scope=TurnScope("rest", "c"))
+
+    await _assert_fails(tool, [gateway], False, content_type="photo", filename="foto.jpg")
 
 
 async def test_channel_without_outbound_fails_not_retryable(workspace: Path) -> None:

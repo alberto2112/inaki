@@ -105,6 +105,11 @@ schedule: "0 2 * * 0"   # Sundays 2 AM
 
 Launch an agent with a specific prompt on a schedule. The result can be sent to a channel or stored in the logs.
 
+The turn runs inside the conversation of `output_channel` (by default, the conversation the
+task was scheduled from). Files the agent sends during the turn (`send_file`,
+`send_artifact`, `backup` with `send`) go to that conversation. Without `output_channel` the
+turn has no conversation and those tools fail as in any turn without one.
+
 ```yaml
 trigger_type: agent_send
 trigger_payload:

@@ -137,6 +137,10 @@ Notas de forma:
   (un SVG incluido) es 400. El tope de 2 MB se corta con `Content-Length` y mientras se lee.
   La dependencia `require_operator` (`gateway/auth.py`) es el mismo chequeo
   (`ensure_operator`) para rutas que no necesiten el 404 previo.
+  Sin daemon también se gestiona por CLI, con la misma implementación (`IAgentAvatars`):
+  `inaki agents avatar set <agent_id> <imagen>` (imprime la versión nueva) e
+  `inaki agents avatar rm <agent_id>`; no hace falta recargar el daemon, el `GET` lee el
+  fichero en cada petición.
 
 - `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
   hay más). Los mensajes tienen la misma forma que el evento `message.created`, para que el

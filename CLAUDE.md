@@ -20,6 +20,7 @@ inaki service install            # unidad systemd generada desde el paquete (sin
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
+inaki agents avatar set <id> <imagen>  # foto del agente en su carpeta (sin daemon); `rm <id>` la quita
 inaki backup export              # la instancia (o --agent X…) en un ZIP; credenciales solo cifradas con --include-sensitive (ver docs/backup.md)
 inaki backup inspect             # qué se puede exportar: tamaños, filas por agente, dependencias
 inaki                            # interactive chat (default agent)

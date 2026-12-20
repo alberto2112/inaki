@@ -89,7 +89,8 @@ async def invoke_tool(body: ToolInvokeRequest, request: Request) -> ToolInvokeRe
     agent = resolve_agent(request, body.agent_id)
 
     try:
-        result = await agent.tools.execute(body.tool_name, **body.args)
+        # La admin key ES el operador: quien llega hasta acá pasó `check_admin_auth`.
+        result = await agent.tools.execute(body.tool_name, body.args, operator=True)
     except Exception as exc:
         logger.exception(
             "invoke_tool error inesperado agent=%s tool=%s", body.agent_id, body.tool_name

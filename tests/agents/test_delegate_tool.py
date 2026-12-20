@@ -1274,7 +1274,9 @@ class TestResumeSchema:
         registry = ToolRegistry(embedder=MagicMock())
         registry.register(tool)
 
-        res = await registry.execute("delegate", resume="bg-7", task="la respuesta")
+        res = await registry.execute(
+            "delegate", {"resume": "bg-7", "task": "la respuesta"}, operator=False
+        )
 
         assert _dr(res).summary == "Delegation resumed"
         queue.resume.assert_awaited_once()

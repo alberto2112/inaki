@@ -119,7 +119,7 @@ async def test_happy_path_one_tool_call_then_final_response():
 
     assert result == final
     assert llm.complete.call_count == 2
-    tools.execute.assert_called_once_with("mytool", key="value")
+    tools.execute.assert_called_once_with("mytool", {"key": "value"}, operator=False)
 
 
 async def test_happy_path_multiple_tool_calls_then_final_response():
@@ -507,7 +507,7 @@ async def test_malformed_json_args_fall_back_to_empty_kwargs():
     )
 
     assert result == "Final"
-    tools.execute.assert_called_once_with("mytool")
+    tools.execute.assert_called_once_with("mytool", {}, operator=False)
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +541,7 @@ async def test_intermediate_sink_receives_text_blocks_before_tool_execution():
     # tools.execute debe observar que el sink ya recibió el mensaje
     emitted_at_tool_time: list[list[str]] = []
 
-    async def _observe_execute(name, **kwargs):
+    async def _observe_execute(name, args, *, operator):
         emitted_at_tool_time.append(list(sink.emitted))
         return ToolResult(tool_name=name, output="ok", success=True)
 

@@ -148,7 +148,7 @@ def _object_arguments(raw: object) -> str:
     """``function.arguments`` as a JSON string that encodes an object.
 
     The API documents ``arguments`` as a JSON string "that may be invalid", and the
-    kernel runs ``tools.execute(name, **kwargs)`` with the decoded value: anything
+    kernel runs ``tools.execute(name, kwargs, operator=...)`` with the decoded value: anything
     that is not an object (``null``, a list, truncated JSON) becomes ``{}`` so the
     tool reports its missing parameters instead of the whole turn crashing.
     """

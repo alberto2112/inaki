@@ -812,7 +812,9 @@ async def test_one_shot_executes_config_read():
     )
 
     assert response == "uso tal modelo"
-    tools.execute.assert_awaited_once_with("config", operation="get", path="llm.model")
+    tools.execute.assert_awaited_once_with(
+        "config", {"operation": "get", "path": "llm.model"}, operator=False
+    )
 
 
 async def test_config_no_longer_excluded_from_child():

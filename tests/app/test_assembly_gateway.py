@@ -110,7 +110,7 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
     # y el detalle es el de la central (no el de "canal no disponible").
     token = set_current_turn_scope(TurnScope("gateway", "s", IdentityScope(USER_CHANNEL, "marta")))
     try:
-        result = await h.agents["a2"].tools.execute("get_location")
+        result = await h.agents["a2"].tools.execute("get_location", {}, operator=False)
     finally:
         reset_current_turn_scope(token)
     assert result.error == "device_unavailable"
@@ -145,7 +145,7 @@ async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) 
     token = set_current_turn_scope(TurnScope("telegram", "1", IdentityScope(USER_CHANNEL, "marta")))
     try:
         for agent_id in ("a2", "a3"):
-            await h.agents[agent_id].tools.execute("get_location")
+            await h.agents[agent_id].tools.execute("get_location", {}, operator=False)
     finally:
         reset_current_turn_scope(token)
 

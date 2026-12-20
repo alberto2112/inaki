@@ -109,7 +109,16 @@ class IToolExecutor(ABC):
     def register(self, tool: ITool) -> None: ...
 
     @abstractmethod
-    async def execute(self, tool_name: str, **kwargs) -> ToolResult: ...
+    async def execute(
+        self, tool_name: str, args: Mapping[str, Any], *, operator: bool
+    ) -> ToolResult:
+        """Run ``tool_name`` with ``args``. ``operator`` says whether the CALLER is the
+        operator; it has no default, so a caller cannot forget to decide it.
+
+        A privileged call (``requires_operator(tool_name, args)``) from a non-operator
+        returns the privilege rejection without running the tool. Who is operator is the
+        caller's decision (the channel, the admin key); enforcing it is this method's.
+        """
 
     @abstractmethod
     def requires_operator(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:

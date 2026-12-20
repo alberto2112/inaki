@@ -119,8 +119,9 @@ async def test_set_model_only_private_operator(bot, command) -> None:
 
     # Operador en privado: aplica el set.
     await getattr(bot._commands, command)(_update(OPERATOR, group=False), _context(value))
-    sets = [c for c in tools.execute.await_args_list if c.kwargs.get("operation") == "set"]
+    sets = [c for c in tools.execute.await_args_list if c.args[1].get("operation") == "set"]
     assert len(sets) == 1
+    assert sets[0].kwargs == {"operator": True}
 
     # Operador en grupo: se le dice que es solo por privado, sin tocar la tool.
     tools.execute.reset_mock()

@@ -83,7 +83,7 @@ async def test_cancel_mid_batch_synthesizes_results_and_preserves_pairing():
 
     executed: list[str] = []
 
-    async def exec_tool(tool_name, **kwargs):
+    async def exec_tool(tool_name, args, *, operator):
         executed.append(tool_name)
         # El /stop llega mientras corre la PRIMERA tool.
         await registry.request_cancel(_SCOPE)

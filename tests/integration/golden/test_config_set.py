@@ -122,7 +122,9 @@ def bot(harness):
 
 
 async def _config_get(runtime, path: str) -> str:
-    result = await runtime.get_agent(AGENT_ID).tools.execute("config", operation="get", path=path)
+    result = await runtime.get_agent(AGENT_ID).tools.execute(
+        "config", {"operation": "get", "path": path}, operator=False
+    )
     return result.output
 
 

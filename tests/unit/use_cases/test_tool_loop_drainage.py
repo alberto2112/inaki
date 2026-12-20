@@ -599,7 +599,7 @@ async def test_drain_at_checkpoint_b_after_tools():
     tools = AsyncMock()
     tools.requires_operator = MagicMock(return_value=False)  # sin tools privilegiadas
 
-    async def tools_exec(tool_name, **kwargs):  # noqa: ARG001
+    async def tools_exec(tool_name, args, *, operator):  # noqa: ARG001
         # Simula que mientras la tool corre (segundos), el inbound persistió un msg.
         history.messages.append(Message(role=Role.USER, content="incluí Paris"))
         return ToolResult(tool_name=tool_name, output="ok", success=True)

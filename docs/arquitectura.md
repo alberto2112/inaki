@@ -100,8 +100,9 @@ nuevo — un Slack que nazca mañana hereda las TOOLS, no `/scheduler`.
 `/effort`, `/temperature`, `/scheduler`, `/backup` y `/reload`, con las mismas reglas. La app es
 la otra puerta del operador, como Telegram, y una pantalla de la app que necesita CERTEZA
 (los interruptores de exportar) manda el slash como texto. Sigue rigiendo lo mismo: atajos
-de una tool que ya existe, nunca una capacidad nueva, y el rol lo comprueba el canal antes
-de invocar. `/backup` (2026-12-19, decisión explícita del operador) es el atajo de la tool
+de una tool que ya existe, nunca una capacidad nueva. El rol lo DECIDE el canal y se lo
+pasa al executor (`operator=`), que lo hace cumplir; el canal puede además contestar antes
+con un mensaje propio. `/backup` (2026-12-19, decisión explícita del operador) es el atajo de la tool
 `backup` (`export` con `send`) para la pantalla de exportar. → `backup-android`
 
 `/model`, `/effort` y `/temperature` (2026-10-18, decisión explícita del operador) son
@@ -111,9 +112,10 @@ del agente (`TelegramBotPorts.tools`) e invoca `config` igual que la invocación
 `/admin/tool/invoke`: sin argumentos `get`, con argumentos `set`. `/model <provider> <modelo>`
 cambia `llm.provider` y `llm.model` en UN solo `set` sobre el bloque `llm`: dos `set`
 seguidos validarían y reiniciarían con un par intermedio (→ `model-con-provider`). No reimplementan validación,
-denylist ni reload. Como no hay turno, el kernel no hace cumplir `requires_operator`: el
-canal decide `is_operator` y rechaza el `set` antes de invocar (leer queda abierto a quien
-usa los slash). El `set` corre con el `ChannelContext` del chat publicado para que la tool
+denylist ni reload. Aunque no hay turno, `requires_operator` se hace cumplir igual: el canal
+decide `is_operator` y lo pasa a `IToolExecutor.execute(nombre, args, operator=...)`, el mismo
+chequeo que el del turno. El canal puede rechazar el `set` antes con un mensaje propio (leer
+queda abierto a quien usa los slash). → `privilegio-en-el-executor` El `set` corre con el `ChannelContext` del chat publicado para que la tool
 agende el aviso de vuelta tras el reinicio. → `slash-de-config`
 
 `/reload` además DESCARTA los overrides de runtime que `config` (`operation: set`) dejó en memoria y avisa

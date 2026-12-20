@@ -377,9 +377,8 @@ class SlashCommands:
         No reimplementa nada: la validación, la denylist, el no-op, el store en memoria
         y el reload que aplica el cambio son los de ``config set`` (efímero: se pierde
         con ``/reload`` o reinicio). Leer y cambiar es del operador vinculado; cambiar,
-        además, solo por privado. El kernel hace cumplir ``requires_operator``
-        en el tool loop, pero esto no es un turno: el canal decide ``is_operator`` y acá se
-        aplica, igual que en un turno.
+        además, solo por privado. El canal decide ``is_operator`` y se lo pasa al
+        executor, que hace cumplir ``requires_operator`` igual que en un turno.
 
         El ``set`` corre con el ``ChannelContext`` de este chat publicado para que la
         tool agende el aviso de "volví con el cambio aplicado" tras el reinicio.
@@ -389,8 +388,10 @@ class SlashCommands:
         message = update.message
         if user is None or chat is None or message is None:
             return
-        if await self._authorize(update, _Requires.OPERATOR) is None:
+        linked_user = await self._authorize(update, _Requires.OPERATOR)
+        if linked_user is None:
             return
+        operator = linked_user.role == UserRole.OPERATOR
         tools = self._ports.tools
         if tools is None:
             await message.reply_text("La tool config no está disponible en este proceso.")
@@ -399,7 +400,11 @@ class SlashCommands:
         args = context.args or []
         if not args:
             outputs = [
-                (await tools.execute("config", operation="get", path=path)).output
+                (
+                    await tools.execute(
+                        "config", {"operation": "get", "path": path}, operator=operator
+                    )
+                ).output
                 for path in shortcut.reading
             ]
             await message.reply_text("\n".join(outputs))
@@ -425,7 +430,11 @@ class SlashCommands:
         )
         token = set_current_channel_context(channel_context)
         try:
-            result = await tools.execute("config", operation="set", path=path, value=value)
+            result = await tools.execute(
+                "config",
+                {"operation": "set", "path": path, "value": value},
+                operator=operator,
+            )
         finally:
             reset_current_channel_context(token)
         logger.info(

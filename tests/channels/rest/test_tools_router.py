@@ -193,7 +193,9 @@ async def test_invoke_tool_happy_path(app, mock_tools_registry: MagicMock) -> No
     assert data["tool_name"] == "web_search"
     assert data["success"] is True
     assert data["error"] is None
-    mock_tools_registry.execute.assert_awaited_once_with("web_search", query="Python")
+    mock_tools_registry.execute.assert_awaited_once_with(
+        "web_search", {"query": "Python"}, operator=True
+    )
 
 
 # ---------------------------------------------------------------------------

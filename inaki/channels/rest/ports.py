@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from inaki.kernel.conversation_history import ConversationHistory
     from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
     from inaki.kernel.ports.scope_registry_port import IScopeRegistry
     from inaki.kernel.ports.tool_port import IToolExecutor
-    from inaki.kernel.conversation_history import ConversationHistory
     from inaki.kernel.run_agent import RunAgentUseCase
     from inaki.memory.use_cases.consolidate_memory import ConsolidateMemoryUseCase
 
@@ -71,3 +71,80 @@ class AdminBackup(Protocol):
     ) -> dict[str, object]: ...
 
     def download(self, job_id: str) -> Path | None: ...
+
+
+class FirstRunError(Exception):
+    """Un paso del primer arranque falló por algo que la PERSONA puede corregir.
+
+    El mensaje va tal cual a la página: en español y sin jerga."""
+
+
+class FirstRun(Protocol):
+    """Lo que la página de primer arranque necesita del composition root.
+
+    El router solo traduce HTTP; quién escribe config, da de alta al operador o baja el
+    modelo lo decide la implementación (``inaki.app.first_run``)."""
+
+    def providers(self) -> list[dict[str, Any]]:
+        """Proveedores de IA que se ofrecen: ``id``, ``label``, ``hint``, ``needs_key``,
+        ``model`` sugerido y ``base_url`` por defecto (o ``None``)."""
+        ...
+
+    async def test_llm(
+        self, *, provider: str, api_key: str | None, base_url: str | None, model: str
+    ) -> None:
+        """Hace UNA llamada real al proveedor. Levanta ``FirstRunError`` si no responde."""
+        ...
+
+    async def test_embedding(
+        self,
+        *,
+        embedding: dict[str, Any],
+        provider: str,
+        api_key: str | None,
+        base_url: str | None,
+    ) -> None:
+        """Hace UNA llamada real al servidor de embeddings (``provider``, ``api_key`` y
+        ``base_url`` son los de la IA, por si comparten entrada). ``FirstRunError`` si falla."""
+        ...
+
+    async def finish(
+        self,
+        *,
+        provider: str,
+        api_key: str | None,
+        base_url: str | None,
+        model: str,
+        agent_name: str,
+        tone: str,
+        user_name: str,
+        host: str,
+        embedding: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Escribe la config, crea el agente y el operador y devuelve el resumen con el
+        emparejado (ver ``pairing``). ``host`` es el nombre con el que el navegador llegó.
+        ``embedding`` es ``None`` para el modelo local (que hay que descargar) o un servidor
+        remoto ``{provider, base_url, api_key, model}``, que ahorra la descarga.
+        Idempotente: una segunda llamada devuelve el mismo resultado."""
+        ...
+
+    def pairing(self, address: str) -> dict[str, Any]:
+        """QR de emparejado para ``address``: ``address``, ``qr_svg``, ``token`` y
+        ``fingerprint``. Levanta ``FirstRunError`` si ``finish`` no corrió todavía."""
+        ...
+
+    def tones(self) -> list[str]: ...
+
+    def start_model_download(self) -> None:
+        """Arranca (o reintenta) la descarga del modelo en segundo plano. Idempotente."""
+        ...
+
+    def status(self) -> dict[str, Any]:
+        """``configured``, ``result`` (lo que devolvió ``finish``, o ``None``) y ``model``:
+        ``{state, received, total, error}`` con ``state`` en
+        ``idle | downloading | done | failed``."""
+        ...
+
+    def request_start(self) -> None:
+        """La página terminó: el servidor de primer arranque puede cerrarse."""
+        ...

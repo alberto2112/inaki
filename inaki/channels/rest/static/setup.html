@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Inaki — Primer arranque</title>
+<style>
+  /* Paleta de la app Android (ui/theme/Theme.kt). Un solo fichero: sin JS, CSS ni imágenes externas. */
+  :root { --bg:#f0f0f6; --surface:#fff; --field:#fff; --fg:#1b1b21; --muted:#62616c; --line:#e4e3eb; --acc:#3b5ba9;
+    --acc-fg:#fff; --tint:#e6ebff; --good:#2e7d32; --bad:#b3261e; --bad-tint:#fdeceb;
+    --shadow: 0 24px 48px -28px rgba(24, 53, 79, .45); --r:12px; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17171c; --surface:#202027; --field:#17171c; --fg:#e6e4ec; --muted:#a3a2ae; --line:#33333c; --acc:#f2bf48;
+      --acc-fg:#2a1e00; --tint:#3a3222; --good:#7fd08a; --bad:#ffb4ab; --bad-tint:#3a2020; --shadow: 0 24px 48px -28px #000; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: grid; justify-items: center; align-content: start; padding: 40px 20px 32px; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  h1:focus-visible { outline: 0; }  /* el foco va al título solo para el lector de pantalla */
+
+  .brand { font-weight: 700; font-size: 20px; letter-spacing: -.02em; margin-bottom: 26px; display: flex; align-items: center; gap: 9px; }
+  .logo { width: 34px; height: 34px; display: block; }
+  .segs, .card, .dl { width: min(560px, 100%); }
+  .segs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .segs i { flex: 1; height: 3px; border-radius: 3px; background: var(--line); }
+  .segs i.on { background: var(--acc); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 36px 36px 28px; box-shadow: var(--shadow); }
+
+  .kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+  h1 { font-size: 32px; line-height: 1.12; font-weight: 700; margin: 0 0 10px; letter-spacing: -.01em; text-wrap: balance; outline: 0; }
+  .lead { color: var(--muted); margin: 0 0 24px; max-width: 46ch; }
+  small, .note { color: var(--muted); font-size: 13px; }
+  .note { margin: 0; }
+
+  .needs { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .needs li { display: flex; gap: 12px; align-items: baseline; }
+  .needs li i { font-style: normal; flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 12px; font-weight: 600; background: var(--tint); color: var(--acc); transform: translateY(2px); }
+  .needs small { display: block; }
+
+  .otp { display: flex; gap: 8px; margin-bottom: 20px; }
+  .otp input { width: 48px; height: 56px; padding: 0; text-align: center; font: 600 24px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .otp input:nth-child(3) { margin-right: 12px; }
+
+  .providers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 18px; }
+  .providers button { text-align: left; padding: 10px 12px; border-radius: var(--r); border: 1px solid var(--line); background: var(--field); }
+  .providers button strong { display: block; font-weight: 600; }
+  .providers button small { font-size: 12px; }
+  .providers button[aria-pressed="true"] { border-color: var(--acc); background: var(--tint); box-shadow: 0 0 0 1px var(--acc) inset; }
+
+  .field { display: block; margin-bottom: 16px; }
+  .field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .input { width: 100%; padding: 10px 12px; border-radius: var(--r); border: 1px solid var(--line); background: var(--field); outline: 0; }
+  .input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--tint); }
+  .row { display: flex; gap: 8px; }
+  .row .input { flex: 1; min-width: 0; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  details { margin-bottom: 14px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+
+  .btn { border: 1px solid var(--line); background: var(--field); padding: 10px 16px; border-radius: var(--r); white-space: nowrap; }
+  .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-fg); font-weight: 600; }
+  .btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+  .actions { display: flex; gap: 8px; align-items: center; margin-top: 28px; }
+  .actions .primary { margin-left: auto; }
+
+  .msg { font-size: 13.5px; margin: 0 0 14px; padding: 10px 12px; border-radius: var(--r); }
+  .msg.bad { color: var(--bad); background: var(--bad-tint); }
+  .msg.ok { color: var(--good); padding: 0; display: flex; gap: 8px; align-items: center; }
+  .msg.ok::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+
+  .hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  #emb .chips { margin-bottom: 14px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chips button { border: 1px solid var(--line); background: var(--field); border-radius: 999px; padding: 6px 14px; }
+  .chips button[aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: var(--acc-fg); }
+
+  .summary { margin: 0 0 22px; border: 1px solid var(--line); border-radius: var(--r); }
+  .summary div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 14px; }
+  .summary div + div { border-top: 1px solid var(--line); }
+  .summary dt { color: var(--muted); }
+  .summary dd { margin: 0; font-weight: 600; text-align: right; }
+  h2 { font-size: 17px; margin: 0 0 6px; }
+  .pair { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: start; margin-top: 14px; }
+  .qr { width: 176px; height: 176px; padding: 8px; background: #fff; border-radius: var(--r); border: 1px solid var(--line); }
+  .qr svg { display: block; width: 100%; height: 100%; }
+  .pair ol { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 6px; }
+  .code { font: 600 18px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; text-align: center; white-space: nowrap; margin: 8px 0; }
+  .code.small { font-size: 14px; letter-spacing: .04em; }
+  .alt { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+  .dl { margin-top: 18px; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 12.5px; color: var(--muted); align-items: center; }
+  .dl.failed #dl-text { color: var(--bad); }
+  .bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .4s; }
+  .dl .btn { padding: 4px 10px; font-size: 12.5px; }
+
+  @media (max-width: 720px) {
+    .providers, .two { grid-template-columns: 1fr 1fr; }
+    .pair { grid-template-columns: 1fr; }
+    .card { padding: 26px 22px 22px; }
+    h1 { font-size: 27px; }
+  }
+</style>
+</head>
+<body>
+<div class="brand"><svg class="logo" viewBox="59.965564 91.762366 135.46667 135.46667" role="img" aria-label="Inaki"><rect x="59.965564" y="91.762366" width="135.46667" height="135.46667" rx="30" fill="#18354f"/><g transform="matrix(0.90543519,0,0,0.90543519,9.8773606,18.222733)"><path fill="#b7c904" d="m 104.76953,112.71579 c -4.02331,0.67605 -15.704555,7.66013 -21.25663,20.35613 -5.552075,12.696 -8.71129,37.65678 -2.32514,52.56416 6.38615,14.90738 22.52947,22.61235 32.31997,25.02669 12.60496,4.1978 27.84842,-0.45621 32.39884,-15.70845 6.44865,-21.61479 -23.50649,-1.76798 -38.65663,-6.01595 -8.078998,-2.26528 -9.09584,-11.68296 -4.44418,-18.34899 4.65167,-6.66603 11.88046,-9.55176 18.80425,-13.08095 6.92379,-3.52919 12.07705,-8.53878 11.85447,-15.37012 -0.22258,-6.83134 -5.50269,-11.19276 -11.22106,-9.29535 -5.71837,1.89741 -10.5183,5.47819 -16.16381,2.10126 -8.64784,-5.17281 6.47761,-23.53703 -1.31008,-22.22843 z"/><path fill="#fff" d="m 137.90272,99.925045 c -16.7837,-0.24797 -23.91301,15.126815 -24.00149,17.153365 -0.19935,4.56596 6.32054,10.25808 14.3271,9.38691 8.00656,-0.87117 18.72635,-3.69728 26.77463,-1.39931 8.04828,2.29797 6.41677,12.03866 1.11449,18.32833 -5.30229,6.28967 -35.21571,13.50341 -30.90336,29.8834 4.31234,16.37999 30.77989,-4.3856 31.2844,10.79623 0.24031,7.23126 -5.66668,12.80986 -2.02496,17.40777 3.64172,4.59791 7.48298,0.24461 14.09312,-7.59603 6.61014,-7.84064 13.94216,-26.66177 14.03965,-43.46725 0.1304,-22.47624 -25.59516,-50.21107 -44.70358,-50.493415 z"/></g></svg>inaki</div>
+<div class="segs" id="segs" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<main class="card">
+  <!-- 0 · código de acceso -->
+  <form data-step="gate" hidden>
+    <p class="kicker">Acceso</p>
+    <h1 tabindex="-1">Introduce el código de acceso.</h1>
+    <p class="lead">Aparece en la terminal donde arrancaste Inaki. Sirve una sola vez.</p>
+    <div class="otp" id="otp" role="group" aria-label="Código de acceso de seis dígitos">
+      <input class="input" inputmode="numeric" autocomplete="one-time-code" aria-label="Dígito 1">
+      <input class="input" inputmode="numeric" autocomplete="off" aria-label="Dígito 2">
+      <input class="input" inputmode="numeric" autocomplete="off" aria-label="Dígito 3">
+      <input class="input" inputmode="numeric" autocomplete="off" aria-label="Dígito 4">
+      <input class="input" inputmode="numeric" autocomplete="off" aria-label="Dígito 5">
+      <input class="input" inputmode="numeric" autocomplete="off" aria-label="Dígito 6">
+    </div>
+    <p class="msg bad" role="alert" hidden></p>
+    <p class="note">Mientras no lo introduzcas, esta página no permite ver ni cambiar nada.</p>
+    <div class="actions"><button class="btn primary">Entrar</button></div>
+  </form>
+
+  <!-- 1 · bienvenida -->
+  <form data-step="welcome" hidden>
+    <p class="kicker">Bienvenida</p>
+    <h1 tabindex="-1">Hola. Preparemos tu asistente.</h1>
+    <p class="lead">Son tres pasos cortos. Nada es definitivo: todo se puede cambiar después.</p>
+    <ul class="needs">
+      <li><i>1</i><div>Una clave de un proveedor de IA<small>Anthropic, OpenAI, DeepSeek… la que ya tengas.</small></div></li>
+      <li><i>2</i><div>Tu teléfono, si quieres llevarlo contigo<small>Opcional. Se puede conectar más tarde.</small></div></li>
+      <li><i>3</i><div>Tres minutos<small>Mientras tanto se prepara la memoria en segundo plano.</small></div></li>
+    </ul>
+    <div class="actions"><button class="btn primary">Empezar</button></div>
+  </form>
+
+  <!-- 2 · proveedor de IA -->
+  <form data-step="brain" hidden>
+    <p class="kicker">Paso 1 de 3 · Inteligencia</p>
+    <h1 tabindex="-1">¿Con qué IA va a pensar?</h1>
+    <p class="lead">Funciona con el proveedor que ya uses. La clave se guarda solo en este equipo.</p>
+    <div class="providers" id="providers" role="group" aria-label="Proveedor de IA"></div>
+    <label class="field" id="key-field"><span id="key-label">Clave</span>
+      <div class="row"><input class="input mono" id="api-key" type="password" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" id="test">Probar</button></div></label>
+    <label class="field" id="url-field" hidden><span>Dirección del servidor</span>
+      <div class="row"><input class="input mono" id="base-url" placeholder="http://localhost:11434" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" id="test-url">Probar</button></div>
+      <small>Déjala vacía si Ollama corre en este mismo equipo.</small></label>
+    <details><summary>Modelo: <span id="model-name"></span> (cambiar)</summary>
+      <label class="field"><span>Modelo</span><input class="input mono" id="model" autocomplete="off" spellcheck="false"></label></details>
+    <details id="emb"><summary>Memoria: <span id="emb-name">en este equipo</span> (cambiar)</summary>
+      <p class="hint">La memoria y la búsqueda usan un modelo de embeddings. Por defecto se descarga uno a este equipo (unos 470 MB, sin costo). Si ya tienes un servidor de inferencia, úsalo y no se descarga nada.</p>
+      <div class="chips" role="group" aria-label="Embeddings">
+        <button type="button" id="emb-local" aria-pressed="true">En este equipo</button>
+        <button type="button" id="emb-remote" aria-pressed="false">Servidor de inferencia</button></div>
+      <div id="emb-fields" hidden>
+        <label class="field"><span>Proveedor</span><input class="input mono" id="emb-provider" value="openai" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Dirección (vacía para OpenAI)</span><input class="input mono" id="emb-url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span id="emb-key-label">Clave</span><input class="input mono" id="emb-key" type="password" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Modelo</span><input class="input mono" id="emb-model" value="text-embedding-3-small" autocomplete="off" spellcheck="false"></label>
+      </div></details>
+    <p class="msg ok" id="test-ok" hidden>Conexión correcta.</p>
+    <p class="msg bad" role="alert" hidden></p>
+    <div class="actions"><button class="btn ghost" type="button" data-back>Atrás</button><button class="btn primary">Continuar</button></div>
+  </form>
+
+  <!-- 3 · identidad -->
+  <form data-step="identity" hidden>
+    <p class="kicker">Paso 2 de 3 · Identidad</p>
+    <h1 tabindex="-1">Dale un nombre y una voz.</h1>
+    <p class="lead">Así se presentará y así te hablará. Tú quedas como la persona que lo administra.</p>
+    <div class="two">
+      <label class="field"><span>Nombre del asistente</span><input class="input" id="agent-name" value="Iñaki" maxlength="40" required></label>
+      <label class="field"><span>Tu nombre</span><input class="input" id="user-name" maxlength="40" autocomplete="given-name" required></label>
+    </div>
+    <div class="field"><span>Tono</span><div class="chips" id="tones" role="group" aria-label="Tono"></div></div>
+    <p class="msg bad" role="alert" hidden></p>
+    <div class="actions"><button class="btn ghost" type="button" data-back>Atrás</button><button class="btn primary">Continuar</button></div>
+  </form>
+
+  <!-- 4 · listo + teléfono -->
+  <section data-step="done" hidden>
+    <p class="kicker">Paso 3 de 3 · Listo</p>
+    <h1 tabindex="-1" id="done-title"></h1>
+    <p class="lead" id="done-lead"></p>
+    <dl class="summary">
+      <div><dt>Asistente</dt><dd id="sum-agent"></dd></div>
+      <div><dt>Inteligencia</dt><dd id="sum-provider"></dd></div>
+      <div><dt>Administrador</dt><dd id="sum-user"></dd></div>
+    </dl>
+    <h2>Llévalo en el bolsillo</h2>
+    <p class="note">Escanea el código con la app de Android. Vale durante 24 horas; puedes hacerlo cuando el asistente haya arrancado.</p>
+    <div class="pair"><div class="qr" id="qr" role="img" aria-label="Código QR de emparejado"></div><div>
+      <ol><li>Abre la app Inaki en tu teléfono.</li><li>Toca <strong>Escanear código</strong>.</li><li>Apunta a este código.</li></ol>
+      <label class="field"><span>Dirección de este equipo para el teléfono</span>
+        <input class="input mono" id="address" autocomplete="off" spellcheck="false">
+        <small>Cámbiala solo si el teléfono llega por otra dirección o puerto.</small></label>
+      <p class="msg bad" role="alert" hidden></p>
+    </div></div>
+    <div class="alt"><small>¿No puedes escanear? En la app, escribe la dirección de arriba y este código:</small>
+      <div class="code" id="token"></div>
+      <small>La app mostrará esta huella; comprueba que coincide:</small>
+      <div class="code small" id="fingerprint"></div></div>
+  </section>
+</main>
+
+<div class="dl" id="dl" hidden>
+  <span id="dl-text"></span><button class="btn" type="button" id="dl-retry" hidden>Reintentar</button>
+  <div class="bar"><i id="dl-bar"></i></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STEPS = ['gate', 'welcome', 'brain', 'identity', 'done'];
+const S = { step: 'gate', providers: [], provider: null, tested: null, tone: null, result: null, started: false, remote: false };
+
+async function api(path, body) {
+  const res = await fetch('/setup/api/' + path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : 'Algo salió mal. Inténtalo de nuevo.';
+    throw Object.assign(new Error(detail), { status: res.status });
+  }
+  return data;
+}
+
+function show(step) {
+  S.step = step;
+  document.querySelectorAll('[data-step]').forEach(el => { el.hidden = el.dataset.step !== step; });
+  const at = STEPS.indexOf(step);
+  $('segs').querySelectorAll('i').forEach((seg, k) => seg.classList.toggle('on', k < at));
+  const current = document.querySelector(`[data-step="${step}"]`);
+  (current.querySelector('[autofocus-step]') || current.querySelector('h1')).focus();
+}
+const stepEl = name => document.querySelector(`[data-step="${name}"]`);
+function fail(scope, text) {
+  const box = scope.querySelector('.msg.bad');
+  box.textContent = text || '';
+  box.hidden = !text;
+}
+async function busy(button, work) {
+  button.disabled = true;
+  try { return await work(); } finally { button.disabled = false; }
+}
+
+/* ---- Código de acceso: avanzar al escribir, retroceder al borrar, pegar de una vez ---- */
+const boxes = [...$('otp').querySelectorAll('input')];
+function otpFill(from, text) {
+  const digits = text.replace(/\D/g, '').slice(0, boxes.length - from);
+  [...digits].forEach((c, k) => { boxes[from + k].value = c; });
+  if (boxes.every(b => b.value)) stepEl('gate').requestSubmit();
+  else boxes[Math.min(from + digits.length, boxes.length - 1)].focus();
+}
+boxes.forEach((box, at) => {
+  box.addEventListener('input', () => { const typed = box.value; box.value = ''; otpFill(at, typed); });
+  box.addEventListener('paste', e => {
+    e.preventDefault();
+    boxes.forEach(b => { b.value = ''; });
+    otpFill(0, e.clipboardData.getData('text'));
+  });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Backspace' && !box.value && at > 0) { boxes[at - 1].value = ''; boxes[at - 1].focus(); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft' && at > 0) boxes[at - 1].focus();
+    else if (e.key === 'ArrowRight' && at < boxes.length - 1) boxes[at + 1].focus();
+  });
+  box.addEventListener('focus', () => box.select());
+});
+stepEl('gate').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.currentTarget, code = boxes.map(b => b.value).join('');
+  if (code.length < boxes.length) return fail(form, 'Escribe los seis dígitos.');
+  await busy(form.querySelector('.primary'), async () => {
+    try { await api('unlock', { code }); fail(form); await enter(); }
+    catch (err) { fail(form, err.message); boxes.forEach(b => { b.value = ''; }); boxes[0].focus(); }
+  });
+});
+
+/* ---- Tras el código: opciones, progreso del modelo y, si ya estaba hecho, la pantalla final ---- */
+async function enter() {
+  const [options, status] = await Promise.all([api('options'), api('status')]);
+  S.providers = options.providers;
+  renderProviders();
+  renderTones(options.tones);
+  pickProvider(S.providers[0].id);
+  poll(status);
+  S.timer = setInterval(() => api('status').then(poll).catch(() => {}), 1000);
+  if (status.result) showDone(status.result); else show('welcome');
+}
+stepEl('welcome').addEventListener('submit', e => { e.preventDefault(); show('brain'); });
+document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => show(STEPS[STEPS.indexOf(S.step) - 1])));
+
+/* ---- Proveedor de IA ---- */
+function renderProviders() {
+  $('providers').replaceChildren(...S.providers.map(p => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.id = p.id;
+    const name = document.createElement('strong'); name.textContent = p.label;
+    const hint = document.createElement('small'); hint.textContent = p.hint;
+    b.append(name, hint);
+    b.addEventListener('click', () => pickProvider(p.id));
+    return b;
+  }));
+}
+const provider = () => S.providers.find(p => p.id === S.provider);
+function pickProvider(id) {
+  S.provider = id; untested(); renderEmbedding();
+  const p = provider();
+  $('providers').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === id));
+  $('key-field').hidden = !p.needs_key;
+  $('url-field').hidden = p.needs_key;
+  $('key-label').textContent = 'Clave de ' + p.label;
+  $('model').value = p.model;
+  $('model-name').textContent = p.model;
+}
+function untested() { S.tested = null; $('test-ok').hidden = true; fail(stepEl('brain')); }
+const llm = () => ({ provider: S.provider, api_key: provider().needs_key ? $('api-key').value : null,
+  base_url: provider().needs_key ? null : $('base-url').value, model: $('model').value });
+/* Embeddings: null = modelo local (se descarga); si no, un servidor de inferencia. */
+const embedding = () => S.remote ? { provider: $('emb-provider').value, base_url: $('emb-url').value,
+  api_key: $('emb-key').value, model: $('emb-model').value } : null;
+const answers = () => ({ ...llm(), embedding: embedding() });
+function pickEmbedding(remote) {
+  S.remote = remote; untested();
+  $('emb-local').setAttribute('aria-pressed', !remote);
+  $('emb-remote').setAttribute('aria-pressed', remote);
+  $('emb-fields').hidden = !remote;
+  renderEmbedding();
+}
+function renderEmbedding() {
+  const shared = $('emb-provider').value.trim() === S.provider;
+  $('emb-name').textContent = S.remote ? 'servidor ' + ($('emb-provider').value.trim() || '…') : 'en este equipo';
+  $('emb-key-label').textContent = shared ? 'Clave (vacía: la misma de arriba)' : 'Clave';
+}
+$('emb-local').addEventListener('click', () => pickEmbedding(false));
+$('emb-remote').addEventListener('click', () => pickEmbedding(true));
+['emb-provider', 'emb-url', 'emb-key', 'emb-model'].forEach(id => $(id).addEventListener('input', () => { untested(); renderEmbedding(); }));
+['api-key', 'base-url', 'model'].forEach(id => $(id).addEventListener('input', untested));
+$('model').addEventListener('input', () => { $('model-name').textContent = $('model').value; });
+async function testProvider(button) {
+  const form = stepEl('brain'), sent = answers();
+  if (provider().needs_key && !sent.api_key.trim()) { fail(form, 'Pega la clave de ' + provider().label + '.'); return false; }
+  return busy(button, async () => {
+    const label = button.textContent; button.textContent = 'Probando…';
+    try {
+      await api('llm/test', llm());
+      if (sent.embedding) await api('embedding/test', sent);
+      S.tested = JSON.stringify(sent); fail(form); $('test-ok').hidden = false; return true;
+    } catch (err) { untested(); if (sent.embedding) $('emb').open = true; fail(form, err.message); return false; }
+    finally { button.textContent = label; }
+  });
+}
+$('test').addEventListener('click', e => testProvider(e.currentTarget));
+$('test-url').addEventListener('click', e => testProvider(e.currentTarget));
+stepEl('brain').addEventListener('submit', async e => {
+  e.preventDefault();
+  // Continuar siempre prueba lo que hay escrito: nunca se avanza con una clave sin verificar.
+  if (S.tested === JSON.stringify(answers()) || await testProvider(e.currentTarget.querySelector('.primary'))) {
+    // Ya se sabe qué embeddings van: el modelo local empieza a bajar mientras se sigue.
+    if (!S.remote) api('model/retry', {}).catch(() => {});
+    show('identity');
+  }
+});
+
+/* ---- Identidad ---- */
+function renderTones(tones) {
+  S.tone = tones[0];
+  $('tones').replaceChildren(...tones.map(t => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = t; b.setAttribute('aria-pressed', t === S.tone);
+    b.addEventListener('click', () => { S.tone = t; $('tones').querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', o === b)); });
+    return b;
+  }));
+}
+stepEl('identity').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  await busy(form.querySelector('.primary'), async () => {
+    try {
+      const result = await api('finish', { ...answers(), agent_name: $('agent-name').value, user_name: $('user-name').value, tone: S.tone });
+      fail(form); showDone(result);
+    } catch (err) { fail(form, err.message); }
+  });
+});
+
+/* ---- Listo + teléfono ---- */
+function showPairing(pairing) {
+  // El SVG lo genera este mismo servidor (segno) a partir de datos propios.
+  $('qr').innerHTML = pairing.qr_svg;
+  $('token').textContent = pairing.token;
+  $('fingerprint').textContent = pairing.fingerprint;
+}
+function showDone(result) {
+  S.result = result; S.remote = result.embedding === 'remote';
+  $('sum-agent').textContent = result.agent.name;
+  $('sum-provider').textContent = (S.providers.find(p => p.id === result.provider) || { label: result.provider }).label;
+  $('sum-user').textContent = result.user.name;
+  $('address').value = result.pairing.address;
+  showPairing(result.pairing);
+  show('done');
+  renderDone();
+}
+let addressTimer;
+$('address').addEventListener('input', () => {
+  clearTimeout(addressTimer);
+  addressTimer = setTimeout(async () => {
+    const scope = stepEl('done');
+    try { showPairing(await api('pairing?address=' + encodeURIComponent($('address').value))); fail(scope); }
+    catch (err) { fail(scope, err.message); }
+  }, 400);
+});
+
+/* ---- Modelo de embeddings en segundo plano ---- */
+let model = { state: 'idle' };
+function poll(status) {
+  model = status.model;
+  const pct = model.total ? Math.min(99, Math.floor(100 * model.received / model.total)) : 0;
+  $('dl').hidden = model.state === 'idle' || S.started || S.remote;
+  $('dl').classList.toggle('failed', model.state === 'failed');
+  $('dl-retry').hidden = model.state !== 'failed';
+  $('dl-bar').style.width = (model.state === 'done' ? 100 : pct) + '%';
+  $('dl-text').textContent = model.state === 'done' ? 'Memoria preparada'
+    : model.state === 'failed' ? 'La memoria no se pudo preparar. ' + model.error
+    : `Preparando la memoria… ${pct} %`;
+  if (S.result) renderDone();
+}
+$('dl-retry').addEventListener('click', () => api('model/retry', {}).catch(() => {}));
+function renderDone() {
+  const name = S.result.agent.name;
+  if (model.state !== 'done') {
+    $('done-title').textContent = `Casi. ${name} termina de prepararse.`;
+    $('done-lead').textContent = 'Falta descargar la memoria. Arrancará solo en cuanto termine; no cierres esta página todavía.';
+    return;
+  }
+  $('done-title').textContent = `Listo. ${name} ya está arrancando.`;
+  $('done-lead').textContent = 'Se inicia solo cuando arranca este equipo. Deja esta página abierta mientras conectas el teléfono.';
+  // Tras pedir el arranque el servidor de esta página se cierra: no hay más que consultar.
+  if (!S.started) { S.started = true; $('dl').hidden = true; clearInterval(S.timer); api('start', {}).catch(() => {}); }
+}
+
+(async () => {
+  try { (await api('state')).authenticated ? await enter() : show('gate'); boxes[0].focus(); }
+  catch { show('gate'); }
+})();
+</script>
+</body>
+</html>

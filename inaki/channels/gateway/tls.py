@@ -13,6 +13,7 @@ import datetime as dt
 import hashlib
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -90,8 +91,15 @@ def cert_fingerprint(cert: x509.Certificate) -> str:
     return "-".join(raw[i : i + 4] for i in range(0, len(raw), 4))
 
 
-def qr_content(token: str, spki_pin: str | None) -> str:
-    """Texto del QR: ``inaki://pair?...`` con pin, o el token pelado si no hay certificado."""
+def qr_content(token: str, spki_pin: str | None, address: str | None = None) -> str:
+    """Texto del QR: ``inaki://pair?...`` con pin, o el token pelado si no hay certificado.
+
+    ``address`` (``https://equipo:puerto``) es opcional: con ella la app no pide la
+    dirección del servidor. Va al final y codificada, así que una app que no la conoce
+    lee ``token`` y ``pin`` como siempre."""
     if spki_pin is None:
         return token
-    return f"inaki://pair?token={token}&pin={spki_pin}"
+    content = f"inaki://pair?token={token}&pin={spki_pin}"
+    if address:
+        content += f"&addr={quote(address, safe='')}"
+    return content

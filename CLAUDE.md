@@ -26,7 +26,7 @@ inaki backup inspect             # qué se puede exportar: tamaños, filas por a
 inaki                            # interactive chat (default agent)
 inaki --debug daemon             # modo diagnóstico: nivel DEBUG + trazas de turno en <home>/debug/turns/
 inaki chat --agent dev           # specific agent
-inaki daemon                     # systemd service mode
+inaki daemon                     # systemd service mode; sin agentes sirve el primer arranque web (/setup, con código de acceso)
 ```
 
 ## Architecture

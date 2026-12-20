@@ -1,9 +1,14 @@
-"""Rutas ``/v1/device/*``: el anuncio de tools del dispositivo (y si las comparte con los
-operadores) y las respuestas a sus llamadas."""
+"""Rutas ``/v1/device/*``: lo que el dispositivo otorga a cada agente (y si lo comparte con
+los operadores) y las respuestas a sus llamadas.
+
+``PUT /v1/device/tools``, el anuncio plano de antes (un conjunto para TODOS los agentes), se
+retiró: contesta ``410`` y borra lo que ese dispositivo había otorgado, para que una app
+vieja nunca deje tools abiertas a cualquier agente.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Request
@@ -12,35 +17,43 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inaki.channels.gateway.auth import Authenticated
 from inaki.channels.gateway.devices import (
-    DeviceHub,
-    UnknownCallError,
+    AgentGrant,
     CallResolvedError,
+    DeviceHub,
     DeviceResponse,
+    UnknownCallError,
 )
 from inaki.channels.gateway.errors import ErrorApi
+from inaki.channels.gateway.ports import ReachableAgent
 
 
-class AnnouncementRequest(BaseModel):
+class AgentGrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tools: list[str] = Field(max_length=50)
     shared_with_operators: bool = False
 
 
+class AgentToolsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agents: dict[str, AgentGrantRequest]
+
+
 class ResponseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    estado: Literal["ok", "error"]
-    resultado: dict[str, Any] | None = None
+    status: Literal["ok", "error"]
+    result: dict[str, Any] | None = None
     error: str | None = Field(default=None, min_length=1, max_length=64)
-    detalle: str | None = Field(default=None, max_length=1000)
+    detail: str | None = Field(default=None, max_length=1000)
 
     @model_validator(mode="after")
     def _consistent(self) -> ResponseRequest:
-        if self.estado == "ok" and self.resultado is None:
-            raise ValueError("estado 'ok' requiere 'resultado'")
-        if self.estado == "error" and self.error is None:
-            raise ValueError("estado 'error' requiere 'error'")
+        if self.status == "ok" and self.result is None:
+            raise ValueError("status 'ok' requires 'result'")
+        if self.status == "error" and self.error is None:
+            raise ValueError("status 'error' requires 'error'")
         return self
 
 
@@ -49,24 +62,51 @@ def register_device_routes(
     *,
     authenticated: Callable[[Request], Awaitable[Authenticated]],
     central: DeviceHub,
+    agents: Mapping[str, ReachableAgent],
 ) -> None:
-    @app.put("/v1/device/tools")
+    @app.put("/v1/device/agent-tools")
     async def announce(
-        body: AnnouncementRequest, auth: Authenticated = Depends(authenticated)
+        body: AgentToolsRequest, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        accepted = central.announce(
-            auth.device.device_id, body.tools, shared=body.shared_with_operators
+        # El mismo filtro que ``/v1/me``: el agente declara el canal y el usuario lo tiene.
+        reachable = {
+            agent_id: AgentGrant(frozenset(grant.tools), grant.shared_with_operators)
+            for agent_id, grant in body.agents.items()
+            if agent_id in agents and auth.user.allows(agent_id)
+        }
+        result = central.announce(auth.device.device_id, reachable)
+        return {
+            "agents": {
+                agent_id: {
+                    "tools": sorted(grant.tools),
+                    "shared_with_operators": grant.shared,
+                }
+                for agent_id, grant in sorted(result.accepted.items())
+            },
+            "ignored": {
+                "agents": sorted(set(body.agents) - set(reachable)),
+                "tools": dict(sorted(result.ignored_tools.items())),
+            },
+        }
+
+    @app.put("/v1/device/tools")
+    async def legacy_announce(auth: Authenticated = Depends(authenticated)) -> Response:
+        central.clear(auth.device.device_id)
+        raise ErrorApi(
+            410,
+            "anuncio_retirado",
+            "Las tools del dispositivo se otorgan por agente: actualizá la app "
+            "(PUT /v1/device/agent-tools). Se borró lo que este dispositivo había otorgado.",
         )
-        return {"tools": accepted, "shared_with_operators": body.shared_with_operators}
 
     @app.post("/v1/device/tool-calls/{call_id}", status_code=204)
-    async def responder(
+    async def answer(
         call_id: str, body: ResponseRequest, auth: Authenticated = Depends(authenticated)
     ) -> Response:
-        if body.estado == "ok":
-            response = DeviceResponse(ok=True, result=body.resultado)
+        if body.status == "ok":
+            response = DeviceResponse(ok=True, result=body.result)
         else:
-            response = DeviceResponse.failure(body.error or "", body.detalle)
+            response = DeviceResponse.failure(body.error or "", body.detail)
         try:
             central.resolver(auth.device.device_id, call_id, response)
         except UnknownCallError:

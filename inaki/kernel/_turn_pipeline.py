@@ -334,6 +334,16 @@ class RoutingOutcome:
     state_dirty: bool
     query_vec: list[float] | None
     routing_bypass: bool
+    unavailable_tools: frozenset[str] = frozenset()
+    """Tools que no sirven en este turno (``ITool.available``): ya quedaron fuera de
+    ``tool_schemas``, y el caller las saca también del page-in y del re-routing."""
+
+
+def without_unavailable(schemas: list[dict], unavailable: frozenset[str]) -> list[dict]:
+    """``schemas`` sin las tools que no sirven en este turno (misma lista si no hay)."""
+    if not unavailable:
+        return schemas
+    return [s for s in schemas if s.get("function", {}).get("name") not in unavailable]
 
 
 def _union_pinned_schemas(
@@ -483,6 +493,12 @@ async def run_semantic_routing(
     if tools_override is None and settings.tools_pinned:
         tool_schemas = _union_pinned_schemas(tool_schemas, all_schemas, settings.tools_pinned)
 
+    # Lo que no sirve en este turno (p. ej. una tool de dispositivo que ningún teléfono
+    # otorgó a este agente) sale por TODOS los caminos, override incluido: el modelo no
+    # debe ver lo que igual se le va a rechazar al ejecutar.
+    unavailable = frozenset(tools.unavailable_names())
+    tool_schemas = without_unavailable(tool_schemas, unavailable)
+
     return RoutingOutcome(
         retrieved_skills=retrieved_skills,
         tool_schemas=tool_schemas,
@@ -491,6 +507,7 @@ async def run_semantic_routing(
         state_dirty=state_dirty,
         query_vec=query_vec,
         routing_bypass=routing_bypass,
+        unavailable_tools=unavailable,
     )
 
 

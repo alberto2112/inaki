@@ -10,7 +10,7 @@ from inaki.channels.gateway.commands import Reloader
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.channels.gateway.outbound import GatewayChannelOutbound
-from inaki.channels.gateway.devices import DeviceHub
+from inaki.channels.gateway.devices import AgentRef, DeviceHub
 from inaki.channels.gateway.ports import ReachableAgent, UserDirectory
 from inaki.channels.gateway.device_tools import build_device_tools
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
@@ -61,6 +61,9 @@ def build_gateway_device_tools(
     get_channel: Callable[[], object | None],
     get_turn_scope: Callable[[], TurnScope | None],
     directory: UserDirectory | None = None,
+    *,
+    agent_id: str,
+    agent_name: str,
 ) -> list[ITool]:
     """``notify``, ``get_location``, ``send_sms`` y ``find_contact`` de UN agente, con enlace tardío al canal.
 
@@ -78,4 +81,5 @@ def build_gateway_device_tools(
         get_central=_central,
         get_turn_scope=get_turn_scope,
         get_directory=lambda: directory,
+        agent=AgentRef(id=agent_id, name=agent_name),
     )

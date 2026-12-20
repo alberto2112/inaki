@@ -112,8 +112,9 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/files/{file_id}/thumb` | | 200 JPEG (lado mayor 320 px) | 404 `fichero_no_encontrado`, 404 `miniatura_no_disponible` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
-| `PUT /v1/device/tools` | `{tools: [...], shared_with_operators?: bool}` (tope 50; el flag por defecto `false`) | 200 `{tools, shared_with_operators}` (las aceptadas; las desconocidas se ignoran) | |
-| `POST /v1/device/tool-calls/{call_id}` | `{estado: "ok", resultado}` o `{estado: "error", error, detalle?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
+| `PUT /v1/device/agent-tools` | `{agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (tope 50 tools por agente; el flag por defecto `false`) | 200 `{agents: {<agent_id>: {tools, shared_with_operators}}, ignored: {agents: [...], tools: {<agent_id>: [...]}}}` (lo aceptado y lo ignorado, ordenado) | 422 |
+| `PUT /v1/device/tools` | (cualquiera; retirada) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
+| `POST /v1/device/tool-calls/{call_id}` | `{status: "ok", result}` o `{status: "error", error, detail?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
 
 Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
 `solicitud_invalida` (campo y motivo, sin echar el valor), 429 `limite_excedido` (con
@@ -402,31 +403,47 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
 `send_sms` y `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
 de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente que
-declara `channels.gateway`, y resuelven la `DeviceHub` del canal por enlace tardío,
-como el outbound. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
+declara `channels.gateway`, cada instancia con el id y el nombre de SU agente, y resuelven la
+`DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
+agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
+de dispositivo que ningún teléfono conectado del usuario otorgó a ese agente (ni comparte otro
+usuario con él) queda fuera de los schemas del turno (`ITool.available`, ver
+[`semantic-routing.md`](semantic-routing.md#unavailable-tools--out-of-every-path)). Ocultarla
+no la niega: si el modelo la llama igual, la ejecución contesta `not_granted`. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
 fija el documento de la app; acá, lo que hace el servidor:
 
-1. **Anuncio.** La app manda su conjunto COMPLETO de tools habilitadas con
-   `PUT /v1/device/tools` en cada (re)conexión del SSE y en cada cambio. Se guarda por
-   `device_id` en memoria y se pisa: tras un reinicio la app lo reenvía al reconectar. Lleva
-   también `shared_with_operators` (falta → `false`), que se pisa igual.
+1. **Anuncio.** La app manda TODO lo que otorga, por agente, con `PUT /v1/device/agent-tools`
+   en cada (re)conexión del SSE y en cada cambio. Es una foto: se guarda por
+   `(device_id, agent_id)` en memoria y pisa todo lo anterior de ese dispositivo; tras un
+   reinicio la app lo reenvía al reconectar. Cada agente lleva su `shared_with_operators`
+   (falta → `false`). Se ignora (y se devuelve en `ignored.agents`) el agente que no declara
+   el canal o que el usuario no tiene permitido, el mismo filtro que `/v1/me`; las tools
+   desconocidas van a `ignored.tools`, y un agente sin ninguna tool aceptada no se guarda.
+   `extra="forbid"` en todos los niveles: los ajustes del teléfono (`sms_silent`,
+   `sms_contacts_only`) nunca viajan. El anuncio plano de antes, `PUT /v1/device/tools`,
+   contesta `410 anuncio_retirado` y borra lo que ese dispositivo había otorgado: nunca se lee
+   como "para todos los agentes".
 2. **Llamada.** El usuario sale de la identidad del turno (`("user", <usuario_id>)`): un turno
-   sin usuario vinculado (un grupo, el scheduler) recibe `device_unavailable`. El destino es el
-   dispositivo del usuario con la tool anunciada y flujo SSE abierto que se conectó más
-   recientemente; sin destino, `device_unavailable` al instante. Si hay, recibe un transitorio
-   `device.tool_call` con `{call_id, tool, args, expira}` (solo sus flujos, vía
+   sin usuario vinculado (un grupo, el scheduler) recibe `device_unavailable`. Lo otorgado vale
+   en cualquier canal por el que llegue el turno: cuenta el agente cuya tool se ejecuta, y un
+   subagente delegado llama con las suyas. El destino es el dispositivo del usuario que otorgó
+   la tool A ESE AGENTE, con flujo SSE abierto, conectado más recientemente. Sin destino, al
+   instante: `not_granted` (no reintentable: solo el usuario puede otorgarla en la app) si hay
+   algún dispositivo del usuario conectado, `device_unavailable` si no hay ninguno. Si hay,
+   recibe un transitorio `device.tool_call` con
+   `{call_id, tool, args, agent: {id, name}, expires_at}` (solo sus flujos, vía
    `EventHub.publish_to_device`).
    **Otro dueño.** Las cuatro tools aceptan `owner` opcional: el nombre (sin mayúsculas ni
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
    el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
    (`not_operator`; un `guest` nunca llega al teléfono de otro) y el destino solo puede ser un
-   dispositivo que comparte (`shared_with_operators`): con la tool anunciada pero sin
-   compartir → `not_shared`. El evento lleva además `requested_by: {id, name}` para que la app
+   dispositivo que otorgó la tool a ese agente Y la comparte (`shared_with_operators` de ese
+   agente): otorgada pero sin compartir → `not_shared`; sin otorgar → `not_granted`. El evento lleva además `requested_by: {id, name}` para que la app
    muestre quién pidió la llamada.
 3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
-   (hasta `expira`; después, 404).
+   (hasta `expires_at`; después, 404).
 4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms` (puede pedir
    confirmación humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo
    salir. `find_contact` solo reintenta el `device_timeout`.

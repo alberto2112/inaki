@@ -159,6 +159,21 @@ Together: routing keeps the per-turn menu small (token budget + selection
 quality), pinning guarantees orchestration tools are always on the menu, and
 page-in turns the routing from a wall into a cache for every other tool.
 
+### Unavailable tools — out of every path
+
+A tool can say it cannot serve THIS turn: `ITool.available()` returns `False`
+(default `True`), and `IToolExecutor.unavailable_names()` collects those names
+once per turn, with the turn scope already set. `run_semantic_routing` drops them
+from the turn's schemas after routing, sticky, pinning and even `tools_override`.
+`RunAgentUseCase` drops them from the page-in catalog and from the in-flight
+re-routing, and the one-shot child drops them too. The outcome carries the set as
+`RoutingOutcome.unavailable_tools`.
+
+The case that drove it: a device tool (`notify`, `send_sms`…) that no connected
+phone of the turn's user granted to this agent. Hiding is not access control. The
+model can still call a hidden tool by name, and the call executes, so the tool
+must refuse it itself (`not_granted`).
+
 ---
 
 ## Cosine Similarity

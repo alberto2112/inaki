@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`device-tools-por-agente`](#device-tools-por-agente) | **Actualizar la app Android**: una app vieja recibe `410` al anunciar sus tools de dispositivo y los agentes dejan de verlas. La nueva otorga cada tool a un agente; todo arranca apagado |
 | [`data-dir`](#data-dir) | **Puede impedir el arranque**: si `background_tasks.db`, `faces.db` o `telegram_files.db` estaban junto al historial del primer agente y no en `data/`, el arranque sale con exit 78 nombrando las dos rutas: moverlas (con `-wal`/`-shm`) con el daemon parado. Los `db_filename` escritos se reescriben solos y siguen apuntando a los mismos ficheros |
 | [`user-data-layout`](#user-data-layout) | **La memoria caliente y las instrucciones por canal dejan de leerse de `~/.inaki/users/`**: mover `users/user/<slug>.md` a `agents/main/<id>/people/<slug>/hot.md`, los ficheros de grupo `users/<canal>/<chat_id>.md` a `groups/<canal>/<chat_id>/hot.md` y `users/<canal>/_common.md` a `channels/<canal>.md` del agente que corresponda; en `SOUL.md`, nombrar el fichero con `{{MEMORY.HOT_FILE}}`; para que el CLI se una al resto de canales, `channels.cli.user: <slug>`. `memories.digest_filename` se quita solo del YAML y los digests se regeneran al arrancar |
 | [`transcription-enabled`](#transcription-enabled) | **Puede apagar la transcripción**: si un agente transcribía sin `voice_enabled` escrito en su YAML, agregar `transcription: {enabled: true}` (el default pasó a `false`). Los valores escritos se migran solos |
@@ -157,7 +158,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -182,6 +183,35 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `device-tools-por-agente`
+
+*2026-12-19.* Las tools de dispositivo (`notify`, `get_location`, `send_sms`,
+`find_contact`) se registraban en todo agente con `channels.gateway`, y el teléfono
+anunciaba un único conjunto (`PUT /v1/device/tools`) que valía para TODOS los agentes del
+servidor. El modelo veía las cuatro tools aunque ningún teléfono las hubiera habilitado.
+
+**Cambio.**
+- La app otorgó cada tool a UN agente con `PUT /v1/device/agent-tools`
+  (`{agents: {<id>: {tools, shared_with_operators}}}`), una foto que pisó todo lo anterior
+  del dispositivo. La central guardó lo otorgado por `(device_id, agent_id)`.
+- Una llamada solo llegó a un teléfono que se la había otorgado a ese agente, en cualquier
+  canal. Si no, contestó `not_granted`, que no se reintenta. Compartir con los operadores
+  pasó a ser por agente.
+- El anuncio plano contestó `410 anuncio_retirado` y borró lo otorgado por ese
+  dispositivo.
+- El evento `device.tool_call` llevó `agent: {id, name}` y `expires_at` (antes `expira`).
+  La respuesta del teléfono pasó a `{status, result, error, detail}` (antes
+  `estado`/`resultado`/`detalle`).
+- El kernel ganó `ITool.available()` y `IToolExecutor.unavailable_names()`. Una tool que no
+  servía en el turno quedó fuera de los schemas por todos los caminos: routing,
+  pinneadas, `tools_override`, page-in, re-routing del drenaje y subagentes. Las de
+  dispositivo dejaron de verse sin un teléfono conectado que las otorgara a ese agente, o
+  que las compartiera.
+
+**Invariante.** NUNCA confiar en ocultar una tool para negarla: el page-in deja llamar
+cualquier tool registrada por nombre, así que la tool rechaza al ejecutar
+(`not_granted`). NUNCA leer el anuncio plano como "para todos los agentes".
 
 ### `backup-android`
 

@@ -87,6 +87,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`primer-arranque-web`](#primer-arranque-web) | `inaki daemon` sin agentes ya no sale con exit 78: sirve una página de primer arranque en `0.0.0.0:{admin.port}` (HTTP simple, código de un solo uso en la terminal) y al terminar sigue con el arranque normal. El QR de emparejado puede llevar la dirección del servidor (`addr`) |
 | [`ficheros-desde-tareas`](#ficheros-desde-tareas) | `send_file`, `send_artifact` y la entrega del ZIP de `backup` funcionan en un turno sin remitente (`agent_send` del scheduler, `[bg-N]`): el fichero va a la conversación del turno. Sin conversación siguen fallando, con otro texto de error |
 | [`avatar-del-agente`](#avatar-del-agente) | Cada agente de `/v1/me` y del emparejado trae `avatar` (versión o `null`); rutas nuevas `GET`/`PUT`/`DELETE /v1/agents/{id}/avatar` (escribir, solo operadores) y comando `inaki agents avatar set\|rm`. La app Android deja de guardar la foto del agente en el teléfono: las fotos locales se descartan y se vuelven a subir desde la app |
 | [`privilegio-en-el-executor`](#privilegio-en-el-executor) | Sin cambios para los usuarios. Una extensión o un test que llamaba `IToolExecutor.execute(nombre, **kwargs)` pasa a `execute(nombre, args, operator=...)`; una llamada privilegiada sin operador devuelve el rechazo de privilegio desde cualquier caller |
@@ -187,6 +188,43 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `primer-arranque-web`
+
+*2026-12-20.* El primer arranque era cosa de terminal: `inaki init` hacía preguntas en
+jerga de configuración (provider, base URL, slug), el operador se daba de alta aparte y
+emparejar la app exigía escribir a mano la dirección del servidor. `inaki daemon` sin
+agentes imprimía "No hay agentes configurados" y salía con `EXIT_CONFIG`. El admin server
+escuchaba solo en `127.0.0.1` y el listener del gateway también, así que en un equipo sin
+pantalla no había forma de configurarlo desde otro dispositivo.
+
+**Cambio.** `inaki daemon` sin agentes sirvió una página de primer arranque
+(`inaki/app/first_run.py`, router `inaki/channels/rest/routers/setup.py`, página
+`static/setup.html`) en `0.0.0.0:{admin.port}` por HTTP simple, y al terminar siguió con
+el arranque normal en el mismo proceso. La página quedó detrás de un código de seis
+dígitos de un solo uso impreso en la terminal (`SetupGate`): sin la cookie de sesión que
+entrega su canje no se ve ni se cambia nada, y cinco fallos rotan el código. Escribió por
+los mismos use cases que `inaki init` y validó con el loader del arranque; una config
+rechazada se deshizo entera. El modelo de embeddings se descargó en segundo plano y el
+servidor no se cerró hasta tenerlo; una opción plegada permitió apuntar los embeddings a
+un servidor de inferencia (proveedor, dirección, clave) y no descargar nada.
+
+Para que el teléfono llegara por la red, el primer arranque declaró `channels.gateway` en
+el agente, puso `listeners.gateway.host: 0.0.0.0` y generó el certificado del gateway
+antes de que el canal arrancara, para que el QR llevara su pin. El QR ganó un campo
+opcional `addr` con la dirección del servidor, tomada del host con el que el navegador
+llegó a la página: es la única dirección que se sabe alcanzable (IP local en casa, IP
+pública o dominio en un VPS). `inaki init` y los QR de `inaki users … --qr` no cambiaron.
+
+**Decisiones.** HTTP simple y no HTTPS con el certificado autofirmado: el aviso del
+navegador rompía el objetivo de que una persona sin perfil técnico lo completara, y la
+ventana de exposición era de minutos, una vez. La pantalla del teléfono fue la última y
+siguió sirviendo con el servidor ya cerrado, porque emparejar necesita el gateway, que
+solo corre con el daemon arrancado.
+
+**Invariante.** Un servidor que acepta credenciales sin tener todavía dónde guardar una
+clave de acceso se protege con un secreto que solo ve quien mira el proceso (la terminal),
+de un solo uso y con tope de intentos; y deja de existir cuando termina su trabajo.
 
 ### `web-search-como-extension`
 

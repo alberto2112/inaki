@@ -43,7 +43,8 @@ class GatewayListenerConfig(_ConfigBaseModel):
     agentes que declaran ``channels.gateway``. El bloque entero es opcional: si algún
     agente declara el canal y este bloque falta, el listener arranca con estos
     defaults. El servidor no conoce su propia URL pública: la app guarda la dirección
-    que el usuario escribe a mano, así que no hay ``public_url``.
+    que el usuario escribe a mano (o la que trae el QR del primer arranque por navegador,
+    tomada de la dirección con la que se abrió esa página), así que no hay ``public_url``.
 
     Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
     """

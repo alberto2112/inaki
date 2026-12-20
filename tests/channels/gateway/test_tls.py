@@ -98,3 +98,12 @@ def test_certificate_without_its_key_does_not_count_as_certificate(tmp_path: Pat
 
     # El próximo arranque regenerará los dos: un pin impreso ahora no serviría.
     assert load_certificate(tmp_path) is None
+
+
+def test_qr_content_appends_the_encoded_address_after_token_and_pin() -> None:
+    assert (
+        qr_content("ABCD-EFGH", "p1n", "https://192.168.1.42:6510")
+        == "inaki://pair?token=ABCD-EFGH&pin=p1n&addr=https%3A%2F%2F192.168.1.42%3A6510"
+    )
+    # Sin certificado no hay URI que extender: sigue siendo el token pelado.
+    assert qr_content("ABCD-EFGH", None, "https://x:1") == "ABCD-EFGH"

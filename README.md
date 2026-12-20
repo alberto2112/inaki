@@ -73,6 +73,18 @@ inaki service install                                       # systemd unit (prin
 
 `inaki init` asks a handful of sequential questions, writes `~/.inaki/config/global.yaml` and the first agent YAML through the same config use cases every other editor uses, validates the result with the **same loader the daemon boots with**, and offers to download the local embeddings model (`intfloat/multilingual-e5-small`, ~470 MB) into `~/.inaki/models/e5-small/`. When you configure Telegram it also offers to create your operator user (see [Registering an operator](#registering-an-operator)). Re-running it is safe: it asks before replacing a credential or creating another agent.
 
+**Prefer a browser?** Skip `inaki init`: start `inaki daemon` (or install the service) on an instance with no agents and it serves a first-run page instead of exiting. The terminal (or `journalctl -u inaki`, or the container log) prints the address and a one-time access code:
+
+```
+Inaki sin configurar. Abre en tu navegador:
+
+  http://192.168.1.42:6497/setup
+
+Código de acceso: 482 913
+```
+
+The page asks for the AI provider and its key (with a real test call), the assistant's name and tone and your name (which becomes the operator user), downloads the embeddings model in the background (a collapsed "Memoria" option points embeddings at an inference server instead — provider, base URL, API key — and skips the 470 MB download), and ends with a QR to pair the Android app — the QR carries this machine's address, so there is nothing to type on the phone. When it finishes, the daemon carries on with its normal start in the same process. The page listens on every interface over plain HTTP on `admin.port` and shows nothing until the code is entered; five wrong attempts rotate the code. It exists only while the instance has no agents.
+
 Face recognition (`photos.enabled`) needs `insightface`, which compiles on ARM, so it is an **optional extra**: `pipx install "inaki[faces] @ git+https://github.com/alberto2112/inaki"`. With photos enabled and the extra missing, the daemon starts without photos and logs an `ERROR` saying so.
 
 > **Requirements for the pipx route**: Python **3.11+** and a modern pipx (1.1+). The pipx shipped by Debian 10/11 runs on the system Python 3.7/3.9 and cannot even parse the `[faces]` extra — it creates a venv literally named `.[faces]`. On an old OS, either upgrade it (Debian 12 ships Python 3.11) or use the clone route below with a Python you install yourself (for example `uv venv --python 3.12 .venv`).

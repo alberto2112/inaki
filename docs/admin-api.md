@@ -46,6 +46,37 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 > THIN: una capacidad se implementa una vez y se expone por use case, tool del
 > LLM y esta invocación. Ver [`arquitectura.md`](arquitectura.md).
 
+## Primer arranque (`/setup`)
+
+No es parte del admin server: es un servidor aparte que `inaki daemon` levanta **solo
+cuando la instancia no tiene agentes**, en `0.0.0.0:{admin.port}` y por HTTP simple. Al
+terminar se cierra y el arranque normal sigue en el mismo proceso (el admin server ocupa
+entonces el puerto, en `admin.host`).
+
+La terminal imprime la dirección y un código de seis dígitos de un solo uso. Canjearlo
+(`POST /setup/api/unlock`) entrega una cookie de sesión `HttpOnly`, `SameSite=strict`; el
+código no admite un segundo canje. Cinco fallos seguidos rotan el código (se imprime el
+nuevo) y cierran la entrada 60 s. Sin la cookie, todas las rutas salvo las tres primeras
+responden `401`.
+
+| Método | Path | Descripción |
+|--------|------|-------------|
+| GET | `/setup` | La página (sin sesión: no contiene nada de la instancia). `/` redirige acá |
+| GET | `/setup/api/state` | `{authenticated}` (sin sesión) |
+| POST | `/setup/api/unlock` | Body `{code}`. `401` código incorrecto, `429` entrada cerrada, `409` código ya usado |
+| GET | `/setup/api/options` | Proveedores de IA ofrecidos (`id`, `label`, `hint`, `model` sugerido, `needs_key`) y tonos |
+| POST | `/setup/api/llm/test` | Body `{provider, api_key?, base_url?, model}`. Una llamada real al proveedor; `422` con el motivo si no conecta |
+| POST | `/setup/api/embedding/test` | Body de `llm/test` + `{embedding: {provider, base_url?, api_key?, model?}}`. Una llamada real al servidor de embeddings; `422` si no conecta o si el modelo no devuelve vectores de la dimensión configurada |
+| POST | `/setup/api/finish` | Body de `llm/test` + `{agent_name, tone, user_name, embedding?}`. Sin `embedding` (o `null`) usa el modelo local y arranca su descarga; con él escribe `embedding.provider`/`embedding.model` y la entrada `providers.<provider>` (con `type: openai` si el nombre no es un adapter de embeddings; si se llama igual que el proveedor de IA comparten entrada y clave) y no descarga nada. Escribe el provider, crea el agente (con `channels.gateway`) y el operador, pone `listeners.gateway.host: 0.0.0.0`, genera el certificado del gateway y devuelve el resumen con el emparejado. Idempotente. `422` si algo no es válido (lo escrito se deshace) |
+| GET | `/setup/api/pairing?address=` | QR de emparejado (`qr_svg`), `token`, `fingerprint` para otra dirección `https://equipo:puerto` |
+| GET | `/setup/api/status` | `{configured, result, model: {state, received, total, error}}`; `state`: `idle`, `downloading`, `done`, `failed` |
+| POST | `/setup/api/model/retry` | Arranca o reintenta la descarga del modelo local (la página lo llama al dejar el paso del proveedor con embeddings locales) |
+| POST | `/setup/api/start` | La página terminó: el servidor se cierra (necesita config escrita y modelo descargado; sin esta llamada se cierra solo a los 20 s de estar listo) |
+
+La dirección que va al QR es el host con el que el navegador llegó a la página más
+`listeners.gateway.port`; si la página se abrió como `localhost`, la IP de red local del
+equipo. Es editable en la página.
+
 ## Backup
 
 Lo que la tool `backup` no puede llevar: la contraseña y el ZIP. Catálogo, estado y

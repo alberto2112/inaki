@@ -70,14 +70,16 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
 
 1. El operador da de alta al usuario y emite un token: `inaki users add <id> --qr` /
    `inaki users token <id> --qr`. Imprimen el token, dibujan el QR
-   `inaki://pair?token=<XXXX-XXXX>&pin=<pin>` y la huella para personas (base32 de los 10
+   `inaki://pair?token=<XXXX-XXXX>&pin=<pin>[&addr=<https://equipo:puerto>]` y la huella para personas (base32 de los 10
    primeros bytes del SHA-256 del SPKI, `XXXX-XXXX-XXXX-XXXX`). Si el canal todavía no generó
    su certificado, el QR lleva solo el token. La huella se imprime siempre que haya
    certificado, también sin `--qr`, y el token que entrega la tool `users` por chat la lleva en
    el mismo mensaje: es lo que hay que comparar al teclear el token a mano.
    `inaki gateway fingerprint` imprime solo la huella.
 2. En la app, el usuario escribe a mano la dirección del servidor (`https://`) y escanea el QR
-   o pega el token. Con el token pelado, la app muestra la huella y empareja solo si la
+   o pega el token. Un QR con `addr` (codificada como componente de URL) trae la dirección:
+   es el que dibuja el primer arranque por navegador (`/setup`, ver
+   [`admin-api.md`](admin-api.md)); los de `inaki users … --qr` no la llevan. Con el token pelado, la app muestra la huella y empareja solo si la
    persona confirma que coincide con la del servidor.
 3. `POST /v1/pair` canjea el token (`IIdentityGate.redeem`), crea el vínculo
    `("gateway", device_id)` y devuelve el bearer de dispositivo.

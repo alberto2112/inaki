@@ -241,8 +241,10 @@ Cada una salió de un fallo en producción. El caso completo está en
 **Tools**
 
 - **NUNCA** decidir un privilegio dentro de una tool ni por `ContextVar`: la tool declara
-  `requires_operator`, el canal decide `is_operator` y el kernel lo hace cumplir en
-  `run_tool_loop`. Una delegación o un one-shot nunca hereda el privilegio. → `config-set-efimero`
+  `requires_operator`, el canal decide `is_operator` y el executor lo hace cumplir
+  (`IToolExecutor.execute(nombre, args, *, operator)`, sin default): todo caller, turno, slash
+  command o `/admin/tool/invoke`, pasa por el mismo chequeo. Una delegación o un one-shot nunca
+  hereda el privilegio. → `config-set-efimero`, `privilegio-en-el-executor`
 - **NUNCA** volver a decidir quién habla o quién es operador con listas de ids en la config de un
   canal: `allowed_user_ids` y `operator_user_ids` ya no existen. Operador = privado ∧ usuario
   vinculado ∧ `role == operator` ∧ no revocado; en grupos nunca. Los slash commands se autorizan por

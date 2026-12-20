@@ -57,9 +57,10 @@ class MiToolDeOperador(ITool):
 ```
 
 La tool solo DECLARA. El canal decide si el turno es de operador (`is_operator`, un bit
-que pasa por `RunAgentUseCase.execute`) y `run_tool_loop` rechaza con un
-`ToolResult(success=False, retryable=False)` antes de ejecutar la tool si no lo es. Por
-eso:
+que pasa por `RunAgentUseCase.execute`) y el executor
+(`IToolExecutor.execute(nombre, args, *, operator)`) rechaza con un
+`ToolResult(success=False, retryable=False)` antes de ejecutar la tool si no lo es. Todo
+caller pasa `operator`, que no tiene default. Por eso:
 
 - **No leas `ChannelContext` ni un `ContextVar` para decidir si ejecutás.** La delegación
   sync corre dentro del turno del padre y heredaría ese contexto; el kernel ya cubre el
@@ -71,7 +72,8 @@ eso:
   quién habla y quién manda sale del usuario (`inaki users add <id> --operator`).
   REST/CLI: operador por la admin key. Grupos: nunca.
 - `POST /admin/tool/invoke` no pasa por el tool loop (no hay turno): su auth es la admin
-  key y no aplica este chequeo.
+  key, así que pasa `operator=True`. Los slash commands de Telegram y del gateway pasan el
+  rol del usuario que los manda.
 - Si una extensión registra una tool con el nombre de una privilegiada sin declarar
   `requires_operator`, `ToolRegistry` la pisa y loguea un WARNING: el privilegio se
   pierde, y el log lo dice.

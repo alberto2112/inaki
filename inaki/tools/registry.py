@@ -7,6 +7,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from inaki.kernel.domain.tool_privilege import privilege_rejection
 from inaki.kernel.ports.embedding_cache_port import IEmbeddingCache
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.tool_config_port import IToolConfigStore
@@ -118,7 +119,10 @@ class ToolRegistry(IToolExecutor):
         self._embeddings_ready = True
         logger.debug("Embeddings de tools generados: %d tools", len(self._embeddings))
 
-    async def execute(self, tool_name: str, **kwargs) -> ToolResult:
+    async def execute(
+        self, tool_name: str, args: Mapping[str, Any], *, operator: bool
+    ) -> ToolResult:
+        kwargs = dict(args)
         if tool_name not in self._tools:
             return ToolResult(
                 tool_name=tool_name,
@@ -128,6 +132,26 @@ class ToolRegistry(IToolExecutor):
                 retryable=False,
             )
         tool = self._tools[tool_name]
+
+        # Privilegio: la única puerta que ningún caller esquiva (tool loop, slash
+        # commands, `/admin/tool/invoke`). Quién es operador lo decide el caller; acá
+        # solo se hace cumplir. Va antes de validar argumentos: a un no-operador no se
+        # le explica cómo completar una llamada que no puede hacer.
+        if not operator and self.requires_operator(tool_name, kwargs):
+            operation = tool.operation_of(kwargs)
+            rejection = privilege_rejection(tool_name, operation)
+            logger.warning(
+                "[privilegio] '%s'%s rechazada: caller sin operador",
+                tool_name,
+                f" (operación '{operation}')" if operation else "",
+            )
+            return ToolResult(
+                tool_name=tool_name,
+                output=rejection,
+                success=False,
+                error=rejection,
+                retryable=False,
+            )
 
         # Validar argumentos obligatorios ANTES de invocar. El LLM a veces emite
         # tool calls incompletas (caso real: `delegate` sin `agent_id`). Sin esta

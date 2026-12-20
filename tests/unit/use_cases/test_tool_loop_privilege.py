@@ -12,7 +12,11 @@ import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from inaki.kernel._tool_loop import _PRIVILEGE_REJECTION, _privilege_rejection, run_tool_loop
+from inaki.kernel._tool_loop import run_tool_loop
+from inaki.kernel.domain.tool_privilege import (
+    PRIVILEGE_REJECTION as _PRIVILEGE_REJECTION,
+    privilege_rejection as _privilege_rejection,
+)
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.tool_port import ToolResult
 from inaki.shared.message import Message, Role
@@ -32,7 +36,9 @@ def _executor(privileged: set[str], *, protected: dict[str, set[str]] | None = N
     )
     tools.operation_of.side_effect = lambda name, kwargs: kwargs.get("operation")
     tools.execute = AsyncMock(
-        side_effect=lambda name, **kw: ToolResult(tool_name=name, output="hecho", success=True)
+        side_effect=lambda name, args, *, operator: ToolResult(
+            tool_name=name, output="hecho", success=True
+        )
     )
     return tools
 
@@ -100,7 +106,7 @@ async def test_privileged_with_operator_executes():
     response = await _run(llm, tools, operator_turn=True)
 
     assert response == "listo"
-    tools.execute.assert_awaited_once_with("config_set")
+    tools.execute.assert_awaited_once_with("config_set", {}, operator=True)
 
 
 async def test_common_tool_executes_without_operator():
@@ -112,7 +118,7 @@ async def test_common_tool_executes_without_operator():
 
     await _run(llm, tools, operator_turn=False, tool_schemas=[])
 
-    tools.execute.assert_awaited_once_with("web_search")
+    tools.execute.assert_awaited_once_with("web_search", {}, operator=False)
 
 
 async def test_rejection_is_non_retryable_and_opens_circuit_breaker():
@@ -269,7 +275,9 @@ async def test_unlocked_operation_executes_without_operator():
     response = await _run(llm, tools, operator_turn=False, tool_schemas=[])
 
     assert response == "listo"
-    tools.execute.assert_awaited_once_with("config", operation="list", prefix="llm")
+    tools.execute.assert_awaited_once_with(
+        "config", {"operation": "list", "prefix": "llm"}, operator=False
+    )
 
 
 async def test_protected_operation_with_operator_executes():
@@ -284,4 +292,6 @@ async def test_protected_operation_with_operator_executes():
 
     await _run(llm, tools, operator_turn=True, tool_schemas=[])
 
-    tools.execute.assert_awaited_once_with("config", operation="set", path="llm.model", value="x")
+    tools.execute.assert_awaited_once_with(
+        "config", {"operation": "set", "path": "llm.model", "value": "x"}, operator=True
+    )

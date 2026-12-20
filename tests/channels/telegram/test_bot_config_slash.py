@@ -73,20 +73,22 @@ async def test_without_argument_reads_value_with_get(tools, command, path):
 
     await getattr(_bot(tools)._commands, command)(update, _context())
 
-    tools.execute.assert_awaited_once_with("config", operation="get", path=path)
+    tools.execute.assert_awaited_once_with(
+        "config", {"operation": "get", "path": path}, operator=True
+    )
     update.message.reply_text.assert_awaited_once_with("salida de la tool")
 
 
 async def test_model_without_argument_shows_provider_and_model_in_one_message(tools):
-    async def _execute(name, **kwargs):
-        return ToolResult(tool_name=name, output=f"{kwargs['path']} = x", success=True)
+    async def _execute(name, args, *, operator):
+        return ToolResult(tool_name=name, output=f"{args['path']} = x", success=True)
 
     tools.execute = AsyncMock(side_effect=_execute)
     update = _update()
 
     await _bot(tools)._commands.cmd_model(update, _context())
 
-    assert [c.kwargs["path"] for c in tools.execute.await_args_list] == [
+    assert [c.args[1]["path"] for c in tools.execute.await_args_list] == [
         "llm.provider",
         "llm.model",
     ]
@@ -99,13 +101,15 @@ async def test_read_in_group_is_done_by_operator(tools):
 
     await _bot(tools)._commands.cmd_temperature(update, _context())
 
-    tools.execute.assert_awaited_once_with("config", operation="get", path="llm.temperature")
+    tools.execute.assert_awaited_once_with(
+        "config", {"operation": "get", "path": "llm.temperature"}, operator=True
+    )
 
 
 async def test_model_with_argument_does_set_with_chat_context(tools):
     seen = []
 
-    async def _execute(name, **kwargs):
+    async def _execute(name, args, *, operator):
         seen.append(current_channel_context())
         return ToolResult(tool_name=name, output="Accepted: ...", success=True)
 
@@ -115,7 +119,9 @@ async def test_model_with_argument_does_set_with_chat_context(tools):
     await _bot(tools)._commands.cmd_model(update, _context("claude-opus-5-5"))
 
     tools.execute.assert_awaited_once_with(
-        "config", operation="set", path="llm.model", value="claude-opus-5-5"
+        "config",
+        {"operation": "set", "path": "llm.model", "value": "claude-opus-5-5"},
+        operator=True,
     )
     (context,) = seen
     assert context is not None
@@ -133,9 +139,12 @@ async def test_model_with_provider_changes_both_in_single_set(tools):
 
     tools.execute.assert_awaited_once_with(
         "config",
-        operation="set",
-        path="llm",
-        value={"provider": "anthropic", "model": "claude-opus-5-5"},
+        {
+            "operation": "set",
+            "path": "llm",
+            "value": {"provider": "anthropic", "model": "claude-opus-5-5"},
+        },
+        operator=True,
     )
     update.message.reply_text.assert_awaited_once_with("salida de la tool")
 
@@ -148,7 +157,9 @@ async def test_effort_normalizes_and_off_disables(tools, arg, value):
     await _bot(tools)._commands.cmd_effort(_update(), _context(arg))
 
     tools.execute.assert_awaited_once_with(
-        "config", operation="set", path="llm.reasoning_effort", value=value
+        "config",
+        {"operation": "set", "path": "llm.reasoning_effort", "value": value},
+        operator=True,
     )
 
 
@@ -157,7 +168,9 @@ async def test_temperature_parses_float(tools, arg, value):
     await _bot(tools)._commands.cmd_temperature(_update(), _context(arg))
 
     tools.execute.assert_awaited_once_with(
-        "config", operation="set", path="llm.temperature", value=value
+        "config",
+        {"operation": "set", "path": "llm.temperature", "value": value},
+        operator=True,
     )
 
 

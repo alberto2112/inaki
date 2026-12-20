@@ -86,6 +86,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`privilegio-en-el-executor`](#privilegio-en-el-executor) | Sin cambios para los usuarios. Una extensión o un test que llamaba `IToolExecutor.execute(nombre, **kwargs)` pasa a `execute(nombre, args, operator=...)`; una llamada privilegiada sin operador devuelve el rechazo de privilegio desde cualquier caller |
 | [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app (con `agentes=todos\|a,b`); `listeners.gateway.max_agent_file_mb` pasa de 50 a 150 MB por defecto; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
 | [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
 | [`backup-web`](#backup-web) | Pantalla nueva `/admin/backup/ui` en el daemon para hacer, seguir, descargar y cancelar copias, enlazada desde la web de config (ver [`backup.md`](backup.md#la-pantalla-web-adminbackupui)) |
@@ -177,12 +178,33 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
-  `config-set-efimero`, `privilegio-por-operacion`, `operator-user-ids`,
+  `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `privilegio-en-el-executor`
+
+*2026-12-20.* `requires_operator` solo se hacía cumplir en `run_tool_loop`. Los slash
+commands de Telegram y del gateway (`/model`, `/effort`, `/temperature`, `/backup`) y
+`POST /admin/tool/invoke` llamaban `IToolExecutor.execute` directamente: cada uno comprobaba
+el rol a mano antes de invocar, y un comando nuevo que se olvidara lo habría saltado.
+
+**Cambio.** La firma pasó a `execute(tool_name, args, *, operator: bool)`: los argumentos de
+la tool en un `Mapping` y el flag aparte, sin default (olvidarlo fue un error de mypy, y un
+argumento de la tool llamado igual que el flag ya no podía chocar). `ToolRegistry.execute`
+rechazó la llamada privilegiada de un no-operador con el mismo texto que el tool loop, que
+pasó a vivir en `inaki/kernel/domain/tool_privilege.py`. Quién es operador siguió siendo
+decisión del caller: el tool loop pasó `operator_turn`, los slash commands el rol del
+usuario, y `/admin/tool/invoke` pasó `True` (la admin key es el operador). El tool loop
+conservó su rechazo temprano para no avisar "en curso" al canal por una llamada que no
+corre, y los slash commands conservaron sus respuestas propias ("Solo lectura", silencio
+para un no operador en Telegram).
+
+**Invariante.** NUNCA llamar al executor sin decidir `operator`, ni pasar `True` desde un
+camino que no autenticó al operador (delegación, scheduler, one-shot).
 
 ### `device-tools-por-agente`
 

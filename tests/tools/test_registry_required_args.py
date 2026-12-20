@@ -20,6 +20,9 @@ def _make_tool(
 ) -> MagicMock:
     tool = MagicMock()
     tool.name = name
+    # A bare MagicMock attribute is truthy: say explicitly the tool is not privileged.
+    tool.requires_operator = False
+    tool.unlocked_operations = frozenset()
     tool.description = "desc"
     schema: dict = {"type": "object", "properties": properties or {}}
     if required is not None:
@@ -44,7 +47,9 @@ async def test_missing_arg_required_returns_error_clear_without_invoke():
     registry = _registry_with(tool)
 
     # Llamada como la del bug: sin agent_id.
-    result = await registry.execute("delegate", task="investigá X", wait=False)
+    result = await registry.execute(
+        "delegate", {"task": "investigá X", "wait": False}, operator=False
+    )
 
     assert result.success is False
     assert result.retryable is True  # el modelo puede corregir y reintentar
@@ -62,7 +67,7 @@ async def test_message_list_args_expected_with_marker():
     )
     registry = _registry_with(tool)
 
-    result = await registry.execute("delegate", wait=False)
+    result = await registry.execute("delegate", {"wait": False}, operator=False)
 
     # Faltan los dos obligatorios.
     assert "agent_id" in result.output
@@ -80,7 +85,9 @@ async def test_all_required_present_invokes_tool():
     )
     registry = _registry_with(tool)
 
-    result = await registry.execute("delegate", agent_id="worker", task="hacelo")
+    result = await registry.execute(
+        "delegate", {"agent_id": "worker", "task": "hacelo"}, operator=False
+    )
 
     assert result.success is True
     tool.execute.assert_awaited_once_with(agent_id="worker", task="hacelo")
@@ -91,7 +98,7 @@ async def test_schema_without_required_no_valid():
     tool = _make_tool("noop", properties={"x": {}})
     registry = _registry_with(tool)
 
-    result = await registry.execute("noop")
+    result = await registry.execute("noop", {}, operator=False)
 
     assert result.success is True
     tool.execute.assert_awaited_once_with()
@@ -103,7 +110,7 @@ async def test_required_malformed_no_breaks():
     tool.parameters_schema["required"] = "agent_id"  # str, no lista
     registry = _registry_with(tool)
 
-    result = await registry.execute("raro")
+    result = await registry.execute("raro", {}, operator=False)
 
     assert result.success is True
 
@@ -111,7 +118,7 @@ async def test_required_malformed_no_breaks():
 async def test_tool_nonexistent_still_returning_no_registered():
     registry = _registry_with(_make_tool("real"))
 
-    result = await registry.execute("fantasma", x=1)
+    result = await registry.execute("fantasma", {"x": 1}, operator=False)
 
     assert result.success is False
     assert result.retryable is False

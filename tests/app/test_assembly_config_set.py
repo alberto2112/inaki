@@ -83,7 +83,9 @@ def test_config_get_sees_store_overrides_as_runtime(home: Path, fake_edges: Asyn
     import asyncio
 
     r = asyncio.run(
-        harness.agents["a"].tools.execute("config", operation="get", path="llm.temperature")
+        harness.agents["a"].tools.execute(
+            "config", {"operation": "get", "path": "llm.temperature"}, operator=False
+        )
     )
 
     assert "[runtime]" in r.output

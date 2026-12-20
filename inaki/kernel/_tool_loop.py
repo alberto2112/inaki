@@ -24,6 +24,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from inaki.kernel.domain.inflight import IInflightSource, InflightFromHistory
+from inaki.kernel.domain.tool_privilege import operation_goal, privilege_rejection
 from inaki.kernel.ports.channel_port import (
     IIntermediateSink,
     NullIntermediateSink,
@@ -54,17 +55,6 @@ _CANCEL_WRAPUP_INSTRUCTION = (
 # assistant+tool_calls ↔ tool results (sin esto, el provider tira 400).
 _CANCELLED_TOOL_RESULT = "NOT EXECUTED — the user cancelled the task (kill-switch)."
 
-# Rechazo de una tool privilegiada (`ITool.requires_operator`) en un turno que no es
-# de operador. Va en español como el `CIRCUIT OPEN` y le habla al LLM: el "NO la
-# vuelvas a llamar" evita que insista (el rechazo es no-retryable, así que al tercer
-# intento el circuit breaker abre igual).
-_PRIVILEGE_REJECTION = (
-    "PRIVILEGIO — {objective} solo se ejecuta en un turno del operador. Este turno no "
-    "es de operador: NO la vuelvas a llamar. Decile al usuario que ese cambio lo "
-    "tiene que pedir el operador."
-)
-
-
 # Rechazo de una operación que deja rastro (`ITool.trace_operations`) en un turno que
 # no puede dejarlo: la conversación efímera no se guarda en el servidor, así que
 # escribir memoria, agendar o delegar en background dejaría algo que no le pertenece.
@@ -73,20 +63,6 @@ _TRACE_REJECTION = (
     "es efímera (no se guarda en el servidor): NO la vuelvas a llamar. Decile al usuario "
     "que para eso abra una sesión persistente."
 )
-
-
-def _goal(tool_name: str, operation: str | None) -> str:
-    return (
-        f"la operación '{operation}' de la tool '{tool_name}'"
-        if operation
-        else f"la tool '{tool_name}'"
-    )
-
-
-def _privilege_rejection(tool_name: str, operation: str | None) -> str:
-    """El rechazo de UNA llamada: nombra la operación si la hay (la tool puede estar
-    parcialmente desbloqueada y el LLM tiene que saber qué parte no puede pedir)."""
-    return _PRIVILEGE_REJECTION.format(objective=_goal(tool_name, operation))
 
 
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
@@ -624,13 +600,14 @@ async def run_tool_loop(
                 )
 
             tracer.trace("tool.call", tool=tool_name, call_id=tc_id, args=kwargs)
-            # Enforcement de privilegio: la ÚNICA puerta que nadie esquiva es la
-            # ejecución (el page-in de arriba deja llamar cualquier tool del registry
-            # aunque el routing no la muestre). El resultado sintético sigue el camino
-            # normal de abajo: traza, historial, circuit breaker.
+            # Rechazo temprano de privilegio: el que cuenta es el del executor
+            # (`tools.execute(..., operator=operator_turn)`), que ningún caller esquiva.
+            # Este solo evita avisar "en curso" al canal por una llamada que no va a correr
+            # y loguea el agente. El resultado sintético sigue el camino normal de abajo:
+            # traza, historial, circuit breaker.
             if not operator_turn and tools.requires_operator(tool_name, kwargs):
                 operation = tools.operation_of(tool_name, kwargs)
-                rejection = _privilege_rejection(tool_name, operation)
+                rejection = privilege_rejection(tool_name, operation)
                 result = ToolResult(
                     tool_name=tool_name,
                     output=rejection,
@@ -646,7 +623,7 @@ async def run_tool_loop(
                 )
             elif without_trace and tools.leaves_trace(tool_name, kwargs):
                 operation = tools.operation_of(tool_name, kwargs)
-                rejection = _TRACE_REJECTION.format(objective=_goal(tool_name, operation))
+                rejection = _TRACE_REJECTION.format(objective=operation_goal(tool_name, operation))
                 result = ToolResult(
                     tool_name=tool_name,
                     output=rejection,
@@ -665,7 +642,7 @@ async def run_tool_loop(
                 # lo muestra ("process_photo · en curso"). Las rechazadas no corren.
                 if intermediate_sink is not None:
                     await intermediate_sink.tool_started(tool_name)
-                result = await tools.execute(tool_name, **kwargs)
+                result = await tools.execute(tool_name, kwargs, operator=operator_turn)
                 if intermediate_sink is not None:
                     await intermediate_sink.tool_finished(tool_name, result.success)
             tracer.trace(

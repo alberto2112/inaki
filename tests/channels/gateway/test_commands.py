@@ -6,7 +6,7 @@ Invitado: solo lectura de ``/model`` ``/effort`` ``/temperature`` y un ``/help``
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ class FakeTools:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.operators: list[bool] = []
         self.contexts: list[Any] = []
         self.backup: dict[str, Any] = {
             "id": "bk-000000000001",
@@ -37,8 +38,12 @@ class FakeTools:
         }
         self.backup_error: str | None = None
 
-    async def execute(self, tool_name: str, **kw: Any) -> ToolResult:
+    async def execute(
+        self, tool_name: str, args: Mapping[str, Any], *, operator: bool
+    ) -> ToolResult:
+        kw = dict(args)
         self.calls.append({"tool": tool_name, **kw})
+        self.operators.append(operator)
         self.contexts.append(current_channel_context())
         if tool_name == "backup":
             if self.backup_error:
@@ -191,6 +196,7 @@ async def test_operator_model_reads_provider_and_model(env: Env, tools: FakeTool
 async def test_operator_sets_with_session_context(env: Env, tools: FakeTools) -> None:
     _, reply = await _send(env, "/model openai gpt-5")
     assert reply == "llm = {'provider': 'openai', 'model': 'gpt-5'}"
+    assert tools.operators[-1] is True
     assert tools.calls[-1] == {
         "tool": "config",
         "operation": "set",
@@ -237,6 +243,7 @@ async def test_operator_backup_exports_this_agent_and_delivers_it_here(
         headers=env.headers,
     )
     assert r.json() == {"estado": "comando"}
+    assert tools.operators[-1] is True
     assert tools.calls[-1] == {
         "tool": "backup",
         "operation": "export",
@@ -351,6 +358,8 @@ async def test_guest_reads(env: Env, tools: FakeTools, command: str) -> None:
     _, reply = await _send(env, command, guest=True)
     assert "actual" in reply
     assert all(c["operation"] == "get" for c in tools.calls)
+    # The guest is not operator: the executor receives it, and lets `get` through.
+    assert tools.operators and not any(tools.operators)
 
 
 @pytest.mark.parametrize("command", ["/model gpt-5", "/effort high", "/temperature 1"])

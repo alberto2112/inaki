@@ -173,7 +173,7 @@ class SlashCommands:
         if command.name == "scheduler":
             return await self._scheduler(agent, command.args)
         if command.name == "backup":
-            return await self._backup(user, session, agent, command.args)
+            return await self._backup(user, session, agent, command.args, operator)
         return self._reload(user)
 
     async def _config(
@@ -196,7 +196,11 @@ class SlashCommands:
             return "La tool config no está disponible en este proceso."
         if not args:
             outputs = [
-                (await tools.execute("config", operation="get", path=path)).output
+                (
+                    await tools.execute(
+                        "config", {"operation": "get", "path": path}, operator=operator
+                    )
+                ).output
                 for path in shortcut.reading
             ]
             return "\n".join(outputs)
@@ -215,7 +219,11 @@ class SlashCommands:
             ChannelContext(channel_type=CHANNEL, user_id=user.user_id, chat_id=session.session_id)
         )
         try:
-            result = await tools.execute("config", operation="set", path=path, value=value)
+            result = await tools.execute(
+                "config",
+                {"operation": "set", "path": path, "value": value},
+                operator=operator,
+            )
         finally:
             reset_current_channel_context(token)
         logger.info(
@@ -261,7 +269,12 @@ class SlashCommands:
             return f"Error: {exc}"
 
     async def _backup(
-        self, user: ResolvedUser, session: Session, agent: ReachableAgent, args: list[str]
+        self,
+        user: ResolvedUser,
+        session: Session,
+        agent: ReachableAgent,
+        args: list[str],
+        operator: bool,
     ) -> str:
         """``/backup export [partes]`` / ``/backup send <id>``: la tool ``backup`` con
         ``send``, con el ``ChannelContext`` de ESTA sesión, para que el ZIP llegue aquí."""
@@ -301,7 +314,7 @@ class SlashCommands:
             )
         )
         try:
-            result = await tools.execute("backup", **kwargs)
+            result = await tools.execute("backup", kwargs, operator=operator)
         finally:
             reset_current_channel_context(token)
         logger.info(

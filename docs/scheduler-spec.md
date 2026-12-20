@@ -824,10 +824,12 @@ Reconciled on startup by the same `reconcile_builtins`, with the same pattern as
 
 ### IDs 10+ — `reconcile_memory_{agent_id}`
 
-One builtin task is created per agent that has `memories.reconciliation.enabled: true`. IDs are allocated starting at `_RECONCILE_MEMORY_BASE_ID = 10`.
+One builtin task is created per agent that has `memories.reconciliation.enabled: true`. IDs are
+allocated from `_RECONCILE_MEMORY_BASE_ID = 10` and belong to the agent, not to its position in
+the registry: an agent keeps the row it already has, and a new agent takes the lowest free ID.
 
 ```
-id:           10  (10 for the first agent, 11 for the second, etc.)
+id:           10+ (lowest free ID when the agent first enables reconciliation)
 name:         reconcile_memory_{agent_id}
 description:  Memory reconciliation for agent {agent_id}
 task_kind:    RECURRENT
@@ -840,15 +842,18 @@ executions_remaining: null (infinite)
 
 Same pattern as `consolidate_memory` (ID 1):
 
-1. For each agent with `memories.reconciliation.enabled: true`, reads `memories.reconciliation.schedule` from config
-2. Queries the corresponding task in the DB by name `reconcile_memory_{agent_id}`
-3. If it doesn't exist → creates it (`seed_builtin`)
+1. Reads the existing builtin `reconcile_memory` rows (IDs below 100) and matches each one to
+   its agent by the `agent_id` of its payload
+2. Deletes the rows that no longer apply: the agent disabled reconciliation or no longer
+   exists, or it is a second row for the same agent
+3. For each agent with `memories.reconciliation.enabled: true`: keeps its ID, or takes the
+   lowest free one and creates the row (`seed_builtin`)
 4. If the schedule changed → updates + recalculates `next_run`
 5. If `status == FAILED` → resets to `PENDING`
 6. If `next_run == NULL` → recalculates
 
-A task is seeded when an agent enables reconciliation. Disabling it afterwards does not
-remove or disable the existing row: `reconcile_builtins` only receives the enabled agents.
+Disabling reconciliation for an agent therefore removes its task on the next startup or reload;
+enabling it again seeds a fresh one.
 
 ---
 

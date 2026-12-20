@@ -490,19 +490,18 @@ HarnessRuntime.startup()
 │
 └── reconcile_builtins(...)            [scheduler/wiring.py] — reconcile_memory (ids 10+)
     │
-    ├── For each agent with memories.reconciliation.enabled = true:
-    │   ├── target_schedule ← agent_config.memories.reconciliation.schedule
-    │   ├── task_name ← f"reconcile_memory_{agent_id}"
-    │   ├── existing ← scheduler_repo.get_task_by_name(task_name)
-    │   │
-    │   ├── If existing is None:
-    │   │   └── scheduler_repo.seed_builtin(build_reconcile_memory_task(agent_id, target_schedule))
-    │   │
-    │   └── If existing exists → same check pattern as consolidate_memory:
-    │       schedule changed, FAILED status, NULL next_run → save if needed
+    ├── Existing builtin reconcile_memory rows are matched to their agent by payload.agent_id
+    │   └── Row of an agent that no longer reconciles (or a duplicate) → delete_task
     │
-    └── Agents with memories.reconciliation.enabled = false are not passed in:
-        nothing is seeded for them, and an existing task is left untouched
+    └── For each agent with memories.reconciliation.enabled = true:
+        ├── task_id ← the id of its existing row, else the lowest free id from 10
+        ├── target_schedule ← agent_config.memories.reconciliation.schedule
+        │
+        ├── If the row does not exist:
+        │   └── scheduler_repo.seed_builtin(build_reconcile_memory_task(...))
+        │
+        └── If it exists → same check pattern as consolidate_memory:
+            schedule changed, FAILED status, NULL next_run → save if needed
 ```
 
 The same call seeds `face_dedup_nightly` (id 2) when photos dedup is configured.

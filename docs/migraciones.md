@@ -87,6 +87,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`reconcile-task-por-agente`](#reconcile-task-por-agente) | Deshabilitar `memories.reconciliation.enabled` en un agente borra su tarea builtin `reconcile_memory_<id>` en el siguiente arranque o reload (antes seguía disparando y fallando). El id de esa tarea pertenece al agente y no cambia cuando otro agente habilita o deshabilita la reconciliación |
 | [`primer-arranque-web`](#primer-arranque-web) | `inaki daemon` sin agentes ya no sale con exit 78: sirve una página de primer arranque en `0.0.0.0:{admin.port}` (HTTP simple, código de un solo uso en la terminal) y al terminar sigue con el arranque normal. El QR de emparejado puede llevar la dirección del servidor (`addr`) |
 | [`ficheros-desde-tareas`](#ficheros-desde-tareas) | `send_file`, `send_artifact` y la entrega del ZIP de `backup` funcionan en un turno sin remitente (`agent_send` del scheduler, `[bg-N]`): el fichero va a la conversación del turno. Sin conversación siguen fallando, con otro texto de error |
 | [`avatar-del-agente`](#avatar-del-agente) | Cada agente de `/v1/me` y del emparejado trae `avatar` (versión o `null`); rutas nuevas `GET`/`PUT`/`DELETE /v1/agents/{id}/avatar` (escribir, solo operadores) y comando `inaki agents avatar set\|rm`. La app Android deja de guardar la foto del agente en el teléfono: las fotos locales se descartan y se vuelven a subir desde la app |
@@ -174,7 +175,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   *(superseded)*, `per-user-context-files` *(superseded)*
 - **Memoria**: `busqueda-de-memoria-por-scope`, `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
-- **Scheduler**: `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
+- **Scheduler**: `reconcile-task-por-agente`, `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
@@ -186,6 +187,32 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `reconcile-task-por-agente`
+
+*2026-12-20.* Las tareas builtin `reconcile_memory_<agente>` recibían su id por la
+POSICIÓN del agente en la lista de agentes con `memories.reconciliation.enabled`
+(`10 + índice`), y `reconcile_builtins` solo recibía los agentes habilitados. Eso tenía
+dos fallos. Al deshabilitar la reconciliación de un agente, su fila quedaba en
+`scheduler.db` y seguía disparando en cada cron contra un use case que ya no existía:
+fallo, backoff y log, para siempre. Y al cambiar el conjunto de agentes habilitados los
+índices se corrían: el reconciliador encontraba una fila en el id que le tocaba al agente,
+le actualizaba el schedule y la daba por buena, aunque el payload de esa fila apuntara a
+OTRO agente. Un agente recién habilitado que quedaba primero en el orden no recibía tarea
+propia, y el último recibía una segunda.
+
+**Cambio.** El id pertenece al agente. `reconcile_builtins` lee las filas builtin de
+reconciliación (ids por debajo de 100), las empareja con su agente por el `agent_id` del
+payload, borra las que sobran (agente deshabilitado o inexistente, o una fila duplicada)
+y reparte el primer id libre desde 10 a los agentes que no tenían fila. Sin migración: el
+primer arranque con el cambio dejó las instalaciones existentes coherentes. Los logs de
+ejecución de una tarea borrada se conservaron.
+
+**Invariante.** NUNCA derivar el id de una fila persistida de la posición de su dueño en
+una lista de config: la lista cambia y la fila no. Y lo que la config deja de declarar se
+retira de la base, no se abandona.
 
 ---
 

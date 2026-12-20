@@ -29,6 +29,7 @@ from inaki.scheduler.adapters.dispatch import (
     _Executable,
 )
 from inaki.scheduler.adapters.sqlite_repo import SQLiteSchedulerRepo
+from inaki.scheduler.domain.task import USER_TASK_ID_START, ReconcileMemoryPayload
 from inaki.scheduler.ports.dispatch import SchedulerDispatchPorts
 from inaki.scheduler.ports.use_case import IManualTaskRunner
 from inaki.scheduler.reconciler import SchedulerReconciler
@@ -122,17 +123,20 @@ async def reconcile_builtins(
 ) -> None:
     """Siembra/actualiza las tareas builtin contra la config actual (al arrancar).
 
-    ``reconciliaciones`` son pares ``(agent_id, schedule)`` de los agentes con
-    ``memories.reconciliation.enabled``, en el orden del registry: los IDs de
-    tarea se asignan secuencialmente desde ``_RECONCILE_MEMORY_BASE_ID`` y son
-    estables porque ese orden es determinista. ``face_dedup`` es
-    ``(schedule, agent_id)`` o ``None`` si fotos/dedup no aplica.
+    ``reconciliations`` son pares ``(agent_id, schedule)`` de los agentes con
+    ``memories.reconciliation.enabled``. El id de la tarea pertenece al AGENTE,
+    no a su posición en la lista: un agente conserva la fila que ya tiene, uno
+    nuevo toma el primer id libre desde ``_RECONCILE_MEMORY_BASE_ID``, y la fila
+    de un agente que ya no reconcilia se borra (si no, dispararía para siempre
+    contra un use case que no existe). ``face_dedup`` es ``(schedule, agent_id)``
+    o ``None`` si fotos/dedup no aplica.
     """
     await bundle.reconciler.reconcile_builtin_task(
         build_consolidate_memory_task(consolidation_schedule)
     )
-    for idx, (agent_id, schedule) in enumerate(reconciliations):
-        task_id = _RECONCILE_MEMORY_BASE_ID + idx
+    task_ids = await _assign_reconcile_task_ids(bundle, [agent for agent, _ in reconciliations])
+    for agent_id, schedule in reconciliations:
+        task_id = task_ids[agent_id]
         await bundle.reconciler.reconcile_builtin_task(
             build_reconcile_memory_task(schedule=schedule, agent_id=agent_id, task_id=task_id)
         )
@@ -145,3 +149,47 @@ async def reconcile_builtins(
     if face_dedup is not None:
         schedule, agent_id = face_dedup
         await bundle.reconciler.reconcile_builtin_task(build_face_dedup_task(schedule, agent_id))
+
+
+async def _assign_reconcile_task_ids(
+    bundle: SchedulerBundle, enabled_agents: Sequence[str]
+) -> dict[str, int]:
+    """Decide el id de la tarea ``reconcile_memory`` de cada agente habilitado.
+
+    Lee las filas builtin de reconciliación que ya hay, borra las que sobran
+    (agente deshabilitado o borrado, o una segunda fila del mismo agente) y
+    reparte ids libres a los agentes que todavía no tienen fila.
+    """
+    owned: dict[str, int] = {}
+    for task in await bundle.repo.list_tasks():
+        payload = task.trigger_payload
+        if not isinstance(payload, ReconcileMemoryPayload) or task.id >= USER_TASK_ID_START:
+            continue
+        agent_id = payload.agent_id
+        if agent_id in enabled_agents and agent_id not in owned:
+            owned[agent_id] = task.id
+            continue
+        await bundle.repo.delete_task(task.id)
+        logger.info(
+            "reconcile_memory task eliminada — agente='%s' task_id=%d "
+            "(la reconciliación ya no está habilitada para ese agente)",
+            agent_id,
+            task.id,
+        )
+
+    taken = set(owned.values())
+    next_id = _RECONCILE_MEMORY_BASE_ID
+    for agent_id in enabled_agents:
+        if agent_id in owned:
+            continue
+        while next_id in taken:
+            next_id += 1
+        if next_id >= USER_TASK_ID_START:
+            raise RuntimeError(
+                "No quedan ids builtin libres para reconcile_memory "
+                f"({_RECONCILE_MEMORY_BASE_ID}-{USER_TASK_ID_START - 1}): hay demasiados "
+                "agentes con memories.reconciliation.enabled."
+            )
+        owned[agent_id] = next_id
+        taken.add(next_id)
+    return owned

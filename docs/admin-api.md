@@ -4,7 +4,8 @@ Referencia de los endpoints que expone el admin server en
 `http://{admin.host}:{admin.port}/`. Los campos de config (`admin.host`,
 `admin.port`, `admin.auth_key`) están en [`config-reference.md`](config-reference.md).
 
-Todos los endpoints salvo `/health` exigen la cabecera `X-Admin-Key`. Todo `/admin`
+Todos los endpoints salvo `/health` y las dos páginas HTML (`/admin/config/ui`,
+`/admin/backup/ui`; las llamadas que hacen sí la llevan) exigen la cabecera `X-Admin-Key`. Todo `/admin`
 vive en este servidor — el ruteo es por `agent_id`, no hay un servidor REST por agente.
 El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admin`
 (ver [`canal-gateway.md`](canal-gateway.md)).
@@ -26,13 +27,13 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | GET | `/admin/chat/history` | Devuelve el historial del agente |
 | DELETE | `/admin/chat/history` | Borra el historial del agente |
 | GET | `/admin/tool/list` | Lista las tools registradas en un agente |
-| POST | `/admin/tool/invoke` | Invoca una tool directamente |
+| POST | `/admin/tool/invoke` | Invoca una tool directamente. La admin key cuenta como operador (`operator=True`): pasa las tools `requires_operator` |
 | POST | `/admin/send` | Manda texto/media a un canal desde un agente |
 | GET | `/admin/config/agents` | Ids de agentes y sub-agentes, y si la UI corre en el daemon |
 | GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados |
 | PUT | `/admin/config/layer` | Edita una capa — body `{"layer": "global\|agent\|sub_agent", "agent_id", "cambios": {path: valor}, "heredar": [path]}`. Valida con el loader del arranque; `422` con el mensaje del loader y la capa intacta si no carga |
 | POST | `/admin/config/agents` | Crea un agente (`{agent_id, name, description, system_prompt, sub_agent}`); `409` si existe, `422` si el loader rechaza (no queda carpeta). Escribe `SOUL.md` (prompt, `name`, `description`) y `config.yaml` en `agents/main/<id>/` o `agents/sub/<id>/` |
-| DELETE | `/admin/config/agents/{id}` | Borra la carpeta del agente (`?sub_agent=true` para un sub-agente); `422` si es el `app.default_agent`, si el loader rechaza (carpeta restaurada) o si la carpeta tiene un `ext/` propio (`en_uso`: se mueve a mano antes). Sus datos no se tocan |
+| DELETE | `/admin/config/agents/{id}` | Borra la carpeta del agente (`?sub_agent=true` para un sub-agente); `422` si es el `app.default_agent`, si el loader rechaza (carpeta restaurada) o si la carpeta tiene algo más que `SOUL.md` y `config.yaml` — `ext/`, `people/`, `groups/`, `channels/`, `avatar.webp`… — (`en_uso`: se mueve o borra a mano antes). Sus datos no se tocan |
 | GET | `/admin/config/providers` | El registry `providers:` sin credenciales (solo si la `api_key` está puesta) |
 | PUT | `/admin/config/providers/{key}` | Crea o edita un provider (`{type, base_url, api_key}`; `api_key` vacía no toca la existente) |
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
@@ -117,7 +118,8 @@ El cliente puede perder la conexión cuando el admin server se reinicia; es espe
 {
   "reply": "Estoy bien, ¿en qué te ayudo?",
   "agent_id": "dev",
-  "session_id": "uuid-del-cliente-cli"
+  "session_id": "uuid-del-cliente-cli",
+  "intermediates": []         // narración que el LLM emitió junto a tool calls, en orden; va ANTES de reply
 }
 ```
 

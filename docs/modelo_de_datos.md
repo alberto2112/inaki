@@ -188,7 +188,7 @@ lleva un `outcome` de `ResumeOutcomeKind` — `resumed`, `not_found`, `not_await
 `iterations_left` y `detail`. `DelegationResult` (el JSON que cierra el hijo) suma `question: str | None`
 y su `status` admite `needs_input` además de `success`/`failed`.
 Guarda `result`, `result_status`, `result_parse_error`, `failure` (`DelegationFailure`:
-`timeout` / `max_iterations` / `exception` / `unknown_target`, con el último paso y las tool calls
+`timeout` / `max_iterations` / `exception` / `unknown_target` / `interrupted`, con el último paso y las tool calls
 sin par), `iterations_used`, `notified`, `transcript_incomplete`, `workdir` (ruta absoluta o
 `None`) e `input_files` (basenames). Apoyan el modelo: `TranscriptEntry` (un paso del hijo),
 `TaskInspection` (lo que devuelve `inspect`, con `persisted`), `EnqueuedTask` (lo que devuelve
@@ -307,7 +307,8 @@ InakiError
 │                                    #   (UnknownAgentError, DaemonAuthError)
 ├── IdentityError                    # InvalidTokenError, RedemptionsExhaustedError,
 │                                    # UserAlreadyExistsError, UserNotFoundError
-└── BackupError                      # BackupInProgressError, BackupCancelledError
+├── BackupError                      # BackupInProgressError, BackupCancelledError
+└── AvatarError                      # InvalidAvatarImageError, AvatarTooLargeError
 ```
 
 This is the map of families, not an inventory: `inaki/shared/errors.py` is the source.
@@ -322,7 +323,7 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 > `llm_port`, `memory_port`, `embedding_port`, `embedding_cache_port`, `tool_port`, `skill_port`,
 > `history_port`, `scope_registry_port`, `knowledge_port`, `channel_port`, `identity_port`,
 > `tool_config_port`, `turn_tracer_port`, `llm_dispatcher_port`, `background_delegation_port`,
-> `delegation_transcript_port`, `conversation_instructions_port`), each with its docstrings.
+> `delegation_transcript_port`, `conversation_instructions_port`, `agent_avatar_port`), each with its docstrings.
 > Ports that belong to a feature module live in that module's `ports/` (scheduler, perception).
 > The table below is an orientation map of the ones you meet first, not an inventory: a
 > hand-maintained copy of every signature rots, and this one did.
@@ -334,9 +335,9 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 | `ILLMProvider` | `llm_port.py` | `complete(messages, system_prompt, tools?)` |
 | `IMemoryRepository` | `memory_port.py` | `store`, `search_with_scores`, `get_recent`, `delete`, `update`, `load_unreconciled`, `mark_reconciled` |
 | `IEmbeddingProvider` | `embedding_port.py` | `embed_query(text)`, `embed_passage(text)` |
-| `ITool` / `IToolExecutor` | `tool_port.py` | `execute(**kwargs) -> ToolResult`, `get_schemas_relevant(...)` |
+| `ITool` / `IToolExecutor` | `tool_port.py` | `ITool.execute(**kwargs) -> ToolResult`; `IToolExecutor.execute(tool_name, args, *, operator) -> ToolResult` (the executor enforces `requires_operator`), `get_schemas_relevant(...)`, `unavailable_names()` |
 | `ISkillRepository` | `skill_port.py` | `list_all`, `retrieve`, `retrieve_with_scores` |
-| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused`, `mark_infused`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`) |
+| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused_by_identity`, `count_uninfused`, `mark_infused_ids`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`) |
 | `IScopeRegistry` | `scope_registry_port.py` | `try_mark_busy`, `mark_idle`, `request_cancel`, `is_cancel_requested` |
 | `IVisionPort` | `inaki/perception/ports/vision.py` | `detect_and_embed(image_bytes) -> list[FaceDetection]` |
 

@@ -63,7 +63,7 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
    **canal** (Telegram, mañana Slack) es un inbound adapter que solo traduce su I/O a un
    turno. Un canal nuevo es UN paquete bajo `inaki/channels/<nombre>/` que implementa el
    contrato del kernel (`inaki/kernel/ports/channel_port.py`: `IChannel` + `IChannelOutbound`)
-   y REGISTRA su sección de config con `registrar_canal(...)` (`inaki/config/channels.py`)
+   y REGISTRA su sección de config con `register_channel(...)` (`inaki/config/channels.py`)
    desde `inaki/channels/__init__.py`. El módulo config no conoce ningún canal: el loader
    (validación), la introspección y `config-reference.md` leen el registro. **Antipatrón**: que cada canal implemente pasarelas de los CLI — es una
    explosión N×M. Excepción CERRADA: los slash commands de Telegram son el panel del
@@ -260,7 +260,7 @@ Cada una salió de un fallo en producción. El caso completo está en
   `memories` y `history` son ficheros distintos sin transacción común, y el vínculo guarda
   `reetiquetado_en` hasta que ambos terminan. → `identidad-de-usuario`
 - **NUNCA** un canal llamado `user`: es el canal reservado de la identidad de una persona
-  (`registrar_canal("user", …)` falla). → `identidad-de-usuario`
+  (`register_channel("user", …)` falla). → `identidad-de-usuario`
 - **NUNCA** que un canal importe `inaki.identity`: `identity` es harness-global y el canal consume
   el port del kernel `IIdentityGate` (import-linter lo prohíbe). → `identidad-de-usuario`
 - **NUNCA** proteger una tool entera cuando solo una operación escribe (declará
@@ -433,7 +433,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/workspace-containment.md`](docs/workspace-containment.md) | `workspace.containment`: qué paths ven las file tools |
 | [`docs/transcripcion.md`](docs/transcripcion.md) | Transcripción de voz en Telegram: providers, flags, flujo del handler |
 | [`docs/admin-api.md`](docs/admin-api.md) | Endpoints HTTP del daemon, bodies y códigos de error |
-| [`docs/canal-gateway.md`](docs/canal-gateway.md) | Canal gateway (apps cliente; nota `canal-gateway`): listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones, tools de dispositivo (`notify`, `get_location`, `send_sms`) |
+| [`docs/canal-gateway.md`](docs/canal-gateway.md) | Canal gateway (apps cliente; nota `canal-gateway`): listener `/v1` global, emparejado, API, contrato SSE, turnos persistente y efímero, media, borrado de sesiones, tools de dispositivo (`notify`, `get_location`, `send_sms`, `find_contact`) |
 | [`docs/prompt_builder.md`](docs/prompt_builder.md) | Construcción del prompt y tabla de variables `{{CHANNEL.*}}` |
 | [`docs/semantic-routing.md`](docs/semantic-routing.md) | Selección RAG de tools, `tools.pinned` y page-in |
 | [`docs/scheduler-spec.md`](docs/scheduler-spec.md) | Spec del scheduler: triggers, task kinds, dispatch |

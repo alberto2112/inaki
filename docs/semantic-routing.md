@@ -152,7 +152,7 @@ the visible set for the remaining iterations of the turn, so subsequent calls
 see the full argument contract. Implemented in `run_tool_loop` via the
 `page_in_schemas` parameter (the full catalog), which only `RunAgentUseCase`
 passes. One-shot sub-agents do NOT get page-in on purpose: their visible set is
-a sandbox (`tools.allowed` + the `delegate` exclusion) that page-in would
+a sandbox (`tools.allowed` + the `delegate` / `background_tasks` exclusion) that page-in would
 escape. Same for `tools_override` turns.
 
 Together: routing keeps the per-turn menu small (token budget + selection
@@ -262,6 +262,7 @@ put(hash, provider, dim, embedding)
 | `semantic_routing_min_skills` | `10` | Minimum skills to activate routing. With 10 or fewer skills, all are sent |
 | `semantic_routing_top_k` | `3` | How many skills the retrieve returns |
 | `semantic_routing_min_score` | `0.0` | Minimum cosine similarity score (0.0-1.0). Skills below this are discarded BEFORE applying top_k. 0.0 = no filter |
+| `sticky_ttl` | `3` | Turns a selected skill stays alive without being picked again. `0` disables it |
 
 ### `ToolsConfig`
 
@@ -273,6 +274,8 @@ put(hash, provider, dim, embedding)
 | `pinned` | `["delegate"]` | Tools ALWAYS visible to the LLM, unioned to the routing result without counting against `top_k`. See "Pinned tools & page-in" below |
 | `tool_call_max_iterations` | `5` | Maximum tool loop iterations |
 | `circuit_breaker_threshold` | `2` | Consecutive failures before cutting off |
+| `sticky_ttl` | `3` | Turns a selected tool stays alive without being picked again. `0` disables it |
+| `allowed` | `null` | Allow-list of tool names; `null` = no restriction. A sub-agent uses it to cut its visible subset |
 
 ### `SemanticRoutingConfig`
 
@@ -338,15 +341,17 @@ If `is_short` is `False`, the original pipeline runs without changes.
 
 ```
 system_prompt = base_prompt
+    + user_context (per-entity context, if any)
     + memory_digest (if it exists)
-    + "## Available skills:\n\n### Name\ndescription\n\ninstructions"
+    + "## Skills disponibles:\n\n### Name\ndescription\n\ninstructions"
+    + "## Relevant Knowledge" (pre-fetched chunks, if any)
     + extra_sections (e.g. agent discovery for delegation)
 ```
 
 Each skill is rendered as a markdown block with a `###` heading, description as the first paragraph, and instructions separated by a blank line:
 
 ```markdown
-## Available skills:
+## Skills disponibles:
 
 ### Web Search
 Searches for information on the internet using DuckDuckGo

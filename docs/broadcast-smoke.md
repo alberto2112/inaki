@@ -136,7 +136,7 @@ only runs out on bot-to-bot traffic.
 
 1. Send a message in the group.
    **Expected:** one or both bots may respond (the LLM decides). If the LLM responds
-   `[SKIP]` internally, nothing appears in Telegram.
+   `__SKIP__` internally, nothing appears in Telegram.
 2. Let the bots talk to each other without intervening.
    **Expected:** after 3 responses of its own on a Pi, that bot goes quiet for
    the whole cooldown: incoming `assistant_response` messages are persisted but
@@ -226,11 +226,12 @@ Restart both daemons. Pi_A must have transcription enabled and a `process_photo`
 **Objective:** have Pi_B receive the audio transcription that only Pi_A processed.
 
 1. From your human account, send a voice message to the group.
-2. Pi_A reacts with 🔊, transcribes the audio and triggers its normal pipeline.
-3. **Expected in Pi_A logs**: entry with event `broadcast.message.received`
-   listing `event_type=user_input_voice` with the transcription in `content`
-   and the human username in `sender`.
-4. **Expected in Pi_B's buffer**: context render includes `[HH:MM:SS] {sender}
+2. Pi_A reacts with 👀, transcribes the audio and triggers its normal pipeline.
+3. **Expected in Pi_B logs** (the receiver; a Pi drops its own messages): a
+   `broadcast.message.received` entry with `from_agent_id` and `chat_id` — the log
+   carries no content. The message itself is a `user_input_voice` event with the
+   transcription in `content` and the human username in `sender`.
+4. **Expected in Pi_B's buffer**: context render includes `- [HH:MM:SS] {sender}
    (audio): {transcription}` when Pi_B is mentioned in a subsequent turn.
 5. Pi_B does not transcribe the raw audio (it doesn't have the capability active) but sees the result.
 
@@ -239,10 +240,11 @@ Restart both daemons. Pi_A must have transcription enabled and a `process_photo`
 **Objective:** have Pi_B receive the scene description of a photo that only Pi_A processed.
 
 1. Send a photo to the group.
-2. Pi_A reacts with 👁, runs `process_photo` and triggers the normal pipeline.
-3. **Expected in Pi_A logs**: `event_type=user_input_photo` with the description in
+2. Pi_A reacts with 👀, runs `process_photo` and triggers the normal pipeline.
+3. **Expected in Pi_B logs**: a `broadcast.message.received` entry (`from_agent_id`,
+   `chat_id`) for a `user_input_photo` event carrying the description in
    `content`. The event is emitted **before** the `assistant_response`.
-4. **Expected in Pi_B's buffer**: line `[HH:MM:SS] {sender} (photo): {description}`.
+4. **Expected in Pi_B's buffer**: line `- [HH:MM:SS] {sender} (foto): {description}`.
 5. **Edge case `!` mode**: if the photo has caption `!transcribí esto`, Pi_A writes
    directly to chat without going through the LLM and emits **only** `user_input_photo` (not
    `assistant_response`). Pi_B sees the photo event but not an agent response.

@@ -16,7 +16,8 @@
    skills). → [`prompt_builder.md`](prompt_builder.md)
 5. `assemble_turn_messages()` — direct `user_input` vs. history-derived coalesced batch
 6. Call the LLM via `run_tool_loop()` (below)
-7. Persist `user` / `assistant` messages in history — **never** `tool` or `tool_result`
+7. Persist `user` / `assistant` messages in history, plus the `tool` trace when
+   `chat_history.persist_tool_calls` is on — **never** `system` or `tool_result`
 8. Return `ChatTurnResult`
 
 ### `_tool_loop.run_tool_loop()`
@@ -30,8 +31,9 @@ exhausted or the LLM stops calling tools.
   `llm.complete`; checkpoint B: after the tool_calls batch) new user messages are
   drained via `history_store.load_user_messages_since(cursor)` — a monotonic rowid
   cursor, immune to the `max_messages` window. When messages are found, the
-  iteration counter resets to 0.
-- Backward-compatible: `history_store=None` disables injection (legacy mode).
+  iteration counter resets to 0 — at most `_MAX_INFLIGHT_ITER_RESETS` (3) times per turn;
+  past that cap the message is still incorporated but the counter keeps running.
+- Without an in-flight source (`inflight=None`) injection is disabled.
 
 > The invariants this loop must not break (drain at checkpoint C, never reset the
 > counter without a ceiling, never replace the tool set mid-turn) are listed in
@@ -40,13 +42,17 @@ exhausted or the LLM stops calling tools.
 
 ### `ProcessPhotoUseCase`
 
-1. Download the image from Telegram via `IFileDownloader`
-2. `IVisionPort.detect_and_embed()` → list of `FaceDetection`
-3. For each face: search `IFaceRegistry` by cosine similarity
-4. On the result (MATCHED / AMBIGUOUS / UNKNOWN / IGNORED): enroll, ignore, or ask
-   for confirmation
-5. `ISceneDescriber.describe()` → text description of the scene
-6. Persist metadata in `IMessageFaceMetadataRepo` (side-table in `history.db`,
+The channel downloads the image and hands the bytes to `execute(image_bytes, ...)`; the
+use case never talks to a transport.
+
+1. `IVisionPort.detect_and_embed()` → list of `FaceDetection`
+2. For each face: `IFaceRegistryPort.find_matches()` by cosine similarity → a `FaceMatch`
+   with status MATCHED / AMBIGUOUS / UNKNOWN (`MatchStatus`)
+3. In a private chat with unknown or ambiguous faces and no caption:
+   `IPhotoAnnotator.draw_numbered()` → annotated image to ask who they are
+4. `ISceneDescriberPort.describe_image()` → text description of the scene (degrades
+   gracefully without a describer)
+5. Persist metadata in `IMessageFaceMetadataRepo` (side-table in `history.db`,
    `ON DELETE CASCADE`)
 7. Return the combined response (recognitions + description)
 
@@ -69,7 +75,7 @@ inaki (inaki/cli/chat.py)
 ├── _common.build_daemon_client(config_dir, remote_url, remote_key)
 │   ├── load_global_config(config_dir) inside config_boundary  — only parses YAML
 │   └── DaemonClient(admin_base_url, auth_key, chat_timeout)
-│       (local daemon from admin.host/admin.port, or --remote-url/--remote-key)
+│       (local daemon from admin.host/admin.port, or --remote/--remote-key)
 │
 ├── _common.require_daemon(client)
 │   └── client.health() fails → "El daemon no está corriendo…" and exit 1
@@ -183,7 +189,7 @@ when and with what. Five explicit passes:
                     late-binding registries (agents, bots, outbounds)
 1. per agent        _build_agent(cfg) → _Draft (private, mutable draft)
                     embedding + cache, llm, memory repo, history, skills, ToolRegistry,
-                    builtin tools (knowledge, memory, files/web, config),
+                    builtin tools (knowledge, memory, files, config, backup),
                     extensions (tools + skills + knowledge sources),
                     voice (resolve_transcription: the CHANNEL decides), RunAgentUseCase,
                     RunAgentOneShotUseCase, ConversationHistory (record/get/clear without
@@ -296,8 +302,8 @@ truncated; they live and die with the row, so `trim`/`clear` purge them with no 
 **Note on `infused`:** gate against reprocessing. A message with
 `infused=0` is pending extraction by `ConsolidateMemoryUseCase`;
 with `infused=1` it was already processed in a previous run. The UC filters by
-`infused=0` (`load_uninfused`) when loading, and marks all as `infused=1`
-after persisting memories. Messages that survive the trim
+`infused=0` (`load_uninfused_by_identity`) when loading, and marks each processed batch
+as `infused=1` by row id (`mark_infused_ids`) after persisting its memories. Messages that survive the trim
 (`keep_last`) end up with `infused=1`, preventing duplicates in the next
 consolidation.
 
@@ -355,7 +361,7 @@ Both paths end up invoking the same per-agent use case.
 ```
 HarnessRuntime.startup()
 │
-└── reconciliar_builtins(...)          [scheduler/wiring.py] — consolidate_memory (id 1)
+└── reconcile_builtins(...)            [scheduler/wiring.py] — consolidate_memory (id 1)
     │
     ├── target_schedule ← global_config.memories.consolidation.schedule
     ├── existing ← scheduler_repo.get_task(CONSOLIDATE_MEMORY_TASK_ID)  # id=1
@@ -391,7 +397,7 @@ HarnessRuntime.startup()
 ```
 SchedulerService._loop()  [running since startup()]
 │
-├── next_task ← repo.get_next_due(now)
+├── next_task ← repo.get_next_due()
 │   └── SELECT * WHERE enabled=1 AND status='pending' ORDER BY next_run ASC
 │
 ├── If next_task.next_run > now:
@@ -423,61 +429,51 @@ SchedulerService._loop()  [running since startup()]
 ### Per-agent: `ConsolidateMemoryUseCase.execute()`
 
 ```
-ConsolidateMemoryUseCase.execute()
+ConsolidateMemoryUseCase.execute(conversation=None)
 │
-├── messages ← history.load_uninfused(agent_id)
-│   # SELECT WHERE agent_id = ? AND infused = 0 ORDER BY id ASC
-│   └── If empty: return "No new messages to consolidate."
+├── batches ← history.load_uninfused_by_identity(agent_id, ...)
+│   # pending rows (infused = 0) grouped by IDENTITY: the stored identity of the
+│   # conversation or, without one, the conversation itself (channel, chat_id)
+│   └── If empty: return "No hay mensajes nuevos para consolidar."
 │       (NO-OP IDEMPOTENT — nothing is touched)
 │
-├── history_text ← "role [ts]: content" format for each message
-├── prompt ← _EXTRACTOR_PROMPT_TEMPLATE.format(history=history_text)
+├── For each batch (one LLM extraction per identity — unrelated contexts never mix):
+│   ├── history_text ← "role [ts]: content" for its user/assistant messages
+│   ├── raw_json ← extractor (the `memory_extractor` sub-agent, or llm.complete with
+│   │   `_EXTRACTOR_INSTRUCTIONS`)
+│   │   └── except → raise ConsolidationError (batch NOT marked, NO trim)
+│   ├── facts ← _parse_facts(raw_json), filtered by min_relevance_score
+│   ├── For each fact:
+│   │   ├── embedding ← embedder.embed_passage(fact.content)
+│   │   ├── entry ← MemoryEntry(..., agent_id, channel/chat_id of the IDENTITY)
+│   │   └── memory.store(entry)
+│   ├── digest.write(channel, chat_id)   ← DigestWriter, shared with the `memory` tool
+│   ├── history.mark_infused_ids(agent_id, batch.ids)   ← GATE, inside the loop
+│   │   # By row id, not by scope: a message that arrives during the extraction is
+│   │   # not among the ids read, so it stays pending instead of being lost.
+│   └── sleep(delay_seconds) before the next batch (not after the last)
 │
-├── raw_json ← llm.complete(messages=[], system_prompt=prompt)
-│   └── except → raise ConsolidationError (NO mark, NO trim)
+├── If `conversation` was passed (consolidate ONE conversation):
+│   └── return — NO trim (the trim is global per agent)
 │
-├── facts ← _parse_facts(raw_json)
-│   └── except → raise ConsolidationError (NO mark, NO trim)
-│
-├── Filter by min_relevance_score:
-│   └── facts ← [f for f in facts if f.relevance >= threshold]
-│
-├── For each filtered fact:
-│   ├── embedding ← embedder.embed_passage(fact.content)
-│   ├── entry ← MemoryEntry(..., agent_id=self._agent_id)  # attribution
-│   ├── memory.store(entry)
-│   └── except → raise ConsolidationError (NO mark, NO trim, partial rollback)
-│
-├── history.mark_infused(agent_id)   ← GATE
-│   # UPDATE SET infused = 1 WHERE agent_id = ? AND infused = 0
-│   # Closes the gate BEFORE the trim: messages that survive the trim
-│   # (keep_last) end up marked, the next run won't reprocess them.
-│   └── except → raise ConsolidationError (NO trim)
-│
-├── _write_digest()  ← best-effort, does not abort on failure
-│   └── memory.get_recent(digest_size) → markdown → disk
-│
-└── If everything OK:
-    ├── keep_last ← memory_cfg.resolved_keep_last_messages()  # 0 → 84
+└── Otherwise, only if EVERY batch succeeded:
+    ├── keep_last ← resolved keep_last_messages
     ├── history.trim(agent_id, keep_last=keep_last)
-    │   # DELETE WHERE id NOT IN (SELECT id ... LIMIT keep_last)
-    │   # Preserves the last N messages (all with infused=1) as
-    │   # immediate context for the next turn
-    └── return f"✓ {stored} memory(ies) extracted. History trimmed (last {keep_last} messages preserved)."
+    │   # counts CONVERSATION (user/assistant), not rows — see "trim" above
+    └── return the summary (memories stored, history trimmed)
 ```
 
-**Transactionality:** if any step in the LLM call, parsing, embedding,
-persistence, or `mark_infused` fails, `history.trim` is NOT called. The
-history remains intact and the next run retries the same content.
+**Transactionality:** if the extraction or the persistence of ONE batch fails, the run
+aborts with `ConsolidationError`: earlier batches stay marked (`infused=1`) with their
+memories stored; the failed batch and the following ones keep `infused=0` and are retried
+on the next run. `history.trim` is NOT called.
 
-**Reprocessing gate:** `mark_infused` is called BEFORE `trim` to
-close the gate while the messages still exist. After the trim, the N
-survivors end up as `infused=1` and the next consolidation ignores
-them (via `load_uninfused`), processing only NEW messages added
-between consolidation runs.
+**Reprocessing gate:** each batch is marked right after it is processed, BEFORE the
+trim. After the trim, the survivors are `infused=1` and the next consolidation ignores
+them, processing only NEW messages.
 
-**Idempotency:** running the UC twice in a row is safe — the second
-run sees `load_uninfused → []` and returns without touching anything.
+**Idempotency:** running the UC twice in a row is safe — the second run finds no
+pending batches and returns without touching anything.
 
 ---
 
@@ -492,7 +488,7 @@ Mirrors the `consolidate_memory` pattern:
 ```
 HarnessRuntime.startup()
 │
-└── reconciliar_builtins(...)          [scheduler/wiring.py] — reconcile_memory (ids 10+)
+└── reconcile_builtins(...)            [scheduler/wiring.py] — reconcile_memory (ids 10+)
     │
     ├── For each agent with memories.reconciliation.enabled = true:
     │   ├── target_schedule ← agent_config.memories.reconciliation.schedule
@@ -505,9 +501,11 @@ HarnessRuntime.startup()
     │   └── If existing exists → same check pattern as consolidate_memory:
     │       schedule changed, FAILED status, NULL next_run → save if needed
     │
-    └── For each agent with memories.reconciliation.enabled = false:
-        └── If task exists in DB → disable it (does NOT delete)
+    └── Agents with memories.reconciliation.enabled = false are not passed in:
+        nothing is seeded for them, and an existing task is left untouched
 ```
+
+The same call seeds `face_dedup_nightly` (id 2) when photos dedup is configured.
 
 ### Automatic Trigger (nightly)
 

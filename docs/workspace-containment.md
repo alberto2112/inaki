@@ -25,6 +25,8 @@ workspace:
 | `write_file` | ✅ sí |
 | `patch_file` | ✅ sí |
 | `edit_file` | ✅ sí |
+| `send_file`, `send_to_telegram` | ✅ sí — el fichero que envían pasa por el mismo guard |
+| `send_artifact` | ✅ sí — siempre `strict`, sea cual sea `workspace.containment` |
 | `shell_exec` | ❌ no — ejecuta comandos sin restricción de paths |
 | `delegate`, `scheduler`, resto de builtins | ❌ no aplica |
 

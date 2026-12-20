@@ -39,7 +39,7 @@ inaki/
   tools/        ← ToolRegistry with semantic routing, builtin tools, tool-config store
   extensions/   ← Discovery of user extensions (`<home>/ext/*/manifest.py`)
   scheduler/    ← Scheduled tasks: domain, ports, service, SQLite repo, the `scheduler` tool (one object per operation)
-  agents/       ← Delegation (`delegate` tool, background queue), per-scope dispatcher, scope registry
+  agents/       ← Delegation (`delegate` tool, background queue), per-scope dispatcher, scope registry, agent avatars
   identity/     ← Users, roles, registration tokens and channel links (harness-global)
   backup/       ← Export planner, ZIP writer, jobs and the `backup` tool
   embedding/ memory/ knowledge/ skills/ perception/ ← Feature modules (each with its adapters, use cases and tools)
@@ -217,6 +217,7 @@ inaki scheduler list             # List scheduled tasks
 inaki knowledge list             # List configured knowledge sources
 inaki users add alberto --operator   # Create a user (no daemon needed); prints the registration token
 inaki users list                 # Users; also: token, show, links, unlink, role, agents, rename, revoke
+inaki agents avatar set dev photo.png  # Agent picture, stored in its folder (no daemon needed); `rm dev` removes it
 inaki config show --origin       # Effective config with the layer each value comes from
 inaki config web                 # Same view, editable per layer, in the browser (no daemon needed; loopback, no auth)
 inaki config web --host 0.0.0.0  # Reachable from the LAN: requires admin.auth_key (same key as the admin API)
@@ -265,7 +266,7 @@ default); the provider can be declared once in the global `transcription:` block
 
 ### Gateway (client apps)
 
-The `gateway` channel serves the client apps (today, the Android app) through its own `/v1` API (REST + SSE): persistent sessions, an inbox for proactive messages, ephemeral chats whose context lives only on the device, media, and device tools (`notify`, `get_location`, `send_sms`).
+The `gateway` channel serves the client apps (today, the Android app) through its own `/v1` API (REST + SSE): persistent sessions, an inbox for proactive messages, ephemeral chats whose context lives only on the device, media, and device tools (`notify`, `get_location`, `send_sms`, `find_contact`).
 
 ```yaml
 # agents/main/general/config.yaml — its mere presence makes the agent reachable from the app

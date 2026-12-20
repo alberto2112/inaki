@@ -161,7 +161,6 @@ while running:
     now = utcnow()
     task = repo.get_next_due()
                └─ earliest PENDING + enabled task (next_run IS NOT NULL)
-               └─ skips stale payloads (ValidationError → warning, continues)
 
     if task is None:
         wait 60s  ──or──  until invalidate() event fires
@@ -221,7 +220,7 @@ else:
 ### 3.4 Finalization (`_finalize_task()`)
 
 ```
-output = truncate(output, config.output_truncation_size)   # default 65536 bytes
+output = truncate(output, config.output_truncation_size)   # default 65536 characters
 
 if log_enabled:
     save TaskLog(status="success", output=output)
@@ -454,6 +453,32 @@ inaki scheduler rm <ID>
 ```
 
 > **Protection**: tasks with `id < 100` are builtin and cannot be deleted. Raises `BuiltinTaskProtectedError`.
+
+### The `scheduler` LLM tool
+
+The same capabilities reach the LLM through one tool with an `operation` discriminator
+(`inaki/scheduler/tools/scheduler_tool.py`, one class per operation in `tools/operations/`):
+
+| Operation | What it does |
+|-----------|--------------|
+| `create` | Create a task |
+| `list`, `get` | List the tasks / detail of one |
+| `update` | Change fields of a task (including its trigger type) |
+| `delete` | Delete a task (builtins are protected) |
+| `enable`, `disable` | Toggle a task |
+| `run` | Fire a task now without touching its schedule (see above) |
+| `logs`, `log_get` | List execution logs / full output of one |
+
+- `task_kind` is `one_shot` / `recurring` in the tool schema; the domain values are
+  `oneshot` / `recurrent`.
+- Only `channel_send`, `agent_send` and `shell_exec` are exposed as trigger types
+  (`ALLOWED_TRIGGER_TYPES` in `tools/_params.py`). `webhook`, `consolidate_memory` and
+  `reconcile_memory` are not available to the LLM.
+- A one-shot schedule accepts ISO 8601 or a relative offset (`+2h`, `+1d30m`), converted
+  to an absolute UTC datetime.
+- `create`, `update`, `delete`, `enable`, `disable` and `run` are declared in
+  `trace_operations`: they leave a trace outside the conversation, so an ephemeral turn
+  rejects them. `list`, `get`, `logs` and `log_get` are always allowed.
 
 ---
 
@@ -733,7 +758,11 @@ scheduler:
   max_retries: 3                   # Maximum retries per failed task
   retry_backoff_seconds: 10.0      # Linear wait between retries (1x, 2x, 3x...)
   max_tasks_per_agent: 20          # Active (pending/running) tasks an agent may own
-  output_truncation_size: 65536    # Maximum bytes to store in task_logs.output
+  output_truncation_size: 65536    # Maximum characters to store in task_logs.output
+  fallback_log_filename: "data/scheduler-fallback.log"  # Last-resort sink of the dispatch cascade (relative to the home)
+  channel_fallback:                # Where a task's output goes when its channel has no live sink
+    default: null                  # Target for channels without sink or override (null → fallback log)
+    overrides: {}                  # channel_type → target, evaluated before `default`
 ```
 
 Cron expressions are evaluated in `user.timezone` (empty → UTC fallback).
@@ -775,7 +804,23 @@ executions_remaining: null (infinite)
 4. If the schedule changed → updates + recalculates `next_run`
 5. If `status == FAILED` → resets to `PENDING`
 6. If `next_run == NULL` → recalculates
-7. If the payload is corrupt (`ValidationError`) → deletes and re-creates clean
+
+### ID 2 — `face_dedup_nightly`
+
+Seeded only when photos dedup is configured (`photos.dedup.enabled`). IDs 3-9 are reserved.
+
+```
+id:           2
+name:         face_dedup_nightly
+task_kind:    RECURRENT
+trigger_type: agent_send
+agent_id:     the first agent with photos enabled
+schedule:     configurable via photos.dedup.schedule (default: "0 3 * * *")
+executions_remaining: null (infinite)
+```
+
+The task asks the agent to run `find_duplicate_persons` and report the pairs it finds.
+Reconciled on startup by the same `reconcile_builtins`, with the same pattern as ID 1.
 
 ### IDs 10+ — `reconcile_memory_{agent_id}`
 
@@ -801,9 +846,9 @@ Same pattern as `consolidate_memory` (ID 1):
 4. If the schedule changed → updates + recalculates `next_run`
 5. If `status == FAILED` → resets to `PENDING`
 6. If `next_run == NULL` → recalculates
-7. If the payload is corrupt (`ValidationError`) → deletes and re-creates clean
 
-Tasks are added/removed automatically when agents enable or disable reconciliation (`reconciliation.enabled`).
+A task is seeded when an agent enables reconciliation. Disabling it afterwards does not
+remove or disable the existing row: `reconcile_builtins` only receives the enabled agents.
 
 ---
 
@@ -902,7 +947,7 @@ CREATE TABLE IF NOT EXISTS task_logs (
 | LLM tool | [inaki/scheduler/tools/scheduler_tool.py](../inaki/scheduler/tools/scheduler_tool.py) | `SchedulerTool` (fachada); una clase por operación en `tools/operations/`, helpers compartidos en `tools/_params.py` |
 | Egress | [inaki/kernel/domain/channel_router.py](../inaki/kernel/domain/channel_router.py) | `ChannelRouter`, `FileOutbound`, `NullOutbound` sobre el port único `inaki/kernel/ports/channel_port.py::IChannelOutbound` (el de Telegram vive con su canal: `inaki/channels/telegram/outbound.py`) |
 | Value objects | [inaki/kernel/domain/dispatch_result.py](../inaki/kernel/domain/dispatch_result.py) | `DispatchResult(original_target, resolved_target)` |
-| Builtin tasks | [inaki/scheduler/adapters/builtin_tasks.py](../inaki/scheduler/adapters/builtin_tasks.py) | `build_consolidate_memory_task()`, `CONSOLIDATE_MEMORY_TASK_ID` |
+| Builtin tasks | [inaki/scheduler/adapters/builtin_tasks.py](../inaki/scheduler/adapters/builtin_tasks.py) | `build_consolidate_memory_task()`, `build_reconcile_memory_task()`, `build_face_dedup_task()`, `CONSOLIDATE_MEMORY_TASK_ID`, `FACE_DEDUP_TASK_ID` |
 | Config | [inaki/config/schema/scheduler.py](../inaki/config/schema/scheduler.py) | `SchedulerConfig`, `GlobalConfig` |
 | Wiring | [inaki/scheduler/wiring.py](../inaki/scheduler/wiring.py) | `build_scheduler`, `build_dispatch_ports`, `build_scheduler_tool`, `reconcile_builtins` |
 | Assembly | [inaki/app/assembly.py](../inaki/app/assembly.py) | `assemble` (pass 2 builds the bundle; `HarnessRuntime.startup` seeds builtins and starts the loop) |

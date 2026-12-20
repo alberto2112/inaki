@@ -102,7 +102,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
 | `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` / `agente_no_disponible` / `mensaje_no_encontrado` (`around`), 422 |
-| `POST /v1/sessions/{id}/messages` | JSON `{texto}` o multipart (`texto`, `files[]`, `voz`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 413 `adjunto_demasiado_grande`, 422, 503 `servidor_reiniciando` |
+| `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no vale), 503 `servidor_reiniciando` |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
 | `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
@@ -158,7 +158,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 
 | Tipo | Durable |
 |---|---|
-| `message.created`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
+| `message.created`, `messages.truncated`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
 | `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
@@ -181,9 +181,21 @@ Scope de conversación `(agent_id, "gateway", session_id)`, identidad `("user", 
 Orden de eventos de un turno que corre:
 
 ```
-message.created (usuario) · turn.started · [turn.thinking · tool.* · turn.intermediate]*
-· message.created (asistente) · turn.finished        (o turn.failed en vez del cierre)
+message.created (usuario) · session.updated · turn.started
+· [turn.thinking · tool.* · turn.intermediate]*
+· message.created (asistente) · session.updated · turn.finished   (o turn.failed en vez del cierre)
 ```
+
+Cada `session.updated` lleva la fecha y los no leídos tras ese mensaje (la lista de la app).
+
+- **Rebobinar** (`rebobinar_desde`, en el mismo `POST .../messages`): el id de un mensaje
+  `user` de esa conversación. Ese mensaje y todo lo posterior desaparece (filas de
+  `history.db`, ficheros asociados y sus eventos `message.created`) y después arranca el
+  turno normal con el texto nuevo. Los dispositivos del usuario reciben el durable
+  `messages.truncated` `{session_id, desde_id}`. Con un turno vivo responde 409
+  `turno_en_curso` (no cancela nada); si el id no es una fila `user` de la sesión, 422
+  `rebobinado_invalido`; en ambos rechazos no se borró nada. El `agent_state` no se toca y lo
+  ya consolidado en memoria se queda. Lógica en `channels/gateway/rewind.py`.
 
 - **Ocupado**: un mensaje con el scope ocupado se persiste y se incorpora al turno en curso
   (`message.created` del usuario + `inflight.ack`). `GET /v1/sessions` marca `trabajando`.
@@ -204,7 +216,7 @@ los atajos de `config` se comparten con Telegram (`shared/config_shortcuts.py`).
 
 | Comando | Operador | Invitado |
 |---|---|---|
-| `/help` | lista los siete | lista `/model`, `/effort`, `/temperature`, `/help` |
+| `/help` | lista los siete, en markdown agrupado (Modelo, Tareas programadas, Copias de seguridad, Sistema) | lista `/model`, `/effort`, `/temperature`, `/help` (grupos Modelo y Ayuda) |
 | `/model [[provider] modelo]`, `/effort [nivel\|off]`, `/temperature [valor]` | ver (`config get`) o cambiar (`config set`, efímero) | solo ver; con argumentos, "Solo lectura" |
 | `/scheduler list\|show\|enable\|disable\|run [id]` | sí | "no está disponible para tu rol" |
 | `/backup export [agentes=todos\|a,b] [subagentes] [extensiones] [datos] [config] [workspace]`, `/backup send <id>` | copia de agentes (por defecto, el de la sesión), entregada en esa misma sesión (atajo de la tool `backup`) | "no está disponible para tu rol" |

@@ -364,7 +364,7 @@ class GlobalConfig(_ConfigBaseModel):
     Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config
     vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada
     clave debe ser un canal registrado QUE declare un modelo global
-    (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y
+    (``register_channel(..., global_model=)``); el bloque llega **ya validado y
     coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo
     global, aborta la carga nombrando los válidos. Para acceso tipado usá
     ``listener(nombre, Modelo)``.

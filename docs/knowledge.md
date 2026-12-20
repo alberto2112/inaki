@@ -40,9 +40,8 @@ inaki knowledge index mis-docs
 
 Expected output:
 ```
-Indexing source 'mis-docs'...
-  Indexed 12 files, 48 chunks
-Done.
+Indexing source 'mis-docs' from /home/pi/docs ...
+Done. Files processed: 12, skipped (unchanged): 0, new chunks: 48
 ```
 
 **Step 3 — Verify:**

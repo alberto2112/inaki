@@ -118,7 +118,7 @@ No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la 
 
 **`listeners`** — Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
 
-Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``registrar_canal(..., modelo_global=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
+Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``register_channel(..., global_model=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
 
 No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios.
 
@@ -779,7 +779,7 @@ Si queda vacío, se autodetecta desde el host vía `tzlocal` con fallback a "UTC
 
 Config de la transcripción de audio (opcional).
 
-Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se rechaza (gateway).
+Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se guarda igual, sin transcribir, y la app recibe un aviso (gateway).
 
 | Field | Type | Default | Secret |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # Tool Config Protocol — `config/tool_config.yaml`
 
-Credenciales y ajustes de las tools (builtin y de extensiones) viven en su **propio
+Credenciales y ajustes de las tools (hoy, las de extensiones) viven en su **propio
 fichero**, `config/tool_config.yaml`, bajo una raíz `tool_config:` con un
 namespace por tool.
 
@@ -29,8 +29,8 @@ tool_config:
 
 ## Cómo funciona
 
-Una tool declara `config_namespace` (class attr) y el `wiring.py` de su módulo le
-inyecta el store al construirla. Las escrituras de `configure` tienen efecto inmediato (sin
+Una tool declara `config_namespace` (class attr) y el registro le inyecta el store al
+instanciarla (`instantiate_tool`, llamado desde `inaki/app/extensions.py`). Las escrituras de `configure` tienen efecto inmediato (sin
 reinicio) y sobreviven reinicios.
 
 Los campos sensibles se cifran en reposo con la clave autogenerada en

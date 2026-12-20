@@ -13,7 +13,7 @@ This document covers the two agent extension mechanisms: **tools** (functions in
 | Registration | The owning module's `wiring.py` builds it; the composition root registers it | Declared in the `SKILLS` list of the extension's `manifest.py` (`inaki/extensions/loader.py`) |
 | Invocable by the LLM | Yes (function calling) | No (text only in the prompt) |
 | Semantic routing | Yes (cosine similarity) | Yes (cosine similarity) |
-| Configuration | Hardcoded in the class | `config/global.yaml` |
+| Configuration | Class attributes, or the Tool Config Protocol (`config_namespace` → `config/tool_config.yaml`) for extension tools | `config/global.yaml` |
 
 ---
 
@@ -32,6 +32,12 @@ class ITool(ABC):
     requires_operator: bool = False  # True → solo se ejecuta en un turno del operador (ver abajo)
     unlocked_operations: frozenset[str] = frozenset()  # operaciones que corren SIN operador aunque la tool sea requires_operator
     operation_param: str | None = None  # parámetro que despacha la operación (casi siempre "operation")
+    config_namespace: str = ""  # Tool Config Protocol: bloque `tool_config.<namespace>` (ver tool-config-protocol.md)
+    trace_operations: frozenset[str] = frozenset()  # operaciones que dejan rastro fuera de la conversación (un turno efímero las rechaza)
+
+    def operation_of(self, kwargs) -> str | None: ...  # la operación pedida, normalizada (despacho y autorización)
+    def leaves_trace(self, kwargs) -> bool: ...  # True si ESTA llamada deja rastro (por defecto, según `trace_operations`)
+    def available(self) -> bool: ...  # False → el kernel la deja fuera de los schemas de ESTE turno (default True)
 
     async def execute(self, **kwargs) -> ToolResult: ...
 
@@ -74,9 +80,10 @@ caller pasa `operator`, que no tiene default. Por eso:
 - `POST /admin/tool/invoke` no pasa por el tool loop (no hay turno): su auth es la admin
   key, así que pasa `operator=True`. Los slash commands de Telegram y del gateway pasan el
   rol del usuario que los manda.
-- Si una extensión registra una tool con el nombre de una privilegiada sin declarar
-  `requires_operator`, `ToolRegistry` la pisa y loguea un WARNING: el privilegio se
-  pierde, y el log lo dice.
+- Una tool de extensión cuyo nombre colisiona con una ya registrada se saltea con WARNING
+  (`register_extensions`, `inaki/app/extensions.py`): los builtins ganan y la privilegiada
+  conserva su privilegio. Solo un `ToolRegistry.register` directo pisa una tool existente;
+  si al pisarla se pierde privilegio, el registry loguea un WARNING que lo dice.
 - Una tool privilegiada que además no debe verla un hijo de delegación va en
   `_TOOLS_EXCLUDED_FROM_CHILD` (`inaki/kernel/run_agent_one_shot.py`). No hace falta si el hijo
   puede ver la tool y alcanza con que el kernel le rechace la operación protegida (el caso de
@@ -123,8 +130,25 @@ Reglas:
   `get`/`list`, `requires_operator = False`, sin `unlocked_operations`), y el registry la valida igual.
 - El rechazo del kernel nombra la operación (`la operación 'set' de la tool 'config'`), así que el
   LLM sabe qué parte de la tool no puede pedir.
-- El WARNING de pisado por nombre cubre también perder privilegio por operación: una tool que
-  pisa a una privilegiada desbloqueando operaciones que la anterior protegía se loguea.
+- El WARNING de pisado por nombre (un `register` directo sobre una tool existente) cubre también
+  perder privilegio por operación: una tool que pisa a una privilegiada desbloqueando operaciones
+  que la anterior protegía se loguea.
+- Una tool de extensión con una declaración incoherente no tumba el arranque: `register_extensions`
+  captura el `ValueError`, la saltea con WARNING y el daemon sigue (una tool que no existe no se ejecuta).
+
+### Rastro y disponibilidad
+
+- **`trace_operations`** es el gemelo de `requires_operator` para los turnos efímeros: declara qué
+  operaciones dejan rastro fuera de la conversación (escribir memoria, agendar, delegar en
+  background). El canal decide si el turno puede dejar rastro y el kernel lo hace cumplir en el
+  tool loop. Exige `operation_param` y que cada operación esté en el `enum` del parámetro
+  (`ToolRegistry.register` lo valida igual que el privilegio). Una operación ausente cuenta como
+  que deja rastro: falla cerrado. `scheduler` la declara para `create`/`update`/`delete`/`enable`/`disable`/`run`.
+- **`available()`** devuelve `False` cuando la tool no puede servir en ESTE turno (por ejemplo una
+  tool de dispositivo sin dispositivo conectado). El kernel la consulta una vez por turno
+  (`IToolExecutor.unavailable_names()`) y la deja fuera de los schemas: routing, pinneadas,
+  override, page-in y subagentes. **No es un control de acceso**: el page-in deja llamar por nombre
+  cualquier tool registrada, así que la tool tiene que rechazar la llamada al ejecutar igual.
 
 ### Naming Conventions
 
@@ -174,6 +198,7 @@ A builtin tool is built by the `wiring.py` of the module that owns it and regist
 # inaki/tools/wiring.py
 
 def build_builtin_tools(cfg, *, workspace) -> list[ITool]:
+    containment = cfg.workspace.containment
     return [
         ReadFileTool(workspace=workspace, containment=containment),
         WriteFileTool(workspace=workspace, containment=containment),
@@ -243,7 +268,7 @@ tags:
   - "testing"
 ```
 
-All fields are required. `instructions` supports Markdown.
+No field is strictly required by the loader: `id` and `name` default to the file name, `description` and `instructions` to an empty string and `tags` to an empty list. In practice set `id`, `name` and `description` — the routing embeds `name`, `description` and `tags`. `instructions` supports Markdown.
 
 ### Naming Conventions
 
@@ -293,6 +318,7 @@ skills.retrieve(embedding)                     tools.get_schemas_relevant(embedd
     │                                                    │
     ▼                                                    ▼
 system_prompt += skills as text              tool_schemas → LLM (function calling)
+    │                                          (minus tools whose available() is False)
     │                                                    │
     └───────────────────────┬────────────────────────────┘
                             ▼
@@ -302,7 +328,7 @@ system_prompt += skills as text              tool_schemas → LLM (function call
                             │
                      YES ───┼─── NO → final response
                             │
-                     tools.execute(name, **args)
+                     tools.execute(name, args, operator=operator_turn)
                             │
                      append result → re-call LLM
                      (max tool_call_max_iterations times)

@@ -1,8 +1,11 @@
 # Face Recognition — Technical Guide
 
-Pipeline for processing photos sent via Telegram: face detection, matching against the registry, scene description, and visual annotation.
+Pipeline for processing photos: face detection, matching against the registry, scene description, and visual annotation.
 
 ## General Architecture
+
+The diagram follows the Telegram path. The gateway channel runs the same
+`ProcessPhotoUseCase` for photos sent from the app (`inaki/channels/gateway/media.py`).
 
 ```
 Telegram photo
@@ -25,16 +28,16 @@ ProcessPhotoUseCase.execute(image_bytes, history_id, ...)
      ├── IVisionPort.detect_and_embed → list[FaceDetection]
      │        InsightFaceVisionAdapter (lazy-load)
      │
-     ├── IFaceRegistryPort.search_nearest → FaceMatch per face
+     ├── IFaceRegistryPort.find_matches → FaceMatch per face
      │        SqliteFaceRegistryAdapter (faces.db / sqlite-vec)
      │
-     ├── ISceneDescriberPort.describe → scene text
+     ├── ISceneDescriberPort.describe_image → scene text
      │        AnthropicSceneDescriberAdapter | OpenAI | Groq | DeepSeek
      │
-     ├── IPhotoAnnotatorPort.annotate → annotated PNG/JPEG bytes
+     ├── IPhotoAnnotator.draw_numbered → annotated PNG/JPEG bytes
      │        PillowPhotoAnnotator
      │
-     └── IMessageFaceMetadataPort.save → message_face_metadata
+     └── IMessageFaceMetadataRepo.save → message_face_metadata
               SqliteMessageFaceMetadataRepo (history.db)
      │
      ▼
@@ -115,7 +118,7 @@ CREATE INDEX idx_mfm_thread ON message_face_metadata(agent_id, channel, chat_id,
 
 ## InsightFace Lazy-Load
 
-The model (~400 MB) **is not loaded at daemon startup**. It is loaded the first time a photo is received. Implemented with a lazy singleton in the adapter's `_get_app()`:
+The model (size depends on `faces.model`: ~200 MB for the default `buffalo_sc`, ~1 GB for `buffalo_l`) **is not loaded at daemon startup**. It is loaded the first time a photo is received. Implemented with a lazy singleton in the adapter's `_get_app()`:
 
 ```python
 def _get_app(self) -> FaceAnalysis:
@@ -169,7 +172,7 @@ All tools are registered on the agent when `photos.enabled=true`.
 
 If `photos.dedup.enabled=true`, the built-in task `face_dedup_nightly` (id=2) is seeded in the scheduler. By default it runs at 3am (`"0 3 * * *"`). The job sends the first agent with photos enabled the task:
 
-> "Run the find_duplicate_persons tool and report any duplicate person pairs you find, if any."
+> "Ejecutá la herramienta find_duplicate_persons y reportá los pares de personas duplicadas que encontrés, si hay alguno."
 
 Configurable via `photos.dedup.schedule` and `photos.dedup.similarity_threshold`.
 

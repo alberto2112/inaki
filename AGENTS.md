@@ -44,7 +44,7 @@ inaki/
   scheduler/      ← Harness-global tier: domain (cron), ports, service, SQLite repo, dispatch
                     adapters, the `scheduler` tool split per operation + wiring.py
   agents/         ← Delegation (`delegate` tool, background queue), scope dispatcher,
-                    scope registry, ephemeral child + wiring.py
+                    scope registry, ephemeral child, agent avatars + wiring.py
   perception/     ← Photos, faces, scene description, transcription (channel-independent) + wiring.py
   identity/       ← Harness-global tier: users, roles, registration tokens, channel links,
                     the `users` tool + wiring.py
@@ -59,8 +59,8 @@ inaki/
                     AgentRuntime/HarnessRuntime), settings.py (config → Settings VOs),
                     bootstrap, runner, reloader, extensions registration
   cli/            ← Entry points, one module per command (init, service, chat, daemon,
-                    admin, tool, send, scheduler, knowledge, users, gateway, backup,
-                    config_web) + `_common` and `client` (the daemon HTTP client)
+                    admin, tool, send, scheduler, knowledge, users, agents, gateway,
+                    backup, config_web) + `_common` and `client` (the daemon HTTP client)
 ```
 
 **Dependency direction**: `composition root (inaki/app, inaki/cli) → modules → kernel`. Never reversed.
@@ -165,7 +165,8 @@ schemas.
 ## Extensions
 
 User extensions live in `<home>/ext/` (`app.ext_dirs`). Each extension needs a `manifest.py`
-exposing `TOOLS` (list of classes) and `SKILLS` (list of relative file paths); the contract is
+exposing `TOOLS` (list of classes), `SKILLS` (list of relative file paths) and, optionally,
+`KNOWLEDGE_SOURCES`; the contract is
 `from inaki.tools import ITool, ToolResult, IToolConfigStore`. Registration happens in
 `inaki/app/extensions.py`. A main agent can also carry private extensions in
 `<home>/agents/main/<id>/ext/` (loaded after the shared dirs; an extension name may not repeat).

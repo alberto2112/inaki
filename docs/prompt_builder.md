@@ -5,9 +5,11 @@
 The prompt the LLM receives on each turn **is not static**. It is built dynamically at runtime by combining:
 
 1. The agent's base system prompt (the body of its `SOUL.md`)
-2. The memory digest of the interlocutor (a file consolidated per agent and entity; memory search is only the `memory` tool)
-3. Relevant skills selected via semantic routing
-4. The schemas of selected tools (filtered or not by semantic routing)
+2. The per-entity user context (channel instructions and the hot memory of the interlocutor; see [`contexto-por-entidad.md`](contexto-por-entidad.md))
+3. The memory digest of the interlocutor (a file consolidated per agent and entity; memory search is only the `memory` tool)
+4. Relevant skills selected via semantic routing
+5. Knowledge fragments pre-fetched for the turn, when the pre-fetch is on (see [`knowledge.md`](knowledge.md))
+6. The schemas of selected tools (filtered or not by semantic routing)
 
 The conversation history is sent as a separate message list from the system prompt, **truncated to the configured maximum** and **normalized** (see [Group normalization on load](#group-normalization-on-load-normalize_protocol_groups)) before being sent to the LLM.
 
@@ -90,12 +92,22 @@ The prompt is built by concatenating sections. Only sections with content are in
 ```
 [base_prompt]
 
+<user_context>                              ← only if there is per-entity context
+
 <memory_digest>                             ← only if the digest file has content
                                             (it brings its own header)
 
-## Available skills:                          ← only if there are skills
-- **<name>**: <description>
-  <instructions>
+## Skills disponibles:                      ← only if there are skills
+### <name>
+<description>
+
+<instructions>
+
+## Relevant Knowledge                       ← only if the pre-fetch returned chunks
+### <source_id>
+- [<score>] <content>
+
+<extra_sections>
 ```
 
 ### Example of a generated final prompt
@@ -104,13 +116,18 @@ The prompt is built by concatenating sections. Only sections with content are in
 Sos Inaki, un asistente personal ágil y directo.
 Respondés en español rioplatense. Usás las tools cuando hace falta.
 
-## Lo que recuerdas del usuario:
-- El usuario trabaja principalmente con Python y prefiere respuestas concisas
-- El usuario tiene un servidor Raspberry Pi 5 con Ubuntu
+# Recuerdos sobre el usuario
+<!-- Generado por inaki — 2026-12-20T04:00Z -->
+
+- [2026-11-02] El usuario trabaja principalmente con Python y prefiere respuestas concisas
+- [2026-11-15] El usuario tiene un servidor Raspberry Pi 5 con Ubuntu
 
 ## Skills disponibles:
-- **Búsqueda Web**: Busca información en internet usando DuckDuckGo
-  Cuando el usuario pregunta sobre eventos actuales, usá esta skill...
+
+### Búsqueda Web
+Busca información en internet usando DuckDuckGo
+
+Cuando el usuario pregunta sobre eventos actuales, usá esta skill...
 ```
 
 ### File Inclusion (`@include(<file>)`)
@@ -239,7 +256,8 @@ skills:
 len(all tools) > tools.semantic_routing_min_tools (default: 10)
 │
 ├── YES → get_schemas_relevant(query_vec, top_k=semantic_routing_top_k)
-│         Cosine similarity between query_vec and each tool.description embedding
+│         Cosine similarity between query_vec and each tool embedding
+│         (description + routing_keywords)
 │         → Only the top_k most relevant tools for the current message
 │
 └── NO → get_schemas() → all tools unfiltered
@@ -258,12 +276,12 @@ tools:
 
 | Embedding | When Computed | Who Computes It | Purpose |
 |-----------|---------------|-----------------|---------|
-| `embed_query(user_input)` | Each turn | `RunAgentUseCase` | Select relevant skills and tools (and knowledge prefetch) |
-| `embed_passage(skill description)` | On startup (lazy) | `YamlSkillRepository` | Skill index |
-| `embed_passage(tool.description)` | Before the first tool semantic routing (lazy) | `ToolRegistry` | Tool index |
+| `embed_query(user_input)` | Each turn that needs it (skills or tools routing active, or knowledge pre-fetch; never on a `skip_routing` turn) | `RunAgentUseCase` | Select relevant skills and tools (and knowledge prefetch) |
+| `embed_passage(skill name + description + tags)` | On startup (lazy) | `YamlSkillRepository` | Skill index |
+| `embed_passage(tool.description + routing_keywords)` | Before the first tool semantic routing (lazy) | `ToolRegistry` | Tool index |
 | `embed_passage(fact.content)` | During consolidation | `ConsolidateMemoryUseCase` | Save long-term memory |
 
-Skill and tool embeddings are computed **once** on first use and cached in memory. They are not persisted to disk.
+Skill and tool embeddings are computed **once** on first use, held in memory and persisted in the SQLite embedding cache (`data/embedding_cache.db`, keyed by content hash), so a restart does not recompute them. See [`semantic-routing.md`](semantic-routing.md).
 
 ---
 

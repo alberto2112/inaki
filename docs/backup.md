@@ -215,7 +215,7 @@ El ZIP reproduce el layout del home, así que restaurar consiste casi solo en co
 ```
 manifest.json          qué hay, de dónde vino, qué se quitó y por qué
 config/global.yaml     sin las claves marcadas como secreto en el schema
-agents/main/<id>/      SOUL.md, config.yaml (sin secretos), channels/, people/, groups/, ext/
+agents/main/<id>/      SOUL.md, config.yaml (sin secretos), avatar.webp, channels/, people/, groups/, ext/
 agents/sub/<id>/       SOUL.md, config.yaml (sin secretos)
 data/<tipo>.db         memories, history, identity, scheduler, gateway, faces, telegram_files
 data/<tipo>.<id>.db    la base propia de un agente que aísla sus datos en otro fichero

@@ -28,6 +28,7 @@ from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
 from inaki.channels.gateway.tls import ensure_certificate
 from inaki.channels.gateway.turns import TurnManager
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.identity_port import IIdentityGate
 
@@ -59,6 +60,7 @@ class GatewayChannel(IChannel):
         identity_gate: IIdentityGate,
         *,
         reloader: Reloader | None = None,
+        avatars: IAgentAvatars | None = None,
         drain_wait: float = DRAIN_WAIT_SECONDS,
     ) -> None:
         self._cfg = config
@@ -111,6 +113,7 @@ class GatewayChannel(IChannel):
             max_upload_mb=config.max_upload_mb,
             trust_cf_connecting_ip=_is_loopback(config.host),
             reloader=reloader,
+            avatars=avatars,
         )
         self._purge: asyncio.Task[None] | None = None
         self._sweep: asyncio.Task[None] | None = None

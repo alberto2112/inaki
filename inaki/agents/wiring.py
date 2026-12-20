@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Protocol
 
+from inaki.agents.avatar import AgentAvatars
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
 from inaki.agents.delegation.background_tasks_tool import BackgroundTasksTool
 from inaki.agents.delegation.delegate_tool import DelegateTool, DelegationCaller
@@ -26,6 +27,7 @@ from inaki.config import (
 )
 from inaki.config.merge import deep_merge, resolver_inherit
 from inaki.kernel.domain.agent_settings import OneShotSettings
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 from inaki.kernel.ports.channel_port import IChannelSender
 from inaki.kernel.ports.llm_dispatcher_port import ILLMDispatcher
@@ -239,3 +241,8 @@ def build_discovery_section(
         "## Available agents\n"
     )
     return "\n" + header + "\n" + "\n".join(lines)
+
+
+def build_agent_avatars(agent_dir: Callable[[str], Path | None]) -> IAgentAvatars:
+    """El avatar de los agentes (harness-global): ``agent_dir`` es ``AgentRegistry.agent_dir``."""
+    return AgentAvatars(agent_dir)

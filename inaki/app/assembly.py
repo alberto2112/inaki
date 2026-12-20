@@ -45,6 +45,7 @@ from pathlib import Path
 from inaki.agents.dispatcher import LLMDispatcherAdapter
 from inaki.agents.scope_registry import InMemoryScopeRegistryAdapter
 from inaki.agents.wiring import (
+    build_agent_avatars,
     build_background_queue,
     build_background_task_store,
     build_background_tasks_tool,
@@ -94,6 +95,7 @@ from inaki.embedding.wiring import EmbeddingProviderFactory
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.channel_router import ChannelFallbackSettings, ChannelRouter
 from inaki.kernel.domain.outbound_kind import OutboundKind
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.identity_port import IIdentityGate, IIdentityRelabeler
@@ -423,11 +425,12 @@ def assemble(
     channels = _build_channels(registry, drafts, registries, reloader, harness.identity.identify)
 
     # 5. Ensamblar
+    avatars = build_agent_avatars(registry.agent_dir)
     for agent_id, draft in drafts.items():
         registries.agents[agent_id] = _freeze(draft)
     channels.extend(
         _build_global_channels(
-            global_config, registry, registries, harness.identity.identify, reloader
+            global_config, registry, registries, harness.identity.identify, reloader, avatars
         )
     )
     return HarnessRuntime(
@@ -447,6 +450,7 @@ def assemble(
         telegram_bots=registries.bots,
         identity=harness.identity,
         relabel_link=relabel_link,
+        avatars=avatars,
         backup=backup,
         digest_regenerators=tuple(
             build_digest_regenerator(b.cfg, memory=b.memory, digest=b.digest)
@@ -919,12 +923,14 @@ class _PerAgentChannel:
 @dataclass(frozen=True)
 class _GlobalChannel:
     """Constructor de un canal GLOBAL (un listener por proceso, config en
-    ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate, reloader)`` recibe
+    ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate, reloader, avatars)`` recibe
     el bloque del listener, SOLO los agentes regulares que declaran el canal, la
-    compuerta de identidad y el ``DaemonReloader`` del proceso; devuelve el ``IChannel`` que el daemon arranca."""
+    compuerta de identidad, el ``DaemonReloader`` del proceso y el port de avatares; devuelve el ``IChannel`` que el daemon arranca."""
 
     name: str
-    build: Callable[[Any, Mapping[str, AgentRuntime], IIdentityGate, DaemonReloader], IChannel]
+    build: Callable[
+        [Any, Mapping[str, AgentRuntime], IIdentityGate, DaemonReloader, IAgentAvatars], IChannel
+    ]
 
 
 def _wire_telegram_tools(
@@ -1179,6 +1185,7 @@ def _build_global_channels(
     registries: _Registries,
     identity_gate: IIdentityGate,
     reloader: DaemonReloader,
+    avatars: IAgentAvatars,
 ) -> list[IChannel]:
     """Un ``IChannel`` por canal global, construido UNA vez por proceso. Un canal
     que ningún agente declara no se construye; uno que no se puede construir se
@@ -1209,7 +1216,7 @@ def _build_global_channels(
             listener = global_config.listener(channel_name.name, registered.global_model)
             if listener is None:
                 listener = registered.global_model()
-            channel = channel_name.build(listener, agents, identity_gate, reloader)
+            channel = channel_name.build(listener, agents, identity_gate, reloader, avatars)
         except ValueError as exc:
             startup_event(logger, channel_name.name, status="error", reason=str(exc))
             continue

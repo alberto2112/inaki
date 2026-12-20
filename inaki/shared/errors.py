@@ -275,3 +275,22 @@ class BackupInProgressError(BackupError):
 
 class BackupCancelledError(BackupError):
     """La exportación se canceló a pedido antes de terminar; no quedó ningún ZIP."""
+
+
+class AvatarError(InakiError):
+    """Error al guardar el avatar de un agente."""
+
+
+class InvalidAvatarImageError(AvatarError):
+    """El cuerpo no es una imagen que se pueda decodificar (o es demasiado grande en píxeles)."""
+
+
+class AvatarTooLargeError(AvatarError):
+    """El cuerpo del avatar supera el límite de bytes."""
+
+    def __init__(self, size_bytes: int, limit_bytes: int) -> None:
+        super().__init__(
+            f"Avatar demasiado grande: {size_bytes} bytes > límite {limit_bytes} bytes"
+        )
+        self.size_bytes = size_bytes
+        self.limit_bytes = limit_bytes

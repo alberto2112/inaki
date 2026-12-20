@@ -6,6 +6,7 @@ Todo error sale como ``{"error": "<clase>", "detalle": "<texto>"}`` con la clase
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -25,6 +26,7 @@ from inaki.channels.gateway.auth import (
     generate_device_token,
     hash_token,
 )
+from inaki.channels.gateway.avatar_routes import register_avatar_routes
 from inaki.channels.gateway.ephemeral_attachments import EphemeralStore
 from inaki.channels.gateway.deletion import TURN_WAIT_SECONDS, DeletionService
 from inaki.channels.gateway.devices import DeviceHub
@@ -46,8 +48,13 @@ from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
 from inaki.channels.gateway.turns import TurnManager
 from inaki.kernel.domain.identity import ResolvedUser
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.identity_port import IIdentityGate
-from inaki.shared.errors import RedemptionsExhaustedError, InvalidTokenError
+from inaki.shared.errors import (
+    AgentNotFoundError,
+    InvalidTokenError,
+    RedemptionsExhaustedError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,14 +101,38 @@ def _user_json(user: ResolvedUser) -> dict[str, str]:
     return {"id": user.user_id, "nombre": user.name, "rol": user.role.value}
 
 
-def _agents_json(user: ResolvedUser, agents: Mapping[str, ReachableAgent]) -> list[dict[str, str]]:
-    """Agentes que declaran el canal Y el usuario tiene permitidos, ordenados por id."""
-    result = []
-    for agent_id in sorted(agents):
-        if not user.allows(agent_id):
-            continue
+def _avatar_versions(avatars: IAgentAvatars | None, agent_ids: list[str]) -> dict[str, str | None]:
+    """La versión del avatar de cada agente (``None`` si no hay, o sin carpeta)."""
+    versions: dict[str, str | None] = {}
+    for agent_id in agent_ids:
+        try:
+            versions[agent_id] = avatars.version(agent_id) if avatars is not None else None
+        except AgentNotFoundError:
+            versions[agent_id] = None
+    return versions
+
+
+async def _agents_json(
+    user: ResolvedUser, agents: Mapping[str, ReachableAgent], avatars: IAgentAvatars | None
+) -> list[dict[str, str | None]]:
+    """Agentes que declaran el canal Y el usuario tiene permitidos, ordenados por id.
+
+    Leer la versión del avatar es E/S síncrona de un fichero pequeño por agente: va a un
+    hilo para no frenar el loop.
+    """
+    visible = [agent_id for agent_id in sorted(agents) if user.allows(agent_id)]
+    versions = await asyncio.to_thread(_avatar_versions, avatars, visible)
+    result: list[dict[str, str | None]] = []
+    for agent_id in visible:
         cfg = agents[agent_id].agent_config
-        result.append({"id": cfg.id, "nombre": cfg.name, "descripcion": cfg.description})
+        result.append(
+            {
+                "id": cfg.id,
+                "nombre": cfg.name,
+                "descripcion": cfg.description,
+                "avatar": versions[agent_id],
+            }
+        )
     return result
 
 
@@ -126,6 +157,7 @@ def create_app(
     delete_wait: float = TURN_WAIT_SECONDS,
     trust_cf_connecting_ip: bool = True,
     reloader: Reloader | None = None,
+    avatars: IAgentAvatars | None = None,
 ) -> FastAPI:
     """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.gateway``."""
     if not agents:
@@ -270,14 +302,14 @@ def create_app(
             "token_dispositivo": device_token,
             "device_id": device_id,
             "usuario": _user_json(user),
-            "agentes": _agents_json(user, agents),
+            "agentes": await _agents_json(user, agents, avatars),
         }
 
     @app.get("/v1/me")
     async def me(auth: Authenticated = Depends(authenticated)) -> dict[str, Any]:
         return {
             "usuario": _user_json(auth.user),
-            "agentes": _agents_json(auth.user, agents),
+            "agentes": await _agents_json(auth.user, agents, avatars),
         }
 
     register_session_routes(
@@ -314,4 +346,6 @@ def create_app(
         app, authenticated=authenticated, ephemerals=ephemerals, max_upload_mb=max_upload_mb
     )
     register_device_routes(app, authenticated=authenticated, central=devices, agents=agents)
+    if avatars is not None:
+        register_avatar_routes(app, authenticated=authenticated, agents=agents, avatars=avatars)
     return app

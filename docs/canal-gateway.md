@@ -94,7 +94,10 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | Método y ruta | Cuerpo / query | Éxito | Errores propios |
 |---|---|---|---|
 | `POST /v1/pair` | `{token_registro, nombre_dispositivo}` | 200 `{token_dispositivo, device_id, usuario, agentes}` | 401 `token_invalido`, 429 `canjes_agotados` |
-| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion}]}` | |
+| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion, avatar}]}` (`avatar`: versión o `null`) | |
+| `GET /v1/agents/{agent_id}/avatar` | cabecera opcional `If-None-Match` | 200 `image/webp` (con `ETag`), 304 si la versión coincide | 404 `agente_no_encontrado` (inexistente o no permitido), 404 `avatar_no_encontrado` |
+| `PUT /v1/agents/{agent_id}/avatar` | imagen cruda (no multipart), tope 2 MB | 200 `{avatar}` (la versión nueva) | 400 `imagen_invalida`, 403 `solo_operadores`, 404 `agente_no_encontrado`, 413 `avatar_demasiado_grande` |
+| `DELETE /v1/agents/{agent_id}/avatar` | | 204 (también si no había) | 403 `solo_operadores`, 404 `agente_no_encontrado` |
 | `GET /v1/sessions` | | 200 `{sesiones: [...]}` (cada una con `trabajando`) | |
 | `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
@@ -122,6 +125,22 @@ Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permit
 extra además de `{error, detalle}` (hoy: `pendientes` en `sin_consolidar`).
 
 Notas de forma:
+
+- Avatar del agente (`<carpeta del agente>/avatar.webp`, un solo fichero por agente
+  principal). `avatar` en `/v1/me` y en el emparejado es la versión (12 hex del sha256 del
+  fichero guardado) o `null`: la app descarga de nuevo solo cuando cambia. El `GET` manda
+  `ETag: "<versión>"`, `Cache-Control: private, no-cache` (revalida siempre, sin bajar el
+  cuerpo si no cambió), `nosniff` y el mismo CSP que los ficheros. `PUT` y `DELETE` son
+  solo de operadores: se resuelve primero el agente (404 si no existe o el usuario no lo
+  tiene permitido, así un no-operador no sondea agentes) y luego el rol (403). Toda subida
+  se reencoda (EXIF, recorte cuadrado centrado, 512×512, WebP); lo que Pillow no decodifica
+  (un SVG incluido) es 400. El tope de 2 MB se corta con `Content-Length` y mientras se lee.
+  La dependencia `require_operator` (`gateway/auth.py`) es el mismo chequeo
+  (`ensure_operator`) para rutas que no necesiten el 404 previo.
+  Sin daemon también se gestiona por CLI, con la misma implementación (`IAgentAvatars`):
+  `inaki agents avatar set <agent_id> <imagen>` (imprime la versión nueva) e
+  `inaki agents avatar rm <agent_id>`; no hace falta recargar el daemon, el `GET` lee el
+  fichero en cada petición.
 
 - `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
   hay más). Los mensajes tienen la misma forma que el evento `message.created`, para que el

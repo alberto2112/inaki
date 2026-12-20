@@ -13,6 +13,7 @@ from inaki.channels.gateway.outbound import GatewayChannelOutbound
 from inaki.channels.gateway.devices import AgentRef, DeviceHub
 from inaki.channels.gateway.ports import ReachableAgent, UserDirectory
 from inaki.channels.gateway.device_tools import build_device_tools
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
 from inaki.kernel.ports.identity_port import IIdentityGate
@@ -25,15 +26,17 @@ def build_gateway_channel(
     agents: Mapping[str, ReachableAgent],
     identity_gate: IIdentityGate,
     reloader: Reloader | None = None,
+    avatars: IAgentAvatars | None = None,
 ) -> IChannel:
     """Un ``GatewayChannel`` por proceso, con SOLO los agentes que declaran el canal.
 
     ``reloader`` es el ``DaemonReloader`` del proceso: sin él, ``/reload`` lo dice.
+    ``avatars`` es el port del avatar de los agentes: sin él no se montan las rutas de avatar.
 
     Registra en cada uno la fuente de instrucciones por sesión: así todo turno de una
     sesión del gateway (también un recordatorio o un ``[bg-N]`` que vuelve a ella) las ve.
     """
-    channel = GatewayChannel(listener, agents, identity_gate, reloader=reloader)
+    channel = GatewayChannel(listener, agents, identity_gate, reloader=reloader, avatars=avatars)
     for agent in agents.values():
         agent.run_agent.register_channel_instructions(CHANNEL, channel.instructions)
     return channel

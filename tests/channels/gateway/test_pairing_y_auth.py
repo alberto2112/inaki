@@ -37,7 +37,12 @@ def test_pair_ok_returns_token_once_and_saves_only_the_hash(
     assert len(token) >= 40
     assert body["usuario"] == {"id": "marta", "nombre": "Marta", "rol": "operator"}
     assert [a["id"] for a in body["agentes"]] == ["ana", "dev"]
-    assert body["agentes"][0] == {"id": "ana", "nombre": "Ana", "descripcion": "Agente ana"}
+    assert body["agentes"][0] == {
+        "id": "ana",
+        "nombre": "Ana",
+        "descripcion": "Agente ana",
+        "avatar": None,
+    }
     # La compuerta recibió el dispositivo como puerta ("gateway", device_id).
     (_, channel, external_id, label, agent_id) = fake_identity_gate.redemptions[0]
     assert (channel, label) == ("gateway", "Pixel")

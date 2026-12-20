@@ -45,6 +45,7 @@ from pathlib import Path
 from inaki.agents.dispatcher import LLMDispatcherAdapter
 from inaki.agents.scope_registry import InMemoryScopeRegistryAdapter
 from inaki.agents.wiring import (
+    build_agent_avatars,
     build_background_queue,
     build_background_task_store,
     build_background_tasks_tool,
@@ -447,6 +448,7 @@ def assemble(
         telegram_bots=registries.bots,
         identity=harness.identity,
         relabel_link=relabel_link,
+        avatars=build_agent_avatars(registry.agent_dir),
         backup=backup,
         digest_regenerators=tuple(
             build_digest_regenerator(b.cfg, memory=b.memory, digest=b.digest)

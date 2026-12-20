@@ -28,6 +28,7 @@ from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
 from inaki.config import AgentConfig, AgentRegistry, GlobalConfig
 from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
 from inaki.kernel.domain.channel_router import ChannelRouter
+from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.llm_port import ILLMProvider
@@ -151,6 +152,8 @@ class HarnessRuntime:
     # (``IIdentityGate``) que la pasada de canales entregará a cada bot.
     identity: Identity
     relabel_link: RelabelLinkUseCase
+    # Avatar de los agentes principales (``<carpeta del agente>/avatar.webp``); lo consume el gateway.
+    avatars: IAgentAvatars
     # Las copias de seguridad del daemon (tool ``backup`` y endpoints de descarga). ``None``
     # fuera del daemon: sin las exportaciones de proceso de ``run_daemon_mode``.
     backup: BackupService | None = None

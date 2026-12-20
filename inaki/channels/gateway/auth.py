@@ -10,10 +10,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from fastapi import Depends
+
+from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.store import Device, SqliteDevices
-from inaki.kernel.domain.identity import ResolvedUser
+from inaki.kernel.domain.identity import ResolvedUser, UserRole
 from inaki.kernel.ports.identity_port import IIdentityGate
 
 CHANNEL = "gateway"
@@ -73,3 +77,36 @@ class Authenticator:
             raise UnauthenticatedError("El dispositivo ya no está vinculado a un usuario.")
         await self._store.touch(device.device_id)
         return Authenticated(device=device, user=user)
+
+
+def ensure_operator(user: ResolvedUser) -> None:
+    """Una sola implementación de "solo operadores": 403 si ``user`` no lo es.
+
+    En ``/v1`` el dispositivo es personal (privado) y ``authenticated`` ya rechaza al
+    vínculo roto o al usuario revocado (``resolver`` devuelve ``None``), así que operador
+    = ``role == operator``. Una ruta que primero debe contestar 404 (para no filtrar qué
+    recursos existen) llama a esto tras resolver el recurso; las demás usan
+    :func:`make_require_operator`.
+    """
+    if user.role is not UserRole.OPERATOR:
+        raise ErrorApi(
+            403,
+            "solo_operadores",
+            "Esta acción está reservada a los usuarios operadores.",
+        )
+
+
+def make_require_operator(
+    authenticated: Callable[..., Awaitable[Authenticated]],
+) -> Callable[..., Awaitable[ResolvedUser]]:
+    """La dependencia FastAPI ``require_operator``: autentica y exige operador.
+
+    Devuelve el usuario resuelto. Úsese como ``Depends(require_operator)`` en rutas que no
+    necesitan un 404 previo sobre el recurso.
+    """
+
+    async def require_operator(auth: Authenticated = Depends(authenticated)) -> ResolvedUser:
+        ensure_operator(auth.user)
+        return auth.user
+
+    return require_operator

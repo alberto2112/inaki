@@ -33,7 +33,7 @@ _INLINE = ("image/", "audio/", "video/")
 _NEVER_INLINE = frozenset({"image/svg+xml"})
 """Imágenes que pueden llevar script (un SVG con ``onload``): siempre como adjunto."""
 
-_HEADERS = {
+SAFE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     # Si algo igual se abre en un WebView, que no pueda ejecutar ni cargar nada.
     "Content-Security-Policy": "sandbox; default-src 'none'",
@@ -68,7 +68,7 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
 
 
 _THUMB_HEADERS = {
-    **_HEADERS,
+    **SAFE_HEADERS,
     # Un ``file_id`` nunca cambia de contenido: la miniatura tampoco. ``private``: es del dueño.
     "Cache-Control": "private, max-age=31536000, immutable",
 }
@@ -156,7 +156,7 @@ def register_file_routes(
             media_type=file.mime,
             filename=file.name,
             content_disposition_type="inline" if _inline(file.mime) else "attachment",
-            headers=_HEADERS,
+            headers=SAFE_HEADERS,
         )
 
     @app.get("/v1/files/{file_id}/thumb")

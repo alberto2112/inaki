@@ -17,6 +17,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from inaki.kernel.ports.agent_avatar_port import AvatarImage
 from inaki.shared.errors import AgentNotFoundError, AvatarTooLargeError, InvalidAvatarImageError
 
 logger = logging.getLogger(__name__)
@@ -37,21 +38,26 @@ class AgentAvatars:
     def __init__(self, agent_dir: Callable[[str], Path | None]) -> None:
         self._agent_dir = agent_dir
 
+    @property
+    def max_bytes(self) -> int:
+        return MAX_AVATAR_BYTES
+
     def _file(self, agent_id: str) -> Path:
         folder = self._agent_dir(agent_id)
         if folder is None:
             raise AgentNotFoundError(f"Agente '{agent_id}' no encontrado")
         return folder / AVATAR_FILENAME
 
-    def get(self, agent_id: str) -> bytes | None:
+    def get(self, agent_id: str) -> AvatarImage | None:
         try:
-            return self._file(agent_id).read_bytes()
+            data = self._file(agent_id).read_bytes()
         except FileNotFoundError:
             return None
+        return AvatarImage(data=data, version=_version_of(data))
 
     def version(self, agent_id: str) -> str | None:
-        data = self.get(agent_id)
-        return None if data is None else _version_of(data)
+        image = self.get(agent_id)
+        return None if image is None else image.version
 
     def set(self, agent_id: str, data: bytes) -> str:
         target = self._file(agent_id)

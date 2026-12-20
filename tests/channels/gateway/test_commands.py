@@ -188,6 +188,17 @@ async def test_operator_help_lists_all_seven(env: Env) -> None:
         assert name in reply
 
 
+@pytest.mark.parametrize("guest", [False, True])
+async def test_help_is_markdown_with_one_bullet_per_command(env: Env, guest: bool) -> None:
+    _, reply = await _send(env, "/help", guest=guest)
+    assert reply.startswith("**")
+    commands = [line for line in reply.splitlines() if "/" in line and not line.startswith("**")]
+    assert commands
+    for line in commands:
+        assert line.startswith("- `/"), line
+        assert "` — " in line, line
+
+
 async def test_operator_model_reads_provider_and_model(env: Env, tools: FakeTools) -> None:
     _, reply = await _send(env, "/model")
     assert reply == "llm.provider: actual\nllm.model: actual"

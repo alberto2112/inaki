@@ -53,29 +53,38 @@ _OPERATOR_ONLY = frozenset({"scheduler", "backup", "reload"})
 COMMANDS = frozenset({"help", *_SHORTCUTS, *_OPERATOR_ONLY})
 """Los nombres que el gateway intercepta; cualquier otro ``/xxx`` va al LLM."""
 
-_HELP_CONFIG = (
-    "/model [[provider] modelo] — Ver o cambiar el modelo del LLM; con provider "
-    "cambia los dos juntos (en caliente, sin persistir)\n"
-    "/effort [nivel|off] — Ver o cambiar el reasoning effort (en caliente, sin persistir)\n"
-    "/temperature [valor] — Ver o cambiar la temperatura (en caliente, sin persistir)\n"
-)
+# Markdown: la app pinta negritas, listas y `código`; una línea por comando, corta, se lee en el móvil.
 _HELP_GUEST = (
-    "/model — Ver el modelo del LLM\n"
-    "/effort — Ver el reasoning effort\n"
-    "/temperature — Ver la temperatura\n"
-    "/help — Este mensaje"
+    "**Modelo**\n"
+    "- `/model` — Ver el modelo del LLM\n"
+    "- `/effort` — Ver el reasoning effort\n"
+    "- `/temperature` — Ver la temperatura\n"
+    "\n"
+    "**Ayuda**\n"
+    "- `/help` — Este mensaje"
 )
 _HELP_OPERATOR = (
-    _HELP_CONFIG + "/scheduler list — Listar tareas programadas\n"
-    "/scheduler show <id> — Detalle de una tarea\n"
-    "/scheduler enable <id> — Habilitar una tarea\n"
-    "/scheduler disable <id> — Deshabilitar una tarea\n"
-    "/scheduler run <id> — Disparar una tarea AHORA (no toca su agenda)\n"
-    "/backup export [agentes=todos|a,b] [subagentes] [extensiones] [datos] [config] "
-    "[workspace] — Copia de agentes (por defecto, este), entregada aquí\n"
-    "/backup send <id> — Recibir aquí una copia ya hecha\n"
-    "/reload — Reiniciar el daemon (cierra y vuelve a levantar todos los canales)\n"
-    "/help — Este mensaje"
+    "**Modelo** _(en caliente, sin persistir)_\n"
+    "- `/model [[provider] modelo]` — Ver o cambiar el modelo; con provider, los dos\n"
+    "- `/effort [nivel|off]` — Ver o cambiar el reasoning effort\n"
+    "- `/temperature [valor]` — Ver o cambiar la temperatura\n"
+    "\n"
+    "**Tareas programadas**\n"
+    "- `/scheduler list` — Listarlas\n"
+    "- `/scheduler show <id>` — Detalle de una\n"
+    "- `/scheduler enable <id>` — Habilitarla\n"
+    "- `/scheduler disable <id>` — Deshabilitarla\n"
+    "- `/scheduler run <id>` — Dispararla ahora (no toca su agenda)\n"
+    "\n"
+    "**Copias de seguridad**\n"
+    "- `/backup export` — Copia de este agente, entregada aquí\n"
+    "- `/backup send <id>` — Recibir aquí una copia ya hecha\n"
+    "  Opciones de export: `agentes=todos|a,b` `subagentes` `extensiones` `datos` "
+    "`config` `workspace`\n"
+    "\n"
+    "**Sistema**\n"
+    "- `/reload` — Reiniciar el daemon (cierra y levanta todos los canales)\n"
+    "- `/help` — Este mensaje"
 )
 _SCHEDULER_USAGE = (
     "Uso:\n"

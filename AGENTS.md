@@ -46,24 +46,30 @@ inaki/
   agents/         ← Delegation (`delegate` tool, background queue), scope dispatcher,
                     scope registry, ephemeral child + wiring.py
   perception/     ← Photos, faces, scene description, transcription (channel-independent) + wiring.py
+  identity/       ← Harness-global tier: users, roles, registration tokens, channel links,
+                    the `users` tool + wiring.py
+  backup/         ← Export planner, ZIP writer, jobs, the `backup` tool + wiring.py
   channels/       ← One package per channel, each implementing IChannel + IChannelOutbound:
     telegram/     ← bot (composed collaborators), outbound (the transport EDGE), broadcast, files, config
     rest/         ← Admin API (FastAPI) + the config web UI page
-    cli/          ← Interactive chat runner
+    gateway/      ← The `/v1` API for client apps (Android): pairing, sessions, SSE, files,
+                    the operator slash panel
+    cli/          ← Interactive chat runner (an HTTP client of the daemon)
   app/            ← Composition root: assembly.py (five explicit passes → immutable
                     AgentRuntime/HarnessRuntime), settings.py (config → Settings VOs),
                     bootstrap, runner, reloader, extensions registration
   cli/            ← Entry points, one module per command (init, service, chat, daemon,
-                    admin, tool, send, scheduler, knowledge) + `_common`
+                    admin, tool, send, scheduler, knowledge, users, gateway, backup,
+                    config_web) + `_common` and `client` (the daemon HTTP client)
 ```
 
 **Dependency direction**: `composition root (inaki/app, inaki/cli) → modules → kernel`. Never reversed.
 
 The law between packages is `[tool.importlinter]` in `pyproject.toml`, verified by
-`lint-imports` (15 contracts). In words:
+`lint-imports` (19 contracts). In words:
 
 - `kernel` knows only `shared` (plus the third-party allowlist `pydantic`, `croniter`, `numpy`,
-  guarded as a ratchet by `tests/kernel/test_kernel_third_parties.py` — `DEUDA_*` lists stay empty).
+  guarded as a ratchet by `tests/kernel/test_kernel_third_parties.py` — `KERNEL_THIRD_PARTY_DEBT` stays empty).
 - `shared` and `extensions` know nobody in the project.
 - Every feature module knows the kernel and `shared`; `memory`, `knowledge`, `skills` and `tools`
   may also know `embedding`. `memory`/`knowledge`/`skills` are independent of each other.
@@ -130,16 +136,21 @@ Add a provider by dropping a module in the right package with `PROVIDER_NAME = "
 
 ## Memory & History
 
-SQLite databases under `~/.inaki/data/` (paths are `RuntimePath`, anchored to the instance home):
+SQLite databases under `app.data_dir` (`~/.inaki/data/` by default; paths are `RuntimePath`, anchored to the instance home):
 
 - `inaki.db` — long-term memory with `sqlite-vec` embeddings
 - `history.db` — chat history + `agent_state` + face metadata side-table
 - `scheduler.db` — scheduled tasks and run logs
 - `faces.db` — face embeddings FLOAT[512] (created on first use)
 - `embedding_cache.db` — embedding cache
+- `identity.db` — users, roles, registration tokens and channel links
+- `gateway.db` — the Android app: devices, sessions, stored files
+- `background_tasks.db` — background delegations
+- `telegram_files.db` — files received over Telegram
 
 Consolidation extracts memories from chat history via LLM, embeds them, stores them in the
-vector DB, then writes a markdown digest per `(channel, chat_id)` scope.
+vector DB, then writes a markdown digest per agent and identity
+(`agents/main/<id>/people/<slug>/digest.md`, paths from `inaki/kernel/domain/entity_paths.py`).
 
 ## Agent Delegation
 

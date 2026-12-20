@@ -8,9 +8,9 @@ This document covers the two agent extension mechanisms: **tools** (functions in
 
 | Aspect | Tools | Skills |
 |--------|-------|--------|
-| Location | `inaki/tools/builtin/` (núcleo) o `ext/<x>/` (extensiones); las de un módulo, con su módulo (`inaki/memory/tools/`, `inaki/knowledge/tools/`, `inaki/channels/telegram/tools/`) | `ext/<x>/*.yaml` |
+| Location | `inaki/tools/builtin/` (núcleo) o `ext/<x>/` (extensiones); las de un módulo, con su módulo (`inaki/memory/tools/`, `inaki/knowledge/tools/`, `inaki/channels/telegram/tools/`) | `ext/<x>/` (YAML referenciado desde el `SKILLS` del `manifest.py`) |
 | Base interface | `ITool` + `IToolExecutor` | `ISkillRepository` |
-| Registration | The owning module's `wiring.py` builds it; the composition root registers it | Automatic via glob `*.yaml` |
+| Registration | The owning module's `wiring.py` builds it; the composition root registers it | Declared in the `SKILLS` list of the extension's `manifest.py` (`inaki/extensions/loader.py`) |
 | Invocable by the LLM | Yes (function calling) | No (text only in the prompt) |
 | Semantic routing | Yes (cosine similarity) | Yes (cosine similarity) |
 | Configuration | Hardcoded in the class | `config/global.yaml` |
@@ -41,6 +41,7 @@ class ToolResult(BaseModel):
     output: str
     success: bool
     error: str | None = None
+    retryable: bool = True
 ```
 
 ### Privileged tools (`requires_operator`)
@@ -173,8 +174,10 @@ A builtin tool is built by the `wiring.py` of the module that owns it and regist
 def build_builtin_tools(cfg, *, workspace, config_store) -> list[ITool]:
     return [
         WebSearchTool(config_store=config_store),
-        EchoTool(),
-        ...
+        ReadFileTool(workspace=workspace, containment=containment),
+        WriteFileTool(workspace=workspace, containment=containment),
+        PatchFileTool(workspace=workspace, containment=containment),
+        EditFileTool(workspace=workspace, containment=containment),
     ]
 ```
 
@@ -194,7 +197,7 @@ tools:
 
 #### `routing_keywords` — improving cross-lingual retrieval
 
-The text the registry embeds is **not** just `description`. It is `description` **concatenated with `routing_keywords`** (`tool_registry.py::_ensure_embeddings`). The distinction matters:
+The text the registry embeds is **not** just `description`. It is `description` **concatenated with `routing_keywords`** (`inaki/tools/registry.py::_ensure_embeddings`). The distinction matters:
 
 - **`description`** → sent to the LLM in the function-calling schema. Written in **English** for optimal LLM comprehension.
 - **`routing_keywords`** → **never** reaches the LLM. Concatenated with `description` **only** to build the embedding used for cosine matching.
@@ -214,7 +217,7 @@ class WebSearchTool(ITool):
 
 Conventions:
 
-- **Default is `""`** → tools that don't define it embed only their `description` (100% backward-compatible). Use this for tools the LLM selects by **reasoning** (filesystem tools, `delegate`, `create_tool`).
+- **Default is `""`** → tools that don't define it embed only their `description` (100% backward-compatible). Use this for tools the LLM selects by **reasoning** (filesystem tools, `delegate`).
 - **Define it** for tools users invoke with **natural language** (`scheduler`, `web_search`, `memory`, `knowledge_search`).
 - The embedding **cache hash includes both fields** — changing `description` OR `routing_keywords` invalidates the cache and recomputes the embedding.
 
@@ -259,7 +262,7 @@ Same mechanism as tools: when there are more skills than `skills.semantic_routin
 ```yaml
 # config/global.yaml
 skills:
-  semantic_routing_min_skills: 5
+  semantic_routing_min_skills: 10
   semantic_routing_top_k: 3
 ```
 

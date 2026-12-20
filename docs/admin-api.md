@@ -4,9 +4,10 @@ Referencia de los endpoints que expone el admin server en
 `http://{admin.host}:{admin.port}/`. Los campos de config (`admin.host`,
 `admin.port`, `admin.auth_key`) están en [`config-reference.md`](config-reference.md).
 
-Todos los endpoints salvo `/health` exigen la cabecera `X-Admin-Key`. Esta es la
-**única** superficie HTTP del daemon — el ruteo es por `agent_id`, no hay un
-servidor REST por agente.
+Todos los endpoints salvo `/health` exigen la cabecera `X-Admin-Key`. Todo `/admin`
+vive en este servidor — el ruteo es por `agent_id`, no hay un servidor REST por agente.
+El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admin`
+(ver [`canal-gateway.md`](canal-gateway.md)).
 
 ## Endpoints
 

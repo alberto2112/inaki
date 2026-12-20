@@ -32,6 +32,6 @@ workspace:
 > Si el LLM puede llamar a `shell_exec`, puede operar sobre cualquier path del
 > sistema.
 
-Si `workspace.path` no está definido en la config del agente, se usa el
-directorio de trabajo del proceso al arrancar. Para evitar ambigüedades en
-producción (systemd), especificá siempre un path absoluto.
+Si `workspace.path` no está definido en la config del agente, el default es
+`~/inaki-workspace`. Para evitar ambigüedades en producción (systemd),
+especificá siempre un path absoluto.

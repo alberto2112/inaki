@@ -8,9 +8,9 @@ Pipeline for processing photos sent via Telegram: face detection, matching again
 Telegram photo
      │
      ▼
-_handle_photo_message (TelegramBot)
+handle_photo (inaki/channels/telegram/media.py)
      │  album branch (media_group_id → debounce + @album turn, no face/scene)
-     │  auth check
+     │  identity gate (self._gate.admit)
      │
      ▼
 extract_photo_payload → bytes JPEG (highest resolution)
@@ -61,25 +61,36 @@ The two DBs are independent: deleting `faces.db` removes only the face registry;
 ```sql
 CREATE TABLE schema_meta (
     key   TEXT PRIMARY KEY,
-    value TEXT
+    value TEXT NOT NULL
 );
 -- key = 'embedding_dim', value = '512'
 
 CREATE TABLE persons (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL,
-    alias       TEXT,
-    notes       TEXT,
-    categoria   VARCHAR,   -- NULL=normal, 'ignorada'=permanent skip
-    created_at  DATETIME,
-    updated_at  DATETIME
+    id               TEXT    PRIMARY KEY,
+    nombre           TEXT,
+    apellido         TEXT,
+    fecha_nacimiento TEXT,
+    relacion         TEXT,
+    notes            TEXT,
+    categoria        TEXT    DEFAULT NULL,   -- NULL=normal, 'ignorada'=permanent skip
+    embeddings_count INTEGER NOT NULL DEFAULT 0,
+    created_at       TEXT    NOT NULL,
+    updated_at       TEXT    NOT NULL
 );
+CREATE INDEX idx_persons_categoria ON persons(categoria);
 
-CREATE VIRTUAL TABLE face_embeddings USING vec0(
-    id          INTEGER PRIMARY KEY,
-    person_id   INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
-    embedding   FLOAT[512],
-    created_at  TEXT
+CREATE TABLE person_embeddings (
+    id                TEXT    PRIMARY KEY,
+    person_id         TEXT    NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    source_history_id INTEGER,
+    source_face_ref   TEXT,
+    created_at        TEXT    NOT NULL
+);
+CREATE INDEX idx_pemb_person ON person_embeddings(person_id);
+
+CREATE VIRTUAL TABLE person_embeddings_vec USING vec0(
+    embedding_id TEXT PRIMARY KEY,
+    embedding    FLOAT[512]   -- the dimension comes from the configured model
 );
 ```
 
@@ -87,13 +98,18 @@ CREATE VIRTUAL TABLE face_embeddings USING vec0(
 
 ```sql
 CREATE TABLE message_face_metadata (
-    id          INTEGER PRIMARY KEY,
-    history_id  INTEGER NOT NULL REFERENCES history(id) ON DELETE CASCADE,
-    data        TEXT NOT NULL   -- JSON: list[FaceRecord]
+    history_id      INTEGER PRIMARY KEY,   -- no FK to history; upsert by history_id
+    agent_id        TEXT    NOT NULL,
+    channel         TEXT    NOT NULL DEFAULT '',
+    chat_id         TEXT    NOT NULL DEFAULT '',
+    faces_json      TEXT    NOT NULL,      -- JSON: serialized FaceMatch list
+    embeddings_blob BLOB    NOT NULL,
+    created_at      TEXT    NOT NULL
 );
+CREATE INDEX idx_mfm_thread ON message_face_metadata(agent_id, channel, chat_id, history_id DESC);
 ```
 
-`data` serializes the list of `FaceRecord` with `face_ref`, `person_id`, `match_score`, `bbox`.
+`faces_json` serializes the face matches of the message (each with its `face_ref`, match and candidates); the embeddings go in `embeddings_blob`.
 
 **face_ref format**: `"{history_id}#{face_idx}"` — globally unique key to refer to a specific face in a message. Tools receive it as an argument for subsequent enrollment operations.
 
@@ -142,7 +158,7 @@ All tools are registered on the agent when `photos.enabled=true`.
 |------|-------------|
 | `register_face` | Registers a new face as a person (face_ref → person_id) |
 | `add_photo_to_person` | Adds a photo embedding to an existing person |
-| `update_person_metadata` | Updates a person's name/alias/notes |
+| `update_person_metadata` | Updates a person's first and last name, birth date, relationship and notes |
 | `list_known_persons` | Lists all persons in the registry |
 | `forget_person` | Deletes a person and all their embeddings |
 | `skip_face` | Marks a face to be permanently ignored |

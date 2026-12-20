@@ -96,11 +96,11 @@ get_schemas_relevant(query_vec, top_k, min_score)
                 │
                 ├── for each tool not yet embedded:
                 │       │
-                │       ├── md5(tool.description.encode()) → content_hash
+                │       ├── md5(description + "\n\n" + routing_keywords) → content_hash
                 │       │
                 │       ├── cache.get(content_hash, provider, dimension)
                 │       │       ├── HIT  → embedding from cache
-                │       │       └── MISS → embedder.embed_passage(description)
+                │       │       └── MISS → embedder.embed_passage(description + routing_keywords)
                 │       │                       └── cache.put(content_hash, ...)
                 │       │
                 │       └── _embeddings[tool.name] = embedding
@@ -112,7 +112,7 @@ filter score < min_score (if min_score > 0.0)
 top_k names → schemas for those tools
 ```
 
-**Key difference from skills**: a tool's hash is computed over `tool.description` (string), not over file bytes. If the description doesn't change between restarts, the embedding is reused from cache.
+**Key difference from skills**: a tool's hash is computed over the embedded text, `description + "\n\n" + routing_keywords` (just `description` if it has no keywords; `inaki/tools/registry.py`), not over file bytes. If neither changes between restarts, the embedding is reused from cache.
 
 ---
 

@@ -18,10 +18,10 @@ resumen operativo; este documento es la fuente de verdad cuando hay que decidir
 Inaki is a multi-agent AI assistant following **strict hexagonal architecture**:
 
 - **`inaki/kernel/`** — El kernel. El turno (`run_agent`, tool loop), the ports it consumes, entities, value objects and domain services. **NEVER imports a feature module or the composition root**. Allowed imports: stdlib, `inaki/shared`, and the third-party allowlist `pydantic` + `croniter` + `numpy` (numpy: 512-float face embeddings on Pi 5 — pure Python would be unviable).
-- **módulos de `inaki/`** — Un paquete por feature (`llm`, `embedding`, `tools`, `skills`, `memory`, `knowledge`, `scheduler`, `agents`, `perception`, `extensions`, `config`, `observability`) y un paquete por canal bajo `inaki/channels/`. Implementan los ports que el kernel declara. **NUNCA importan el composition root** ni otro módulo salvo lo que su contrato de `import-linter` permite — si un módulo "necesita" el container o el schema, declara un Protocol/Settings VO de lo que usa y el composition root se lo inyecta.
+- **módulos de `inaki/`** — Un paquete por feature (`llm`, `embedding`, `tools`, `skills`, `memory`, `knowledge`, `scheduler`, `agents`, `perception`, `extensions`, `config`, `observability`, `identity`, `backup`) y un paquete por canal bajo `inaki/channels/`. Implementan los ports que el kernel declara. **NUNCA importan el composition root** ni otro módulo salvo lo que su contrato de `import-linter` permite — si un módulo "necesita" el container o el schema, declara un Protocol/Settings VO de lo que usa y el composition root se lo inyecta.
 - **`wiring.py` de cada módulo** — La factory que compone los adapters del módulo desde la config (`inaki/llm/wiring.py`, `inaki/embedding/wiring.py`, `inaki/perception/wiring.py`): el ÚNICO fichero de un módulo con permiso para importar `inaki.config`, declarado como excepción en su contrato.
 - **`inaki/app/assembly.py`** — El composition root: `assemble()` llama al `wiring.py` de cada módulo en cinco pasadas explícitas y entrega runtimes tipados e inmutables (`inaki/app/runtime.py`: `AgentRuntime`, `HarnessRuntime`). No instancia adapters: eso lo hace cada módulo; este fichero decide cuándo y con qué se inyectan into use cases.
-- **`inaki/`** — **Composition root** (entry points). `inaki/cli/` tiene un módulo por comando (`chat`, `daemon`, `admin`, `tool`, `send`, `scheduler`, `knowledge`) con los helpers en `_common`; `inaki/app/` tiene el bootstrap, el runner del daemon y el reloader. Está FUERA de la regla hexagonal: un composition root importando a todos es legítimo — es su trabajo ensamblar. Los entry points NUEVOS van a `inaki/cli/`; los canales (Telegram, REST admin, CLI interactivo) son paquetes bajo `inaki/channels/`.
+- **`inaki/`** — **Composition root** (entry points). `inaki/cli/` tiene un módulo por comando (`init`, `chat`, `daemon`, `admin`, `tool`, `send`, `scheduler`, `knowledge`, `config_web`, `service`, `users`, `backup`, `gateway`) con los helpers en `_common` y el cliente HTTP del daemon en `client`; `inaki/app/` tiene el bootstrap, el runner del daemon y el reloader. Está FUERA de la regla hexagonal: un composition root importando a todos es legítimo — es su trabajo ensamblar. Los entry points NUEVOS van a `inaki/cli/`; los canales (Telegram, REST admin, CLI interactivo) son paquetes bajo `inaki/channels/`.
 - **`ext/`** — User extensions auto-discovered via `manifest.py`: shared (`app.ext_dirs`) and private to a main agent (`agents/main/<id>/ext/`).
 
 Dependency direction: `composition root (inaki/app, inaki/cli) → módulos → kernel`. Never reversed.
@@ -30,18 +30,22 @@ Enforced by two tools. `lint-imports` (`[tool.importlinter]` in `pyproject.toml`
 ## La ley, contrato por contrato
 
 `[tool.importlinter]` en `pyproject.toml` es la fuente de verdad; `lint-imports` la
-verifica. Los quince contratos, en palabras:
+verifica. Los diecinueve contratos, en palabras:
 
 | Quién | Puede conocer | Verificado por |
 |---|---|---|
-| `inaki/kernel` | solo `inaki/shared` (+ terceros `pydantic`, `croniter`, `numpy`) | contrato `forbidden` + `tests/kernel/test_kernel_third_parties.py` (ratchet, `DEUDA_*` vacía) |
+| `inaki/kernel` | solo `inaki/shared` (+ terceros `pydantic`, `croniter`, `numpy`) | contrato `forbidden` + `tests/kernel/test_kernel_third_parties.py` (ratchet, `KERNEL_THIRD_PARTY_DEBT` vacía) |
 | `inaki/shared`, `inaki/extensions` | nadie del proyecto | `forbidden` |
 | `inaki/observability`, `inaki/config` | el kernel (ports) y `shared` | `forbidden` |
 | `inaki/llm`, `inaki/perception`, `inaki/embedding`, `inaki/scheduler`, `inaki/agents` | el kernel y `shared` | `forbidden` |
 | `inaki/memory`, `inaki/knowledge`, `inaki/skills`, `inaki/tools` | el kernel, `shared` y `embedding` | `forbidden` |
 | `memory` / `knowledge` / `skills` entre sí | nada | `independence` |
-| `inaki/channels/*` | todo salvo `inaki/app` e `inaki/cli` | `forbidden` |
-| `telegram` / `rest` / `cli` entre sí | nada | `independence` |
+| `inaki/identity` (salvo su `wiring`) | el kernel y `shared` | `forbidden` |
+| `inaki/identity/wiring` | el kernel, `shared` y `config` | `forbidden` |
+| `inaki/backup` (núcleo) | solo `shared` | `forbidden` |
+| `inaki/backup/tools` y `inaki/backup/wiring` | el kernel, `shared` y (el wiring) `config` | `forbidden` |
+| `inaki/channels/*` | todo salvo `inaki/app`, `inaki/cli`, `inaki/identity` e `inaki/backup` | `forbidden` |
+| `telegram` / `rest` / `cli` / `gateway` entre sí | nada | `independence` |
 | `inaki/app`, `inaki/cli` | todos (ensamblar es su trabajo) | fuera de la ley |
 
 La ÚNICA excepción, por diseño: el `wiring.py` de un módulo es su factory y puede conocer
@@ -73,11 +77,13 @@ input al pipeline.
 disponibles". Eso es una explosión N×M (N canales × M capacidades) y multiplica los
 composition-roots paralelos. Si te encontrás replicando un comando de CLI dentro de
 un canal, parás: la capacidad va a un use case + tool, y el canal solo dispara turnos.
-El CLI offline (`inaki/`) puede construir el use case directo para bootstrap sin daemon
-— eso es legítimo (es un composition root), no una pasarela en un canal.
+`inaki/cli/` es el entry point del CLI y es un composition root: puede construir el use case
+directo para comandos que no necesitan daemon (`users`, `backup`, `config show`, `init`) —
+eso es legítimo, no una pasarela en un canal. `chat` y `consolidate`, en cambio, hablan con el
+daemon por HTTP (`inaki/cli/chat.py`, `inaki/cli/admin.py`).
 
 **Excepción CERRADA — los slash commands de Telegram** (`commands.py`: `/stop`, `/clear`,
-`/consolidate`, `/reconcile`, `/scheduler`, `/ratelimit`, `/reload`, `/chatid`, `/model`,
+`/start`, `/new`, `/help`, `/consolidate`, `/reconcile`, `/scheduler`, `/ratelimit`, `/reload`, `/chatid`, `/model`,
 `/effort`, `/temperature`). NO son
 la vía de acceso a capacidades: son el **panel de control del OPERADOR** — autorizado por
 usuario vinculado y rol (`IIdentityGate`), deterministas, sin pasar por el LLM. Existen para cuando el LLM está

@@ -21,7 +21,6 @@ Pydantic y vive en [`config-reference.md`](config-reference.md).
 | Acotar a qué paths llegan las file tools | [`workspace-containment.md`](workspace-containment.md) |
 | Transcripción de voz en Telegram | [`transcripcion.md`](transcripcion.md) |
 | Endpoints HTTP del daemon | [`admin-api.md`](admin-api.md) |
-| Editar la config a mano vs. por TUI | [`setup-tui-smoke.md`](setup-tui-smoke.md) |
 | Broadcast entre Pis | [`broadcast-smoke.md`](broadcast-smoke.md) |
 | Fuentes de conocimiento (RAG) | [`knowledge.md`](knowledge.md) |
 | Consolidación y reconciliación de memoria | [`flujo_ejecucion.md`](flujo_ejecucion.md) |

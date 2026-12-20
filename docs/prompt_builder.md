@@ -4,12 +4,12 @@
 
 The prompt the LLM receives on each turn **is not static**. It is built dynamically at runtime by combining:
 
-1. The agent's base system prompt (defined in its YAML)
-2. Relevant memories retrieved via vector search
+1. The agent's base system prompt (the body of its `SOUL.md`)
+2. The memory digest of the interlocutor (a file consolidated per agent and entity; memory search is only the `memory` tool)
 3. Relevant skills selected via semantic routing
 4. The schemas of selected tools (filtered or not by semantic routing)
 
-The conversation history is sent as a separate message list from the system prompt, **truncated to the configured maximum** and **normalized** (see [Group normalization on load](#group-normalization-on-load-_drop_orphan_tool_messages)) before being sent to the LLM.
+The conversation history is sent as a separate message list from the system prompt, **truncated to the configured maximum** and **normalized** (see [Group normalization on load](#group-normalization-on-load-normalize_protocol_groups)) before being sent to the LLM.
 
 ---
 
@@ -28,8 +28,9 @@ RunAgentUseCase.execute(user_input)
 ├── 2. _embedder.embed_query(user_input)
 │       → query_vec: list[float]
 │
-├── 3. _memory.search(query_vec, top_k)
-│       → list[MemoryEntry]  ← relevant memories (cosine sim in SQLite)
+├── 3. _read_digest(key)
+│       → digest_text: str  ← memory digest of the interlocutor (file in the
+│         agent's entity folder; '' if there is none yet)
 │
 ├── 4. _skills.list_all() → all_skills
 │   ├── If len(all_skills) > cfg.skills.semantic_routing_min_skills:
@@ -64,7 +65,7 @@ RunAgentUseCase.execute(user_input)
 `chat_history.max_messages` controls how many messages are injected into the prompt. Truncation is applied directly in the SQL query (`LIMIT`).
 
 ```
-max_messages = 21  →  SELECT ... ORDER BY id DESC LIMIT 21
+max_messages = 21  →  (example value) SELECT ... ORDER BY id DESC LIMIT 21
                       → last 21 messages from the scope (agent_id, channel, chat_id)
 
 max_messages = 0   →  no truncation, full history for the scope
@@ -75,7 +76,7 @@ Configurable in `global.yaml`:
 ```yaml
 chat_history:
   db_filename: "history.db"   # relative to app.data_dir
-  max_messages: 21  # 0 = no limit
+  max_messages: 21  # example; schema default 0 = no limit
 ```
 
 ---
@@ -89,10 +90,8 @@ The prompt is built by concatenating sections. Only sections with content are in
 ```
 [base_prompt]
 
-## What you remember about the user:         ← only if there are memories
-- <memory 1>
-- <memory 2>
-- ...
+<memory_digest>                             ← only if the digest file has content
+                                            (it brings its own header)
 
 ## Available skills:                          ← only if there are skills
 - **<name>**: <description>
@@ -122,7 +121,7 @@ Before the prompt is assembled, `RunAgentUseCase` expands `@include(<file>)` dir
 
 **Where it runs — and where it does NOT.** Inclusion is applied **only** to two trusted, operator-authored texts:
 
-1. The agent's **base system prompt** (from its YAML).
+1. The agent's **base system prompt** (from its `SOUL.md`).
 2. The **per-entity context**: the agent's `channels/<channel>.md` and the interlocutor's `people/<slug>/hot.md` or `groups/<channel>/<chat_id>/hot.md` (see `inaki/kernel/run_agent.py::_read_user_context` and [`contexto-por-entidad.md`](contexto-por-entidad.md)).
 
 It is deliberately **never** applied to the memory digest, retrieved knowledge (RAG), skill blocks, or `extra_sections`. If it were, an `@include(~/.inaki/config/global.yaml)` planted inside a RAG document or a consolidated memory would exfiltrate that file — credentials included — straight into the prompt — a prompt-injection-to-arbitrary-file-read vector. Keeping inclusion on operator-authored text only closes that hole.
@@ -179,7 +178,7 @@ After concatenating all sections (base prompt, user context, memory digest, skil
 
 - **Telegram private chats** — populated from `update.message.from_user`.
 - **Telegram groups, immediate paths** (voice, photo, mention/reply targeting the bot) — populated from the triggering message's `from_user`.
-- **Telegram groups, autonomous flush** (text plain or buffered mentions) — populated from the *most recent human author* of the buffered batch. The bot snapshots `from_user` on every group message arrival (`self._last_group_sender[chat_id]`) and the flush reads that snapshot. If the buffer triggers without any prior human message (rare; only when a broadcast is the sole trigger), sender stays `None`.
+- **Telegram groups, autonomous flush** (text plain or buffered mentions) — populated from the *most recent human author* of the buffered batch. The bot snapshots the sender of every message that triggers a turn (`GroupFlow.last_sender[chat_id]`, in `inaki/channels/telegram/group_flow.py`) and the flush reads that snapshot. If the buffer triggers without any prior human message (rare; only when a broadcast is the sole trigger), sender stays `None`.
 - **CLI / REST admin chat** — `{{CHANNEL.USERNAME}}` carries `channels.cli.user` when it is set; the other sender fields stay `None`.
 
 The sender identity also remains embedded in group message content via `format_group_message` (e.g., `"@juan_dev (Juan Pérez) said: hola"` — handle first, sanitized display name in parentheses; see `format_sender`), independent of the variable resolution above. That embedded form lets the LLM disambiguate authorship turn-by-turn even when the canonical `{{CHANNEL.SENDER}}` resolves to "the most recent" author.
@@ -188,7 +187,7 @@ Any variable whose value is `None` is left as-is in the prompt (same criterion a
 
 **Any other `{{SOMETHING}}`** that doesn't match the table above **is left as-is** in the prompt (there is no generic template engine).
 
-Valid examples in the agent's YAML:
+Valid examples in the agent's `SOUL.md`:
 
 ```text
 Hoy es {{WEEKDAY[ES]}} {{DATE}} ({{TIME}}). Tu workspace es {{WORKSPACE}}.
@@ -207,7 +206,7 @@ The final call to `llm.complete()` receives three pieces:
 | Parameter | Content | Source |
 |-----------|---------|--------|
 | `messages` | Truncated history + current user message | `SQLiteHistoryStore` → `load(limit=max_messages)` → `+ user_msg` |
-| `system_prompt` | Base + memories + skills | `AgentContext.build_system_prompt()` |
+| `system_prompt` | Base + user context + memory digest + skills | `AgentContext.build_system_prompt()` |
 | `tools` | JSON schemas of selected tools | `ToolRegistry.get_schemas[_relevant]()` |
 
 ---
@@ -217,7 +216,7 @@ The final call to `llm.complete()` receives three pieces:
 > This is NOT RAG — it is dynamic selection of capabilities (available skills/tools). Real RAG (external knowledge retrieval) is configured under `knowledge:`.
 
 ```
-len(all skills) > skills.semantic_routing_min_skills (default: 5)
+len(all skills) > skills.semantic_routing_min_skills (default: 10)
 │
 ├── YES → retrieve(query_vec, top_k=semantic_routing_top_k)
 │         Cosine similarity between query_vec and pre-indexed embeddings of each skill
@@ -228,7 +227,7 @@ len(all skills) > skills.semantic_routing_min_skills (default: 5)
 
 ```yaml
 skills:
-  semantic_routing_min_skills: 5
+  semantic_routing_min_skills: 10
   semantic_routing_top_k: 3
 ```
 
@@ -259,7 +258,7 @@ tools:
 
 | Embedding | When Computed | Who Computes It | Purpose |
 |-----------|---------------|-----------------|---------|
-| `embed_query(user_input)` | Each turn | `RunAgentUseCase` | Search for relevant memories, skills, and tools |
+| `embed_query(user_input)` | Each turn | `RunAgentUseCase` | Select relevant skills and tools (and knowledge prefetch) |
 | `embed_passage(skill description)` | On startup (lazy) | `YamlSkillRepository` | Skill index |
 | `embed_passage(tool.description)` | Before the first tool semantic routing (lazy) | `ToolRegistry` | Tool index |
 | `embed_passage(fact.content)` | During consolidation | `ConsolidateMemoryUseCase` | Save long-term memory |
@@ -302,12 +301,12 @@ in `__SKIP__` (`skip_marker is None` — i.e. every conversational turn) persist
 (autonomous group flush, scheduler, bg-results) accumulates and persists in a
 batch after the loop, because whether to persist at all depends on the outcome.
 
-### Group normalization on load (`_drop_orphan_tool_messages`)
+### Group normalization on load (`normalize_protocol_groups`)
 
 Both OpenAI and Anthropic reject (HTTP 400) a request where an `assistant` message
 with `tool_calls` is not followed, contiguously, by a `tool` result for **every**
 `tool_call_id`. The window (`max_messages`) and concurrent writers routinely break
-that invariant on disk, so `SQLiteHistoryStore.load()` normalizes every window
+that invariant on disk, so `SQLiteHistoryStore.load()` normalizes every window (`normalize_protocol_groups`, `inaki/kernel/domain/protocol_history.py`)
 before it reaches the prompt:
 
 | Situation on disk | What load() does |
@@ -339,9 +338,9 @@ inaki inspect "ejecuta los tests" --agent dev
 /inspect busca el precio del dolar
 ```
 
-The `inspect` command runs the complete pipeline (embedding → memory search → semantic routing → truncation → prompt construction → tool selection) **without calling the LLM or persisting anything**, and prints:
+The `inspect` command runs the complete pipeline (embedding → memory digest → semantic routing → truncation → prompt construction → tool selection) **without calling the LLM or persisting anything**, and prints:
 
-- Retrieved memories
+- The memory digest that would enter the prompt
 - Selected skills (with indication of whether skill semantic routing is active)
 - Tools sent to the LLM (with indication of whether tool semantic routing is active)
 - Complete final system prompt

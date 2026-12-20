@@ -47,8 +47,8 @@ Sin credenciales la tool igual se registra; el LLM recibe un error
 `CONFIGURATION REQUIRED` que le indica preguntarle al usuario y llamar a
 `configure` — esa es la UX conversacional del protocolo.
 
-Consumidores actuales: `web_search` (builtin), `exchange_calendar`/`exchange_mail`,
-`fal_music`, `replicate_music` (ext).
+Consumidor builtin actual: `web_search`. Las extensiones de `ext/` también
+pueden declarar `config_namespace` y usar el mismo store.
 
 > **NUNCA** crees un YAML de config propio por tool: el store compartido por
 > namespace ya existe. → `tool-config-protocol` en [`migraciones.md`](migraciones.md)

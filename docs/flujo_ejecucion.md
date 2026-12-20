@@ -58,105 +58,91 @@ exhausted or the LLM stops calling tools.
 
 ### CLI Mode (`inaki [chat] [--agent id]`)
 
+`inaki chat` does NOT assemble the process: it is an HTTP client of the running daemon
+(`inaki/cli/chat.py`, `inaki/channels/cli/runner.py`).
+
 ```
-inaki (cli.py → app)
+inaki (inaki/cli/chat.py)
 │
-├── _resolve_dirs() → ensure_user_config(config_dir, agents_dir)
-│   └── idempotent bootstrap: creates agents/{main,sub}/ and the initial global.yaml (600)
+├── _common.resolve_dirs() → config_dir
 │
-├── _bootstrap(config_dir, agents_dir)
-│   ├── load_global_config(config_dir)
-│   │   ├── _load_yaml_safe("~/.inaki/config/global.yaml")  — credentials included
-│   │   └── return GlobalConfig, global_raw
-│   │
-│   ├── setup_logging(log_level)
-│   │
-│   └── AgentRegistry(agents_dir, global_raw)
-│       ├── scan "~/.inaki/agents/main/*/" and "~/.inaki/agents/sub/*/" — the folder name is the id;
-│       │   an id in both, or a leftover agents/*.yaml / agents/sub-agents/, aborts with ConfigError
-│       ├── For each agent:
-│       │   ├── load_agent_config(id, agents_dir, global_raw)
-│       │   │   ├── leer_delta_de_agente: SOUL.md (frontmatter + body = system_prompt)
-│       │   │   │   + optional config.yaml
-│       │   │   ├── _deep_merge(global_raw, agent_raw)
-│       │   │   └── return resolved AgentConfig (2 layers merged)
-│       │   └── registry[id] = AgentConfig
-│       └── log "N agent(s) loaded"
+├── _common.build_daemon_client(config_dir, remote_url, remote_key)
+│   ├── load_global_config(config_dir) inside config_boundary  — only parses YAML
+│   └── DaemonClient(admin_base_url, auth_key, chat_timeout)
+│       (local daemon from admin.host/admin.port, or --remote-url/--remote-key)
 │
-├── ensamblar(global_config, registry) → HarnessRuntime      [inaki/app/assembly.py]
-│   ├── 0. shared state: tool config store, scope registry (ONE for all agents), tracer, reloader
-│   ├── 1. per agent → _Borrador: llm, embedding + cache, memory, history, skills, tools
-│   │       (each module's wiring.py builds its own), knowledge, extensions, voice,
-│   │       RunAgentUseCase, RunAgentOneShotUseCase, memory jobs
-│   ├── 2. harness: ChannelRouter, LLMDispatcherAdapter (ONE, lock-per-scope),
-│   │       BackgroundDelegationQueue, ConsolidateAllAgents, SchedulerBundle,
-│   │       photos singletons, telegram file repo
-│   ├── 3. cross-wire, with every agent built: delegate (ephemeral child resolved
-│   │       against the CALLER), scheduler tool, photos, telegram tools + broadcast,
-│   │       memory sub-agents
-│   ├── 4. channels: TelegramBot + TelegramChannel per agent with a token
-│   └── 5. freeze: AgentRuntime per agent, HarnessRuntime
+├── _common.require_daemon(client)
+│   └── client.health() fails → "El daemon no está corriendo…" and exit 1
 │
-└── cli_runner.run(global_config, registry, agent_id)
-    └── asyncio.run(run_cli(app, agent_id))
+├── agent_id = --agent or global_config.app.default_agent
+│
+└── run_chat(client, agent_id)
+    └── run_cli(client, agent_id)      [inaki/channels/cli/runner.py]
+        ├── session_id = uuid4() (in memory, one per process)
+        └── loop: input → slash commands (/exit, /history, /clear, …) or a turn
+            sent to the daemon with that session_id
 ```
+
+`--task` (with optional `--channel`/`--chat-id`) uses `run_task` instead of `run_chat`:
+a one-shot turn through the daemon, result to stdout, no history persisted.
 
 ### Daemon Mode (`inaki daemon`)
 
 ```
-inaki daemon
+inaki daemon (inaki/cli/daemon.py)
 │
-├── _bootstrap(config_dir, agents_dir)      [same as CLI]
+├── bootstrap(config_dir, agents_dir)       [inaki/app/bootstrap.py]
+│   ├── load_global_config + setup_logging (DEBUG with --debug / app.debug)
+│   └── AgentRegistry(agents_dir, global_raw); no agents → exit EXIT_CONFIG
 │
-├── ensamblar(global_config, registry) → HarnessRuntime   [same as CLI]
-│
-└── asyncio.run(run_daemon(harness, registry))
-    │
-    ├── harness.startup()
-    │   ├── reconciliar_builtins(...)   [see section below; scheduler/wiring.py]
-    │   └── scheduler_service.start()
-    │       ├── repo.ensure_schema()
-    │       ├── _handle_missed_on_startup()
-    │       └── create_task(_loop())  ← scheduler main loop
-    │
-    ├── Register SIGTERM/SIGINT → shutdown_event.set()
-    │
-    ├── Admin server (única superficie HTTP, ruteo por agent_id):
-    │   └── asyncio.create_task(_run_admin_server(harness, admin_cfg))
-    │       └── uvicorn.Server(create_admin_app(harness, auth_key, config_web), host, port).serve()
-    │
-    ├── _start_channels(harness): for each IChannel in harness.channels → await canal.start()
-    │   └── TelegramChannel.start(): broadcast bind → Application.initialize/start →
-    │       comandos, bot_username, trigger de broadcast, aviso "online" → start_polling
-    │       (un canal que falla al arrancar se reporta y no tumba a los demás)
-    │
-    ├── asyncio.wait([*tasks, shutdown_task, reload_task], FIRST_COMPLETED)
-    │
-    └── On shutdown or reload: _stop_channels → harness.shutdown() → cancel tasks → gather → log
-        (reload: bootstrap_fn() re-reads config and ensamblar() again, then repeats)
+└── run_daemon_mode(config_dir, agents_dir, global_config, registry)
+    ├── RuntimeOverrides() (process state, survives reloads) + backup jobs
+    ├── assemble(global_config, registry, ...) → HarnessRuntime   [inaki/app/assembly.py]
+    └── asyncio.run(run_daemon(bootstrap_fn, initial=(harness, registry), on_startup=...))
+        │                                    [inaki/app/runner.py]
+        ├── Register SIGTERM/SIGINT → shutdown_event.set()
+        │
+        ├── per iteration:
+        │   ├── harness.startup()                [HarnessRuntime, inaki/app/runtime.py]
+        │   │   ├── identity: retry pending relabels, warn if no active operator
+        │   │   ├── ERROR per agent whose channels.cli.user is not a registered user
+        │   │   ├── regenerate missing entity digests
+        │   │   ├── if scheduler.enabled: reconcile builtins + scheduler.service.start()
+        │   │   └── background_queue.start()
+        │   │
+        │   ├── _start_channels(harness): for each IChannel → await channel.start()
+        │   │   (a channel that fails to start is reported and does not take down the rest)
+        │   ├── on_startup hook (post_startup_warnings + background_warnings);
+        │   │   a failing hook is logged and never stops the daemon
+        │   └── _build_channel_tasks: admin server (uvicorn, create_admin_app) and the
+        │       channels' long-running tasks
+        │
+        ├── asyncio.wait([*tasks, shutdown_task, reload_task], FIRST_COMPLETED)
+        │
+        └── On shutdown or reload: _stop_channels → harness.shutdown() → cancel tasks → gather
+            (reload: bootstrap_fn() re-reads config and assemble() runs again, then repeats;
+             a failed re-bootstrap exits with 1 so systemd restarts from disk)
 ```
 
 ### One-shot Consolidation Mode (`inaki consolidate [--agent id]`)
 
+Also a daemon client (`inaki/cli/admin.py`): consolidation runs INSIDE the daemon, which
+owns the databases and the assembled agents. Without a running daemon the command fails.
+
 ```
 inaki consolidate
 │
-├── _bootstrap(config_dir, agents_dir)
-├── ensamblar(global_config, registry)     ← does NOT start scheduler or channels
+├── _common.build_daemon_client(...) + _common.require_daemon(client)
 │
-└── _run_consolidate(global_config, registry, agent)
+└── client.consolidate(agent)  → daemon admin API → prints the JSON result
     │
     ├── With --agent X:
-    │   ├── runtime = harness.get_agent("X")
-    │   ├── await runtime.consolidate_memory.execute()
-    │   │   └── consolidates only X (ignores memories.consolidation.enabled)
-    │   └── print(f"X: {result}")
+    │   └── consolidates only X (ignores memories.consolidation.enabled)
     │
     └── Without --agent:
-        └── await harness.consolidate_all.execute()
+        └── harness.consolidate_all.execute()
             ├── iterates enabled_agents
-            ├── for each: await uc.execute() + asyncio.sleep(delay_seconds)
-            └── print(summary with ✓/✗ per agent)
+            └── for each: uc.execute() + asyncio.sleep(delay_seconds)
 ```
 
 ---
@@ -174,7 +160,7 @@ LLMProviderFactory.create(agent_cfg)
 │   │   ├── importlib.import_module(...)
 │   │   ├── read PROVIDER_NAME from the module
 │   │   └── find class inheriting BaseLLMProvider → registry[PROVIDER_NAME] = class
-│   └── log "available providers: [openrouter, ollama, openai, groq]"
+│   └── log "providers disponibles: [anthropic, custom, deepseek, groq, ollama, openai, openrouter]"
 │
 └── return registry[cfg.llm.provider](cfg.llm)
     # E.g.: registry["openrouter"](llm_config) → OpenRouterProvider instance
@@ -186,30 +172,34 @@ Same mechanism for `EmbeddingProviderFactory` pointing to `inaki/embedding/`.
 
 ## Assembly (`inaki/app/assembly.py`)
 
-`ensamblar(global_config, registry, config_dir)` is the composition root: it decides
+`assemble(global_config, registry, config_dir, overrides, backup_jobs)` is the composition root: it decides
 the ORDER and hands each module what it needs from another. It does not know how
 anything is built — that lives in each module's `wiring.py` (`memory`, `knowledge`,
-`tools`, `config`, `perception`, `scheduler`, `agents`, `channels/telegram`) — it knows
+`tools`, `config`, `perception`, `scheduler`, `agents`, `channels/telegram`, `channels/gateway`) — it knows
 when and with what. Five explicit passes:
 
 ```
 0. shared state     tool config store, scope registry, tracer, reloader,
                     late-binding registries (agents, bots, outbounds)
-1. per agent        _construir_agente(cfg) → _Borrador (private, mutable draft)
+1. per agent        _build_agent(cfg) → _Draft (private, mutable draft)
                     embedding + cache, llm, memory repo, history, skills, ToolRegistry,
                     builtin tools (knowledge, memory, files/web, config),
                     extensions (tools + skills + knowledge sources),
-                    voice (resolver_transcripcion: the CHANNEL decides), RunAgentUseCase,
+                    voice (resolve_transcription: the CHANNEL decides), RunAgentUseCase,
                     RunAgentOneShotUseCase, ConversationHistory (record/get/clear without
                     a turn), memory jobs (consolidate / reconcile)
 2. harness          ChannelRouter, LLMDispatcherAdapter, BackgroundDelegationQueue,
                     ConsolidateAllAgents, SchedulerBundle, photos singletons,
-                    telegram file repo
+                    telegram file repo, identity (ONE identity.db, harness-global)
 3. cross-wire       _wire_delegation, _wire_scheduler, _wire_broadcast, _wire_photos,
-                    _wire_telegram_tools, _wire_memory_sub_agents — register tools on the
-                    draft's objects; the runtime never sees the mutation
+                    the per-channel tools (_PER_AGENT_CHANNELS: _wire_telegram_tools,
+                    _wire_gateway), _wire_send_file, _wire_memory_sub_agents and
+                    _wire_identity (`users` tool and relabeler per agent) — register tools
+                    on the draft's objects; the runtime never sees the mutation
 4. channels         TelegramBot + TelegramChannel per agent with a token
-5. freeze           AgentRuntime per agent, HarnessRuntime — immutable dataclasses
+5. freeze           AgentRuntime per agent (_freeze), then the global channels
+                    (_GLOBAL_CHANNELS: the gateway, built once after the agents are
+                    frozen), then HarnessRuntime — immutable dataclasses
 ```
 
 Late binding: the router, the dispatcher and the Telegram tools must resolve an
@@ -274,13 +264,25 @@ la conserva y rehidrata; un restart con el tramo 2 en `queued`/`running` la deja
 CREATE TABLE history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id   TEXT    NOT NULL,
-    role       TEXT    NOT NULL,       -- "user" | "assistant"
-    content    TEXT    NOT NULL,
-    created_at TEXT    NOT NULL,       -- ISO8601 UTC: "2026-04-09T15:30:00+00:00"
-    archived   INTEGER NOT NULL DEFAULT 0,  -- LEGACY, always 0 (see note)
-    infused    INTEGER NOT NULL DEFAULT 0   -- 0=pending extraction, 1=already processed
+    role         TEXT    NOT NULL,     -- "user" | "assistant" | "tool"
+    content      TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL,     -- ISO8601 UTC: "2026-04-09T15:30:00+00:00"
+    infused      INTEGER NOT NULL DEFAULT 0,  -- 0=pending extraction, 1=already processed
+    channel      TEXT    NOT NULL DEFAULT '',
+    chat_id      TEXT    NOT NULL DEFAULT '',
+    tool_calls   TEXT,                 -- NULL except in the tool-call trace
+    tool_call_id TEXT,
+    full_ref     TEXT,                 -- full output of a truncated tool result
+    full_content TEXT,
+    origin       TEXT                  -- NULL = written by the person (see MessageOrigin)
 );
 ```
+
+Indexes: `idx_history_agent_channel (agent_id, channel, chat_id, id)`,
+`idx_history_uninfused (agent_id, infused)`, `idx_history_channel_chat (channel, chat_id)`
+and the partial `idx_history_full_ref (agent_id, full_ref) WHERE full_ref IS NOT NULL`.
+The same file holds `agent_state` (sticky conversational state per agent/channel/chat) and
+`conversation_identity` (identity of a conversation, once per conversation).
 
 `user` and `assistant` rows are always persisted. `tool` rows (the assistant+tool_calls
 ↔ tool result trace) are persisted only when `chat_history.persist_tool_calls` is on — see
@@ -288,15 +290,8 @@ CREATE TABLE history (
 (those that can never end in `__SKIP__`) the trace is written **incrementally**, message by
 message as it is produced, so a daemon crash mid-turn does not lose work already narrated;
 skip-capable turns (autonomous groups, scheduler, bg-results) keep the post-loop batch. The
-schema also carries `channel`, `chat_id`, `tool_calls`, and `tool_call_id` columns not shown
-in the simplified DDL above.
-
-**Note on `archived`:** this column is legacy. In previous versions it was
-used for a soft-delete (archive → clear). The new flow uses `trim` (pure DELETE
-with `NOT IN (SELECT ... LIMIT N)`), so no query in
-`SQLiteHistoryStore` reads or writes `archived` — it always stays at 0. The
-column is kept in `CREATE TABLE IF NOT EXISTS` for compatibility with
-existing DBs.
+`full_ref`/`full_content` keep the COMPLETE output of a tool result that was persisted
+truncated; they live and die with the row, so `trim`/`clear` purge them with no extra task.
 
 **Note on `infused`:** gate against reprocessing. A message with
 `infused=0` is pending extraction by `ConsolidateMemoryUseCase`;
@@ -308,24 +303,23 @@ consolidation.
 
 **Trim (after successful consolidation):**
 ```sql
+-- cut = id of the keep_last-th most recent CONVERSATIONAL message of each scope
+-- (role user/assistant, tool_calls IS NULL), partitioned by (channel, chat_id)
 DELETE FROM history
 WHERE agent_id = ?
-  AND id NOT IN (
-    SELECT id FROM history
-    WHERE agent_id = ?
-    ORDER BY id DESC
-    LIMIT ?
-  );
+  AND id < (SELECT cut FROM cuts c WHERE c.channel = history.channel AND c.chat_id = history.chat_id);
 ```
-Preserves the last N messages for the agent (N = resolved `memories.consolidation.keep_last_messages`,
+Counts conversational messages, NOT rows: the tool-call trace never spends the budget (a scope with
+less conversation than the budget has no cut and nothing is deleted). Preserves the last N conversational messages per scope (N = resolved `memories.consolidation.keep_last_messages`,
 with sentinel `0 → 84`). Transactional: only runs after successful
 extraction + persistence.
 
 **Clear (slash `/clear` and `ConsolidateAllAgentsUseCase` — NOT used by trim):**
 ```sql
 DELETE FROM history WHERE agent_id = ?;
+DELETE FROM agent_state WHERE agent_id = ?;
 ```
-Full wipe for the agent.
+Full wipe for the agent (history + its conversational state); with `channel`/`chat_id` it is scoped.
 
 ---
 

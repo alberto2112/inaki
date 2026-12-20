@@ -24,6 +24,7 @@ The scheduler is a background task execution engine that runs continuously withi
 - **Agent dispatching** with custom prompts and tools at defined schedules
 - **Message sending** to channels (Telegram, etc.) on a programmed basis
 - **Shell command execution** with timeout and environment control
+- **HTTP webhooks** against external URLs, with configurable method, headers, body and success codes
 - **Memory consolidation** for all enabled agents periodically
 - **Memory reconciliation** — per-agent nightly task that resolves contradictions and redundancies in long-term memory
 - **Flexible scheduling**: cron expressions for recurring tasks, ISO datetime for one-shot tasks
@@ -55,7 +56,7 @@ The scheduler is a background task execution engine that runs continuously withi
 │  SchedulerDispatchPorts:                                │
 │    ChannelRouter → IChannelOutbound del agente dueño    │
 │    LLMDispatcherAdapter  →  AgentRuntime.run_agent      │
-│    ConsolidationAdapter  →  ConsolidateAllAgentsUC      │
+│    ConsolidationDispatchAdapter → ConsolidateAllAgentsUC  │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -210,6 +211,7 @@ else:
 | `shell_exec` | `ShellExecAdapter` (port `IShellExecutor`): subprocess with command/working_dir/env_vars/timeout → stdout; RuntimeError if exit code != 0. On timeout the process is **killed** (no orphans). |
 | `consolidate_memory` | `consolidator.consolidate_all()` → str result |
 | `reconcile_memory` | `reconciler.reconcile(agent_id)` → str result. Runs `ReconcileMemoryUseCase` for the specified agent. |
+| `webhook` | `http_caller.call(payload)` (port `IHttpCaller`, adapter `HttpCallerAdapter`): HTTP request with `method`/`url`/`headers`/`body`/`timeout` → response body as text. `RuntimeError` on timeout, connection failure, or a status not in `success_codes`. |
 
 ### 3.4 Finalization (`_finalize_task()`)
 
@@ -320,7 +322,7 @@ inaki scheduler show <ID> [--json]
 |--------|-------------|
 | `--json` | Full JSON output (model dump) |
 
-Without `--json` it shows YAML with all fields: id, name, description, task_kind, trigger_type, trigger_payload, schedule, enabled, status, retry_count, executions_remaining, log_enabled, created_at, last_run, next_run.
+Without `--json` it shows YAML with all fields: id, name, description, task_kind, trigger_type, trigger_payload, schedule, enabled, status, created_by, retry_count, executions_remaining, log_enabled, created_at, last_run, next_run.
 
 ---
 
@@ -547,6 +549,36 @@ class ShellExecPayload(BaseModel):
 
 ---
 
+### `webhook`
+
+Performs an HTTP request. Succeeds if the response status is in `success_codes`; otherwise (or on timeout / connection error) the execution fails.
+
+```python
+class WebhookPayload(BaseModel):
+    type: Literal["webhook"] = "webhook"
+    url: str
+    method: str = "POST"
+    headers: dict[str, str] = {}
+    body: str | None = None          # Raw request body
+    timeout: int = 30                # Seconds
+    success_codes: list[int] = [200, 201, 202, 204]
+```
+
+**Example**:
+```json
+{
+  "type": "webhook",
+  "url": "https://example.com/hook",
+  "method": "POST",
+  "headers": {"Content-Type": "application/json"},
+  "body": "{\"ping\": true}"
+}
+```
+
+The response body is stored as the execution `output`.
+
+---
+
 ### `consolidate_memory`
 
 Runs memory consolidation for all enabled agents. Requires no parameters.
@@ -636,6 +668,7 @@ class ScheduledTask(BaseModel):
     enabled: bool = True                     # False = skipped by the loop
     executions_remaining: int | None = None  # RECURRENT only: None=∞, N=countdown
     status: TaskStatus = PENDING
+    created_by: str = ""                     # agent_id that created the task; "" = CLI/unknown origin
     retry_count: int = 0                     # Retry counter for the current attempt
     log_enabled: bool = True                 # If True, saves TaskLog per execution
     created_at: datetime                     # UTC
@@ -677,6 +710,7 @@ class TaskLog(BaseModel):
     status: str                      # "success" | "failed" | "missed"
     output: str | None = None        # captured stdout (truncated to output_truncation_size)
     error: str | None = None         # Exception message if failed
+    metadata: dict | None = None     # JSON in the DB; e.g. {original_target, resolved_target} for channel_send
 ```
 
 ---
@@ -690,7 +724,7 @@ Global configuration file: `~/.inaki/config/global.yaml`
 ```yaml
 scheduler:
   enabled: true                    # Enable/disable the scheduler on startup
-  db_filename: "data/scheduler.db" # SQLite file relative to ~/.inaki/ (or absolute)
+  db_filename: "scheduler.db"      # SQLite file relative to app.data_dir (or absolute)
   max_retries: 3                   # Maximum retries per failed task
   retry_backoff_seconds: 10.0      # Linear wait between retries (1x, 2x, 3x...)
   max_tasks_per_agent: 20          # Active (pending/running) tasks an agent may own
@@ -795,7 +829,7 @@ File: [inaki/shared/errors.py](../inaki/shared/errors.py)
 
 ## 11. SQLite schema
 
-Database: `~/.inaki/data/scheduler.db` (or the path configured in `scheduler.db_filename`)
+Database: `<app.data_dir>/scheduler.db` (`~/.inaki/data/scheduler.db` by default; or the path configured in `scheduler.db_filename`)
 
 ### `scheduled_tasks` table
 
@@ -815,7 +849,8 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
     retry_count           INTEGER NOT NULL DEFAULT 0,
     log_enabled           INTEGER NOT NULL DEFAULT 1,
     created_at            TEXT NOT NULL,           -- ISO string UTC
-    last_run              TEXT                     -- ISO string UTC or NULL
+    last_run              TEXT,                    -- ISO string UTC or NULL
+    created_by            TEXT DEFAULT ''          -- agent_id that created the task
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_due
@@ -832,7 +867,8 @@ CREATE TABLE IF NOT EXISTS task_logs (
     finished_at TEXT,              -- ISO string UTC or NULL
     status      TEXT NOT NULL,     -- "success" | "failed" | "missed"
     output      TEXT,              -- captured stdout (truncated)
-    error       TEXT               -- exception message if failed
+    error       TEXT,              -- exception message if failed
+    metadata    TEXT               -- JSON (e.g. original_target/resolved_target) or NULL
 );
 ```
 
@@ -846,7 +882,7 @@ CREATE TABLE IF NOT EXISTS task_logs (
 
 | Component | File | Class/Function |
 |-----------|------|----------------|
-| CLI | [inaki/cli/scheduler.py](../inaki/cli/scheduler.py) | `scheduler_app` (Typer), commands: `list_cmd`, `show_cmd`, `edit_cmd`, `enable_cmd`, `disable_cmd`, `rm_cmd` |
+| CLI | [inaki/cli/scheduler.py](../inaki/cli/scheduler.py) | `scheduler_app` (Typer), commands: `list_cmd`, `show_cmd`, `edit_cmd`, `enable_cmd`, `disable_cmd`, `rm_cmd`, `run_cmd` |
 | Use Case | [inaki/scheduler/use_cases/schedule_task.py](../inaki/scheduler/use_cases/schedule_task.py) | `ScheduleTaskUseCase` |
 | Service | [inaki/scheduler/service.py](../inaki/scheduler/service.py) | `SchedulerService` (también `IManualTaskRunner`) |
 | Reconciler | [inaki/scheduler/reconciler.py](../inaki/scheduler/reconciler.py) | `SchedulerReconciler` (builtins contra la config) |
@@ -880,7 +916,7 @@ CLI ──► ScheduleTaskUseCase ──► ISchedulerRepository
         SchedulerDispatchPorts
          ├── ChannelRouter          → IChannelOutbound (Telegram, file, null)
          ├── LLMDispatcherAdapter   → AgentRuntime.run_agent
-         └── ConsolidationAdapter  → ConsolidateAllAgentsUseCase
+         └── ConsolidationDispatchAdapter → ConsolidateAllAgentsUseCase
 ```
 
 ### Wiring (`inaki/scheduler/wiring.py`)
@@ -901,6 +937,6 @@ bundle = build_scheduler(global_cfg, dispatch=dispatch)
 tools.register(build_scheduler_tool(use_case=bundle.use_case, runner=bundle.service, ...))
 
 # Lifecycle (HarnessRuntime):
-await startup():  reconciliar_builtins(bundle, ...) + bundle.service.start()
+await startup():  reconcile_builtins(bundle, ...) + bundle.service.start()
 await shutdown(): bundle.service.stop()
 ```

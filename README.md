@@ -17,6 +17,9 @@ Personal AI assistant designed to run as a systemd service on a **Raspberry Pi 5
 - **Knowledge sources** — RAG over local documents (Markdown, PDF) with configurable chunking
 - **Multi-Pi broadcast** — multiple Inaki instances on the same LAN can collaborate in a shared Telegram group via HMAC-signed TCP
 - **Extensions** — drop a `manifest.py` in `~/.inaki/ext/` and the tools/skills are auto-discovered
+- **Users and roles** — one identity per person across channels (`inaki users`), with operator and guest roles and a one-time registration token to link Telegram or pair the Android app
+- **Backups** — export the instance, or some agents, to a ZIP from the CLI, the admin web page, the `backup` tool or the Android app; credentials only travel encrypted with a password you choose
+- **Config in the browser** — the effective config, with the layer each value comes from, editable per layer (`inaki config web`, or `/admin/config/ui` on the daemon)
 
 ---
 
@@ -29,14 +32,16 @@ inaki/
   shared/       ← Domain primitives shared by every module (Message, attachments, errors)
   observability/← Logging, debug mode, turn traces
   config/       ← Schema (one section per area), 2-layer YAML loader, merge engine
-  channels/     ← One package per channel: telegram (bot, outbound, broadcast, files), rest (admin API), cli (chat)
+  channels/     ← One package per channel: telegram (bot, outbound, broadcast, files), gateway (the `/v1` API for client apps), rest (admin API), cli (chat)
   cli/          ← Entry points (one module per command)
-  app/          ← Bootstrap, daemon runner, reloader
+  app/          ← Assembly (the five passes), runtimes, bootstrap, daemon runner, reloader
   llm/          ← LLM providers (OpenAI-compatible family, Anthropic, Ollama, Responses)
   tools/        ← ToolRegistry with semantic routing, builtin tools, tool-config store
   extensions/   ← Discovery of user extensions (`<home>/ext/*/manifest.py`)
   scheduler/    ← Scheduled tasks: domain, ports, service, SQLite repo, the `scheduler` tool (one object per operation)
   agents/       ← Delegation (`delegate` tool, background queue), per-scope dispatcher, scope registry
+  identity/     ← Users, roles, registration tokens and channel links (harness-global)
+  backup/       ← Export planner, ZIP writer, jobs and the `backup` tool
   embedding/ memory/ knowledge/ skills/ perception/ ← Feature modules (each with its adapters, use cases and tools)
   kernel/       ← The turn: RunAgentUseCase, tool loop, the ports it consumes, the channel contract
 ```
@@ -118,19 +123,28 @@ All user data lives in **`~/.inaki/`** (never inside the repo). On first run, th
 ├── agents/
 │   ├── main/
 │   │   └── general/             # One folder per agent; the folder name is the agent id
+│   │       │                    #   also people/, groups/ and channels/: what it knows per person or chat
+│   │       │                    #   (hot memory, digests, instructions — docs/contexto-por-entidad.md)
 │   │       ├── SOUL.md          # System prompt (+ optional name/description frontmatter)
 │   │       ├── config.yaml      # Optional overrides + its tokens — mode 600, never commit
 │   │       └── ext/             # Optional extensions private to this agent
 │   └── sub/                     # Sub-agents (same shape; no ext/)
-├── data/
+├── data/                        # app.data_dir
 │   ├── inaki.db                 # Long-term memory (SQLite + sqlite-vec)
 │   ├── history.db               # Conversation history
-│   └── faces.db                 # Face recognition DB (created on first photo)
+│   ├── identity.db              # Users, roles, tokens and channel links
+│   ├── scheduler.db             # Scheduled tasks
+│   ├── gateway.db               # Android app: devices, sessions, files
+│   ├── background_tasks.db      # Background delegations
+│   ├── telegram_files.db        # Files received over Telegram
+│   ├── faces.db                 # Face recognition DB (created on first photo)
+│   └── embedding_cache.db       # Embedding cache
 ├── models/
 │   └── e5-small/                # ONNX embedding model
 │       ├── model.onnx
 │       └── tokenizer.json
-└── mem/                         # Markdown memory digests (per scope)
+├── backups/                     # Export ZIPs made by the daemon (deleted after backup.retention_days)
+└── ext/                         # User extensions (app.ext_dirs)
 ```
 
 ### Config merging
@@ -206,6 +220,11 @@ inaki users list                 # Users; also: token, show, links, unlink, role
 inaki config show --origin       # Effective config with the layer each value comes from
 inaki config web                 # Same view, editable per layer, in the browser (no daemon needed; loopback, no auth)
 inaki config web --host 0.0.0.0  # Reachable from the LAN: requires admin.auth_key (same key as the admin API)
+inaki backup inspect             # What can be exported: sizes, rows per agent, dependencies
+inaki backup export              # The whole instance to a ZIP (or --agent X…); see docs/backup.md
+inaki tool <name> '{...}'        # Run any tool on the daemon, exactly as the LLM would
+inaki send telegram:<chat_id> --text "hi"  # Send a message through a channel (also --photo, --file…)
+inaki gateway fingerprint        # The gateway TLS certificate fingerprint, to check a pairing
 ```
 
 ### Remote mode
@@ -264,7 +283,7 @@ The listener never mounts `/admin` and is meant to sit behind a tunnel (e.g. Clo
 
 ### REST API
 
-All HTTP surface lives on the admin server (single port, routed by `agent_id`, auth via `X-Admin-Key`):
+Everything under `/admin` lives on the admin server (single port, routed by `agent_id`, auth via `X-Admin-Key`); the gateway serves `/v1` on its own listener (see above):
 
 `POST /admin/chat/turn` — send a message and get a response.  
 `GET /admin/agents` — registered agent ids · `GET /admin/agent/info` — agent metadata.  
@@ -272,7 +291,7 @@ All HTTP surface lives on the admin server (single port, routed by `agent_id`, a
 
 ### Multi-Pi broadcast
 
-Multiple Inaki instances on the same LAN can share a Telegram group conversation via a HMAC-signed TCP side-channel (the Bot API does not deliver messages from other bots). One instance acts as the server (`broadcast.port`), others as clients (`broadcast.remote`). See [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md).
+Multiple Inaki instances on the same LAN can share a Telegram group conversation via a HMAC-signed TCP side-channel (the Bot API does not deliver messages from other bots). One instance acts as the server (`broadcast.server`), the others as clients (`broadcast.client`). See [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md).
 
 ---
 
@@ -292,7 +311,7 @@ To keep an extension private to one agent, put it in `~/.inaki/agents/main/<id>/
 
 ### Tool Config Protocol
 
-Tools that need user-configured credentials (API keys, passwords, etc.) can opt into the Tool Config Protocol by declaring a `config_namespace` class attribute. The container automatically injects a `config_store: IToolConfigStore` so the tool can persist and retrieve its settings conversationally:
+Tools that need user-configured credentials (API keys, passwords, etc.) can opt into the Tool Config Protocol by declaring a `config_namespace` class attribute. The tools module's wiring injects a `config_store: IToolConfigStore` so the tool can persist and retrieve its settings conversationally:
 
 ```python
 class MyTool(ITool):
@@ -325,7 +344,7 @@ inaki service uninstall
 
 `--print` only shows the rendered unit. `--link-cli` additionally symlinks the CLI to `/usr/local/bin/inaki`. That is opt-in on purpose: `/usr/local/bin` is in systemd's minimal `PATH`, so the link makes the whole harness (`inaki scheduler`, `inaki knowledge`, `inaki tool`, …) reachable from the agent's `shell_exec` tool. Prefer capabilities as tools; `shell_exec` reaching for the CLI is usually a smell. Your login shell already finds `inaki` through pipx's `~/.local/bin` (or the venv), no link needed.
 
-Running a second, isolated instance: install the unit under another name with its own home (`inaki --home /srv/inaki-b service --print > inaki-b.service`, then edit `admin.port` / `broadcast.port` in that home's YAML so they do not collide).
+Running a second, isolated instance: install the unit under another name with its own home (`inaki --home /srv/inaki-b service install --print > inaki-b.service`, then edit `admin.port`, `listeners.gateway.port` and `broadcast.server.port` in that home's YAML so they do not collide).
 
 ---
 
@@ -361,11 +380,14 @@ Shared fixtures in [`tests/conftest.py`](tests/conftest.py): `agent_config`, `mo
 | [`docs/canal-gateway.md`](docs/canal-gateway.md) | Gateway channel: `/v1` API, pairing, SSE contract |
 | [`docs/scheduler-spec.md`](docs/scheduler-spec.md) | Scheduler design |
 | [`docs/face-recognition.md`](docs/face-recognition.md) | Face recognition pipeline |
+| [`docs/backup.md`](docs/backup.md) | Backups: the ZIP format, what travels and what does not |
 | [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md) | Multi-Pi broadcast smoke test |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release history |
+| [`docs/migraciones.md`](docs/migraciones.md) | Breaking changes and operator actions, by date |
 
 ---
 
 ## License
+
+Copyright 2026 © Alberto Hernández.
 
 [Polyform Noncommercial License 1.0.0](LICENSE) — free to use, clone, and modify for any non-commercial purpose. Commercial use is not permitted.

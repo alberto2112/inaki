@@ -36,7 +36,7 @@ dirección de dependencias es `composition root → módulos → kernel`. **Nunc
 | Capa | Qué contiene | Regla dura |
 |---|---|---|
 | **`inaki/kernel/`** | El kernel: el turno (`run_agent`, tool loop), los ports que consume, entidades, VOs y servicios de dominio | **NUNCA** importa un módulo de feature ni el composition root. Terceros permitidos: solo `pydantic`, `croniter`, `numpy` |
-| **módulos de `inaki/`** | Un paquete por feature (`llm`, `embedding`, `tools`, `skills`, `memory`, `knowledge`, `scheduler`, `agents`, `perception`, `extensions`, `config`, `observability`) y un paquete por canal en `inaki/channels/`. Cada uno implementa los ports que el kernel declara | **NUNCA** importa el composition root ni otro módulo de feature salvo los que su contrato en `pyproject.toml` permite. Si "necesita" el container o el schema → declara un Protocol/Settings VO y el composition root se lo inyecta |
+| **módulos de `inaki/`** | Un paquete por feature (`llm`, `embedding`, `tools`, `skills`, `memory`, `knowledge`, `scheduler`, `agents`, `perception`, `identity`, `backup`, `extensions`, `config`, `observability`) y un paquete por canal en `inaki/channels/`. Cada uno implementa los ports que el kernel declara | **NUNCA** importa el composition root ni otro módulo de feature salvo los que su contrato en `pyproject.toml` permite. Si "necesita" el container o el schema → declara un Protocol/Settings VO y el composition root se lo inyecta |
 | **`wiring.py` de cada módulo** | La factory que compone los adapters del módulo desde la config (`inaki/llm/wiring.py`, `inaki/embedding/wiring.py`, `inaki/perception/wiring.py`) | Es el ÚNICO fichero de un módulo con permiso para importar `inaki.config` (excepción declarada en su contrato) |
 | **composition root** | `inaki/app/` (`assembly` con las cinco pasadas, `runtime` con `AgentRuntime`/`HarnessRuntime`, `bootstrap`, `runner`, `reloader`) e `inaki/cli/` (un módulo por comando, `_common` con los helpers) | Fuera de la regla hexagonal (ensamblar es su trabajo): conoce a todos. Los entry points NUEVOS van a `inaki/cli/`; los canales, a `inaki/channels/` |
 
@@ -416,7 +416,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 | [`docs/convenciones.md`](docs/convenciones.md) | Invariantes por subsistema: turno/RunAgent, tools, routing, knowledge, scheduler, canales, config, fotos |
 | [`docs/migraciones.md`](docs/migraciones.md) | Historial de migraciones: breaking changes, acciones del operador, cambios de comportamiento observable |
 | [`docs/modelo_de_datos.md`](docs/modelo_de_datos.md) | Entidades, value objects, jerarquía de errores, ports y `ToolResult` |
-| [`docs/flujo_ejecucion.md`](docs/flujo_ejecucion.md) | El turno extremo a extremo (`RunAgentUseCase`, tool loop, fotos), arranque y bootstrap, ciclo de vida del container, consolidación y reconciliación |
+| [`docs/flujo_ejecucion.md`](docs/flujo_ejecucion.md) | El turno extremo a extremo (`RunAgentUseCase`, tool loop, fotos), arranque y bootstrap, ciclo de vida de los runtimes, consolidación y reconciliación |
 
 ### Subsistemas
 

@@ -91,7 +91,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    journalctl -u inaki -f
    ```
    **Expected:** log entry showing the message was received and ingested
-   into the buffer (`broadcast.buffer.append` event or equivalent). No `reply_text`.
+   into the buffer (a `broadcast.message.received` log entry). No `reply_text`.
 4. In the Pi_B logs:
    **Expected:** same — the message arrived via TCP and was processed.
 5. Send a second message in the group.
@@ -113,7 +113,7 @@ into its buffer.
 2. Send `@inaki_a_bot hola` in the group.
    **Expected:** only `inaki_a_bot` responds. `inaki_b_bot` does not respond.
 3. In the Pi_B logs verify that A's response arrived via broadcast:
-   **Expected:** log entry with `broadcast.buffer.append` with `agent_id=inaki_a`.
+   **Expected:** log entry with `broadcast.message.received` with `from_agent_id=inaki_a`.
 4. Send `@inaki_b_bot hola` in the group.
    **Expected:** only `inaki_b_bot` responds. B's response appears in A's buffer.
 5. Verify in Pi_A logs that it received B's response.
@@ -163,7 +163,8 @@ Restart daemons.
    confirms that `/chatid` bypasses group validation.
 3. Try sending a normal message (without mentions) in the group.
    **Expected (if the group is not in `allowed_chat_ids`):** the bot ignores the message.
-   In logs: `telegram.mensaje.grupo_no_autorizado` or similar.
+   In logs: `Mensaje rechazado de chat_id=... (grupo no permitido)` (WARNING). A broadcast
+   message from an unauthorized chat is dropped with `broadcast.trigger.skip.unauthorized_chat`.
 4. Add the `chat_id` to `allowed_chat_ids` in both sides' config and restart.
 5. Repeat the previous scenarios — now group messages pass the filter.
 
@@ -226,8 +227,8 @@ Restart both daemons. Pi_A must have transcription enabled and a `process_photo`
 
 1. From your human account, send a voice message to the group.
 2. Pi_A reacts with 🔊, transcribes the audio and triggers its normal pipeline.
-3. **Expected in Pi_A logs**: entry with event `broadcast.message.received` or
-   equivalent listing `event_type=user_input_voice` with the transcription in `content`
+3. **Expected in Pi_A logs**: entry with event `broadcast.message.received`
+   listing `event_type=user_input_voice` with the transcription in `content`
    and the human username in `sender`.
 4. **Expected in Pi_B's buffer**: context render includes `[HH:MM:SS] {sender}
    (audio): {transcription}` when Pi_B is mentioned in a subsequent turn.

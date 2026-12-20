@@ -41,10 +41,10 @@ Use the following tools in whatever order best serves the objective. Signatures 
 | Tool | Signature | Description |
 |------|-----------|-------------|
 | `web_search` | `(operation: "search" \| "configure" \| "show_config" = "search", query: str, max_results?: int = 5, search_depth?: "basic" \| "advanced")` | Web search via Tavily. Default operation is `search`; pass `query`. |
-| `write_file` | `(file_path: str, content: str, create_dirs?: bool = false, overwrite?: bool = false)` | Write content to a file under the agent's workspace. `overwrite=false` appends; `overwrite=true` replaces. |
-| `read_file` | `(file_path: str, max_lines?: int = 0, offset?: int = 0)` | Read a file with optional pagination. `max_lines=0` reads everything. |
+| `write_file` | `(file_path: str, content: str, create_dirs?: bool = false, mode?: "create" \| "overwrite" \| "append")` | Write content to a file under the agent's workspace. `mode` has no default: `create` writes a new file (fails if it already has content), `overwrite` replaces the entire file, `append` adds at the end. Omitting `mode` on an existing non-empty file is an error. |
+| `read_file` | `(file_path: str, max_lines?: int = 0, offset?: int = 0, line_numbers?: bool = false)` | Read a file with optional pagination. `max_lines=0` reads everything. `line_numbers=true` prefixes each line with its 1-based number (useful before `patch_file`). |
 | `patch_file` | `(file_path: str, patches: list[{start_line: int, end_line: int, content: str \| null}])` | Apply line-range patches (1-based, inclusive). `content=null` deletes the range. |
-| `search_memory` | `(query: str, top_k?: int = 5)` | Semantic search over Inaki's long-term memory. Returns entries with `id`, `content`, `relevance`, `tags`, scope and similarity score. |
+| `memory` | `(operation: "search" \| "list" \| "update" \| "delete", query?: str, top_k?: int)` | Inaki's long-term memory. Use it **read-only**: `memory(operation="search", query=..., top_k?)` runs a semantic search and returns entries with `id`, `content`, `relevance`, `tags`, scope and similarity score; `list` browses entries. Never call `update` or `delete` (see Constraints). |
 
 ---
 

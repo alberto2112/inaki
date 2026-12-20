@@ -130,7 +130,7 @@ Reglas:
 
 | Element | Convention | Example |
 |---------|-----------|---------|
-| File | `<name>.py` en `inaki/tools/builtin/` (o `tool.py` en la extensión) | `web_search.py` |
+| File | `<name>.py` en `inaki/tools/builtin/` (o `tool.py` en la extensión) | `read_file.py` |
 | Class | `<Name>Tool` | `ShellTool` |
 | `ITool.name` | snake_case | `"shell_exec"` |
 
@@ -173,9 +173,8 @@ A builtin tool is built by the `wiring.py` of the module that owns it and regist
 ```python
 # inaki/tools/wiring.py
 
-def build_builtin_tools(cfg, *, workspace, config_store) -> list[ITool]:
+def build_builtin_tools(cfg, *, workspace) -> list[ITool]:
     return [
-        WebSearchTool(config_store=config_store),
         ReadFileTool(workspace=workspace, containment=containment),
         WriteFileTool(workspace=workspace, containment=containment),
         PatchFileTool(workspace=workspace, containment=containment),
@@ -204,7 +203,7 @@ The text the registry embeds is **not** just `description`. It is `description` 
 - **`description`** → sent to the LLM in the function-calling schema. Written in **English** for optimal LLM comprehension.
 - **`routing_keywords`** → **never** reaches the LLM. Concatenated with `description` **only** to build the embedding used for cosine matching.
 
-Why two fields? `multilingual-e5-small` matches a query against text far better **within the same language** than across languages. If your users speak Spanish but the `description` is in English, the cosine similarity suffers. `routing_keywords` lets you add multilingual triggers (es/en/fr) that mirror how a human actually phrases the intent — so the Spanish query "buscá en internet" matches the `web_search` tool even though its `description` is English.
+Why two fields? `multilingual-e5-small` matches a query against text far better **within the same language** than across languages. If your users speak Spanish but the `description` is in English, the cosine similarity suffers. `routing_keywords` lets you add multilingual triggers (es/en/fr) that mirror how a human actually phrases the intent — so the Spanish query "buscá en internet" matches the `web_search` tool (extension `ext/public/web_search`) even though its `description` is English.
 
 ```python
 class WebSearchTool(ITool):
@@ -319,7 +318,7 @@ system_prompt += skills as text              tool_schemas → LLM (function call
 | Skill port | `inaki/kernel/ports/skill_port.py` |
 | Registry implementation | `inaki/tools/registry.py` (`ToolRegistry`, `instantiate_tool`) |
 | Tool Config Protocol store | `inaki/tools/config_store.py` |
-| Concrete tool (reference) | `inaki/tools/builtin/web_search.py` |
+| Concrete tool (reference) | `inaki/tools/builtin/read_file.py`; with Tool Config Protocol, the `web_search` extension of [inaki-ext](https://github.com/alberto2112/inaki-ext) |
 | Extension discovery | `inaki/extensions/loader.py` |
 | Skills implementation | `inaki/skills/yaml_skill_repo.py` |
 | Assembly (registers what each wiring builds) | `inaki/app/assembly.py` |

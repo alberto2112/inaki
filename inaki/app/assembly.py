@@ -534,7 +534,7 @@ def _build_agent(
             get_identity=turn_context.get_identity,
             digest=digest,
         ),
-        *build_builtin_tools(cfg, workspace=workspace, config_store=tool_config_store),
+        *build_builtin_tools(cfg, workspace=workspace),
         # Solo los agentes REGULARES reciben la operación `set`: el store se aplica a
         # `runtime_per_agent`, que no llega a los sub-agentes; una tool que aceptara un
         # cambio para ellos lo guardaría sin que nada lo aplique. Sin `reloader`, `config`

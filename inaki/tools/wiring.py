@@ -11,12 +11,10 @@ import logging
 from pathlib import Path
 
 from inaki.config import AgentConfig
-from inaki.kernel.ports.tool_config_port import IToolConfigStore
 from inaki.kernel.ports.tool_port import ITool
 from inaki.tools.builtin.edit_file import EditFileTool
 from inaki.tools.builtin.patch_file import PatchFileTool
 from inaki.tools.builtin.read_file import ReadFileTool
-from inaki.tools.builtin.web_search import WebSearchTool
 from inaki.tools.builtin.write_file import WriteFileTool
 from inaki.tools.config_store import YamlToolConfigStore
 
@@ -48,13 +46,10 @@ def resolve_workspace(cfg: AgentConfig) -> Path:
     return workspace
 
 
-def build_builtin_tools(
-    cfg: AgentConfig, *, workspace: Path, config_store: IToolConfigStore
-) -> list[ITool]:
-    """Búsqueda web (Tool Config Protocol) y las cuatro file tools sobre el workspace."""
+def build_builtin_tools(cfg: AgentConfig, *, workspace: Path) -> list[ITool]:
+    """Las cuatro file tools sobre el workspace."""
     containment = cfg.workspace.containment
     return [
-        WebSearchTool(config_store=config_store),
         ReadFileTool(workspace=workspace, containment=containment),
         WriteFileTool(workspace=workspace, containment=containment),
         PatchFileTool(workspace=workspace, containment=containment),

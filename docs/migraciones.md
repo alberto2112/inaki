@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`web-search-como-extension`](#web-search-como-extension) | **El agente pierde `web_search` si su carpeta no está en `app.ext_dirs`**: actualizar `ext/public` (repo `inaki-ext`) en cada máquina y comprobar con `inaki tool --list` (o el log de arranque) que la extensión `web_search` carga. La api_key ya guardada sigue valiendo: el namespace `web_search` de `tool_config.yaml` no cambió |
 | [`device-tools-por-agente`](#device-tools-por-agente) | **Actualizar la app Android**: una app vieja recibe `410` al anunciar sus tools de dispositivo y los agentes dejan de verlas. La nueva otorga cada tool a un agente; todo arranca apagado |
 | [`data-dir`](#data-dir) | **Puede impedir el arranque**: si `background_tasks.db`, `faces.db` o `telegram_files.db` estaban junto al historial del primer agente y no en `data/`, el arranque sale con exit 78 nombrando las dos rutas: moverlas (con `-wal`/`-shm`) con el daemon parado. Los `db_filename` escritos se reescriben solos y siguen apuntando a los mismos ficheros |
 | [`user-data-layout`](#user-data-layout) | **La memoria caliente y las instrucciones por canal dejan de leerse de `~/.inaki/users/`**: mover `users/user/<slug>.md` a `agents/main/<id>/people/<slug>/hot.md`, los ficheros de grupo `users/<canal>/<chat_id>.md` a `groups/<canal>/<chat_id>/hot.md` y `users/<canal>/_common.md` a `channels/<canal>.md` del agente que corresponda; en `SOUL.md`, nombrar el fichero con `{{MEMORY.HOT_FILE}}`; para que el CLI se una al resto de canales, `channels.cli.user: <slug>`. `memories.digest_filename` se quita solo del YAML y los digests se regeneran al arrancar |
@@ -176,7 +177,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
-- **Tools y config**: `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
+- **Tools y config**: `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
@@ -186,6 +187,20 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `web-search-como-extension`
+
+*2026-12-20.* `web_search` (búsqueda web con Tavily) era una tool builtin: la construía
+`build_builtin_tools` en `inaki/tools/wiring.py` junto a las cuatro file tools, y era la
+única builtin que consumía el Tool Config Protocol. No dependía de nada del arnés más
+que del `IToolConfigStore`, que el registro de extensiones ya inyectaba por constructor.
+
+**Cambio.** La tool se movió sin cambios de comportamiento a la extensión pública
+`ext/public/web_search/` (repo `inaki-ext`), con sus tests. `build_builtin_tools` perdió el
+parámetro `config_store`, que solo usaba ella. El namespace `web_search` de
+`tool_config.yaml` siguió igual, así que la api_key guardada siguió valiendo. Una
+instalación cuyo `app.ext_dirs` no alcanzaba la carpeta de la extensión dejó de ofrecer
+`web_search` al modelo.
 
 ### `ficheros-desde-tareas`
 

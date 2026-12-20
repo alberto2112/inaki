@@ -25,7 +25,6 @@ _BUILTINS = {
     "memory",
     "search_history",
     "tool_output",
-    "web_search",
     "read_file",
     "write_file",
     "patch_file",

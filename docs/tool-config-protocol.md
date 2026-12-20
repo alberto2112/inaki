@@ -47,8 +47,9 @@ Sin credenciales la tool igual se registra; el LLM recibe un error
 `CONFIGURATION REQUIRED` que le indica preguntarle al usuario y llamar a
 `configure` — esa es la UX conversacional del protocolo.
 
-Consumidor builtin actual: `web_search`. Las extensiones de `ext/` también
-pueden declarar `config_namespace` y usar el mismo store.
+Ninguna tool builtin lo consume: lo usan las extensiones que declaran
+`config_namespace` (`web_search`, `ideogram`, `treblo`…), a las que el registro
+les inyecta el store por constructor (`config_store`).
 
 > **NUNCA** crees un YAML de config propio por tool: el store compartido por
 > namespace ya existe. → `tool-config-protocol` en [`migraciones.md`](migraciones.md)

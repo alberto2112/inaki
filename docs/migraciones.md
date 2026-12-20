@@ -86,6 +86,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`avatar-del-agente`](#avatar-del-agente) | Cada agente de `/v1/me` y del emparejado trae `avatar` (versión o `null`); rutas nuevas `GET`/`PUT`/`DELETE /v1/agents/{id}/avatar` (escribir, solo operadores) y comando `inaki agents avatar set\|rm`. La app Android deja de guardar la foto del agente en el teléfono: las fotos locales se descartan y se vuelven a subir desde la app |
 | [`privilegio-en-el-executor`](#privilegio-en-el-executor) | Sin cambios para los usuarios. Una extensión o un test que llamaba `IToolExecutor.execute(nombre, **kwargs)` pasa a `execute(nombre, args, operator=...)`; una llamada privilegiada sin operador devuelve el rechazo de privilegio desde cualquier caller |
 | [`backup-android`](#backup-android) | Slash `/backup` en el gateway para la pantalla de exportar de la app (con `agentes=todos\|a,b`); `listeners.gateway.max_agent_file_mb` pasa de 50 a 150 MB por defecto; `sub_agents`/`extensions` aceptan `"needed"`; el interruptor de cachés de la web pasa a llamarse "datos regenerables" (ver [`canal-gateway.md`](canal-gateway.md#comandos-slash)) |
 | [`backup-send`](#backup-send) | La tool `backup` entrega el ZIP en la conversación: `export` con `send: true` y la operación `send` (ver [`backup.md`](backup.md#recibir-la-copia-en-la-conversación-send)) |
@@ -184,6 +185,28 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `avatar-del-agente`
+
+*2026-12-20.* La foto de un agente vivía solo en la app Android, guardada en la base Room de
+cada teléfono: dos dispositivos podían mostrar al mismo agente con caras distintas, y el
+servidor no sabía nada de ella.
+
+**Cambio.** El avatar pasó a ser un fichero del agente, `agents/main/<id>/avatar.webp`, junto
+a `SOUL.md` y `config.yaml` (un campo en el frontmatter no cabía: las claves desconocidas
+abortan la carga). Toda subida se decodificó con Pillow y se volvió a codificar (orientación
+EXIF, recorte cuadrado centrado, 512×512, WebP), así que lo guardado nunca fue lo enviado y
+un SVG o un fichero con script se rechazó con 400. La capacidad se implementó una vez
+(port `IAgentAvatars`, `inaki/agents/avatar.py`) y se expuso por dos superficies: `/v1` para
+la app y `inaki agents avatar set|rm` sin daemon. Por decisión del usuario no tuvo tool del
+LLM. `PUT`/`DELETE` fueron la primera ruta REST de `/v1` reservada a operadores
+(`ensure_operator`), con el 404 de un agente que el usuario no ve antes del 403. El `GET`
+sirvió bytes y `ETag` de una sola lectura, y `/v1/me` sumó la versión de cada avatar para
+que la app supiera cuándo volver a bajarlo. El color de fondo (sin foto) quedó local en cada
+teléfono. El backup no cambió: ya copiaba la carpeta del agente entera.
+
+**Invariante.** NUNCA guardar una imagen subida tal como llegó: se decodifica y se vuelve a
+codificar a un formato fijo. Y la foto del agente tiene UNA fuente, el servidor.
 
 ### `privilegio-en-el-executor`
 

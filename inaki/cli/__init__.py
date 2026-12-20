@@ -138,8 +138,8 @@ def _root(
         set_debug_override(True)
     if home is not None:
         set_inaki_home(home)
-        # Propagar a env: los adapters que NO pueden importar infra (setup TUI,
-        # config_repository) leen INAKI_HOME directo; también lo heredan procesos hijos.
+        # Propagar a env: los procesos hijos (shell_exec, comandos de tools) heredan
+        # el mismo home que este proceso.
         os.environ["INAKI_HOME"] = str(home)
     ctx.obj["remote_url"] = remote
     ctx.obj["remote_key"] = remote_key

@@ -76,9 +76,10 @@ class Receipt:
 
 @dataclass(frozen=True)
 class TurnInput:
-    """A qué responde el turno: un texto ya guardado en ``row_id``.
+    """A qué responde el turno: el mensaje ya guardado en ``row_id``.
 
-    Vacío, el turno se deriva del historial (los mensajes del usuario sin responder).
+    Sin ``text``, el turno se deriva del historial: responde a todo lo que el usuario tenía
+    sin responder hasta esa fila.
     """
 
     text: str | None = None
@@ -305,7 +306,7 @@ class TurnManager:
             await self._user_message(uid, sid, block, row_id, attachments, client_message_id)
             if slot:
                 await self._hub.publish(uid, "turn.started", {"session_id": sid})
-                return TurnInput() if derived else TurnInput(block, row_id)
+                return TurnInput(None if derived else block, row_id)
             await self._hub.publish(uid, "inflight.ack", {"session_id": sid})
             return None
 
@@ -379,7 +380,7 @@ class TurnManager:
                 history_id,
                 format_attachment(att, analysis=result.text_context, caption=caption),
             )
-            return TurnInput()
+            return TurnInput(row_id=history_id or None)
 
         return await self._launch(session, lambda status: self._run(user, session, prepare, status))
 

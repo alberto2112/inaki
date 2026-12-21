@@ -205,9 +205,10 @@ parcial por `(agent_id, channel, chat_id, client_message_id)`, y volvió en la r
 `message.created` y en el historial. Un segundo envío con el mismo id pasó a responder
 `estado: "duplicado"` sin tocar nada. Los mensajes de texto pasaron a guardarse antes de
 anunciarse, como ya hacían los álbumes. Para eso `RunAgentUseCase.execute` sumó `user_row_id`,
-la fila donde el caller ya guardó `user_input`: el turno carga solo lo anterior a ella y el
-drain recoge lo posterior, así que la respuesta de un comando que se cuele en medio no lo deja
-sin contestar. `GET /v1/me` sumó `capacidades`.
+la fila del mensaje que dispara el turno, ya guardada: el historial del turno llega hasta ella y
+el drain recoge lo posterior. Así la respuesta de un comando que se cuele en medio no lo deja
+sin contestar; con una foto pasaba si el comando llegaba durante el análisis (`turn.finished`
+sin respuesta). `GET /v1/me` sumó `capacidades`.
 
 **Migración.** Automática: la columna y el índice se agregan la primera vez que se abre
 `history.db`. Las filas anteriores quedaron en NULL. Una versión anterior sigue abriendo la

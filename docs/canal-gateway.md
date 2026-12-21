@@ -190,10 +190,12 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 
 Scope de conversación `(agent_id, "gateway", session_id)`, identidad `("user", usuario_id)`,
 `is_operator = role == operator`. El canal guarda el mensaje en `history.db` ANTES de
-anunciarlo, con el scope libre u ocupado, y el turno de un texto recibe su fila
-(`execute(user_input=<texto>, user_row_id=<id>)`): el `message.created` del usuario siempre
-lleva su `id` y ya se puede leer en `GET .../messages`. Por eso no usa `dispatch_inbound_turn`
-(el de Telegram), que con el scope libre deja que lo guarde el kernel, más tarde.
+anunciarlo, con el scope libre u ocupado, y el turno recibe su fila (`execute(...,
+user_row_id=<id>)`). Lo que se escriba después de esa fila mientras el turno arranca o se
+analiza una foto (otro mensaje, la respuesta de un comando) no lo deja sin contestar. El
+`message.created` del usuario siempre lleva su `id` y ya se puede leer en `GET .../messages`.
+Por eso no usa `dispatch_inbound_turn` (el de Telegram), que con el scope libre deja que lo
+guarde el kernel, más tarde.
 
 Orden de eventos de un turno que corre:
 

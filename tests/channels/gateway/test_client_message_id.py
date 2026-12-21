@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -174,6 +175,71 @@ async def test_what_lands_before_the_turn_reads_the_history_does_not_swallow_it(
     assert seen.count("y otra cosa") == (1 if intruder == "y otra cosa" else 0)
     assert _created(env)[-1]["role"] == "assistant"
     assert env.kinds().count("turn.finished") == 1
+
+
+async def _post_files_deposit(e: Env, sid: str, file: tuple[str, bytes, str]) -> None:
+    r = await e.http.post(
+        f"/v1/sessions/{sid}/messages", files=[("files[]", file)], headers=e.headers
+    )
+    assert r.json()["estado"] == "depositado", r.text
+
+
+async def _post_files(e: Env, sid: str, text: str, *files: tuple[str, bytes, str]) -> None:
+    parts: list[Any] = [("texto", (None, text)), *(("files[]", f) for f in files)]
+    r = await e.http.post(f"/v1/sessions/{sid}/messages", files=parts, headers=e.headers)
+    assert r.json()["estado"] == "iniciado", r.text
+
+
+@pytest.mark.parametrize("intruder", ["/help", "y otra cosa"])
+async def test_what_lands_while_a_photo_is_analyzed_does_not_swallow_its_turn(
+    env: Env, real_kernel: Any, intruder: str
+) -> None:
+    sid = await env.create_session()
+    gate, inside = asyncio.Event(), asyncio.Event()
+
+    class SlowPhoto:
+        async def execute(self, **_: Any) -> SimpleNamespace:
+            inside.set()
+            await gate.wait()
+            return SimpleNamespace(text_context="un gato", should_skip_run_agent=False)
+
+    env.app.state.turns._agents["dev"].process_photo = SlowPhoto()
+    await _post_files(env, sid, "¿qué es?", ("gato.jpg", b"\xff\xd8\xff\xe0", "image/jpeg"))
+    await inside.wait()
+    await _send(env, sid, intruder)
+    gate.set()
+    await env.wait_for()
+
+    assert real_kernel.complete.await_count >= 1
+    seen = "\n".join(text for _, text in _seen(real_kernel))
+    assert (seen.count("¿qué es?"), seen.count("un gato")) == (1, 1)
+    assert seen.count("y otra cosa") == (1 if intruder == "y otra cosa" else 0)
+
+
+async def test_a_command_reply_does_not_swallow_the_turn_of_an_album(
+    env: Env, real_kernel: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = await env.create_session()
+    pdf = "application/pdf"
+    await _post_files_deposit(env, sid, ("antes.pdf", b"%PDF0", pdf))
+    load, gate, inside = env.history.load, asyncio.Event(), asyncio.Event()
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        inside.set()
+        await gate.wait()
+        return await load(*args, **kwargs)
+
+    monkeypatch.setattr(env.history, "load", held)
+    await _post_files(env, sid, "resumí", ("a.pdf", b"%PDF1", pdf), ("b.pdf", b"%PDF2", pdf))
+    await inside.wait()
+    await _send(env, sid, "/help")
+    gate.set()
+    await env.wait_for()
+
+    assert real_kernel.complete.await_count == 1
+    # El turno sigue respondiendo a todo lo pendiente: también al fichero que quedó antes.
+    role, content = _seen(real_kernel)[0]
+    assert (role, content.count("antes.pdf"), content.count("@album")) == ("user", 1, 1)
 
 
 # --- reenvíos ------------------------------------------------------------------------

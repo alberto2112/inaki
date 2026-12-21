@@ -5,11 +5,13 @@ nada, y mientras se lee (un cliente puede mentir o mandar ``chunked``). Pasado e
 corta la lectura: ni la memoria ni el disco dependen de lo que el cliente declare.
 
 Campos del multipart: ``texto`` (opcional), ``files`` / ``files[]`` (0..N) y ``voz`` (0..1).
+Los dos formatos admiten además ``rebobinar_desde`` y ``client_message_id``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 
@@ -27,6 +29,8 @@ MAX_FILES = 10
 JSON_MAX = 256 * 1024
 """Bytes máximos de un cuerpo JSON: es solo texto."""
 _FILE_FIELDS = ("files", "files[]")
+_CLIENT_MESSAGE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+"""Un UUID entra de sobra; acotado porque se guarda con el mensaje y vuelve en cada evento."""
 DATA_MAX = 4 * 1024 * 1024
 """Bytes máximos de la parte ``datos`` (el historial del turno efímero). El tope con motivo
 explícito (422) lo pone el turno efímero; este solo evita que el parser lea sin límite."""
@@ -52,6 +56,8 @@ class Input:
     """El JSON de la parte ``datos`` (solo en el turno efímero; el resto lo ignora)."""
     rewind_from: int | None = None
     """``rebobinar_desde``: id de fila del mensaje del usuario desde el que se borra todo."""
+    client_message_id: str | None = None
+    """El id que la app le puso al mensaje antes de enviarlo: un reenvío lleva el mismo."""
 
 
 def _too_large(max_bytes: int) -> ErrorApi:
@@ -97,6 +103,14 @@ def _validate_rewind(value: object) -> int | None:
     return value
 
 
+def _validate_client_message_id(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _CLIENT_MESSAGE_ID.fullmatch(value):
+        raise _invalid("client_message_id: de 1 a 64 letras, números, guiones o guiones bajos")
+    return value
+
+
 async def read_input(request: Request, max_upload_mb: int) -> Input:
     """Parsea el cuerpo del mensaje respetando el tope de subida.
 
@@ -132,12 +146,22 @@ async def _read_json(request: Request, max_bytes: int) -> Input:
         data = json.loads(bytes(body))
     except ValueError:
         raise _invalid("El cuerpo no es un JSON válido.") from None
-    if not isinstance(data, dict) or set(data) - {"texto", "rebobinar_desde"}:
-        raise _invalid("El cuerpo JSON solo admite los campos texto y rebobinar_desde.")
+    if not isinstance(data, dict) or set(data) - {
+        "texto",
+        "rebobinar_desde",
+        "client_message_id",
+    }:
+        raise _invalid(
+            "El cuerpo JSON solo admite los campos texto, rebobinar_desde y client_message_id."
+        )
     text = _validate_text(data.get("texto"))
     if text is None:
         raise _invalid("texto: el mensaje no puede estar vacío")
-    return Input(text=text, rewind_from=_validate_rewind(data.get("rebobinar_desde")))
+    return Input(
+        text=text,
+        rewind_from=_validate_rewind(data.get("rebobinar_desde")),
+        client_message_id=_validate_client_message_id(data.get("client_message_id")),
+    )
 
 
 async def read_ephemeral_input(request: Request, max_upload_mb: int) -> Input:
@@ -191,6 +215,7 @@ async def _read_multipart(request: Request, max_bytes: int, *, with_data: bool =
         else:
             entry.text = _validate_text(form.get("texto"))
             entry.rewind_from = _validate_rewind(form.get("rebobinar_desde"))
+            entry.client_message_id = _validate_client_message_id(form.get("client_message_id"))
         for field, value in form.multi_items():
             if not isinstance(value, UploadFile):
                 continue

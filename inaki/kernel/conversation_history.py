@@ -19,22 +19,37 @@ class ConversationHistory:
         self._history = history
         self._agent_id = agent_id
 
-    async def record_user_message(self, content: str, channel: str = "", chat_id: str = "") -> None:
-        """Persiste un mensaje ``role=user`` sin invocar al LLM.
+    async def record_user_message(
+        self,
+        content: str,
+        channel: str = "",
+        chat_id: str = "",
+        *,
+        client_message_id: str | None = None,
+    ) -> int | None:
+        """Persiste un mensaje ``role=user`` sin invocar al LLM y devuelve el id de su fila.
 
         Pensado para flujos de grupo donde múltiples mensajes (de varios
         usuarios o bots vía broadcast) llegan dentro de una ventana de delay y
         se acumulan individualmente. Cuando el delay vence, el turno se ejecuta
         sin ``user_input`` y deriva el "turno actual" del trailing batch.
+        ``client_message_id``: el id que le puso el cliente, si lo manda.
         """
-        await self._history.append(
+        return await self._history.append(
             self._agent_id,
-            Message(role=Role.USER, content=content),
+            Message(role=Role.USER, content=content, client_message_id=client_message_id),
             channel=channel,
             chat_id=chat_id,
         )
 
-    async def record_photo_message(self, content: str, channel: str = "", chat_id: str = "") -> int:
+    async def record_photo_message(
+        self,
+        content: str,
+        channel: str = "",
+        chat_id: str = "",
+        *,
+        client_message_id: str | None = None,
+    ) -> int:
         """Persiste un mensaje ``role=user`` y devuelve el ``history_id`` de la fila.
 
         El handler de fotos lo necesita para ``ProcessPhotoUseCase.execute()``.
@@ -42,7 +57,7 @@ class ConversationHistory:
         """
         row_id = await self._history.append(
             self._agent_id,
-            Message(role=Role.USER, content=content),
+            Message(role=Role.USER, content=content, client_message_id=client_message_id),
             channel=channel,
             chat_id=chat_id,
         )

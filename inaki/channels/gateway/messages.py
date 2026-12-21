@@ -4,7 +4,7 @@ el evento ``message.created``, para que el cliente deduplique por ``id``."""
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from inaki.channels.gateway.auth import CHANNEL
@@ -51,7 +51,8 @@ def message_json(
 ) -> dict[str, Any]:
     """``row_id`` es el rowid de ``history.db``; ``None`` si todavía no se conoce.
 
-    ``adjuntos`` (``{file_id, nombre, mime, tamano}``) solo sale si el mensaje trae alguno.
+    ``adjuntos`` (``{file_id, nombre, mime, tamano}``) solo sale si el mensaje trae alguno, y
+    ``client_message_id`` solo si el cliente le puso uno al enviarlo.
     ``referencias`` (``ruta → file:<id>``) reescribe en el contenido las rutas del servidor."""
     output: dict[str, Any] = {
         "id": row_id,
@@ -61,6 +62,8 @@ def message_json(
     }
     if attachments:
         output["adjuntos"] = [dict(a) for a in attachments]
+    if message.client_message_id:
+        output["client_message_id"] = message.client_message_id
     if message.tool_calls:
         output["tool_calls"] = message.tool_calls
     if message.tool_call_id:
@@ -76,18 +79,14 @@ async def find_recent_id(
     content: str,
     *,
     limit: int = 8,
-    exclude: Collection[int] = (),
 ) -> int | None:
     """El id de la fila más nueva de la sesión con ese ``role`` y ``contenido``, o ``None``.
 
     Para anunciar un mensaje que persistió OTRO (el kernel, al cerrar el turno): el evento
     lleva el id de su fila si la encuentra en las últimas ``limite`` filas, y ``None`` si no.
-    ``exclude`` salta filas ya reclamadas (dos mensajes de contenido idéntico).
     """
     page = await history.load_page(agent_id, CHANNEL, session_id, None, limit)
     for row_id, message in page:
-        if row_id in exclude:
-            continue
         if message.role is role and message.content == content:
             return row_id
     return None

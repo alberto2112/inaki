@@ -264,6 +264,7 @@ async def test_transcribed_voice_runs_turn_with_audio_block(env: Env) -> None:
     assert env.transcriber.calls == [(OGG, "audio/ogg")]
     expected = f"@audio nota.ogg (audio/ogg) at {row.path}\n@transcription: hola desde la voz"
     assert env.run_agent.calls[0]["user_input"] == expected
+    assert (await env.rows(sid))[0] == (Role.USER, expected)
     assert Path(row.path).read_bytes() == OGG
 
 
@@ -800,3 +801,17 @@ async def test_the_library_marks_a_voice_note_but_not_an_audio_file(env: Env) ->
         voice.json()["adjuntos"][0]["file_id"]: True,
         song.json()["adjuntos"][0]["file_id"]: False,
     }
+
+
+async def test_a_photo_sent_again_with_its_client_message_id_is_analyzed_once(env: Env) -> None:
+    sid = await env.create_session()
+    photo = [("files", ("gato.jpg", JPEG, "image/jpeg"))]
+
+    first = (await env.post(sid, data={"client_message_id": "foto-1"}, files=photo)).json()
+    await env.wait_for()
+    again = (await env.post(sid, data={"client_message_id": "foto-1"}, files=photo)).json()
+    await env.wait_for()
+
+    assert (first["estado"], again["estado"]) == ("iniciado", "duplicado")
+    assert first["mensaje_id"] == again["mensaje_id"] == env.photo.calls[0]["history_id"]
+    assert len(env.photo.calls) == 1

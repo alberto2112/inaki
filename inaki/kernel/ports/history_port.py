@@ -113,6 +113,7 @@ class IHistoryStore(ABC):
         agent_id: str,
         channel: str | None = None,
         chat_id: str | None = None,
+        before_id: int | None = None,
     ) -> list[Message]:
         """
         Retorna los mensajes del historial (ventana en memoria si está configurada).
@@ -121,6 +122,8 @@ class IHistoryStore(ABC):
             agent_id: Identificador del agente.
             channel: Si no es ``None``, filtra por canal exacto.
             chat_id: Si no es ``None``, filtra por chat_id exacto.
+            before_id: Si no es ``None``, solo las filas ANTERIORES a esa (la ventana
+                se cuenta desde ahí hacia atrás).
         """
         ...
 
@@ -344,6 +347,17 @@ class IHistoryStore(ABC):
         """``True`` si ``message_id`` es una fila ``role='user'`` escrita por la persona
         (sin ``origin``) del scope exacto ``(agent_id, channel, chat_id)``; ``False`` si es
         de otro rol o scope, la generó el sistema (scheduler, ``[bg-N]``), o no existe."""
+        ...
+
+    @abstractmethod
+    async def find_client_message(
+        self, agent_id: str, channel: str, chat_id: str, client_message_id: str
+    ) -> int | None:
+        """El id de la fila del scope exacto ``(agent_id, channel, chat_id)`` guardada con ese
+        ``Message.client_message_id``, o ``None`` si no hay ninguna.
+
+        Un scope no guarda dos mensajes con el mismo: ``append`` del repetido falla.
+        """
         ...
 
     @abstractmethod

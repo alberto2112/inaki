@@ -52,3 +52,6 @@ class Message(BaseModel):
     # Quién generó el mensaje cuando no lo escribió la persona (ver ``MessageOrigin``).
     # Se persiste en ``history.db``; ``None`` = lo escribió el usuario.
     origin: MessageOrigin | None = None
+    # Id que el CLIENTE le puso al mensaje antes de enviarlo (no es el id de la fila). Se
+    # persiste con él para reconocer un reenvío; ``None`` si el canal no manda ninguno.
+    client_message_id: str | None = None

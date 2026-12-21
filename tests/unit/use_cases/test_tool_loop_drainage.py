@@ -46,6 +46,7 @@ class _FakeHistoryStore(IHistoryStore):
         agent_id: str,
         channel: str | None = None,
         chat_id: str | None = None,
+        before_id: int | None = None,
     ) -> list[Message]:
         return list(self.messages)
 
@@ -117,6 +118,11 @@ class _FakeHistoryStore(IHistoryStore):
 
     async def load_page_after(self, *args, **kwargs) -> list[tuple[int, Message]]:  # noqa: ARG002
         return []
+
+    async def find_client_message(
+        self, agent_id: str, channel: str, chat_id: str, client_message_id: str
+    ) -> int | None:
+        return None
 
     async def message_roles(self, *args, **kwargs) -> dict:  # noqa: ARG002
         return {}

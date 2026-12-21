@@ -449,17 +449,6 @@ class SqliteFiles:
             await db.commit()
             return cursor.rowcount
 
-    async def associated_messages(self, user_id: str, session_id: str) -> set[int]:
-        """Las filas de ``history.db`` de la sesión que ya tienen ficheros asociados."""
-        await self.ensure_schema()
-        async with self._connect() as db:
-            async with db.execute(
-                "SELECT DISTINCT mensaje_id FROM ficheros "
-                "WHERE usuario_id = ? AND session_id = ? AND mensaje_id IS NOT NULL",
-                (user_id, session_id),
-            ) as cur:
-                return {int(f[0]) for f in await cur.fetchall()}
-
     async def _delete_rows(
         self, where: str, params: tuple[object, ...]
     ) -> tuple[list[str], list[str]]:

@@ -96,7 +96,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | Método y ruta | Cuerpo / query | Éxito | Errores propios |
 |---|---|---|---|
 | `POST /v1/pair` | `{token_registro, nombre_dispositivo}` | 200 `{token_dispositivo, device_id, usuario, agentes}` | 401 `token_invalido`, 429 `canjes_agotados` |
-| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion, avatar}]}` (`avatar`: versión o `null`) | |
+| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion, avatar}], capacidades: [...]}` (`avatar`: versión o `null`) | |
 | `GET /v1/agents/{agent_id}/avatar` | cabecera opcional `If-None-Match` | 200 `image/webp` (con `ETag`), 304 si la versión coincide | 404 `agente_no_encontrado` (inexistente o no permitido), 404 `avatar_no_encontrado` |
 | `PUT /v1/agents/{agent_id}/avatar` | imagen cruda (no multipart), tope 2 MB | 200 `{avatar}` (la versión nueva) | 400 `imagen_invalida`, 403 `solo_operadores`, 404 `agente_no_encontrado`, 413 `avatar_demasiado_grande` |
 | `DELETE /v1/agents/{agent_id}/avatar` | | 204 (también si no había) | 403 `solo_operadores`, 404 `agente_no_encontrado` |
@@ -104,7 +104,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
 | `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` / `agente_no_disponible` / `mensaje_no_encontrado` (`around`), 422 |
-| `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`) | 202 `{estado, adjuntos?, aviso?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no vale), 503 `servidor_reiniciando` |
+| `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?, client_message_id?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`, `client_message_id?`) | 202 `{estado, adjuntos?, aviso?, mensaje_id?, client_message_id?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no vale), 503 `servidor_reiniciando` |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
 | `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
@@ -150,9 +150,21 @@ Notas de forma:
   `history.db`: prompt de una tarea del scheduler, resultado `[bg-N]`); siguen en el
   historial como contexto del agente. Una página puede traer menos de `limit` mensajes y
   `siguiente` igual sigue siendo válido.
-- `POST .../messages` responde 202 al instante: el turno corre en una tarea que posee el
-  canal, no la petición. `estado` dice qué pasó con el mensaje (turno lanzado, en vuelo,
-  depositado sin turno, `comando`). Con voz sin transcripción hay `aviso`.
+- `POST .../messages` responde 202 en cuanto el mensaje está guardado en `history.db`: el
+  turno corre en una tarea que posee el canal, no la petición. `estado` dice qué pasó con el
+  mensaje (turno lanzado, en vuelo, depositado sin turno, `comando`, `duplicado`). Con voz
+  sin transcripción hay `aviso`. Si no se pudo guardar, la petición falla y no hay turno.
+- **`client_message_id`** (opcional, 1..64 caracteres `[A-Za-z0-9_-]`, p. ej. un UUID): el id
+  que la app le pone a su mensaje ANTES de enviarlo. No reemplaza a `id`, que lo pone el
+  servidor y es el que ordena. Se guarda con el mensaje y vuelve en la respuesta (con
+  `mensaje_id`, su fila), en `message.created` y en `GET .../messages`. Un segundo envío con
+  el mismo id en la misma sesión responde 202 `{estado: "duplicado", mensaje_id,
+  client_message_id}` y no hace nada más: no rebobina, no guarda ficheros, no transcribe, no
+  repite un comando ni corre un turno. Así la app puede reenviar ante la duda. Sin el campo,
+  la respuesta y los mensajes son los de siempre. Lógica en `channels/gateway/resends.py`.
+- **`capacidades`** (en `GET /v1/me`): lo que este servidor acepta y uno anterior rechazaría
+  (un campo JSON desconocido es 422). Hoy, `client_message_id`. Un servidor sin la clave no
+  tiene ninguna.
 
 ## SSE: `GET /v1/events`
 
@@ -177,8 +189,11 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 ## Turno persistente
 
 Scope de conversación `(agent_id, "gateway", session_id)`, identidad `("user", usuario_id)`,
-`is_operator = role == operator`. El routing "scope ocupado / libre" es el del kernel
-(`dispatch_inbound_turn`), el mismo que usa Telegram.
+`is_operator = role == operator`. El canal guarda el mensaje en `history.db` ANTES de
+anunciarlo, con el scope libre u ocupado, y el turno de un texto recibe su fila
+(`execute(user_input=<texto>, user_row_id=<id>)`): el `message.created` del usuario siempre
+lleva su `id` y ya se puede leer en `GET .../messages`. Por eso no usa `dispatch_inbound_turn`
+(el de Telegram), que con el scope libre deja que lo guarde el kernel, más tarde.
 
 Orden de eventos de un turno que corre:
 

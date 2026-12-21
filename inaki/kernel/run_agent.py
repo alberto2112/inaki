@@ -155,7 +155,13 @@ class _PersistedHistory:
     """``history.db``: exactamente el comportamiento previo de ``_execute_turn``."""
 
     def __init__(
-        self, uc: RunAgentUseCase, agent_id: str, channel: str, chat_id: str, ephemeral: bool
+        self,
+        uc: RunAgentUseCase,
+        agent_id: str,
+        channel: str,
+        chat_id: str,
+        ephemeral: bool,
+        user_row_id: int | None = None,
     ) -> None:
         self._uc = uc
         self._history = uc._history
@@ -163,16 +169,20 @@ class _PersistedHistory:
         self._channel = channel
         self._chat_id = chat_id
         self._ephemeral = ephemeral
+        self._user_row_id = user_row_id
         self.persists = not ephemeral
 
     async def load(self) -> list[Message]:
         # Aislar historial por (channel, chat_id) salvo que merge_chats esté activo.
         # Sin filtro, el LLM recibiría mensajes de otros chats del mismo agente
         # (p. ej. privado de Telegram viendo mensajes del grupo).
-        if self._uc._settings.merge_chats:
-            return await self._history.load(self._agent_id)
+        merge = self._uc._settings.merge_chats
+        channel, chat_id = (None, None) if merge else (self._channel, self._chat_id)
+        if self._user_row_id is None:
+            return await self._history.load(self._agent_id, channel=channel, chat_id=chat_id)
+        # El mensaje del turno va aparte (``user_input``) y lo posterior lo trae el drain.
         return await self._history.load(
-            self._agent_id, channel=self._channel, chat_id=self._chat_id
+            self._agent_id, channel=channel, chat_id=chat_id, before_id=self._user_row_id
         )
 
     async def load_state(self) -> ConversationState:
@@ -186,15 +196,16 @@ class _PersistedHistory:
         Si el provider tira (timeout, 4xx, 5xx) la pregunta del usuario queda
         guardada y el próximo turno la ve. En el flujo history-derived
         (``user_input=None``) el mensaje ya lo persistió ``record_user_message``:
-        no hay doble persistencia. El cursor del drain es el rowid que devuelve
+        no hay doble persistencia; tampoco con ``user_row_id``, que es además el
+        cursor. El cursor del drain es el rowid que devuelve
         ese append (baseline exacto); sin append (history-derived y ephemeral) cae
         a MAX(id) del scope. Por rowid, no por conteo: inmune a la ventana
         ``max_messages`` y al coalesce (``in-flight-message-injection``). Race
         residual aceptado (uso doméstico): un mensaje que aterrice entre el load
         del historial y esta línea entra recién en el próximo turno.
         """
-        history_cursor: int | None = None
-        if not self._ephemeral and user_msg is not None:
+        history_cursor = self._user_row_id
+        if history_cursor is None and not self._ephemeral and user_msg is not None:
             history_cursor = await self._history.append(
                 self._agent_id, user_msg, channel=self._channel, chat_id=self._chat_id
             )
@@ -493,6 +504,7 @@ class RunAgentUseCase:
         skip_routing: bool = False,
         identity: IdentityScope | None = None,
         origin: MessageOrigin | None = None,
+        user_row_id: int | None = None,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -563,7 +575,15 @@ class RunAgentUseCase:
                 Si se informa, se guarda como identidad de la conversación
                 ``(channel, chat_id)``; si es ``None`` se lee la guardada (scheduler,
                 ``[bg-N]``) y, sin ninguna, la identidad es la propia conversación.
+            user_row_id: el caller YA guardó ``user_input`` y esta es su fila. No se vuelve
+                a guardar, el historial del turno es lo anterior a ella y el drain in-flight
+                recoge lo posterior: lo que se escriba en la conversación entre guardar y
+                correr (otro mensaje, la respuesta de un comando) ni se pierde ni se
+                confunde con la pregunta. Requiere ``user_input``.
         """
+        if user_row_id is not None and user_input is None:
+            raise ValueError("user_row_id necesita el user_input que se guardó en esa fila")
+
         # Una sola fuente de verdad: con ctx presente, el scope (channel, chat_id)
         # se deriva de él salvo override explícito del caller.
         effective_channel = channel if channel is not None else (ctx.channel_type if ctx else "")
@@ -598,6 +618,7 @@ class RunAgentUseCase:
                     skip_routing=skip_routing,
                     identity=identity,
                     origin=origin,
+                    user_row_id=user_row_id,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -697,6 +718,7 @@ class RunAgentUseCase:
         skip_routing: bool = False,
         identity: IdentityScope | None = None,
         origin: MessageOrigin | None = None,
+        user_row_id: int | None = None,
         source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
         without_trace: bool = False,
@@ -710,7 +732,7 @@ class RunAgentUseCase:
         """
         agent_id = self._settings.agent_id
         if source is None:
-            source = _PersistedHistory(self, agent_id, channel, chat_id, ephemeral)
+            source = _PersistedHistory(self, agent_id, channel, chat_id, ephemeral, user_row_id)
         turn = (tracer or self._tracer).bind(
             agent_id=agent_id, turn_id=uuid.uuid4().hex[:12], channel=channel, chat_id=chat_id
         )

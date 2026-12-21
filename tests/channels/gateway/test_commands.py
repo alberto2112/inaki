@@ -412,7 +412,7 @@ async def test_drain_waits_for_a_command_reply(env: Env) -> None:
     assert not drained.done()
     door.set()
     await drained
-    assert await sent == "comando"
+    assert (await sent).status == "comando"
     assert ("assistant", "Reiniciando daemon...") in env.query(
         env.db_history, "SELECT role, content FROM history"
     )

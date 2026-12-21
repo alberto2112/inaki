@@ -58,6 +58,8 @@ from inaki.shared.errors import (
 
 logger = logging.getLogger(__name__)
 
+CAPABILITIES = ("client_message_id",)
+"""Lo que este servidor acepta y uno anterior rechaza: la app lo mira antes de usarlo."""
 PAIR_LIMIT_PER_MINUTE = 10
 PAIR_FAILURES_PER_IP = 5
 """Canjes fallidos por IP y por hora. La identidad acota los fallos POR PUERTA, pero acá
@@ -310,6 +312,7 @@ def create_app(
         return {
             "usuario": _user_json(auth.user),
             "agentes": await _agents_json(auth.user, agents, avatars),
+            "capacidades": list(CAPABILITIES),
         }
 
     register_session_routes(

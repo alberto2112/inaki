@@ -15,6 +15,7 @@ Schema:
                 fila, así que `trim`/`clear` los purgan sin tarea aparte.
                 `origin` marca los `user` que no escribió la persona (prompt del
                 scheduler, resultado `[bg-N]`); NULL = lo escribió el usuario.
+                `client_message_id` es el id que le puso el cliente (único en su scope).
   agent_state — una fila por agente con el estado conversacional (sticky TTLs)
                 serializado en JSON.
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -72,7 +74,8 @@ CREATE TABLE IF NOT EXISTS history (
     tool_call_id TEXT,
     full_ref     TEXT,
     full_content TEXT,
-    origin       TEXT
+    origin       TEXT,
+    client_message_id TEXT
 );
 """
 
@@ -83,7 +86,10 @@ _PERSISTED_ROLES = (Role.USER, Role.ASSISTANT, Role.TOOL)
 # Lista de columnas de los SELECT de mensajes (incluye las de persist-tool-calls).
 # `full_content` queda AFUERA a propósito: el contexto del LLM solo ve el content
 # truncado; el completo sale únicamente por `get_tool_output`.
-_COLS = "role, content, created_at, channel, chat_id, tool_calls, tool_call_id, origin"
+_COLS = (
+    "role, content, created_at, channel, chat_id, tool_calls, tool_call_id, origin, "
+    "client_message_id"
+)
 
 # Índice principal: consultas filtradas por agente + canal + chat + posición.
 _CREATE_INDEX = """
@@ -104,6 +110,13 @@ CREATE INDEX IF NOT EXISTS idx_history_channel_chat ON history(channel, chat_id)
 _CREATE_FULL_REF_INDEX = """
 CREATE INDEX IF NOT EXISTS idx_history_full_ref ON history(agent_id, full_ref)
 WHERE full_ref IS NOT NULL;
+"""
+
+# Un id de cliente nombra UN mensaje de su conversación: la base misma rechaza el repetido.
+_CREATE_CLIENT_MESSAGE_INDEX = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_history_client_message
+ON history(agent_id, channel, chat_id, client_message_id)
+WHERE client_message_id IS NOT NULL;
 """
 
 _CREATE_STATE_TABLE = """
@@ -177,13 +190,28 @@ class SQLiteHistoryStore(IHistoryStore):
 
     async def _ensure_schema(self, conn: aiosqlite.Connection) -> None:
         await conn.execute(_CREATE_TABLE)
+        await self._add_client_message_id(conn)
         await conn.execute(_CREATE_INDEX)
         await conn.execute(_CREATE_INFUSED_INDEX)
         await conn.execute(_CREATE_CHANNEL_CHAT_INDEX)
         await conn.execute(_CREATE_FULL_REF_INDEX)
         await conn.execute(_CREATE_STATE_TABLE)
         await conn.execute(_CREATE_IDENTITY_TABLE)
+        await conn.execute(_CREATE_CLIENT_MESSAGE_INDEX)
         await conn.commit()
+
+    @staticmethod
+    async def _add_client_message_id(conn: aiosqlite.Connection) -> None:
+        """Agrega la columna a una base creada antes de ``client_message_id`` (idempotente)."""
+        columns = {r["name"] for r in await conn.execute_fetchall("PRAGMA table_info(history)")}
+        if "client_message_id" in columns:
+            return
+        try:
+            await conn.execute("ALTER TABLE history ADD COLUMN client_message_id TEXT")
+        except sqlite3.OperationalError as exc:
+            # Otra conexión la agregó entre el chequeo y el ALTER: ya está. El resto sube.
+            if "duplicate column name" not in str(exc).lower():
+                raise
 
     async def append(
         self,
@@ -211,8 +239,8 @@ class SQLiteHistoryStore(IHistoryStore):
             cursor = await conn.execute(
                 "INSERT INTO history "
                 "(agent_id, role, content, created_at, channel, chat_id, tool_calls, "
-                "tool_call_id, full_ref, full_content, origin) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "tool_call_id, full_ref, full_content, origin, client_message_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     agent_id,
                     message.role.value,
@@ -225,6 +253,7 @@ class SQLiteHistoryStore(IHistoryStore):
                     full_output.ref if full_output else None,
                     full_output.content if full_output else None,
                     message.origin.value if message.origin else None,
+                    message.client_message_id,
                 ),
             )
             await conn.commit()
@@ -262,8 +291,12 @@ class SQLiteHistoryStore(IHistoryStore):
         agent_id: str,
         channel: str | None = None,
         chat_id: str | None = None,
+        before_id: int | None = None,
     ) -> list[Message]:
         filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        if before_id is not None:
+            filters += " AND id < ?"
+            params = (*params, before_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             if self._max_n > 0:
@@ -630,6 +663,20 @@ class SQLiteHistoryStore(IHistoryStore):
             )
         return bool(rows)
 
+    async def find_client_message(
+        self, agent_id: str, channel: str, chat_id: str, client_message_id: str
+    ) -> int | None:
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            rows = list(
+                await conn.execute_fetchall(
+                    f"SELECT id FROM history WHERE {filters} AND client_message_id = ?",
+                    (*params, client_message_id),
+                )
+            )
+        return int(rows[0]["id"]) if rows else None
+
     async def message_roles(
         self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
     ) -> dict[int, tuple[Role, str | None]]:
@@ -651,9 +698,7 @@ class SQLiteHistoryStore(IHistoryStore):
                     found[int(r["id"])] = (Role(r["role"]), r["origin"])
         return found
 
-    async def delete_from(
-        self, agent_id: str, channel: str, chat_id: str, from_id: int
-    ) -> int:
+    async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int:
         filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
@@ -816,6 +861,10 @@ class SQLiteHistoryStore(IHistoryStore):
             origin_raw = row["origin"]
         except (KeyError, IndexError):
             origin_raw = None
+        try:
+            client_message_id = row["client_message_id"]
+        except (KeyError, IndexError):
+            client_message_id = None
         tool_calls = None
         if tool_calls_raw:
             try:
@@ -831,4 +880,5 @@ class SQLiteHistoryStore(IHistoryStore):
             tool_calls=tool_calls,
             tool_call_id=tool_call_id,
             origin=MessageOrigin(origin_raw) if origin_raw else None,
+            client_message_id=client_message_id,
         )

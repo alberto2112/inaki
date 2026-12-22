@@ -142,7 +142,7 @@
     <ul class="needs">
       <li><i>1</i><div>Una clave de un proveedor de IA<small>Anthropic, OpenAI, DeepSeek… la que ya tengas.</small></div></li>
       <li><i>2</i><div>Tu teléfono, si quieres llevarlo contigo<small>Opcional. Se puede conectar más tarde.</small></div></li>
-      <li><i>3</i><div>Tres minutos<small>Mientras tanto se prepara la memoria en segundo plano.</small></div></li>
+      <li><i>3</i><div>Tres minutos<small>Lo que haga falta descargar baja en segundo plano.</small></div></li>
     </ul>
     <div class="actions"><button class="btn primary">Empezar</button></div>
   </form>
@@ -162,8 +162,8 @@
       <small>Déjala vacía si Ollama corre en este mismo equipo.</small></label>
     <details><summary>Modelo: <span id="model-name"></span> (cambiar)</summary>
       <label class="field"><span>Modelo</span><input class="input mono" id="model" autocomplete="off" spellcheck="false"></label></details>
-    <details id="emb"><summary>Memoria: <span id="emb-name">en este equipo</span> (cambiar)</summary>
-      <p class="hint">La memoria y la búsqueda usan un modelo de embeddings. Por defecto se descarga uno a este equipo (unos 470 MB, sin costo). Si ya tienes un servidor de inferencia, úsalo y no se descarga nada.</p>
+    <details id="emb"><summary>Embeddings: <span id="emb-name">en este equipo</span> (cambiar)</summary>
+      <p class="hint">Un modelo de embeddings convierte texto en números para poder buscar por significado. Por defecto se descarga uno a este equipo (unos 470 MB, sin costo). Si prefieres usar un servidor de inferencia, no se descarga nada: ese servidor recibe los textos para convertirlos, y los datos de Inaki se siguen guardando en este equipo.</p>
       <div class="chips" role="group" aria-label="Embeddings">
         <button type="button" id="emb-local" aria-pressed="true">En este equipo</button>
         <button type="button" id="emb-remote" aria-pressed="false">Servidor de inferencia</button></div>
@@ -433,9 +433,9 @@ function poll(status) {
   $('dl').classList.toggle('failed', model.state === 'failed');
   $('dl-retry').hidden = model.state !== 'failed';
   $('dl-bar').style.width = (model.state === 'done' ? 100 : pct) + '%';
-  $('dl-text').textContent = model.state === 'done' ? 'Memoria preparada'
-    : model.state === 'failed' ? 'La memoria no se pudo preparar. ' + model.error
-    : `Preparando la memoria… ${pct} %`;
+  $('dl-text').textContent = model.state === 'done' ? 'Modelo de embeddings listo'
+    : model.state === 'failed' ? 'No se pudo preparar el modelo de embeddings. ' + model.error
+    : `Descargando el modelo de embeddings… ${pct} %`;
   if (S.result) renderDone();
 }
 $('dl-retry').addEventListener('click', () => api('model/retry', {}).catch(() => {}));
@@ -443,7 +443,7 @@ function renderDone() {
   const name = S.result.agent.name;
   if (model.state !== 'done') {
     $('done-title').textContent = `Casi. ${name} termina de prepararse.`;
-    $('done-lead').textContent = 'Falta descargar la memoria. Arrancará solo en cuanto termine; no cierres esta página todavía.';
+    $('done-lead').textContent = 'Falta descargar el modelo de embeddings. Arrancará solo en cuanto termine; no cierres esta página todavía.';
     return;
   }
   $('done-title').textContent = `Listo. ${name} ya está arrancando.`;

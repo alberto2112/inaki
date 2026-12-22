@@ -34,9 +34,9 @@ logger = logging.getLogger(__name__)
 _PROVIDERS: tuple[tuple[str, str, str, str], ...] = (
     ("anthropic", "Anthropic", "Claude", "claude-sonnet-5-5"),
     ("openai", "OpenAI", "GPT", "gpt-4o-mini"),
-    ("deepseek", "DeepSeek", "Económico", "deepseek-chat"),
-    ("groq", "Groq", "Muy rápido", "llama-3.3-70b-versatile"),
-    ("openrouter", "OpenRouter", "Muchos modelos", "anthropic/claude-3-5-haiku"),
+    ("deepseek", "DeepSeek", "Económico", "deepseek-flash"),
+    ("groq", "Groq", "Muy rápido", "openai/gpt-oss-120b"),
+    ("openrouter", "OpenRouter", "Muchos modelos", "anthropic/claude-haiku-5.5"),
     ("ollama", "Ollama", "Local, sin clave", "llama3.2"),
 )
 

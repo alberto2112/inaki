@@ -150,6 +150,18 @@ Reglas:
   override, page-in y subagentes. **No es un control de acceso**: el page-in deja llamar por nombre
   cualquier tool registrada, así que la tool tiene que rechazar la llamada al ejecutar igual.
 
+### Interrumpible por el stop (`interruptible`)
+
+Una tool que tarda declara `interruptible = True` y el `/stop` la corta a mitad; si solo lo
+aguanta en algunas llamadas, sobrescribe `can_interrupt(kwargs)`. Sin declararlo, el `/stop`
+espera a que termine.
+
+- El corte llega como `CancelledError` en el `await` donde esté. No la atrapes sin relanzarla,
+  y libera ahí lo que quede vivo: un subproceso hay que matarlo a mano (ver `shell_exec` en
+  `inaki-ext`). Tiene 5 s; después el turno cierra sin ella.
+- Un trabajo en un hilo (`asyncio.to_thread`) no se puede cortar: sigue hasta el final.
+- Al LLM se le dice que pudo ejecutarse en parte.
+
 ### Naming Conventions
 
 | Element | Convention | Example |

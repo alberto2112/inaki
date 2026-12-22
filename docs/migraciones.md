@@ -88,6 +88,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`stop-interrumpe-tools`](#stop-interrumpe-tools) | El stop (app y `/stop` de Telegram) corta en el momento la tool en curso si es `interruptible`, y al subagente de `delegate(wait=true)`; antes esperaba a que terminara. Las extensiones se actualizan aparte |
 | [`reconcile-task-por-agente`](#reconcile-task-por-agente) | Deshabilitar `memories.reconciliation.enabled` en un agente borra su tarea builtin `reconcile_memory_<id>` en el siguiente arranque o reload (antes seguía disparando y fallando). El id de esa tarea pertenece al agente y no cambia cuando otro agente habilita o deshabilita la reconciliación |
 | [`primer-arranque-web`](#primer-arranque-web) | `inaki daemon` sin agentes ya no sale con exit 78: sirve una página de primer arranque en `0.0.0.0:{admin.port}` (HTTP simple, código de un solo uso en la terminal) y al terminar sigue con el arranque normal. El QR de emparejado puede llevar la dirección del servidor (`addr`) |
 | [`ficheros-desde-tareas`](#ficheros-desde-tareas) | `send_file`, `send_artifact` y la entrega del ZIP de `backup` funcionan en un turno sin remitente (`agent_send` del scheduler, `[bg-N]`): el fichero va a la conversación del turno. Sin conversación siguen fallando, con otro texto de error |
@@ -190,6 +191,26 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `stop-interrumpe-tools`
+
+*2026-12-22.* El `/stop` solo se miraba ENTRE tools: con un `shell_exec` o un subagente en
+marcha, el usuario esperaba minutos a que terminaran.
+
+**Cambio**: la tool declara que aguanta un corte (`ITool.interruptible`, o
+`can_interrupt(kwargs)` si depende de la llamada) y `run_tool_loop` la espera a la vez que
+`IScopeRegistry.wait_cancel(scope)`. Si gana el `/stop`, la tool recibe `CancelledError`,
+tiene 5 s para limpiar, y su resultado dice que pudo ejecutarse en parte. El resto del cierre
+no cambia: resultados sintéticos para lo que quedaba del batch y resumen final del LLM.
+
+- Interrumpibles: `delegate` con `wait=true` (corta al hijo y a la tool del hijo) y, en
+  `inaki-ext`, `shell_exec`, `web_search` e `ideogram` (`generate`/`edit`).
+- El default es `False`: una escritura corta termina sola y no queda a medias.
+- No se cortan las llamadas al LLM ni las delegaciones en background (`bg-N`).
+
+**Invariantes**: **NUNCA** declarar `interruptible` una tool que deja un proceso vivo al
+recibir `CancelledError`: tiene que matarlo. **NUNCA** contarle al LLM que una tool cortada
+"no se ejecutó".
 
 ### `client-message-id`
 
@@ -5307,7 +5328,8 @@ corta, y una última llamada SIN tools con la instrucción `_CANCEL_WRAPUP_INSTR
 (user sintético, solo en working_messages, jamás persistido) produce el resumen
 de dónde quedó el trabajo. Si esa llamada falla, cierre fijo ("🛑 Tarea
 detenida..."). Wiring: `RunAgentUseCase` recibe `scope_registry` del container
-y lo pasa al loop; los one-shot NO lo reciben (sin kill-switch en subagentes).
+y lo pasa al loop; los one-shot NO lo reciben (al subagente lo corta su padre, ver
+[`stop-interrumpe-tools`](#stop-interrumpe-tools)).
 El comando es admin-only (`_is_allowed`) como el resto de los slash commands.
 
 **Sin migración de DB ni cambios de config.**

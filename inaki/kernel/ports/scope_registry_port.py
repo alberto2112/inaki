@@ -81,3 +81,14 @@ class IScopeRegistry(ABC):
         """``True`` si hay una cancelación pendiente para el scope. Solo lectura;
         el flag lo limpia ``mark_idle`` al cerrar el turno."""
         ...
+
+    @abstractmethod
+    async def wait_cancel(self, scope: Scope) -> None:
+        """Vuelve cuando se pide cancelar el turno en curso del scope.
+
+        La otra mitad de ``is_cancel_requested``: el tool loop la espera A LA VEZ que una
+        tool interrumpible, para cortarla en el momento y no al terminar. Si la
+        cancelación ya estaba pedida vuelve enseguida; con el scope libre no hay nada que
+        cancelar y no vuelve nunca (quien espera cancela su espera).
+        """
+        ...

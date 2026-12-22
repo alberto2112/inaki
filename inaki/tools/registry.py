@@ -78,6 +78,10 @@ class ToolRegistry(IToolExecutor):
         # Una tool inexistente no deja rastro: el rechazo de "no encontrada" ya la corta.
         return tool.leaves_trace(kwargs) if tool is not None else False
 
+    def interruptible(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        tool = self._tools.get(tool_name)
+        return tool.can_interrupt(kwargs) if tool is not None else False
+
     def operation_of(self, tool_name: str, kwargs: Mapping[str, Any]) -> str | None:
         tool = self._tools.get(tool_name)
         return tool.operation_of(kwargs) if tool is not None else None

@@ -165,3 +165,52 @@ async def test_cancel_of_one_scope_does_not_affect_another(
 
     assert await registry.is_cancel_requested(scope) is True
     assert await registry.is_cancel_requested(other) is False
+
+
+# ---------------------------------------------------------------------------
+# wait_cancel — despertar en el momento del /stop
+# ---------------------------------------------------------------------------
+
+
+async def test_wait_cancel_wakes_when_cancel_is_requested(
+    registry: InMemoryScopeRegistryAdapter, scope: Scope
+) -> None:
+    await registry.try_mark_busy(scope)
+    waiter = asyncio.create_task(registry.wait_cancel(scope))
+    await asyncio.sleep(0)
+    assert not waiter.done()
+
+    await registry.request_cancel(scope)
+
+    await asyncio.wait_for(waiter, timeout=1)
+
+
+async def test_wait_cancel_returns_at_once_if_already_requested(
+    registry: InMemoryScopeRegistryAdapter, scope: Scope
+) -> None:
+    await registry.try_mark_busy(scope)
+    await registry.request_cancel(scope)
+    await asyncio.wait_for(registry.wait_cancel(scope), timeout=1)
+
+
+async def test_wait_cancel_ignores_other_scopes_and_past_turns(
+    registry: InMemoryScopeRegistryAdapter, scope: Scope
+) -> None:
+    """Ni el /stop de otro scope ni el de un turno ya cerrado despiertan al turno actual."""
+    other: Scope = ("agent1", "telegram", "chat2")
+    await registry.try_mark_busy(other)
+    await registry.try_mark_busy(scope)
+    await registry.request_cancel(scope)
+    await registry.mark_idle(scope)
+    await registry.try_mark_busy(scope)
+    await registry.request_cancel(other)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(registry.wait_cancel(scope), timeout=0.02)
+
+
+async def test_wait_cancel_on_free_scope_never_wakes(
+    registry: InMemoryScopeRegistryAdapter, scope: Scope
+) -> None:
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(registry.wait_cancel(scope), timeout=0.02)

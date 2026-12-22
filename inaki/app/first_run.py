@@ -33,12 +33,16 @@ logger = logging.getLogger(__name__)
 # "Probar" hace una llamada real, así que uno retirado se descubre en la página.
 _PROVIDERS: tuple[tuple[str, str, str, str], ...] = (
     ("anthropic", "Anthropic", "Claude", "claude-sonnet-5-5"),
-    ("openai", "OpenAI", "GPT", "gpt-4o-mini"),
+    ("openai", "OpenAI", "GPT", "gpt-6-luna"),
     ("deepseek", "DeepSeek", "Económico", "deepseek-flash"),
     ("groq", "Groq", "Muy rápido", "openai/gpt-oss-120b"),
     ("openrouter", "OpenRouter", "Muchos modelos", "anthropic/claude-haiku-5.5"),
     ("ollama", "Ollama", "Local, sin clave", "llama3.2"),
 )
+
+# Los modelos GPT-6 rechazan una temperatura que no sea 1, y la default de Inaki es otra.
+# Va por proveedor y no por modelo: 1 también sirve si la persona escribe otro de OpenAI.
+_LLM_EXTRA: dict[str, dict[str, Any]] = {"openai": {"temperature": 1.0}}
 
 _TONES: dict[str, str] = {
     "Cercano": "Hablas de forma cercana y cálida, como alguien de confianza.",
@@ -151,7 +155,7 @@ class FirstRunService:
             raise FirstRunError("Elige uno de los proveedores de la lista.")
         if not model:
             raise FirstRunError("Indica qué modelo usar.")
-        llm_cfg = LLMConfig(provider=provider, model=model)
+        llm_cfg = LLMConfig(provider=provider, model=model, **_LLM_EXTRA.get(provider, {}))
         providers = {provider: ProviderConfig(api_key=api_key, base_url=base_url)}
         try:
             # Lo MISMO que exigirá el arranque: sin esto se guardaría un proveedor sin
@@ -416,7 +420,11 @@ class FirstRunService:
             )
             UpdateGlobalLayerUseCase(repo).execute(
                 {
-                    "llm": {"provider": provider, "model": model},
+                    "llm": {
+                        "provider": provider,
+                        "model": model,
+                        **_LLM_EXTRA.get(provider, {}),
+                    },
                     "app": {"default_agent": agent_id},
                     # El gateway nace en loopback (pensado para un túnel). El primer arranque
                     # promete emparejar el teléfono por la red: sin esto no llegaría.

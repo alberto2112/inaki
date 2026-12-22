@@ -419,3 +419,40 @@ async def test_an_unneeded_download_in_flight_does_not_hold_the_start(home: Path
     release.set()
     await asyncio.sleep(0.1)
     assert service.status()["model"]["state"] == "done", "el fallo tardío no lo reabre"
+
+
+async def test_openai_is_tested_and_saved_with_the_only_temperature_its_models_accept(
+    home: Path, monkeypatch
+):
+    from inaki.llm.wiring import LLMProviderFactory
+
+    tested: list[Any] = []
+
+    class _Llm:
+        async def complete(self, *_a: Any, **_k: Any) -> None:
+            return None
+
+    def create(cfg: Any, _providers: Any) -> _Llm:
+        tested.append(cfg)
+        return _Llm()
+
+    monkeypatch.setattr(LLMProviderFactory, "create", create)
+    service = _service(home)
+    openai = next(p for p in service.providers() if p["id"] == "openai")
+    assert openai["model"] == "gpt-6-luna"
+
+    llm = {"provider": "openai", "api_key": "sk-test", "base_url": None, "model": openai["model"]}
+    await service.test_llm(**llm)
+    assert tested[0].temperature == 1.0
+
+    await service.finish(**{**_ANSWERS, **llm}, host="192.168.1.42")
+    raw = yaml.safe_load((home / "config" / "global.yaml").read_text())
+    assert raw["llm"]["temperature"] == 1.0
+
+
+async def test_other_providers_keep_the_default_temperature(home: Path):
+    from inaki.config import LLMConfig
+
+    await _service(home).finish(**_ANSWERS, host="192.168.1.42")
+    raw = yaml.safe_load((home / "config" / "global.yaml").read_text())
+    assert raw["llm"]["temperature"] == LLMConfig().temperature

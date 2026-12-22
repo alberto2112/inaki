@@ -264,7 +264,10 @@ class EventHub:
                 # La retención se lee DESPUÉS de los eventos: una purga que corra en medio
                 # se ve acá y nunca deja un hueco silencioso.
                 purged = await self._sessions.purged_until()
-                if purged > 0 and last_event_id <= purged:
+                # Un id que esta base nunca asignó viene de antes de restaurar un backup: los
+                # eventos nuevos vuelven a usar esos ``seq`` y se descartarían por ya vistos.
+                ahead = last_event_id > await self._sessions.highest_seq()
+                if ahead or (purged > 0 and last_event_id <= purged):
                     # La retención ya se llevó algo que el cliente podría no haber visto.
                     yield format_event("resync", {}, None)
                 else:

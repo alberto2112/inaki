@@ -177,7 +177,8 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 | `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
-  inválido o cayó fuera de lo retenido (`event_retention_hours`, default 72), envía `resync`:
+  inválido, cayó fuera de lo retenido (`event_retention_hours`, default 72) o es mayor que el
+  último asignado (el servidor se restauró de un backup), envía `resync`:
   la app vuelve a leer el estado completo.
 - **Heartbeat**: un comentario `: ping` cada `sse_heartbeat_seconds` (default 20). En ese
   latido también se verifica que el vínculo siga vigente.

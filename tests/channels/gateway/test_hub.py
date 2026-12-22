@@ -275,6 +275,35 @@ async def test_invalid_last_event_id_emits_resync_and_stays_live(hub: EventHub) 
     await stream.aclose()
 
 
+async def test_id_ahead_of_the_server_emits_resync_and_later_events_are_delivered(
+    hub: EventHub,
+) -> None:
+    """Un servidor restaurado de un backup: el cliente vio eventos que ya no existen y los
+    nuevos vuelven a usar esos ``seq``; sin ``resync`` se descartarían por ya vistos."""
+    last = await hub.publish("marta", "session.created", {"n": 1}, True)
+    stream = hub.open_stream("marta", last + 5, _current, 5)
+
+    assert _parse((await _take(stream, 1))[0])["event"] == "resync"
+    await hub.publish("marta", "message.created", {"n": 2}, True)
+    assert json.loads(_parse((await _take(stream, 1))[0])["data"])["n"] == 2
+    await stream.aclose()
+
+
+async def test_id_of_a_deleted_last_event_does_not_fire_resync(
+    hub: EventHub, sessions: SqliteSessions
+) -> None:
+    await hub.publish("marta", "session.created", {"session_id": "s1"}, True)
+    last = await hub.publish("marta", "message.created", {"session_id": "s1"}, True)
+    async with sessions._connect() as db:
+        await db.execute("DELETE FROM eventos WHERE seq = ?", (last,))
+        await db.commit()
+
+    stream = hub.open_stream("marta", last, _current, 0.05)
+
+    assert (await _take(stream, 1))[0].startswith(": ping")
+    await stream.aclose()
+
+
 async def test_aclose_of_never_started_stream_releases_subscriber(
     hub: EventHub,
 ) -> None:

@@ -200,6 +200,14 @@ class DelegateTool(ITool):
         """
         return True
 
+    def can_interrupt(self, kwargs: Mapping[str, Any]) -> bool:
+        """Solo mientras ESPERA al hijo (``wait=True``): cortarla corta al hijo.
+
+        En background encolar es un instante, y cortarlo dejaría la delegación a medio
+        registrar; esas tareas se cancelan con ``background_tasks``.
+        """
+        return bool(kwargs.get("wait"))
+
     # NOTE: keep this description as plain text — no markdown, no newlines.
     # Structured guidance on when to delegate lives in the agent-discovery
     # section injected by the assembler (_wire_delegation).

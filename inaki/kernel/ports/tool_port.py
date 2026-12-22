@@ -80,6 +80,19 @@ class ITool(ABC):
         operation = self.operation_of(kwargs)
         return operation is None or operation in self.trace_operations
 
+    # Un /stop puede cortarla a mitad: recibe ``CancelledError`` en el ``await`` donde
+    # esté y tiene unos segundos para limpiar (matar su proceso, cerrar conexiones).
+    # Declararla SOLO en tools que tardan y aguantan el corte. Default False → el /stop
+    # espera a que termine: una escritura corta no queda a medias.
+    interruptible: bool = False
+
+    def can_interrupt(self, kwargs: Mapping[str, Any]) -> bool:
+        """``True`` si un /stop puede cortar ESTA llamada a mitad (ver ``interruptible``).
+
+        La sobrescribe la tool que solo lo aguanta en algunas de sus llamadas.
+        """
+        return self.interruptible
+
     def operation_of(self, kwargs: Mapping[str, Any]) -> str | None:
         """La operación que piden estos kwargs, normalizada; ``None`` si no hay.
 
@@ -142,6 +155,13 @@ class IToolExecutor(ABC):
         ``run_tool_loop(sin_rastro=True)``.
         """
         return True
+
+    def interruptible(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        """True si un /stop puede cortar ESTA llamada a mitad (ver ``ITool``).
+
+        Default ``False``: un executor que no lo implemente deja terminar sus tools.
+        """
+        return False
 
     def unavailable_names(self) -> frozenset[str]:
         """Las tools registradas que no sirven en ESTE turno (``ITool.available``).

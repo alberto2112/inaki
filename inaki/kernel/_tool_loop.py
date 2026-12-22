@@ -21,7 +21,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
 from inaki.kernel.domain.inflight import IInflightSource, InflightFromHistory
 from inaki.kernel.domain.tool_privilege import operation_goal, privilege_rejection
@@ -54,6 +55,21 @@ _CANCEL_WRAPUP_INSTRUCTION = (
 # cuando el kill-switch cortó a mitad. Mantiene el pairing protocolar
 # assistant+tool_calls ↔ tool results (sin esto, el provider tira 400).
 _CANCELLED_TOOL_RESULT = "NOT EXECUTED — the user cancelled the task (kill-switch)."
+
+# Resultado de la tool que el /stop cortó a mitad. NUNCA decir que no se ejecutó: pudo
+# dejar efectos, y el LLM tiene que contarlo así en el resumen de cierre.
+_INTERRUPTED_TOOL_RESULT = (
+    "INTERRUPTED — the user stopped the task while this tool was running (kill-switch). "
+    "It may have partially run: its effects are unknown until checked."
+)
+
+# Cuánto se espera a que una tool cortada limpie (matar su proceso, cerrar conexiones)
+# antes de cerrar el turno sin ella.
+_INTERRUPT_GRACE_SECONDS = 5.0
+
+# Tools que no soltaron dentro de la gracia. La referencia evita que el event loop las
+# recolecte a medio limpiar; cada una sale sola al terminar.
+_abandoned: set[asyncio.Task[ToolResult]] = set()
 
 # Rechazo de una operación que deja rastro (`ITool.trace_operations`) en un turno que
 # no puede dejarlo: la conversación efímera no se guarda en el servidor, así que
@@ -95,6 +111,80 @@ async def _cancel_requested(
     if scope_registry is None or scope is None:
         return False
     return await scope_registry.is_cancel_requested(scope)
+
+
+def _forget_abandoned(task: asyncio.Task[ToolResult]) -> None:
+    _abandoned.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning(
+            "[kill-switch] la tool abandonada terminó con %s", type(task.exception()).__name__
+        )
+
+
+async def _await_cleanup(running: asyncio.Task[ToolResult], tool_name: str) -> None:
+    """Espera, como mucho la gracia, a que una tool ya cancelada termine de limpiar."""
+    await asyncio.wait({running}, timeout=_INTERRUPT_GRACE_SECONDS)
+    if not running.done():
+        logger.warning("[kill-switch] la tool '%s' no soltó tras el corte", tool_name)
+        _abandoned.add(running)
+        running.add_done_callback(_forget_abandoned)
+
+
+def _stopped_result(tool_name: str, output: str) -> ToolResult:
+    return ToolResult(tool_name=tool_name, output=output, success=False, error="interrupted")
+
+
+async def _execute_tool(
+    tools: IToolExecutor,
+    tool_name: str,
+    kwargs: Mapping[str, Any],
+    *,
+    operator: bool,
+    scope_registry: IScopeRegistry | None,
+    scope: Scope | None,
+) -> tuple[ToolResult, bool]:
+    """Ejecuta la tool; ``(resultado, True)`` si un /stop la cortó o no la dejó empezar.
+
+    Una tool interrumpible corre a la vez que la espera del /stop. Las demás (y los turnos
+    sin kill-switch) se esperan sin más: el /stop las encuentra al terminar.
+    """
+    if scope_registry is None or scope is None:
+        return await tools.execute(tool_name, kwargs, operator=operator), False
+    # Entre el chequeo del batch y acá se avisó al canal: el /stop pudo llegar ahí.
+    if await scope_registry.is_cancel_requested(scope):
+        return _stopped_result(tool_name, _CANCELLED_TOOL_RESULT), True
+    if not tools.interruptible(tool_name, kwargs):
+        return await tools.execute(tool_name, kwargs, operator=operator), False
+
+    running = asyncio.create_task(tools.execute(tool_name, kwargs, operator=operator))
+    stop = asyncio.create_task(scope_registry.wait_cancel(scope))
+    cut = False
+    try:
+        await asyncio.wait({running, stop}, return_when=asyncio.FIRST_COMPLETED)
+        if not running.done():
+            cut = True
+            running.cancel()
+            await _await_cleanup(running, tool_name)
+    except asyncio.CancelledError:
+        # Cancelan el turno ENTERO (apagado, timeout): la tool es una task aparte y no se
+        # entera sola. Si ya estaba limpiando por un /stop, un segundo corte le rompería
+        # la limpieza.
+        if not cut:
+            running.cancel()
+        await _await_cleanup(running, tool_name)
+        raise
+    finally:
+        stop.cancel()
+
+    if not cut:
+        return running.result(), False
+    # Cortada, pero alcanzó a terminar bien: su resultado es el real. Un fallo a esta
+    # altura es el corte (o su limpieza), no un error de la tool.
+    if running.done() and not running.cancelled() and running.exception() is None:
+        result = running.result()
+        if result.success:
+            return result, False
+    return _stopped_result(tool_name, _INTERRUPTED_TOOL_RESULT), True
 
 
 def _account_inflight_drain(
@@ -288,7 +378,8 @@ async def run_tool_loop(
             consulta ``is_cancel_requested(scope)`` en el checkpoint A y antes
             de CADA tool del batch: ante una cancelación (comando ``/stop``),
             las tools restantes del batch reciben un resultado sintético (el
-            pairing protocolar se preserva), el loop corta, y una última
+            pairing protocolar se preserva), el loop corta (también a mitad de
+            la tool en curso, si es ``interruptible``), y una última
             llamada SIN tools le pide al LLM un resumen de dónde quedó el
             trabajo. La cancelación es MECÁNICA — no depende de que el LLM
             interprete nada. Default ``None`` → sin kill-switch (one-shot,
@@ -642,7 +733,17 @@ async def run_tool_loop(
                 # lo muestra ("process_photo · en curso"). Las rechazadas no corren.
                 if intermediate_sink is not None:
                     await intermediate_sink.tool_started(tool_name)
-                result = await tools.execute(tool_name, kwargs, operator=operator_turn)
+                result, interrupted = await _execute_tool(
+                    tools,
+                    tool_name,
+                    kwargs,
+                    operator=operator_turn,
+                    scope_registry=scope_registry,
+                    scope=scope,
+                )
+                if interrupted:
+                    cancelled = True
+                    logger.info("[kill-switch] tool '%s' detenida agent=%s", tool_name, agent_id)
                 if intermediate_sink is not None:
                     await intermediate_sink.tool_finished(tool_name, result.success)
             tracer.trace(

@@ -91,6 +91,7 @@ async def test_cancel_mid_batch_synthesizes_results_and_preserves_pairing():
 
     tools = AsyncMock()
     tools.requires_operator = MagicMock(return_value=False)  # sin tools privilegiadas
+    tools.interruptible = MagicMock(return_value=False)
     tools.execute = AsyncMock(side_effect=exec_tool)
 
     trace: list[Message] = []

@@ -189,6 +189,7 @@ def mock_tools() -> MagicMock:
     tools.requires_operator.return_value = False
     # Ídem `leaves_trace`: truthy por default rechazaría todo en un turno efímero.
     tools.leaves_trace.return_value = False
+    tools.interruptible.return_value = False
     tools.unavailable_names.return_value = frozenset()
     tools.get_schemas_relevant = AsyncMock(return_value=[])
     tools.get_schemas_relevant_with_scores = AsyncMock(return_value=[])

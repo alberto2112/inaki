@@ -7,8 +7,8 @@ nueva). Despacho y autorización salen de ``operation_of(kwargs)``.
 
 Entrega de tokens (``token_propio``, ``add`` y ``token <id>``): el token NUNCA viaja en un
 ``ToolResult`` ni en el historial. Lo entrega el canal por la propia conversación
-(``IChannelSender.send_message(..., record_history=False)``), así que el modelo solo ve
-"token enviado". Antes de emitir se comprueba que la conversación tenga outbound vivo; si
+(``IChannelSender.send_message(..., record_history=False, secret=True)``), así que el
+modelo solo ve "token enviado" y el canal tampoco lo guarda. Antes de emitir se comprueba que la conversación tenga outbound vivo; si
 el envío resolvió a otro destino (fallback a fichero) o falló, el token se invalida y se
 loguea un ERROR sin el texto del token.
 
@@ -219,7 +219,7 @@ class UsersTool(ITool):
             )
         try:
             result = await self._sender.send_message(
-                target, text, agent_id=self._agent_id, record_history=False
+                target, text, agent_id=self._agent_id, record_history=False, secret=True
             )
         except Exception as exc:
             await self._invalidate(token)

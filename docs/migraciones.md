@@ -88,6 +88,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`token-sin-rastro`](#token-sin-rastro) | En el gateway, el token de registro que entrega la tool `users` llega como `secret.notice` (aviso en la app hasta cerrarlo) y ya no como mensaje. **Actualizar la app Android a la vez**: una anterior ignora el evento y no muestra el token |
 | [`stop-interrumpe-tools`](#stop-interrumpe-tools) | El stop (app y `/stop` de Telegram) corta en el momento la tool en curso si es `interruptible`, y al subagente de `delegate(wait=true)`; antes esperaba a que terminara. Las extensiones se actualizan aparte |
 | [`reconcile-task-por-agente`](#reconcile-task-por-agente) | Deshabilitar `memories.reconciliation.enabled` en un agente borra su tarea builtin `reconcile_memory_<id>` en el siguiente arranque o reload (antes seguía disparando y fallando). El id de esa tarea pertenece al agente y no cambia cuando otro agente habilita o deshabilita la reconciliación |
 | [`primer-arranque-web`](#primer-arranque-web) | `inaki daemon` sin agentes ya no sale con exit 78: sirve una página de primer arranque en `0.0.0.0:{admin.port}` (HTTP simple, código de un solo uso en la terminal) y al terminar sigue con el arranque normal. El QR de emparejado puede llevar la dirección del servidor (`addr`) |
@@ -189,6 +190,24 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `token-sin-rastro`
+
+*2026-12-22.* La tool `users` mandaba el token de registro con `record_history=False`, pero el
+gateway lo anunciaba con `message.created`, que es durable: el token quedaba en claro en la
+tabla `eventos` de `gateway.db` hasta que vencía la retención (72 h por defecto). Además, sin
+fila en `history.db`, la app lo perdía al releer la sesión: el mensaje se veía unos segundos y
+desaparecía.
+
+**Cambio**: `IChannelSender.send_message` e `IChannelOutbound.send` aceptan `secret`. En el
+gateway el texto sale como `secret.notice`, transitorio, y la app lo muestra en un aviso hasta
+que la persona lo cierra. Sin dispositivo conectado o con la sesión borrada la entrega falla, y
+la tool invalida el token. El router no desvía un secreto a su fallback. Telegram no cambia.
+
+- El cambio no borró los eventos ya guardados: quedaron hasta cumplir la retención.
+- Un outbound de terceros solo recibe `secret` cuando vale `True`.
 
 ---
 

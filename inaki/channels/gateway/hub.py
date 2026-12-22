@@ -44,6 +44,7 @@ TRANSIENT_TYPES = frozenset(
         "tool.started",
         "tool.finished",
         "inflight.ack",
+        "secret.notice",
         "resync",
         "server.restarting",
         "device.tool_call",

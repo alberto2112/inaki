@@ -44,10 +44,22 @@ class FakeSender:
         return self.conversational
 
     async def send_message(
-        self, target: str, text: str, *, agent_id: str | None = None, record_history: bool = True
+        self,
+        target: str,
+        text: str,
+        *,
+        agent_id: str | None = None,
+        record_history: bool = True,
+        secret: bool = False,
     ) -> DispatchResult:
         self.sent.append(
-            {"target": target, "text": text, "agent_id": agent_id, "record_history": record_history}
+            {
+                "target": target,
+                "text": text,
+                "agent_id": agent_id,
+                "record_history": record_history,
+                "secret": secret,
+            }
         )
         return DispatchResult(original_target=target, resolved_target=self.resolves_to or target)
 
@@ -246,6 +258,7 @@ async def test_record_history_false(tool, manage, sender, private) -> None:
     await tool.execute(operation="token_propio")
 
     assert sender.sent[0]["record_history"] is False
+    assert sender.sent[0]["secret"] is True
     assert sender.sent[0]["agent_id"] == "dev"
 
 

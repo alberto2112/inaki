@@ -87,6 +87,25 @@ async def test_record_history_false_propagates_outbound() -> None:
     assert tg.send_mock.await_args.kwargs["record_history"] is False  # type: ignore[union-attr]
 
 
+async def test_secret_reaches_the_outbound() -> None:
+    tg = FakeOutbound()
+    router = _router({"a": _registry(tg)})
+
+    await router.send_message("telegram:42", "tok", agent_id="a", secret=True)
+
+    assert tg.send_mock.await_args.kwargs["secret"] is True  # type: ignore[union-attr]
+
+
+async def test_secret_never_falls_back(tmp_path: Path) -> None:
+    log = tmp_path / "out.log"
+    router = _router({}, hardcoded_fallback=f"file://{log}")
+
+    with pytest.raises(ValueError, match="secreto"):
+        await router.send_message("telegram:42", "tok", agent_id="a", secret=True)
+
+    assert not log.exists()
+
+
 async def test_without_agent_never_persists_even_if_resolves() -> None:
     """Sin dueño el resolver puede devolver un registro (el del primer agente), pero
     el historial es de alguien: sin agente no se escribe en el de nadie."""

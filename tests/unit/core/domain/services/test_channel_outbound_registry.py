@@ -22,7 +22,15 @@ class _FakeAdapter(IChannelOutbound):
         return self._kinds
 
     async def send(
-        self, *, chat_id, kind, text=None, sources=None, caption=None, record_history=True
+        self,
+        *,
+        chat_id,
+        kind,
+        text=None,
+        sources=None,
+        caption=None,
+        record_history=True,
+        secret=False,
     ) -> None:
         pass  # pragma: no cover
 

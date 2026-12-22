@@ -173,13 +173,17 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 | Tipo | Durable |
 |---|---|
 | `message.created`, `messages.truncated`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
-| `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
+| `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `secret.notice`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
 | `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
   inválido, cayó fuera de lo retenido (`event_retention_hours`, default 72) o es mayor que el
   último asignado (el servidor se restauró de un backup), envía `resync`:
   la app vuelve a leer el estado completo.
+- **`secret.notice`** (`{session_id, text}`): un token de registro que entrega la tool
+  `users`. No se guarda en `history.db` ni en `eventos` y no se repite; la app lo muestra
+  en un aviso hasta que la persona lo cierra. Sin ningún dispositivo conectado, o si la
+  sesión ya no existe, la entrega falla y el token se invalida.
 - **Heartbeat**: un comentario `: ping` cada `sse_heartbeat_seconds` (default 20). En ese
   latido también se verifica que el vínculo siga vigente.
 - **`server.restarting`** lo emite `stop()` antes de cerrar los flujos.

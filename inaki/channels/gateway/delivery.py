@@ -152,6 +152,28 @@ class ProactiveDelivery:
         )
         await announce_session(self._sessions, self._hub, user_id, session.session_id)
 
+    async def deliver_secret(
+        self, *, agent_id: str, history: IHistoryStore, chat_id: str, text: str
+    ) -> None:
+        """Muestra ``text`` (un token de registro) en los dispositivos conectados, sin guardarlo.
+
+        Va como ``secret.notice``, transitorio: ni ``history.db`` ni ``eventos`` lo ven, así
+        que nadie lo recupera después. Por eso exige un dispositivo conectado AHORA, y una
+        sesión muerta falla en vez de caer en la Bandeja.
+
+        Raises:
+            ValueError: los destinos inválidos de :meth:`deliver`, o la sesión ya no existe.
+            RuntimeError: el usuario no tiene ningún dispositivo conectado.
+        """
+        user_id, session_id, session, _deleted = await self._destination(agent_id, history, chat_id)
+        if session_id is not None and session.session_id != session_id:
+            raise ValueError("La sesión que pidió el secreto ya no existe.")
+        if not self._hub.connected_devices(user_id):
+            raise RuntimeError("El usuario no tiene ningún dispositivo conectado.")
+        await self._hub.publish(
+            user_id, "secret.notice", {"session_id": session.session_id, "text": text}, False
+        )
+
     async def _copy(
         self, agent_id: str, user_id: str, session: Session, sources: list[Path]
     ) -> list[File]:

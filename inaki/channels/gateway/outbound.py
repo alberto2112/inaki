@@ -44,6 +44,7 @@ class GatewayChannelOutbound(IChannelOutbound):
         sources: list[Path] | None = None,
         caption: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> None:
         if kind not in self.capabilities():
             raise ValueError(
@@ -56,6 +57,13 @@ class GatewayChannelOutbound(IChannelOutbound):
             raise RuntimeError(
                 "El canal gateway no está disponible (no se construyó en este proceso)."
             )
+        if secret:
+            if kind is not OutboundKind.TEXT:
+                raise ValueError("Un secreto solo se entrega como texto.")
+            await delivery.deliver_secret(
+                agent_id=self._agent_id, history=self._history, chat_id=chat_id, text=text or ""
+            )
+            return
         await delivery.deliver(
             agent_id=self._agent_id,
             history=self._history,

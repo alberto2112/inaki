@@ -39,6 +39,7 @@ class Env:
     sessions: SqliteSessions
     history: SQLiteHistoryStore
     events: list[tuple[str, dict[str, Any]]]
+    hub: EventHub
 
 
 @pytest.fixture
@@ -72,7 +73,7 @@ async def env(
     outbound = GatewayChannelOutbound(
         get_delivery=lambda: delivery, history=history, agent_id="dev"
     )
-    return Env(outbound, delivery, sessions, history, events)
+    return Env(outbound, delivery, sessions, history, events, hub)
 
 
 async def _text(e: Env, chat_id: str, text: str = "recordatorio", **kw: Any) -> None:
@@ -350,3 +351,48 @@ async def test_channel_not_available_is_runtime_error(env: Env, history) -> None
     no_channel = GatewayChannelOutbound(get_delivery=lambda: None, history=history, agent_id="dev")
     with pytest.raises(RuntimeError, match="gateway"):
         await no_channel.send(chat_id="marta", kind=OutboundKind.TEXT, text="x")
+
+
+# -- secretos (tokens de registro) ----------------------------------------------------
+
+
+def _connected(e: Env, monkeypatch: pytest.MonkeyPatch, *devices: str) -> None:
+    monkeypatch.setattr(e.hub, "connected_devices", lambda user_id: list(devices))
+
+
+async def test_secret_is_announced_live_and_leaves_no_trace(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = await _persistent(env)
+    _connected(env, monkeypatch, "dev-m")
+
+    await _text(env, session.session_id, "ABCD-EFGH", record_history=False, secret=True)
+
+    assert env.events == [
+        ("secret.notice", {"session_id": session.session_id, "text": "ABCD-EFGH"})
+    ]
+    assert await env.sessions.events_since("marta", 0) == []
+    assert await env.history.load_page("dev", "gateway", session.session_id, None, 10) == []
+
+
+async def test_secret_without_connected_device_fails(env: Env) -> None:
+    session = await _persistent(env)
+
+    with pytest.raises(RuntimeError, match="conectado"):
+        await _text(env, session.session_id, "ABCD-EFGH", record_history=False, secret=True)
+
+    assert env.events == []
+
+
+async def test_secret_is_not_diverted_to_the_inbox(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _connected(env, monkeypatch, "dev-m")
+
+    with pytest.raises(ValueError, match="ya no existe"):
+        await _text(
+            env, "marta/00000000000000deadbeef", "ABCD-EFGH", record_history=False, secret=True
+        )
+
+    assert "secret.notice" not in [t for t, _ in env.events]
+    assert "message.created" not in [t for t, _ in env.events]

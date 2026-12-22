@@ -80,12 +80,13 @@ class TelegramChannelOutbound(IChannelOutbound):
         sources: list[Path] | None = None,
         caption: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> None:
         """Envía un payload a Telegram y lo persiste en el historial.
 
         Con ``record_history=False`` el envío se hace igual pero NO se persiste:
         el caller ya es dueño de ese rastro (ver "Dueño único del rastro" en
-        ``IChannelOutbound``).
+        ``IChannelOutbound``). ``secret`` no cambia nada: este canal no guarda lo que manda.
 
         Valida precondiciones antes de llamar a la API de Telegram:
         - kind no soportado → ``ValueError``

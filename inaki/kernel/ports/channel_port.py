@@ -117,6 +117,7 @@ class IChannelOutbound(ABC):
         sources: list[Path] | None = None,
         caption: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> None:
         """Envía un payload al canal.
 
@@ -130,6 +131,10 @@ class IChannelOutbound(ABC):
             record_history: Persistir el envío en el historial del scope destino.
                 ``False`` solo cuando el caller YA es dueño del rastro (ver
                 "Dueño único del rastro" arriba). El envío en sí no cambia.
+            secret: El texto es una credencial de un solo uso: el canal no la guarda en
+                ningún almacén propio y, si no puede entregarla ahora, lanza (el caller
+                la invalida). Un canal sin almacén propio la manda como un mensaje más.
+                ``ChannelRouter`` solo pasa este argumento cuando vale ``True``.
 
         Raises:
             ValueError: Si el kind no está en ``capabilities()``, si falta
@@ -266,6 +271,7 @@ class IChannelSender(Protocol):
         *,
         agent_id: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> DispatchResult: ...
 
     def build_intermediate_sink(

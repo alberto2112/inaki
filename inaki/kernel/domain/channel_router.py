@@ -86,6 +86,7 @@ class FileOutbound(IChannelOutbound):
         sources: list[Path] | None = None,
         caption: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> None:
         if kind is not OutboundKind.TEXT:
             raise ValueError(f"El destino 'file' solo acepta kind=text (recibió {kind.value!r})")
@@ -113,6 +114,7 @@ class NullOutbound(IChannelOutbound):
         sources: list[Path] | None = None,
         caption: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> None:
         return None
 
@@ -180,6 +182,7 @@ class ChannelRouter:
         *,
         agent_id: str | None = None,
         record_history: bool = True,
+        secret: bool = False,
     ) -> DispatchResult:
         """Entrega ``text`` al target (o a su fallback) por el outbound del agente.
 
@@ -192,14 +195,25 @@ class ChannelRouter:
             record_history: si el outbound debe dejar el envío en el historial del
                 agente. ``False`` cuando el caller YA es dueño del rastro (el turno
                 de un ``agent_send``, un resultado ``bg-N``, un intermedio).
+            secret: ``text`` es una credencial (ver ``IChannelOutbound.send``). No admite
+                fallback: antes que escribirla en otro destino, lanza ``ValueError``.
         """
         resolved, outbound, chat_id = self._resolve(target, agent_id)
-        await outbound.send(
-            chat_id=chat_id,
-            kind=OutboundKind.TEXT,
-            text=text,
-            record_history=record_history and bool(agent_id),
-        )
+        if secret and resolved != target:
+            raise ValueError(f"Un secreto no se desvía: '{target}' resolvió a '{resolved}'.")
+        record = record_history and bool(agent_id)
+        if secret:
+            await outbound.send(
+                chat_id=chat_id,
+                kind=OutboundKind.TEXT,
+                text=text,
+                record_history=record,
+                secret=True,
+            )
+        else:
+            await outbound.send(
+                chat_id=chat_id, kind=OutboundKind.TEXT, text=text, record_history=record
+            )
         return DispatchResult(original_target=target, resolved_target=resolved)
 
     def build_intermediate_sink(

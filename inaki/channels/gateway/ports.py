@@ -168,6 +168,10 @@ class PaginableHistory(Protocol):
         self, agent_id: str, channel: str, chat_id: str, message_id: int
     ) -> bool: ...
 
+    async def find_client_message(
+        self, agent_id: str, channel: str, chat_id: str, client_message_id: str
+    ) -> int | None: ...
+
     async def message_roles(
         self, agent_id: str, channel: str, chat_id: str, message_ids: Sequence[int]
     ) -> dict[int, tuple[Role, str | None]]: ...

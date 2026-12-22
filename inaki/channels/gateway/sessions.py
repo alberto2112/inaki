@@ -418,6 +418,15 @@ class SqliteSessions:
                 row = await cur.fetchone()
         return int(row[0]) if row else 0
 
+    async def highest_seq(self) -> int:
+        """Mayor ``seq`` asignado alguna vez en esta base, aunque su evento ya se haya borrado
+        (0 si nunca hubo ninguno)."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'eventos'") as cur:
+                row = await cur.fetchone()
+        return int(row[0]) if row else 0
+
     # --- leídos -------------------------------------------------------------------
 
     async def mark_read(self, user_id: str, session_id: str, seq: int) -> None:

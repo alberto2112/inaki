@@ -28,6 +28,7 @@ from inaki.channels.gateway.uploads import Input, Upload
 from inaki.channels.gateway.turns import (
     ERROR_SESSION_BEING_DELETED,
     ERROR_SESSION_NOT_FOUND,
+    Receipt,
     TurnManager,
 )
 from inaki.kernel.domain.identity import ResolvedUser
@@ -48,12 +49,12 @@ TRANSCRIPTION_FAILED_WARNING = "transcripcion_fallida"
 class Result:
     """Lo que ``POST .../messages`` le responde a la app."""
 
-    status: str
+    receipt: Receipt
     attachments: list[dict[str, object]] = field(default_factory=list)
     warning: str | None = None
 
     def a_json(self) -> dict[str, Any]:
-        output: dict[str, Any] = {"estado": self.status}
+        output: dict[str, Any] = {"estado": self.receipt.status}
         if self.attachments:
             output["adjuntos"] = self.attachments
         if self.warning:
@@ -134,8 +135,9 @@ class MediaService:
         entry: Input,
         saved: list[File],
     ) -> Result:
+        cmid = entry.client_message_id
         if entry.voice is not None:
-            return await self._voice(user, session, entry.voice, entry.text, saved)
+            return await self._voice(user, session, entry.voice, entry.text, cmid, saved)
         if not entry.files:
             assert entry.text is not None  # leer_entrada exige texto, ficheros o voz
             command = parse(entry.text) if self._commands is not None else None
@@ -143,10 +145,16 @@ class MediaService:
                 commands = self._commands
                 return Result(
                     await self._turns.command(
-                        user, session, entry.text, lambda: commands.run(user, session, command)
+                        user,
+                        session,
+                        entry.text,
+                        lambda: commands.run(user, session, command),
+                        client_message_id=cmid,
                     )
                 )
-            return Result(await self._turns.start(user, session, entry.text))
+            return Result(
+                await self._turns.start(user, session, entry.text, client_message_id=cmid)
+            )
 
         uploaded = [await self._save(user, session, s, saved) for s in entry.files]
         attachments = [f.a_json() for f in uploaded]
@@ -154,15 +162,19 @@ class MediaService:
         caption = entry.text or ""
 
         if len(atts) > 1:
-            status = await self._turns.start_album(
-                user, session, format_album(atts, caption=caption), attachments
+            receipt = await self._turns.start_album(
+                user,
+                session,
+                format_album(atts, caption=caption),
+                attachments,
+                client_message_id=cmid,
             )
-            return Result(status, attachments)
+            return Result(receipt, attachments)
 
         att = atts[0]
         process = self._agents[session.agent_id].process_photo
         if att.type == "photo" and process is not None:
-            status = await self._turns.start_photo(
+            receipt = await self._turns.start_photo(
                 user,
                 session,
                 att=att,
@@ -170,15 +182,22 @@ class MediaService:
                 image=entry.files[0].data,
                 process=process,
                 attachments=attachments,
+                client_message_id=cmid,
             )
-            return Result(status, attachments)
+            return Result(receipt, attachments)
 
         block = format_attachment(att, caption=caption)
         # Una foto sin ``process_photo`` es un bloque plano; un fichero sin instrucción es un
         # depósito (como Telegram: sin caption no hay turno ni gasto de tokens).
         if att.type != "photo" and not caption:
-            return Result(await self._turns.deposit(user, session, block, attachments), attachments)
-        return Result(await self._turns.start(user, session, block, attachments), attachments)
+            receipt = await self._turns.deposit(
+                user, session, block, attachments, client_message_id=cmid
+            )
+        else:
+            receipt = await self._turns.start(
+                user, session, block, attachments, client_message_id=cmid
+            )
+        return Result(receipt, attachments)
 
     async def _voice(
         self,
@@ -186,6 +205,7 @@ class MediaService:
         session: Session,
         voice: Upload,
         text: str | None,
+        client_message_id: str | None,
         saved: list[File],
     ) -> Result:
         """Pipeline de voz: guardar → ``check_size`` → transcribir → turno con ``@audio``.
@@ -200,8 +220,10 @@ class MediaService:
         marker = format_attachment(att, caption=text or "")
 
         async def deposit(warning: str) -> Result:
-            status = await self._turns.deposit(user, session, marker, attachments)
-            return Result(status, attachments, warning)
+            receipt = await self._turns.deposit(
+                user, session, marker, attachments, client_message_id=client_message_id
+            )
+            return Result(receipt, attachments, warning)
 
         transcribe = self._agents[session.agent_id].transcribe_audio
         if transcribe is None:
@@ -228,4 +250,7 @@ class MediaService:
             return await deposit(TRANSCRIPTION_FAILED_WARNING)
 
         block = format_attachment(att, transcription=transcription, caption=text or "")
-        return Result(await self._turns.start(user, session, block, attachments), attachments)
+        receipt = await self._turns.start(
+            user, session, block, attachments, client_message_id=client_message_id
+        )
+        return Result(receipt, attachments)

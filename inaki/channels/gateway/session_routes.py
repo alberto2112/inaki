@@ -14,7 +14,8 @@ from inaki.channels.gateway.deletion import DeletionService
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import File, SqliteFiles
 from inaki.channels.gateway.hub import EventHub
-from inaki.channels.gateway.media import MediaService
+from inaki.channels.gateway.media import MediaService, Result
+from inaki.channels.gateway.resends import ResendGuard
 from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.messages import message_json, references_of
 from inaki.channels.gateway.ports import PaginableHistory, ReachableAgent
@@ -26,10 +27,12 @@ from inaki.channels.gateway.service import (
 )
 from inaki.channels.gateway.sessions import Session
 from inaki.channels.gateway.uploads import read_input
-from inaki.channels.gateway.turns import TurnManager
+from inaki.channels.gateway.turns import Receipt, TurnManager
 from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.shared.message import Message
 
+STATUS_DUPLICATE = "duplicado"
+"""El mensaje ya estaba guardado (mismo ``client_message_id``): el reenvío no hizo nada."""
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 50
 """Tope y default de ``GET /v1/sessions/{id}/messages``: un ``limit`` mayor se acota."""
@@ -151,6 +154,8 @@ def register_session_routes(
     deletion: DeletionService,
     rewind: RewindService,
 ) -> None:
+    resends = ResendGuard(agents)
+
     def _allowed(auth: Authenticated) -> list[str]:
         return [a for a in agents if auth.user.allows(a)]
 
@@ -292,13 +297,26 @@ def register_session_routes(
 
         ``rebobinar_desde`` (opcional, JSON o campo multipart): id de un mensaje del usuario;
         borra ese mensaje y todo lo posterior de la conversación y lanza el turno nuevo.
+
+        ``client_message_id`` (opcional, ídem): el id que la app le puso al mensaje. Vuelve en
+        la respuesta con ``mensaje_id`` (su fila); un reenvío responde ``duplicado`` sin
+        guardar, borrar ni correr nada.
         """
         session = await _turn_session(auth, session_id)
         entry = await read_input(request, max_upload_mb)
-        if entry.rewind_from is not None:
-            # Con el cuerpo ya leído y validado: un rechazo no borra nada.
-            await rewind.rewind(session, entry.rewind_from)
-        return (await media.receive(auth.user, session, entry)).a_json()
+        async with resends.claim(session, entry.client_message_id) as existing:
+            if existing is not None:
+                result = Result(Receipt(STATUS_DUPLICATE, existing))
+            else:
+                if entry.rewind_from is not None:
+                    # Con el cuerpo ya leído y validado: un rechazo no borra nada.
+                    await rewind.rewind(session, entry.rewind_from)
+                result = await media.receive(auth.user, session, entry)
+        output = result.a_json()
+        if entry.client_message_id is not None:
+            output["mensaje_id"] = result.receipt.row_id
+            output["client_message_id"] = entry.client_message_id
+        return output
 
     @app.delete("/v1/sessions/{session_id}")
     async def delete(

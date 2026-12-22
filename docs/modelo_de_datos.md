@@ -40,6 +40,7 @@ class Message(BaseModel):
     channel: str | None = None
     chat_id: str | None = None
     origin: MessageOrigin | None = None      # None = the person wrote it
+    client_message_id: str | None = None     # id the client gave it before sending (gateway)
 ```
 
 > **Critical rule:** the history persisted in SQLite holds `USER`, `ASSISTANT` and `TOOL`
@@ -90,12 +91,15 @@ CREATE TABLE history (
     tool_call_id TEXT,
     full_ref     TEXT,                         -- full output of a truncated tool result
     full_content TEXT,
-    origin       TEXT                          -- MessageOrigin; NULL = written by the person
+    origin       TEXT,                         -- MessageOrigin; NULL = written by the person
+    client_message_id TEXT                     -- id given by the client; NULL = none sent
 );
 CREATE INDEX idx_history_agent_channel ON history(agent_id, channel, chat_id, id);
 CREATE INDEX idx_history_uninfused     ON history(agent_id, infused);
 CREATE INDEX idx_history_channel_chat  ON history(channel, chat_id);
 CREATE INDEX idx_history_full_ref      ON history(agent_id, full_ref) WHERE full_ref IS NOT NULL;
+CREATE UNIQUE INDEX idx_history_client_message
+    ON history(agent_id, channel, chat_id, client_message_id) WHERE client_message_id IS NOT NULL;
 ```
 
 The same file holds `agent_state` (sticky conversational state, PK `(agent_id, channel, chat_id)`)
@@ -337,7 +341,7 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 | `IEmbeddingProvider` | `embedding_port.py` | `embed_query(text)`, `embed_passage(text)` |
 | `ITool` / `IToolExecutor` | `tool_port.py` | `ITool.execute(**kwargs) -> ToolResult`; `IToolExecutor.execute(tool_name, args, *, operator) -> ToolResult` (the executor enforces `requires_operator`), `get_schemas_relevant(...)`, `unavailable_names()` |
 | `ISkillRepository` | `skill_port.py` | `list_all`, `retrieve`, `retrieve_with_scores` |
-| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused_by_identity`, `count_uninfused`, `mark_infused_ids`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`) |
+| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused_by_identity`, `count_uninfused`, `mark_infused_ids`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`) and `find_client_message` (row of a message the client already sent) |
 | `IScopeRegistry` | `scope_registry_port.py` | `try_mark_busy`, `mark_idle`, `request_cancel`, `is_cancel_requested` |
 | `IVisionPort` | `inaki/perception/ports/vision.py` | `detect_and_embed(image_bytes) -> list[FaceDetection]` |
 

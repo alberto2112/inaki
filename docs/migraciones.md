@@ -73,6 +73,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`client-message-id` (agrega `client_message_id` a `history`),
 `biblioteca-de-medios` (agrega `origen` a `ficheros` de `gateway.db` y lo rellena desde el historial),
 `cascada-de-audios` (agrega `voz` a `ficheros` de `gateway.db`; las filas viejas no se reescriben),
 `origen-del-mensaje` (agrega `origin` a `history`),
@@ -164,7 +165,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -187,6 +188,38 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `client-message-id`
+
+*2026-12-21.* La app no podía seguir un mensaje suyo de punta a punta. El gateway anunciaba un
+mensaje de texto (`message.created`) con `id: null`, porque lo guardaba el kernel más tarde
+(después del routing y del pre-fetch de knowledge): quien salía de la conversación y volvía en
+ese intervalo no lo encontraba ni en el historial. Y ante un corte de red al enviar, la app no
+sabía si reenviar: un reenvío era otro mensaje y otro turno.
+
+**Cambio.** `POST /v1/sessions/{id}/messages` aceptó `client_message_id`, un id opcional que
+pone la app. Se guardó en la columna nullable `history.client_message_id`, con un índice único
+parcial por `(agent_id, channel, chat_id, client_message_id)`, y volvió en la respuesta, en
+`message.created` y en el historial. Un segundo envío con el mismo id pasó a responder
+`estado: "duplicado"` sin tocar nada. Los mensajes de texto pasaron a guardarse antes de
+anunciarse, como ya hacían los álbumes. Para eso `RunAgentUseCase.execute` sumó `user_row_id`,
+la fila del mensaje que dispara el turno, ya guardada: el historial del turno llega hasta ella y
+el drain recoge lo posterior. Así la respuesta de un comando que se cuele en medio no lo deja
+sin contestar; con una foto pasaba si el comando llegaba durante el análisis (`turn.finished`
+sin respuesta). `GET /v1/me` sumó `capacidades`.
+
+**Migración.** Automática: la columna y el índice se agregan la primera vez que se abre
+`history.db`. Las filas anteriores quedaron en NULL. Una versión anterior sigue abriendo la
+base ya migrada.
+
+**Observable.** Sin el campo nuevo, la respuesta del `POST` es la misma. Si `history.db` no se
+puede escribir, el `POST` de un texto falla; antes respondía 202 y después llegaba
+`turn.failed`.
+
+**Invariante.** NUNCA anunciar un mensaje del usuario antes de guardarlo. Y un reenvío se
+reconoce ANTES de cualquier efecto (rebobinar, guardar ficheros, transcribir).
 
 ---
 

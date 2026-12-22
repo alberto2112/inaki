@@ -10,33 +10,14 @@ from typing import Any
 
 import pytest
 
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Role
 from tests.channels.gateway.test_media import JPEG, Env, env  # noqa: F401
-from tests.channels.gateway.test_turns import FakeRunAgent
 
 PDF = b"%PDF-1.4 mismos bytes"
 
 
-class RunAgentLikeTheKernel(FakeRunAgent):
-    """Como el kernel: el mensaje del usuario entra a ``history.db`` al empezar el turno."""
-
-    async def execute(self, **kw: Any) -> str:
-        assert self.history is not None
-        if kw["user_input"]:  # el turno derivado de un álbum no trae entrada propia
-            await self.history.append(
-                "dev",
-                Message(role=Role.USER, content=kw["user_input"]),
-                channel=kw["channel"],
-                chat_id=kw["chat_id"],
-            )
-        return await super().execute(**kw)
-
-
 @pytest.fixture
 def e(env: Env) -> Env:  # noqa: F811
-    new_value = RunAgentLikeTheKernel(history=env.history)
-    env.agent.run_agent = new_value
-    env.run_agent = new_value
     return env
 
 

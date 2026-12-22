@@ -1,5 +1,7 @@
 """Tests unitarios para SQLiteHistoryStore."""
 
+import asyncio
+import sqlite3
 from datetime import datetime, timezone
 
 import pytest
@@ -1115,3 +1117,71 @@ async def test_message_roles_handles_more_ids_than_one_sqlite_chunk(history_stor
     roles = await history_store.message_roles("a", "gateway", "s1", ids)
 
     assert set(roles) == set(ids) and len(ids) == 1200
+
+
+# --- client_message_id ---------------------------------------------------------------
+
+
+async def test_client_message_id_is_kept_and_found_in_its_scope(history_store):
+    mine = Message(role=Role.USER, content="hola", client_message_id="c1")
+    row_id = await history_store.append("a", mine, channel="gateway", chat_id="s1")
+
+    assert await history_store.find_client_message("a", "gateway", "s1", "c1") == row_id
+    for scope in (("b", "gateway", "s1"), ("a", "telegram", "s1"), ("a", "gateway", "s2")):
+        assert await history_store.find_client_message(*scope, "c1") is None
+    ((_, loaded),) = await history_store.load_page("a", "gateway", "s1", None, 10)
+    assert loaded.client_message_id == "c1"
+
+
+async def test_client_message_id_cannot_repeat_in_a_scope(history_store):
+    async def append(chat_id: str, client_message_id: str | None) -> None:
+        message = Message(role=Role.USER, content="x", client_message_id=client_message_id)
+        await history_store.append("a", message, channel="gateway", chat_id=chat_id)
+
+    await append("s1", "c1")
+    await append("s2", "c1")
+    await append("s1", None)
+    await append("s1", None)
+    with pytest.raises(sqlite3.IntegrityError):
+        await append("s1", "c1")
+    assert len(await history_store.load_page("a", "gateway", "s1", None, 10)) == 3
+
+
+async def test_a_history_from_before_client_message_id_gains_the_column(tmp_path):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, "
+            "role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL, "
+            "infused INTEGER NOT NULL DEFAULT 0, channel TEXT NOT NULL DEFAULT '', "
+            "chat_id TEXT NOT NULL DEFAULT '', tool_calls TEXT, tool_call_id TEXT, "
+            "full_ref TEXT, full_content TEXT, origin TEXT)"
+        )
+        db.execute(
+            "INSERT INTO history (agent_id, role, content, created_at, channel, chat_id) "
+            "VALUES ('a', 'user', 'viejo', '2026-01-01T00:00:00+00:00', 'gateway', 's1')"
+        )
+    cfg = HistoryStoreSettings(db_filename=str(path))
+    # Dos instancias abren la base vieja a la vez: solo una puede agregar la columna.
+    stores = [SQLiteHistoryStore(cfg) for _ in range(4)]
+    pages = await asyncio.gather(*(s.load_page("a", "gateway", "s1", None, 10) for s in stores))
+
+    for ((row_id, message),) in pages:
+        assert (row_id, message.content, message.client_message_id) == (1, "viejo", None)
+    new = Message(role=Role.USER, content="nuevo", client_message_id="c1")
+    assert await stores[0].append("a", new, channel="gateway", chat_id="s1") == 2
+
+
+async def test_load_before_id_counts_the_window_from_there(history_store_limited):
+    ids = [
+        await history_store_limited.append(
+            "a", Message(role=Role.USER, content=str(n)), channel="gateway", chat_id="s1"
+        )
+        for n in range(6)
+    ]
+
+    loaded = await history_store_limited.load(
+        "a", channel="gateway", chat_id="s1", before_id=ids[4]
+    )
+
+    assert [m.content for m in loaded] == ["1", "2", "3"]

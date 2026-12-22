@@ -43,13 +43,6 @@ class FakeRunAgent:
 
     async def execute(self, **kw: Any) -> str:
         self.has_started.set()
-        # Como el kernel: el mensaje del usuario entra al historial al empezar el turno.
-        await self.history.append(
-            "dev",
-            Message(role=Role.USER, content=kw["user_input"] or ""),
-            channel=kw["channel"],
-            chat_id=kw["chat_id"],
-        )
         if self.wait is not None:
             await self.wait.wait()
         await self.history.append(

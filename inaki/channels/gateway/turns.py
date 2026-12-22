@@ -2,8 +2,9 @@
 
 ``POST /v1/sessions/{id}/messages`` responde ``202`` al instante: el turno corre en una
 tarea que POSEE el canal (no la petición, que la app puede cortar) y todo lo que ocurre
-sale por el hub como eventos. El routing "scope ocupado → persistir y avisar / libre →
-ejecutar" es el compartido del kernel (``dispatch_inbound_turn``), igual que en Telegram.
+sale por el hub como eventos. El mensaje se guarda en ``history.db`` ANTES de anunciarlo, con
+el scope libre u ocupado, y el turno recibe su fila (``user_row_id``): por eso no se usa
+``dispatch_inbound_turn``, que con el scope libre deja que lo guarde el kernel, más tarde.
 
 Orden de los eventos de un turno que corre::
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,7 +43,6 @@ from inaki.channels.gateway.sessions import PERSISTENT_TYPE, Session, SqliteSess
 from inaki.channels.gateway.titles import generate_title
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.kernel.ports.channel_port import IIntermediateSink
-from inaki.kernel.turn_dispatch import dispatch_inbound_turn
 from inaki.shared.attachment import IncomingAttachment, format_analysis_delta, format_attachment
 from inaki.shared.channel_context import ChannelContext
 from inaki.shared.errors import ToolLoopMaxIterationsError
@@ -63,10 +64,34 @@ STATUS_COMMAND = "comando"
 transcribió): la app lo ve en la sesión y el próximo turno lo lee en su contexto."""
 
 Attachments = Sequence[Mapping[str, Any]]
-PrepareMedia = Callable[[bool], Awaitable[bool]]
-"""Trabajo previo al turno de un mensaje con media, ya con el slot del scope resuelto.
 
-Recibe ``slot_taken`` y devuelve ``True`` si hay que correr el turno (derivado del historial).
+
+@dataclass(frozen=True)
+class Receipt:
+    """Qué pasó con un mensaje de la app y en qué fila de ``history.db`` quedó."""
+
+    status: str
+    row_id: int | None
+
+
+@dataclass(frozen=True)
+class TurnInput:
+    """A qué responde el turno: el mensaje ya guardado en ``row_id``.
+
+    Sin ``text``, el turno se deriva del historial: responde a todo lo que el usuario tenía
+    sin responder hasta esa fila.
+    """
+
+    text: str | None = None
+    row_id: int | None = None
+
+
+Kept = Callable[[int | None], None]
+"""Avisa que el mensaje ya está guardado: recién ahí la petición se responde."""
+Prepare = Callable[[bool, Kept], Awaitable[TurnInput | None]]
+"""Trabajo previo al turno de un mensaje, ya con el slot del scope resuelto.
+
+Recibe ``slot_taken`` y ``Kept``, y devuelve a qué responde el turno (``None``: no hay turno).
 Persiste el mensaje y lo anuncia; con el slot ocupado por otro turno solo lo deja para que
 ese turno lo drene."""
 
@@ -159,9 +184,9 @@ class TurnManager:
         self._agents = agents
         self._files = files
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
         # (agente, sesión) -> sus tareas de TURNO (no las del título): el borrado espera a estas.
-        self._by_session: dict[tuple[str, str], set[asyncio.Task[None]]] = {}
+        self._by_session: dict[tuple[str, str], set[asyncio.Task[Any]]] = {}
         # clave -> ficha del turno que la marcó: solo esa tarea puede desmarcarla.
         self._working: dict[tuple[str, str], object] = {}
         # clave -> cuántos borrados la tienen marcada: mientras exista, nadie lanza trabajo.
@@ -181,35 +206,6 @@ class TurnManager:
             if own is not None:
                 references.update(references_of([own]))
         return references
-
-    async def _anchor(
-        self,
-        agent: ReachableAgent,
-        user: ResolvedUser,
-        sid: str,
-        text: str,
-        attachments: Attachments,
-    ) -> None:
-        """Asocia los ficheros del mensaje a su fila de ``history.db`` cuando el kernel ya la
-        escribió (un turno de texto no conoce su id al anunciarlo). Nunca rompe el turno: sin
-        asociación el historial cae en la ruta (ver ``session_routes``)."""
-        if not attachments:
-            return
-        try:
-            taken = await self._files.associated_messages(user.user_id, sid)
-            row_id = await find_recent_id(
-                agent.history_store,
-                agent.agent_config.id,
-                sid,
-                Role.USER,
-                text,
-                limit=200,
-                exclude=taken,
-            )
-            if row_id is not None:
-                await self._files.associate([str(a["file_id"]) for a in attachments], row_id)
-        except Exception:  # noqa: BLE001 — la asociación es una mejora del historial, no del turno
-            logger.warning("Gateway: no se pudo asociar los ficheros de la sesión %s", sid)
 
     # --- consultas ----------------------------------------------------------------
 
@@ -268,16 +264,53 @@ class TurnManager:
         session: Session,
         text: str,
         attachments: Attachments | None = None,
-    ) -> str:
-        """Lanza el turno y devuelve ``iniciado`` o ``encolado`` apenas se sabe cuál.
+        *,
+        client_message_id: str | None = None,
+    ) -> Receipt:
+        """Lanza el turno de ``text`` y devuelve ``iniciado`` o ``encolado`` con su fila.
 
-        El turno sigue en una tarea del canal aunque la petición se corte. ``adjuntos`` son
-        los ficheros que ya van referenciados dentro de ``texto`` (solo para anunciarlos).
+        El turno sigue en una tarea del canal aunque la petición se corte. ``attachments`` son
+        los ficheros que ya van referenciados dentro de ``text``.
         """
-        return await self._launch(
-            session,
-            lambda estado: self._run(user, session, text, estado, attachments),
+        return await self._start_block(
+            user, session, text, attachments, derived=False, client_message_id=client_message_id
         )
+
+    async def _start_block(
+        self,
+        user: ResolvedUser,
+        session: Session,
+        block: str,
+        attachments: Attachments | None,
+        *,
+        derived: bool,
+        client_message_id: str | None,
+    ) -> Receipt:
+        """Guarda el mensaje, lo anuncia con su id y corre su turno.
+
+        ``derived``: el turno responde a todo lo que el usuario tiene sin responder, no solo
+        a este mensaje.
+
+        Guardar va PRIMERO: lo que se anuncia (y el ``202``) ya se puede leer en
+        ``GET .../messages``. Con el scope ocupado solo se persiste: el turno vivo lo drena
+        entre iteraciones.
+        """
+        agent = self._agents[session.agent_id]
+        uid, sid = user.user_id, session.session_id
+
+        async def prepare(slot: bool, kept: Kept) -> TurnInput | None:
+            row_id = await agent.history.record_user_message(
+                block, channel=CHANNEL, chat_id=sid, client_message_id=client_message_id
+            )
+            kept(row_id)
+            await self._user_message(uid, sid, block, row_id, attachments, client_message_id)
+            if slot:
+                await self._hub.publish(uid, "turn.started", {"session_id": sid})
+                return TurnInput(None if derived else block, row_id)
+            await self._hub.publish(uid, "inflight.ack", {"session_id": sid})
+            return None
+
+        return await self._launch(session, lambda status: self._run(user, session, prepare, status))
 
     async def start_photo(
         self,
@@ -289,24 +322,27 @@ class TurnManager:
         image: bytes,
         process: PhotoProcessor,
         attachments: Attachments | None = None,
-    ) -> str:
+        client_message_id: str | None = None,
+    ) -> Receipt:
         """Una foto con análisis: el slot se toma ANTES del trabajo pesado (como Telegram).
 
         El bloque ``@photo`` se persiste primero (da el ``history_id`` que el análisis
         necesita); con el slot propio el análisis ENRIQUECE esa misma fila y corre un turno
         derivado del historial; con el scope ocupado va como fila nueva que referencia la
         foto (``format_analysis_delta``) —el turno vivo la drena— y se avisa ``inflight.ack``.
-        ``dispatch_inbound_turn`` no sirve acá: decide el camino al final, con el trabajo hecho.
         """
         agent = self._agents[session.agent_id]
         uid, sid = user.user_id, session.session_id
 
-        async def prepare(slot: bool) -> bool:
+        async def prepare(slot: bool, kept: Kept) -> TurnInput | None:
             content = format_attachment(att, caption=caption)
             history_id = await agent.history.record_photo_message(
-                content, channel=CHANNEL, chat_id=sid
+                content, channel=CHANNEL, chat_id=sid, client_message_id=client_message_id
             )
-            await self._user_message(uid, sid, content, history_id or None, attachments)
+            kept(history_id)
+            await self._user_message(
+                uid, sid, content, history_id or None, attachments, client_message_id
+            )
             if slot:
                 await self._hub.publish(uid, "turn.started", {"session_id": sid})
             try:
@@ -328,9 +364,9 @@ class TurnManager:
                 )
                 if slot:
                     raise _MediaFailure(classify_error(exc)) from None
-                return False
+                return None
             if result.should_skip_run_agent:
-                return False  # visión apagada: el bloque ya quedó; no hay turno
+                return None  # visión apagada: el bloque ya quedó; no hay turno
             if not slot:
                 if result.text_context:
                     await agent.history.record_user_message(
@@ -339,16 +375,14 @@ class TurnManager:
                         chat_id=sid,
                     )
                 await self._hub.publish(uid, "inflight.ack", {"session_id": sid})
-                return False
+                return None
             await agent.history.update_message_content(
                 history_id,
                 format_attachment(att, analysis=result.text_context, caption=caption),
             )
-            return True
+            return TurnInput(row_id=history_id or None)
 
-        return await self._launch(
-            session, lambda estado: self._run_media(user, session, prepare, estado)
-        )
+        return await self._launch(session, lambda status: self._run(user, session, prepare, status))
 
     async def start_album(
         self,
@@ -356,29 +390,15 @@ class TurnManager:
         session: Session,
         block: str,
         attachments: Attachments | None = None,
-    ) -> str:
+        *,
+        client_message_id: str | None = None,
+    ) -> Receipt:
         """Un álbum (varios adjuntos de un POST): un bloque ``@album`` y un turno derivado.
 
-        Como Telegram, no se analiza. Con el scope ocupado solo se persiste: el turno vivo
-        lo drena entre iteraciones.
+        Como Telegram, no se analiza.
         """
-        agent = self._agents[session.agent_id]
-        uid, sid = user.user_id, session.session_id
-
-        async def prepare(slot: bool) -> bool:
-            await agent.history.record_user_message(block, channel=CHANNEL, chat_id=sid)
-            row_id = await find_recent_id(
-                agent.history_store, session.agent_id, sid, Role.USER, block
-            )
-            await self._user_message(uid, sid, block, row_id, attachments)
-            if slot:
-                await self._hub.publish(uid, "turn.started", {"session_id": sid})
-                return True
-            await self._hub.publish(uid, "inflight.ack", {"session_id": sid})
-            return False
-
-        return await self._launch(
-            session, lambda estado: self._run_media(user, session, prepare, estado)
+        return await self._start_block(
+            user, session, block, attachments, derived=True, client_message_id=client_message_id
         )
 
     async def deposit(
@@ -387,7 +407,9 @@ class TurnManager:
         session: Session,
         block: str,
         attachments: Attachments | None = None,
-    ) -> str:
+        *,
+        client_message_id: str | None = None,
+    ) -> Receipt:
         """Deja ``bloque`` en el historial SIN turno (persistencia simétrica de la media).
 
         Un fichero sin instrucción o una voz que no se pudo transcribir dejan rastro: el
@@ -397,14 +419,21 @@ class TurnManager:
         self._check_admission(session)
         agent = self._agents[session.agent_id]
         sid = session.session_id
-        await agent.history.record_user_message(block, channel=CHANNEL, chat_id=sid)
-        row_id = await find_recent_id(agent.history_store, session.agent_id, sid, Role.USER, block)
-        await self._user_message(user.user_id, sid, block, row_id, attachments)
-        return STATUS_DEPOSITED
+        row_id = await agent.history.record_user_message(
+            block, channel=CHANNEL, chat_id=sid, client_message_id=client_message_id
+        )
+        await self._user_message(user.user_id, sid, block, row_id, attachments, client_message_id)
+        return Receipt(STATUS_DEPOSITED, row_id)
 
     async def command(
-        self, user: ResolvedUser, session: Session, text: str, reply: Callable[[], Awaitable[str]]
-    ) -> str:
+        self,
+        user: ResolvedUser,
+        session: Session,
+        text: str,
+        reply: Callable[[], Awaitable[str]],
+        *,
+        client_message_id: str | None = None,
+    ) -> Receipt:
         """Un comando slash: el texto y su respuesta quedan en la sesión, sin turno ni LLM.
 
         La respuesta se calcula DESPUÉS de anunciar el mensaje del usuario (en la app, el
@@ -416,21 +445,27 @@ class TurnManager:
         await self._admit(session)
         self._check_admission(session)  # sin ``await`` hasta registrar la tarea
         task = asyncio.create_task(
-            self._command(user, session, text, reply), name=f"gateway-comando-{session.session_id}"
+            self._command(user, session, text, reply, client_message_id),
+            name=f"gateway-comando-{session.session_id}",
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        await asyncio.shield(task)
-        return STATUS_COMMAND
+        return Receipt(STATUS_COMMAND, await asyncio.shield(task))
 
     async def _command(
-        self, user: ResolvedUser, session: Session, text: str, reply: Callable[[], Awaitable[str]]
-    ) -> None:
+        self,
+        user: ResolvedUser,
+        session: Session,
+        text: str,
+        reply: Callable[[], Awaitable[str]],
+        client_message_id: str | None,
+    ) -> int | None:
         agent = self._agents[session.agent_id]
         uid, sid = user.user_id, session.session_id
-        await agent.history.record_user_message(text, channel=CHANNEL, chat_id=sid)
-        row_id = await find_recent_id(agent.history_store, session.agent_id, sid, Role.USER, text)
-        await self._user_message(uid, sid, text, row_id)
+        user_row_id = await agent.history.record_user_message(
+            text, channel=CHANNEL, chat_id=sid, client_message_id=client_message_id
+        )
+        await self._user_message(uid, sid, text, user_row_id, None, client_message_id)
         response = await reply()
         await agent.history.record_assistant_message(response, channel=CHANNEL, chat_id=sid)
         row_id = await find_recent_id(
@@ -445,14 +480,15 @@ class TurnManager:
             True,
         )
         await self._touch(uid, sid)
+        return user_row_id
 
     async def _launch(
-        self, session: Session, run: Callable[[asyncio.Future[str]], Coroutine[Any, Any, None]]
-    ) -> str:
-        """Lanza ``correr(estado)`` como tarea del canal y espera el estado inicial."""
+        self, session: Session, run: Callable[[asyncio.Future[Receipt]], Coroutine[Any, Any, None]]
+    ) -> Receipt:
+        """Lanza ``run(status)`` como tarea del canal y espera a que el mensaje se guarde."""
         await self._admit(session)
         self._check_admission(session)  # sin ``await`` hasta registrar la tarea
-        status: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        status: asyncio.Future[Receipt] = asyncio.get_running_loop().create_future()
         # Recoge la excepción aunque nadie espere ya (petición cortada): sin esto asyncio
         # avisaría "exception was never retrieved".
         status.add_done_callback(lambda f: f.cancelled() or f.exception())
@@ -520,7 +556,7 @@ class TurnManager:
     # --- el turno -----------------------------------------------------------------
 
     @staticmethod
-    def _pin(status: asyncio.Future[str], value: str) -> None:
+    def _pin(status: asyncio.Future[Receipt], value: Receipt) -> None:
         if not status.done():
             status.set_result(value)
 
@@ -534,15 +570,17 @@ class TurnManager:
         user_id: str,
         session_id: str,
         text: str,
-        row_id: int | None = None,
-        attachments: Attachments | None = None,
+        row_id: int | None,
+        attachments: Attachments | None,
+        client_message_id: str | None,
     ) -> None:
-        """``message.created`` del mensaje del usuario.
-
-        En un turno de texto su fila aún no se conoce (el id va ``None``); la media la
-        persiste el canal antes de anunciarla y pasa el suyo.
-        """
-        message = Message(role=Role.USER, content=text, timestamp=self._clock())
+        """``message.created`` del mensaje del usuario, ya guardado en la fila ``row_id``."""
+        message = Message(
+            role=Role.USER,
+            content=text,
+            timestamp=self._clock(),
+            client_message_id=client_message_id,
+        )
         if attachments and row_id is not None:
             await self._files.associate([str(a["file_id"]) for a in attachments], row_id)
         references = await self._references(user_id, session_id, attachments)
@@ -563,12 +601,11 @@ class TurnManager:
         )
 
     async def _execute_turn(
-        self, user: ResolvedUser, session: Session, user_input: str | None
+        self, user: ResolvedUser, session: Session, turn: TurnInput
     ) -> tuple[str, str | None]:
         """Corre el agente y devuelve ``(respuesta, clase_fallo)``.
 
-        ``user_input=None`` es el turno derivado del historial (la media ya persistida). Un
-        fallo se clasifica y se loguea por su clase: nunca ``str(exc)``. La cancelación
+        Un fallo se clasifica y se loguea por su clase: nunca ``str(exc)``. La cancelación
         propaga.
         """
         agent = self._agents[session.agent_id]
@@ -583,7 +620,8 @@ class TurnManager:
         )
         try:
             response = await agent.run_agent.execute(
-                user_input=user_input,
+                user_input=turn.text,
+                user_row_id=turn.row_id,
                 ctx=ctx,
                 channel=CHANNEL,
                 chat_id=sid,
@@ -607,85 +645,13 @@ class TurnManager:
         self,
         user: ResolvedUser,
         session: Session,
-        text: str,
-        status: asyncio.Future[str],
-        attachments: Attachments | None = None,
+        prepare: Prepare,
+        status: asyncio.Future[Receipt],
     ) -> None:
-        agent = self._agents[session.agent_id]
-        agent_id, sid, uid = session.agent_id, session.session_id, user.user_id
-        key = (agent_id, sid)
-        started = False
-        token = object()
-        failure_kind: str | None = None
+        """El turno de un mensaje: el slot se toma ANTES de preparar.
 
-        async def execute() -> str:
-            nonlocal started, failure_kind
-            started = True
-            self._working[key] = token
-            self._pin(status, STATUS_STARTED)
-            await self._user_message(uid, sid, text, None, attachments)
-            await self._hub.publish(uid, "turn.started", {"session_id": sid})
-            response, failure_kind = await self._execute_turn(user, session, text)
-            if attachments:
-                await self._anchor(agent, user, sid, text, attachments)
-            return response
-
-        try:
-            result = await dispatch_inbound_turn(
-                scope_registry=agent.scope_registry,
-                history=agent.history,
-                scope=(agent_id, CHANNEL, sid),
-                message=text,
-                execute=execute,
-            )
-            if not result.executed:
-                # Scope ocupado: el mensaje ya quedó en history.db para el loop vivo.
-                self._pin(status, STATUS_QUEUED)
-                await self._user_message(uid, sid, text, None, attachments)
-                if attachments:
-                    await self._anchor(agent, user, sid, text, attachments)
-                await self._hub.publish(uid, "inflight.ack", {"session_id": sid})
-            elif failure_kind is not None:
-                await self._publish_failure(uid, sid, failure_kind)
-            else:
-                await self._close_turn(user, session, result.reply)
-        except asyncio.CancelledError:
-            if started:
-                await self._publish_failure(uid, sid, "cancelado")
-            raise
-        except Exception as exc:  # noqa: BLE001 — nunca se pierde el turno en silencio
-            logger.error(
-                "Gateway: error inesperado en el turno de la sesión %s (%s)",
-                sid,
-                type(exc).__name__,
-                exc_info=exc,
-            )
-            if not status.done():
-                status.set_exception(exc)
-            elif started:
-                await self._publish_failure(uid, sid, classify_error(exc))
-        finally:
-            # Solo la tarea que marcó puede desmarcar: un encolado nunca marcó, y un turno
-            # nuevo (scope ya libre) tiene su propia ficha aunque este aún esté cerrando.
-            if self._working.get(key) is token:
-                del self._working[key]
-            if not status.done():
-                status.set_exception(
-                    ErrorApi(503, "servidor_reiniciando", "El servidor se está reiniciando.")
-                )
-
-    async def _run_media(
-        self,
-        user: ResolvedUser,
-        session: Session,
-        prepare: PrepareMedia,
-        status: asyncio.Future[str],
-    ) -> None:
-        """El turno de un mensaje con media: el slot se toma ANTES de preparar (foto, álbum).
-
-        Mismos eventos, misma ficha de ``trabajando`` y misma clasificación de fallos que
-        ``_run``; cambia el orden: ``prepare`` (persistir, analizar) corre con el slot ya
-        resuelto y decide si hay turno, que entonces se deriva del historial.
+        ``prepare`` (guardar, anunciar, analizar una foto) corre con el slot ya resuelto y
+        dice a qué responde el turno, o ``None`` si no hay turno.
         """
         agent = self._agents[session.agent_id]
         agent_id, sid, uid = session.agent_id, session.session_id, user.user_id
@@ -699,16 +665,18 @@ class TurnManager:
             slot = await agent.scope_registry.try_mark_busy(scope)
             if slot:
                 self._working[key] = token
-                self._pin(status, STATUS_STARTED)
-            else:
-                self._pin(status, STATUS_QUEUED)
+            state = STATUS_STARTED if slot else STATUS_QUEUED
+
+            def kept(row_id: int | None) -> None:
+                self._pin(status, Receipt(state, row_id))
+
             try:
                 try:
-                    run = await prepare(slot)
+                    turn = await prepare(slot, kept)
                 except _MediaFailure as failure:
-                    run, failure_kind = False, failure.kind
-                if slot and run:
-                    response, failure_kind = await self._execute_turn(user, session, None)
+                    turn, failure_kind = None, failure.kind
+                if slot and turn is not None:
+                    response, failure_kind = await self._execute_turn(user, session, turn)
             finally:
                 # Antes de cerrar: un mensaje que la app mande al ver ``turn.finished``
                 # arranca otro turno, no queda encolado en uno que ya terminó.
@@ -725,7 +693,7 @@ class TurnManager:
             raise
         except Exception as exc:  # noqa: BLE001 — nunca se pierde el turno en silencio
             logger.error(
-                "Gateway: error inesperado en el turno de media de la sesión %s (%s)",
+                "Gateway: error inesperado en el turno de la sesión %s (%s)",
                 sid,
                 type(exc).__name__,
                 exc_info=exc,

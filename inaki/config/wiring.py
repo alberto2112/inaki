@@ -57,6 +57,8 @@ class ConfigWeb:
     """``() -> (agentes regulares, sub-agentes)``, leídos de disco en cada llamada."""
     manage_agents: ManageAgentsUseCase
     manage_providers: ManageProvidersUseCase
+    is_global_only: Callable[[str], bool]
+    """``path -> True`` si ningún agente puede pisarlo (lo que el loader rechazaría)."""
     daemon: bool
     """``True`` en el admin server: la UI ofrece recargar el daemon tras guardar."""
 
@@ -66,7 +68,7 @@ def build_config_web(*, daemon: bool) -> ConfigWeb:
     (global + todos los agentes + unicidad de canal), y el use case deshace la
     escritura si lo rechaza (``borde-de-config``: una vista que no valida con el
     mismo loader puede decir "todo bien" sobre lo que no arranca)."""
-    from inaki.config.loader import AgentRegistry, load_global_config
+    from inaki.config.loader import AgentRegistry, is_global_only_path, load_global_config
 
     home = get_inaki_home()
     config_dir, agents_dir = home / "config", home / "agents"
@@ -85,6 +87,7 @@ def build_config_web(*, daemon: bool) -> ConfigWeb:
         agents=lambda: (repo.list_agents(), repo.list_sub_agents()),
         manage_agents=ManageAgentsUseCase(repo, validate),
         manage_providers=ManageProvidersUseCase(repo, validate),
+        is_global_only=is_global_only_path,
         daemon=daemon,
     )
 

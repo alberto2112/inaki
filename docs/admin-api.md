@@ -30,13 +30,14 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | POST | `/admin/tool/invoke` | Invoca una tool directamente. La admin key cuenta como operador (`operator=True`): pasa las tools `requires_operator` |
 | POST | `/admin/send` | Manda texto/media a un canal desde un agente |
 | GET | `/admin/config/agents` | Ids de agentes y sub-agentes, y si la UI corre en el daemon |
-| GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados |
+| GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados; `solo_global` marca lo que un agente no puede pisar |
 | PUT | `/admin/config/layer` | Edita una capa — body `{"layer": "global\|agent\|sub_agent", "agent_id", "cambios": {path: valor}, "heredar": [path]}`. Valida con el loader del arranque; `422` con el mensaje del loader y la capa intacta si no carga |
 | POST | `/admin/config/agents` | Crea un agente (`{agent_id, name, description, system_prompt, sub_agent}`); `409` si existe, `422` si el loader rechaza (no queda carpeta). Escribe `SOUL.md` (prompt, `name`, `description`) y `config.yaml` en `agents/main/<id>/` o `agents/sub/<id>/` |
 | DELETE | `/admin/config/agents/{id}` | Borra la carpeta del agente (`?sub_agent=true` para un sub-agente); `422` si es el `app.default_agent`, si el loader rechaza (carpeta restaurada) o si la carpeta tiene algo más que `SOUL.md` y `config.yaml` — `ext/`, `people/`, `groups/`, `channels/`, `avatar.webp`… — (`en_uso`: se mueve o borra a mano antes). Sus datos no se tocan |
 | GET | `/admin/config/providers` | El registry `providers:` sin credenciales (solo si la `api_key` está puesta) |
 | PUT | `/admin/config/providers/{key}` | Crea o edita un provider (`{type, base_url, api_key}`; `api_key` vacía no toca la existente) |
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
+| GET | `/admin/config/prompt-variables` | Variables `{{...}}` que resuelve el `system_prompt`, con su ayuda: `{variables: [{nombre, doc}]}` |
 | GET | `/admin/config/ui` | La UI web de config (HTML, sin auth: los datos los pide con la key) |
 | POST | `/admin/backup/exports` | Lanza una exportación en segundo plano; con `password`, incluye las credenciales cifradas. `202` con el job. Ver [Backup](#backup) |
 | GET | `/admin/backup/ui` | La pantalla web de copias (HTML, sin auth: los datos los pide con la key) |

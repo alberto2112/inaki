@@ -32,6 +32,7 @@ from inaki.config.ports import LayerName
 from inaki.config.use_cases.apply_changes import InvalidConfigError
 from inaki.config.use_cases.manage_agents import EntityInUseError
 from inaki.config.wiring import ConfigWeb
+from inaki.kernel.domain.agent_context import PROMPT_VARIABLES
 from inaki.shared.errors import AgentNotFoundError, AgentAlreadyExistsError
 
 router = APIRouter(prefix="/admin/config", tags=["config"])
@@ -105,6 +106,7 @@ def _view(web: ConfigWeb, agent_id: str | None) -> dict[str, Any]:
                 "tipo": meta.kind if meta else None,
                 "doc": meta.doc if meta else "",
                 "default": meta.default if meta else None,
+                "solo_global": web.is_global_only(c.path),
             }
         )
     return {"agent": agent_id, "campos": fields}
@@ -220,6 +222,12 @@ async def delete_provider(key: str, request: Request) -> dict[str, Any]:
     except InvalidConfigError as exc:
         raise _422_invalid_config(exc) from exc
     return {"borrado": key, **_providers(web)}
+
+
+@router.get("/prompt-variables", dependencies=[Depends(check_admin_auth)])
+async def prompt_variables() -> dict[str, Any]:
+    """Las variables ``{{...}}`` que el turno resuelve en el ``system_prompt``, con su ayuda."""
+    return {"variables": [{"nombre": v.name, "doc": v.doc} for v in PROMPT_VARIABLES]}
 
 
 @router.get("/ui", response_class=HTMLResponse, include_in_schema=False)

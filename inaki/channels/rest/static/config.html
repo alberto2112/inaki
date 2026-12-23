@@ -3,338 +3,1009 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inaki — Config</title>
+<meta name="color-scheme" content="light dark">
+<title>Inaki · Configuración</title>
 <style>
-  :root { --bg:#fafafa; --fg:#222; --muted:#777; --line:#e3e3e3; --acc:#2a6df4; --warn:#b35c00; --err:#b00020; --ok:#1b7f3b; }
+  /* Paleta de la app Android (ui/theme/Theme.kt), como setup.html. Un solo fichero: sin JS, CSS ni imágenes externas. */
+  :root { --bg:#faf8ff; --surface:#fff; --side:#f1effa; --fg:#1b1b21; --muted:#5c5b68; --line:#e2e0ec; --acc:#3b5ba9; --acc-fg:#fff;
+    --tint:#dae2ff; --tint-fg:#1f3a7d; --dirty:#fff1c9; --dirty-fg:#6b4a00; --bad:#b3261e; --bad-tint:#fdeceb;
+    --shadow: 0 18px 50px -20px rgba(27, 27, 60, .4); --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17171c; --surface:#202027; --side:#2a2a33; --fg:#e6e4ec; --muted:#a9a8b5; --line:#35353f; --acc:#f2bf48; --acc-fg:#2a1e00;
+      --tint:#40361d; --tint-fg:#ffdf93; --dirty:#27375f; --dirty-fg:#c9d7ff; --bad:#ffb4ab; --bad-tint:#3a2020; --shadow: 0 18px 50px -20px #000; }
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--fg); background:var(--bg); }
-  header { position:sticky; top:0; background:#fff; border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; z-index:2; }
-  header h1 { font-size:16px; margin:0 8px 0 0; }
-  input, select, button, textarea { font:inherit; }
-  input[type=text], input[type=password], input[type=number], select, textarea { padding:5px 7px; border:1px solid #bbb; border-radius:4px; background:#fff; }
-  button { padding:6px 12px; border:1px solid #bbb; border-radius:4px; background:#fff; cursor:pointer; }
-  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
-  button:disabled { opacity:.5; cursor:default; }
-  main { padding: 12px 16px 80px; max-width: 1200px; margin: 0 auto; }
-  .msg { padding:10px 12px; border-radius:6px; margin:10px 0; white-space:pre-wrap; }
-  .msg.err { background:#fde8ea; color:var(--err); border:1px solid #f4b6bd; }
-  .msg.ok { background:#e6f4ea; color:var(--ok); border:1px solid #b7dfc2; }
-  .msg.warn { background:#fff3e0; color:var(--warn); border:1px solid #f5cf9a; }
-  section { margin: 18px 0; }
-  section h2 { font-size:15px; margin:0 0 6px; padding-bottom:4px; border-bottom:1px solid var(--line); }
-  table { width:100%; border-collapse:collapse; background:#fff; }
-  td, th { text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--line); }
-  th { font-weight:600; color:var(--muted); font-size:12px; }
-  td.path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; width:34%; }
-  td.path small { display:block; color:var(--muted); font-family:inherit; }
-  td.val { width:44%; }
-  td.val input[type=text], td.val input[type=password], td.val input[type=number], td.val textarea, td.val select { width:100%; }
-  td.val textarea { min-height:52px; font-family: ui-monospace, Menlo, monospace; font-size:12px; }
-  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); }
-  .badge.global { color:#1b5e9e; border-color:#9ec3e6; background:#eef5fc; }
-  .badge.agent { color:#6a1b9a; border-color:#cfa8e6; background:#f6effb; }
-  .badge.secret { color:var(--warn); border-color:#f5cf9a; background:#fff7ea; }
-  tr.dirty td { background:#fffbe6; }
-  tr.inherit td { background:#f0f0f0; text-decoration: line-through; }
-  details summary { cursor:pointer; color:var(--acc); font-size:12px; }
-  details p { margin:6px 0 0; color:#444; white-space:pre-wrap; font-size:12.5px; }
-  .actions { display:flex; gap:6px; flex-wrap:wrap; }
-  .actions button { padding:3px 8px; font-size:12px; }
-  footer { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--line); padding:10px 16px; display:flex; gap:10px; align-items:center; }
-  .grow { flex:1; }
-  .muted { color:var(--muted); }
-  .panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin:10px 0; }
-  .panel h2 { font-size:14px; margin:0 0 8px; }
-  .panel form { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:8px; align-items:end; }
-  .panel label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
-  .panel label.wide { grid-column: 1 / -1; }
-  .panel .row-actions { display:flex; gap:6px; align-items:center; }
-  button.danger { color:var(--err); border-color:#f4b6bd; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  h1, h2, h3, p { margin: 0; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+
+  /* Tres paneles: el detalle solo ocupa sitio cuando hay un ajuste elegido. */
+  #app { height: 100vh; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  #app.detail { grid-template-columns: 232px minmax(0, 1fr) 392px; }
+  .side, main, .inspector { overflow: auto; min-width: 0; }
+  .side { background: var(--side); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; }
+  main { display: flex; flex-direction: column; }
+  .inspector { background: var(--surface); border-left: 1px solid var(--line); padding: 24px; display: flex; flex-direction: column; gap: 22px; }
+
+  .brand { padding: 0 8px; }
+  .logo { width: 32px; height: 32px; display: block; flex: none; }
+  .group { border-top: 1px solid var(--line); padding-top: 14px; }
+  .group > h2 { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 10px 6px; overflow-wrap: anywhere; }
+  .list { display: flex; flex-direction: column; gap: 2px; }
+  .nav { width: 100%; min-height: 40px; padding: 6px 10px; border: 0; border-radius: 10px; background: none; display: flex; align-items: center; gap: 10px; text-align: left; line-height: 1.25; }
+  .nav.scope { min-height: 44px; padding: 7px 8px; }
+  .nav:hover { background: var(--line); }
+  .nav[aria-current=true] { background: var(--surface); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+  .nav small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .initial { width: 30px; height: 30px; border-radius: 9px; background: var(--side); color: var(--muted); display: grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; }
+  .nav[aria-current=true] .initial { background: var(--acc); color: var(--acc-fg); }
+  .nav .grow { overflow-wrap: anywhere; }
+  .subs { max-height: 264px; overflow: auto; }
+  .nav.add { color: var(--acc); }
+  .nav.add .initial { background: none; border: 1px dashed var(--muted); color: var(--acc); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dirty-fg); flex: none; }
+  .foot { margin-top: auto; padding: 0 10px; display: flex; flex-direction: column; align-items: flex-start; }
+
+  .top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: 16px 22px 12px; }
+  .top h1 { font-size: 20px; flex: 1 1 160px; overflow-wrap: anywhere; }
+  .top input { flex: 1 1 220px; width: auto; }
+  .overview { max-width: 860px; padding: 26px 22px 40px; display: flex; flex-direction: column; gap: 28px; }
+  .overview section { display: flex; flex-direction: column; gap: 10px; }
+  .overview h2 { font-size: 18px; }
+  .lead { font-size: 17px; color: var(--muted); max-width: 60ch; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .row { width: 100%; border: 0; background: none; text-align: left; display: grid; align-items: center; }
+  .row:hover { background: var(--side); }
+  .row:focus-visible { outline-offset: -2px; }
+  .row[aria-pressed=true] { background: var(--tint); }
+  .row[aria-pressed=true] :is(.muted, .prefix, .origin, .value:not(.dirty)) { color: var(--tint-fg); }
+  .row.big { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 4px 24px; padding: 13px 18px; }
+  .row.big + .row.big { border-top: 1px solid var(--line); }
+  .row.big .muted { display: block; }
+  .row.compact { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 92px; gap: 14px; padding: 8px 22px; min-height: 44px; border-bottom: 1px solid var(--line); }
+  .right { display: flex; flex-direction: column; align-items: flex-end; text-align: right; min-width: 0; }
+  .right > * { max-width: 100%; }
+  .cell { display: flex; min-width: 0; }
+  .prefix { color: var(--muted); }
+  .value { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .value.own { color: var(--fg); font-weight: 600; }
+  .value.dirty { color: var(--dirty-fg); background: var(--dirty); border-radius: 6px; padding: 1px 7px; font-weight: 600; }
+  .origin { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .origin.pill { border-radius: 99px; padding: 2px 9px; color: var(--tint-fg); background: var(--tint); }
+  .origin.pill.dirty { color: var(--dirty-fg); background: var(--dirty); }
+  .row[aria-pressed=true] .origin.pill:not(.dirty) { background: var(--surface); }
+  .heading { padding: 20px 22px 6px; font-size: 14px; font-weight: 700; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 14px 16px; min-height: 84px; text-align: left; display: flex; flex-direction: column; gap: 3px; }
+  .tile:hover { border-color: var(--acc); }
+  .provider { padding: 6px 22px; border-bottom: 1px solid var(--line); }
+  .provider strong { flex: 0 0 110px; }
+  .provider .url { flex: 1 1 150px; overflow-wrap: anywhere; }
+  .empty { padding: 32px 22px; color: var(--muted); }
+  .pending { position: sticky; bottom: 0; z-index: 5; margin-top: auto; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 22px; }
+
+  .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 14px; min-height: 44px; white-space: nowrap; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-fg); font-weight: 600; }
+  .btn[aria-pressed=true] { background: var(--tint); border-color: var(--tint); color: var(--tint-fg); }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .link { border: 0; background: none; padding: 6px 0; color: var(--acc); font-size: 13px; text-align: left; text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+  .input { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 12px; min-height: 44px; }
+  textarea.input { display: block; min-height: 110px; resize: vertical; }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  .switch { position: relative; width: 48px; height: 28px; flex: none; border: 0; border-radius: 99px; background: var(--muted); padding: 0; }
+  .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--surface); transition: transform .15s; }
+  .switch[aria-checked=true] { background: var(--acc); }
+  .switch[aria-checked=true]::after { transform: translateX(20px); }
+  .error { color: var(--bad); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .error.box { background: var(--bad-tint); border-radius: 10px; padding: 10px 12px; }
+  .error:empty { display: none; }
+
+  .inspector h2 { font-size: 17px; line-height: 1.3; }
+  .inspector h3 { font-size: 14px; padding-bottom: 8px; }
+  .doc { white-space: pre-line; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+  .step { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 12px; padding-bottom: 16px; }
+  .step::before { content: ""; grid-row: span 2; width: 12px; height: 12px; margin: 5px 0 0 2px; border: 2px solid var(--muted); border-radius: 50%; background: var(--surface); z-index: 1; }
+  .step::after { content: ""; position: absolute; left: 7px; top: 12px; bottom: -8px; width: 2px; background: var(--line); }
+  .step:last-child::after { display: none; }
+  .step .v { color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .step.none .v { font-style: italic; }
+  .step.wins::before { background: var(--acc); border-color: var(--acc); }
+  .step.wins .v { color: var(--fg); font-weight: 700; }
+
+  dialog { width: min(600px, calc(100% - 32px)); max-height: 86vh; overflow: auto; border: 0; border-radius: 18px; padding: 26px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(10, 10, 20, .5); }
+  dialog form { display: flex; flex-direction: column; gap: 18px; }
+  dialog h2 { font-size: 21px; line-height: 1.25; }
+  dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+  dialog label.check { flex-direction: row; align-items: center; font-weight: 400; font-size: 15px; }
+  .file { font-weight: 600; padding-bottom: 8px; }
+  .diff { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+  .diff .link { grid-row: span 2; align-self: center; }
+  .old { color: var(--muted); text-decoration: line-through; overflow-wrap: anywhere; }
+  .new { background: var(--dirty); color: var(--dirty-fg); border-radius: 6px; padding: 1px 7px; font-weight: 600; overflow-wrap: anywhere; }
+  /* Editor Markdown: el campo pequeño sigue ahí; esto es el mismo texto en grande. */
+  .field { position: relative; }
+  .field-bar { display: flex; align-items: center; justify-content: space-between; min-height: 36px; font-size: 13px; }
+  .pencil { width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; }
+  .pencil:hover { background: var(--side); color: var(--acc); }
+  #md-dialog { width: min(1280px, calc(100% - 32px)); height: 92vh; max-height: none; padding: 0; overflow: hidden; }
+  #md-dialog[open] { display: flex; flex-direction: column; }
+  .md-head { padding: 14px 18px 10px; }
+  .md-head h2 { font-size: 17px; overflow-wrap: anywhere; }
+  .md-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 14px; border-block: 1px solid var(--line); background: var(--side); }
+  .tool { min-width: 38px; height: 38px; padding: 0 9px; border: 0; border-radius: 9px; background: none; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }
+  .tool:hover:not(:disabled) { background: var(--line); }
+  .tool:disabled { opacity: .4; cursor: default; }
+  .md-sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
+  #vars { position: absolute; z-index: 3; top: calc(100% + 4px); right: 12px; width: min(420px, calc(100% - 24px)); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 10px; }
+  #vars-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: min(380px, 50vh); overflow: auto; }
+  #vars-list li { padding: 8px 10px; border-radius: 9px; cursor: pointer; }
+  #vars-list li[aria-selected=true] { background: var(--tint); color: var(--tint-fg); }
+  #vars-list li[aria-selected=true] .muted { color: inherit; }
+  #vars-list small { display: block; font-size: 13px; line-height: 1.4; }
+  .var { font: 13px var(--mono); background: var(--tint); color: var(--tint-fg); border-radius: 5px; padding: 1px 5px; }
+  .var.unknown { background: var(--bad-tint); color: var(--bad); }
+  .md-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+  .md-body.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #md-text { width: 100%; height: 100%; border: 0; resize: none; padding: 18px 20px; background: var(--surface); font: 14px/1.65 var(--mono); }
+  #md-text:focus-visible { outline: none; box-shadow: inset 0 2px 0 var(--acc); }
+  #md-preview { overflow: auto; padding: 18px 22px; border-left: 1px solid var(--line); background: var(--bg); overflow-wrap: anywhere; }
+  #md-preview > :first-child { margin-top: 0; }
+  #md-preview :is(p, ul, ol, pre, blockquote, .md-table) { margin: 0 0 12px; }
+  #md-preview :is(h1, h2, h3, h4, h5, h6) { margin: 20px 0 8px; line-height: 1.3; font-size: 15px; }
+  #md-preview h1 { font-size: 22px; }
+  #md-preview h2 { font-size: 18px; }
+  #md-preview h3 { font-size: 16px; }
+  #md-preview :is(ul, ol) { padding-left: 24px; }
+  #md-preview li > :is(ul, ol) { margin: 2px 0; }
+  #md-preview code { font: 13px var(--mono); background: var(--side); border-radius: 5px; padding: 1px 5px; }
+  #md-preview pre { background: var(--side); border-radius: 10px; padding: 12px 14px; overflow: auto; }
+  #md-preview pre code { background: none; padding: 0; }
+  #md-preview blockquote { padding-left: 14px; border-left: 2px solid var(--muted); color: var(--muted); }
+  #md-preview hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+  #md-preview a { color: var(--acc); }
+  #md-preview .md-table { overflow: auto; }
+  #md-preview table { border-collapse: collapse; font-size: 14px; overflow-wrap: normal; }
+  #md-preview :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+  #md-preview th { background: var(--side); }
+  .md-foot { padding: 10px 18px; border-top: 1px solid var(--line); }
+
+  #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 15; width: min(620px, calc(100% - 32px)); background: var(--fg); color: var(--bg); border-radius: 14px; padding: 12px 16px; box-shadow: var(--shadow); }
+  #toast button { background: none; border: 1px solid currentColor; border-radius: 9px; padding: 7px 12px; min-height: 40px; font-weight: 600; }
+
+  @media (max-width: 980px) {
+    #app, #app.detail { height: auto; min-height: 100vh; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+    .side, main { overflow: visible; }
+    .side { border-right: 0; }
+    .side .list { flex-direction: row; flex-wrap: wrap; }
+    .side .nav { width: auto; }
+    .subs { max-height: none; }
+    .foot { margin-top: 0; }
+    .inspector { position: fixed; inset: 0; z-index: 12; border-left: 0; }
+    .row.compact { grid-template-columns: minmax(0, 1fr) auto; }
+    .row.compact .cell { max-width: 45vw; }
+    .row.compact .origin { display: none; }
+    .provider { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 10px 22px; }
+    .provider > * { grid-column: 1; }
+    .provider > .btn { grid-column: 2; grid-row: 1 / span 3; }
+  }
+  @media (max-width: 620px) {
+    .row.big { grid-template-columns: minmax(0, 1fr); }
+    .right { align-items: flex-start; text-align: left; }
+    #md-dialog { width: 100%; max-width: none; height: 100dvh; margin: 0; border-radius: 0; }
+    .md-body.split { grid-template-columns: minmax(0, 1fr); }
+    .md-body.split #md-text { display: none; }
+    #md-preview { border-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>Inaki · Config</h1>
-  <label>Capa
-    <select id="layer">
-      <option value="global">global</option>
-    </select>
-  </label>
-  <input id="filter" type="text" placeholder="filtrar por path o texto…" size="32">
-  <label><input id="only-overrides" type="checkbox"> solo lo escrito en esta capa</label>
-  <span class="grow"></span>
-  <a id="backup-link" href="/admin/backup/ui" hidden>Copias de seguridad</a>
-  <label id="key-wrap" hidden>X-Admin-Key <input id="key" type="password" size="20"></label>
-  <button id="new-agent">＋ agente</button>
-  <button id="delete-agent" class="danger" hidden>borrar agente</button>
-  <button id="reload-view">Recargar vista</button>
-</header>
-
-<main>
-  <div id="msg" hidden></div>
-
-  <div id="agent-panel" class="panel" hidden>
-    <h2>Nuevo agente</h2>
-    <form id="agent-form">
-      <label>id (slug) <input name="agent_id" type="text" required pattern="[A-Za-z0-9_-]+" placeholder="general"></label>
-      <label>nombre <input name="name" type="text" required placeholder="Inaki"></label>
-      <label>descripción <input name="description" type="text"></label>
-      <label class="wide">system prompt <textarea name="system_prompt" rows="2"></textarea></label>
-      <label><span><input name="sub_agent" type="checkbox"> sub-agente (solo delegación, sin canales)</span></label>
-      <div class="row-actions"><button type="submit" class="primary">Crear</button><button type="button" id="agent-cancel">Cancelar</button></div>
-    </form>
+<div id="app">
+  <div class="side">
+    <div class="bar brand"><svg class="logo" viewBox="59.965564 91.762366 135.46667 135.46667" role="img" aria-label="Inaki"><rect x="59.965564" y="91.762366" width="135.46667" height="135.46667" rx="30" fill="#18354f"/><g transform="matrix(0.90543519,0,0,0.90543519,9.8773606,18.222733)"><path fill="#b7c904" d="m 104.76953,112.71579 c -4.02331,0.67605 -15.704555,7.66013 -21.25663,20.35613 -5.552075,12.696 -8.71129,37.65678 -2.32514,52.56416 6.38615,14.90738 22.52947,22.61235 32.31997,25.02669 12.60496,4.1978 27.84842,-0.45621 32.39884,-15.70845 6.44865,-21.61479 -23.50649,-1.76798 -38.65663,-6.01595 -8.078998,-2.26528 -9.09584,-11.68296 -4.44418,-18.34899 4.65167,-6.66603 11.88046,-9.55176 18.80425,-13.08095 6.92379,-3.52919 12.07705,-8.53878 11.85447,-15.37012 -0.22258,-6.83134 -5.50269,-11.19276 -11.22106,-9.29535 -5.71837,1.89741 -10.5183,5.47819 -16.16381,2.10126 -8.64784,-5.17281 6.47761,-23.53703 -1.31008,-22.22843 z"/><path fill="#fff" d="m 137.90272,99.925045 c -16.7837,-0.24797 -23.91301,15.126815 -24.00149,17.153365 -0.19935,4.56596 6.32054,10.25808 14.3271,9.38691 8.00656,-0.87117 18.72635,-3.69728 26.77463,-1.39931 8.04828,2.29797 6.41677,12.03866 1.11449,18.32833 -5.30229,6.28967 -35.21571,13.50341 -30.90336,29.8834 4.31234,16.37999 30.77989,-4.3856 31.2844,10.79623 0.24031,7.23126 -5.66668,12.80986 -2.02496,17.40777 3.64172,4.59791 7.48298,0.24461 14.09312,-7.59603 6.61014,-7.84064 13.94216,-26.66177 14.03965,-43.46725 0.1304,-22.47624 -25.59516,-50.21107 -44.70358,-50.493415 z"/></g></svg><strong>Configuración</strong></div>
+    <nav id="nav-global" class="list" aria-label="Global"></nav>
+    <nav class="group" aria-labelledby="agents-title"><h2 id="agents-title">Agentes</h2><div id="nav-agents" class="list"></div></nav>
+    <nav class="group" aria-labelledby="areas-title"><h2 id="areas-title"></h2><div id="nav-areas" class="list"></div></nav>
+    <div class="foot">
+      <a id="backup-link" class="link" href="/admin/backup/ui" hidden>Copias de seguridad</a>
+      <button type="button" class="link" data-act="reread">Volver a leer los ficheros</button>
+    </div>
   </div>
+  <main>
+    <div class="top bar">
+      <h1 id="title"></h1>
+      <input id="search" class="input" type="search" aria-label="Buscar en todos los ajustes" placeholder="Buscar en todos los ajustes">
+    </div>
+    <div id="content"></div>
+    <div id="pending" class="pending bar" hidden>
+      <strong class="grow"><span id="pending-text" role="status"></span> <span id="pending-error" class="error"></span></strong>
+      <button type="button" class="btn" data-act="discard">Descartar</button>
+      <button type="button" class="btn primary" data-act="review">Revisar y guardar</button>
+    </div>
+  </main>
+  <aside id="inspector" class="inspector" aria-label="Detalle del ajuste" hidden>
+    <div id="insp-head"></div>
+    <div><div id="insp-editor"></div><p id="insp-error" class="error" role="alert"></p><div id="insp-actions" class="bar" style="gap: 18px"></div></div>
+    <div><h3>De dónde sale el valor</h3><div id="insp-chain"></div><p id="insp-impact" class="small"></p></div>
+    <div><h3>Qué hace</h3><p id="insp-doc" class="doc"></p></div>
+  </aside>
+</div>
 
-  <div id="providers-panel" class="panel" hidden>
-    <h2>Providers <span class="muted" style="font-weight:normal">— el registry <code>providers:</code> de global.yaml; las credenciales se escriben, nunca se muestran</span></h2>
-    <table id="providers-table"><thead><tr><th>key</th><th>type</th><th>base_url</th><th>api_key</th><th></th></tr></thead><tbody></tbody></table>
-    <form id="provider-form" style="margin-top:8px">
-      <label>key <input name="key" type="text" required pattern="[A-Za-z0-9_-]+" placeholder="groq"></label>
-      <label>type (vacío = la key) <input name="type" type="text"></label>
-      <label>base_url <input name="base_url" type="text"></label>
-      <label>api_key <input name="api_key" type="password" autocomplete="new-password"></label>
-      <div class="row-actions"><button type="submit" class="primary">Guardar provider</button></div>
-    </form>
-  </div>
+<div id="toast" class="bar" role="status" hidden></div>
 
-  <div id="tables"></div>
-</main>
+<dialog id="review-dialog" aria-labelledby="review-title"><form method="dialog">
+  <div><h2 id="review-title">Revisar antes de guardar</h2><p class="muted">Cada fichero se valida igual que al arrancar. Si no es válido, queda como estaba.</p></div>
+  <div id="review-list" style="display: grid; gap: 18px"></div>
+  <p id="review-error" class="error box" role="alert"></p>
+  <div class="bar"><button type="button" class="btn" data-act="discard">Descartar todo</button><span class="grow"></span><button class="btn" autofocus>Seguir editando</button><button type="button" id="save" class="btn primary" data-act="save">Guardar</button></div>
+</form></dialog>
 
-<footer>
-  <span id="dirty-count" class="muted">Sin cambios</span>
-  <span class="grow"></span>
-  <button id="discard">Descartar</button>
-  <button id="save" class="primary" disabled>Guardar en la capa</button>
-  <button id="reload-daemon" hidden>Recargar daemon</button>
-</footer>
+<dialog id="agent-dialog" aria-labelledby="agent-title"><form id="agent-form">
+  <div><h2 id="agent-title">Nuevo agente</h2><p class="muted">Empieza heredando todo de Global. Después cambias solo lo que necesite.</p></div>
+  <label>Id<input name="agent_id" class="input mono" required pattern="[A-Za-z0-9_\-]+" title="Letras, números, guion y guion bajo" placeholder="cocina" autocomplete="off"></label>
+  <label>Nombre visible<input name="name" class="input" required placeholder="Cocina" autocomplete="off"></label>
+  <label>Descripción<input name="description" class="input" autocomplete="off"></label>
+  <div class="field"><div class="field-bar"><label for="new-prompt">Prompt de sistema</label><button type="button" class="pencil" data-act="open-md" data-id="open-md" aria-label="Abrir en el editor grande" title="Abrir en el editor grande"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5l.7-3L10.7 3a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.500 12.800z M9.500 4.200l2.300 2.300"/></svg></button></div><textarea id="new-prompt" name="system_prompt" class="input"></textarea></div>
+  <label class="check"><input name="sub_agent" type="checkbox"> Sub-agente: solo recibe tareas de otros agentes, sin canales</label>
+  <p class="error box" role="alert"></p>
+  <div class="bar"><span class="grow"></span><button type="button" class="btn" data-act="close-dialog">Cancelar</button><button class="btn primary">Crear agente</button></div>
+</form></dialog>
+
+<dialog id="md-dialog" aria-labelledby="md-title">
+  <div class="md-head bar"><h2 id="md-title" class="grow"></h2><button type="button" id="md-toggle" class="btn" data-act="md-preview" aria-pressed="true">Vista previa</button></div>
+  <div class="md-tools" role="toolbar" aria-label="Formato"><button type="button" class="tool" data-act="md" data-value="h1" aria-label="Título 1" title="Título 1">H1</button><button type="button" class="tool" data-act="md" data-value="h2" aria-label="Título 2" title="Título 2">H2</button><button type="button" class="tool" data-act="md" data-value="h3" aria-label="Título 3" title="Título 3">H3</button><span class="md-sep"></span><button type="button" class="tool" data-act="md" data-value="bold" aria-label="Negrita (Ctrl o ⌘ + B)" title="Negrita (Ctrl o ⌘ + B)"><strong>N</strong></button><button type="button" class="tool" data-act="md" data-value="italic" aria-label="Cursiva (Ctrl o ⌘ + I)" title="Cursiva (Ctrl o ⌘ + I)"><em>K</em></button><button type="button" class="tool" data-act="md" data-value="code" aria-label="Código" title="Código"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.500L2 8.500l4 4M11 4.500l4 4-4 4"/></svg></button><button type="button" class="tool" data-act="md" data-value="link" aria-label="Enlace (Ctrl o ⌘ + K)" title="Enlace (Ctrl o ⌘ + K)"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l3-3M7.500 5l1.300-1.300a2.800 2.800 0 0 1 4 4L11.500 9M9.500 12l-1.300 1.300a2.800 2.800 0 0 1-4-4L5.500 8"/></svg></button><span class="md-sep"></span><button type="button" class="tool" data-act="md" data-value="ul" aria-label="Lista" title="Lista"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.500h7M7 8.500h7M7 12.500h7M3 4.500h.01M3 8.500h.01M3 12.500h.01"/></svg></button><button type="button" class="tool" data-act="md" data-value="ol" aria-label="Lista numerada" title="Lista numerada">1.</button><button type="button" class="tool" data-act="md" data-value="quote" aria-label="Cita" title="Cita"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.500v10M7 5h7M7 8.500h7M7 12h4"/></svg></button><span class="md-sep"></span><button type="button" class="tool" data-act="md" data-value="table" aria-label="Insertar tabla" title="Insertar tabla"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 3.500h12v10h-12zM2.500 7h12M8.500 3.500v10"/></svg>&nbsp;Tabla</button><button type="button" class="tool" data-act="md" data-value="row" aria-label="Añadir fila debajo" title="Añadir fila debajo" disabled>+ Fila</button><button type="button" class="tool" data-act="md" data-value="col" aria-label="Añadir columna a la derecha" title="Añadir columna a la derecha" disabled>+ Columna</button><span class="grow"></span><div id="md-vars" class="md-vars"><button type="button" class="tool" data-act="vars" aria-haspopup="dialog" aria-expanded="false" aria-controls="vars">{ }&nbsp;Variable</button>
+    <div id="vars" role="dialog" aria-label="Insertar variable" hidden><input id="vars-search" class="input" type="search" role="combobox" aria-expanded="true" aria-controls="vars-list" aria-label="Buscar variable" placeholder="Buscar variable" autocomplete="off"><ul id="vars-list" role="listbox" aria-label="Variables"></ul></div></div></div>
+  <div id="md-body" class="md-body"><textarea id="md-text" aria-labelledby="md-title" spellcheck="true"></textarea><div id="md-preview" role="region" aria-label="Vista previa" tabindex="0"></div></div>
+  <div class="md-foot bar"><span id="md-count" class="muted small grow"></span><button type="button" class="btn primary" data-act="close-dialog">Listo</button></div>
+</dialog>
+
+<dialog id="provider-dialog" aria-labelledby="provider-title"><form id="provider-form">
+  <h2 id="provider-title">Proveedor</h2>
+  <label>Nombre<input name="key" class="input mono" required pattern="[A-Za-z0-9_\-]+" title="Letras, números, guion y guion bajo" placeholder="groq" autocomplete="off"></label>
+  <label>Tipo (vacío: el mismo que el nombre)<input name="type" class="input mono" autocomplete="off"></label>
+  <label>Dirección (opcional)<input name="base_url" class="input mono" placeholder="https://…" autocomplete="off"></label>
+  <label>Clave de API<input name="api_key" class="input" type="password" autocomplete="new-password"></label>
+  <p class="error box" role="alert"></p>
+  <div class="bar"><button type="button" id="provider-delete" class="btn danger" data-act="ask-delete-provider">Borrar</button><span class="grow"></span><button type="button" class="btn" data-act="close-dialog">Cancelar</button><button class="btn primary">Guardar proveedor</button></div>
+</form></dialog>
+
+<dialog id="confirm-dialog" aria-labelledby="confirm-title"><form id="confirm-form">
+  <h2 id="confirm-title"></h2><p id="confirm-text"></p>
+  <p class="error box" role="alert"></p>
+  <div class="bar"><span class="grow"></span><button type="button" class="btn" data-act="close-dialog">Cancelar</button><button id="confirm-ok" class="btn danger"></button></div>
+</form></dialog>
+
+<dialog id="key-dialog" aria-labelledby="key-title"><form id="key-form">
+  <div><h2 id="key-title">Clave de administración</h2><p class="muted">Es el valor de <span class="mono">admin.auth_key</span> en global.yaml. Se guarda en este navegador.</p></div>
+  <label>Clave<input name="key" class="input" type="password" required autocomplete="current-password"></label>
+  <p class="error box" role="alert"></p>
+  <div class="bar"><span class="grow"></span><button class="btn primary">Entrar</button></div>
+</form></dialog>
 
 <script>
 (() => {
+  'use strict';
   const $ = (s) => document.querySelector(s);
-  const state = { agents: [], subAgents: [], daemon: false, campos: [], cambios: {}, heredar: new Set(), layerKind: 'global', agentId: null };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const breakable = (name) => esc(name).replace(/([_-])/g, '$1<wbr>'); // parte los nombres largos por el guion
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const GLOBAL = 'global';
 
-  const key = () => localStorage.getItem('inaki.adminKey') || '';
-  $('#key').value = key();
-  $('#key').addEventListener('change', (e) => { localStorage.setItem('inaki.adminKey', e.target.value); load(); });
+  // Agrupación de lectura. Una sección del schema que no esté aquí cae en «Otros»: nunca desaparece.
+  const PROFILE = ['name', 'description', 'system_prompt', 'id'];
+  const AREAS = [
+    ['Perfil', PROFILE],
+    ['Modelo', ['llm', 'embedding', 'providers', 'transcription']],
+    ['Memoria', ['memories', 'chat_history', 'knowledge']],
+    ['Herramientas', ['tools', 'skills', 'semantic_routing', 'delegation', 'workspace']],
+    ['Canales', ['channels', 'listeners', 'identity', 'photos']],
+    ['Sistema', ['app', 'admin', 'scheduler', 'user', 'backup']],
+  ];
+  const OVERVIEW = 'Resumen';
+  const isPrompt = (path) => path === 'system_prompt' || path.endsWith('.prompt_template');
+  const section = (path) => path.split('.')[0];
+  const areaOf = (path) => (AREAS.find(([, roots]) => roots.includes(section(path))) || ['Otros'])[0];
+
+  const state = {
+    agents: [], subAgents: [], daemon: false, providers: [], variables: [],
+    views: {},          // scope → { path: campo } tal como lo devuelve /effective
+    edits: {},          // scope → { path: { value, raw, error, inherit } }
+    scope: GLOBAL, area: OVERVIEW, query: '', selected: null, saving: false, subsOpen: false,
+  };
+
+  // --- API -------------------------------------------------------------------
+  const adminKey = () => localStorage.getItem('inaki.adminKey') || '';
 
   async function api(path, opts = {}) {
-    const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-    if (key()) headers['X-Admin-Key'] = key();
-    const r = await fetch(path, Object.assign({}, opts, { headers }));
+    const headers = { 'Content-Type': 'application/json' };
+    if (adminKey()) headers['X-Admin-Key'] = adminKey();
+    let r;
+    try { r = await fetch(path, { ...opts, headers }); }
+    catch (_) { throw new Error('No hay respuesta del servidor. Comprueba que Inaki sigue en marcha.'); }
     let body = null;
-    try { body = await r.json(); } catch (_) {}
-    if (r.status === 401 || r.status === 403) { $('#key-wrap').hidden = false; }
-    if (!r.ok) {
-      const d = body && body.detail;
-      const text = d && d.mensaje ? d.mensaje : (typeof d === 'string' ? d : JSON.stringify(d || body));
-      throw new Error(`${r.status}: ${text}`);
-    }
-    return body;
+    try { body = await r.json(); } catch (_) { /* respuesta sin JSON: queda el código */ }
+    if (r.ok) return body;
+    if (r.status === 401 || r.status === 403) askKey();
+    const d = body && body.detail;
+    const text = d && d.mensaje ? d.mensaje : Array.isArray(d) ? d.map((e) => e.msg).join('\n') : typeof d === 'string' ? d : 'Error inesperado.';
+    throw Object.assign(new Error(`${text} (${r.status})`), { status: r.status });
   }
 
-  function msg(kind, text) { const m = $('#msg'); m.hidden = !text; m.className = 'msg ' + kind; m.textContent = text || ''; }
-
-  function currentLayer() {
-    const v = $('#layer').value;
-    if (v === 'global') return { layer: 'global', agent_id: null };
-    const [kind, id] = v.split(':', 2);
-    return { layer: kind, agent_id: id };
+  function askKey() {
+    const dialog = $('#key-dialog');
+    dialog.querySelector('.error').textContent = adminKey() ? 'La clave guardada no es válida.' : '';
+    if (!dialog.open) dialog.showModal();
   }
 
-  async function loadAgents() {
+  async function fetchView(scope) {
+    const d = await api('/admin/config/effective' + (scope === GLOBAL ? '' : `?agent=${encodeURIComponent(scope)}`));
+    return Object.fromEntries(d.campos.map((c) => [c.path, c]));
+  }
+
+  // Relee todo lo que se ve. Lo pendiente se conserva: solo se pierde si la persona lo descarta.
+  async function refresh() {
     const d = await api('/admin/config/agents');
     state.agents = d.agents; state.subAgents = d.sub_agents; state.daemon = d.daemon;
-    const sel = $('#layer'); const prev = sel.value;
-    sel.innerHTML = '<option value="global">global</option>' +
-      state.agents.map(a => `<option value="agent:${a}">agente · ${a}</option>`).join('') +
-      state.subAgents.map(a => `<option value="sub_agent:${a}">sub-agente · ${a}</option>`).join('');
-    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
-    $('#reload-daemon').hidden = !state.daemon;
-    $('#backup-link').hidden = !state.daemon; // backups exist only in the daemon
+    for (const scope of Object.keys(state.edits)) if (!scopes().includes(scope)) delete state.edits[scope];
+    if (!scopes().includes(state.scope)) Object.assign(state, { scope: GLOBAL, area: OVERVIEW, selected: null });
+    const all = scopes();
+    const [providers, vars, ...views] = await Promise.all([api('/admin/config/providers'), api('/admin/config/prompt-variables'), ...all.map(fetchView)]);
+    state.providers = providers.providers; state.variables = vars.variables;
+    state.views = Object.fromEntries(all.map((s, i) => [s, views[i]]));
+    $('#backup-link').hidden = !state.daemon; // las copias solo existen en el daemon
+    render();
   }
 
   async function load() {
-    try {
-      msg('', '');
-      await loadAgents();
-      const { layer, agent_id } = currentLayer();
-      const d = await api('/admin/config/effective' + (agent_id ? `?agent=${encodeURIComponent(agent_id)}` : ''));
-      state.campos = d.campos; state.layerKind = layer; state.agentId = agent_id;
-      state.cambios = {}; state.heredar = new Set();
-      $('#delete-agent').hidden = !agent_id;
-      $('#providers-panel').hidden = !!agent_id;
-      if (!agent_id) await loadProviders();
-      render();
-      if (!state.daemon) msg('warn', 'Modo standalone: lo que guardes aplica al próximo arranque del daemon (o `inaki reload`).');
-    } catch (e) { msg('err', e.message); }
+    try { await refresh(); }
+    catch (e) { if (e.status !== 401 && e.status !== 403) $('#content').innerHTML = `<p class="empty">No se pudo leer la configuración.</p><p class="error" style="padding: 0 22px">${esc(e.message)}</p>`; }
   }
 
-  const layerOfThisView = () => state.layerKind === 'global' ? 'global' : 'agent';
+  // --- Modelo: qué vale cada ajuste y de dónde sale ----------------------------
+  const scopes = () => [GLOBAL, ...state.agents, ...state.subAgents];
+  const isSub = (scope) => state.subAgents.includes(scope);
+  const layerOf = (scope) => scope === GLOBAL ? GLOBAL : isSub(scope) ? 'sub_agent' : 'agent';
+  const folder = (scope) => `agents/${isSub(scope) ? 'sub' : 'main'}/${scope}/`;
+  function fileOf(scope, path) {
+    if (scope === GLOBAL) return 'config/global.yaml';
+    if (path === 'id') return folder(scope);
+    return folder(scope) + (PROFILE.includes(path) ? 'SOUL.md' : 'config.yaml');
+  }
+  const field = (scope, path) => (state.views[scope] || {})[path] || (state.views[GLOBAL] || {})[path];
+  const editOf = (scope, path) => (state.edits[scope] || {})[path];
 
-  function inputFor(c) {
+  // Un secreto se compara por «puesto o no»: su valor nunca llega al navegador.
+  const plain = (c) => c.secreto ? (c.configurado ? '********' : null) : c.valor;
+
+  // Lo escrito en ESA capa: { value } o null si no lo declara. `saved` ignora lo pendiente.
+  function written(scope, path, saved) {
+    const edit = !saved && editOf(scope, path);
+    if (edit) return edit.inherit ? null : { value: edit.value };
+    const c = (state.views[scope] || {})[path];
+    return c && c.origen === (scope === GLOBAL ? 'global' : 'agent') ? { value: plain(c) } : null;
+  }
+  function schemaDefault(path) {
+    for (const view of [state.views[GLOBAL], state.views[state.scope]]) {
+      const c = (view || {})[path];
+      if (c && c.origen === 'default') return plain(c);
+    }
+    const c = field(state.scope, path);
+    return c && !c.secreto ? c.default : null;
+  }
+  function inherited(scope, path, saved) {
+    const base = scope === GLOBAL ? null : written(GLOBAL, path, saved);
+    return base ? { value: base.value, from: 'global' } : { value: schemaDefault(path), from: 'por defecto' };
+  }
+  function effective(scope, path, saved) {
+    const own = written(scope, path, saved);
+    return own ? { value: own.value, from: scope } : inherited(scope, path, saved);
+  }
+
+  function visibleFields(scope) {
+    const fields = Object.values(state.views[scope] || {});
+    // En global, los proveedores tienen su propia lista; en un agente, lo que solo vale en global no se ofrece.
+    return scope === GLOBAL
+      ? fields.filter((c) => !PROFILE.includes(c.path) && section(c.path) !== 'providers')
+      : fields.filter((c) => !c.solo_global);
+  }
+
+  function typeOf(c) {
     const t = c.tipo || '';
-    const v = c.valor;
-    if (c.secreto) return `<input type="password" data-path="${c.path}" placeholder="${c.configurado ? 'configurado — escribí para reemplazar' : 'sin configurar'}" autocomplete="new-password">`;
-    if (t === 'bool') return `<select data-path="${c.path}" data-kind="bool"><option value="true" ${v === true ? 'selected' : ''}>true</option><option value="false" ${v === false ? 'selected' : ''}>false</option></select>`;
-    if (t === 'int' || t === 'float') return `<input type="number" step="any" data-path="${c.path}" data-kind="number" value="${v ?? ''}">`;
-    const lit = t.match(/^Literal\[(.*)\]$/);
-    if (lit) {
-      const opts = lit[1].split(',').map(s => s.trim().replace(/^'|'$/g, ''));
-      return `<select data-path="${c.path}">${opts.map(o => `<option value="${o}" ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
-    }
-    if (v !== null && typeof v === 'object') return `<textarea data-path="${c.path}" data-kind="json">${escapeHtml(JSON.stringify(v, null, 2))}</textarea>`;
-    if (typeof v === 'string' && v.includes('\n')) return `<textarea data-path="${c.path}">${escapeHtml(v)}</textarea>`;
-    return `<input type="text" data-path="${c.path}" value="${escapeAttr(v === null ? '' : String(v))}" placeholder="${v === null ? 'null' : ''}">`;
+    const nullable = /\bNone\b/.test(t);
+    const literal = t.match(/Literal\[(.*?)\]/);
+    if (c.path === 'id') return { kind: 'fixed' };
+    if (c.secreto) return { kind: 'secret', nullable };
+    if (literal) return { kind: 'choice', nullable, options: literal[1].split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')) };
+    if (c.path === 'app.default_agent') return { kind: 'choice', nullable, options: state.agents };
+    // El loader no comprueba que el proveedor exista: elegir de la lista evita guardar uno sin registrar.
+    if (/(^|\.)llm\.provider$/.test(c.path)) return { kind: 'choice', nullable, options: state.providers.map((p) => p.key) };
+    if (/^bool/.test(t) || (!t && typeof c.valor === 'boolean')) return { kind: 'bool', nullable };
+    if (/^(int|float)( \| None)?$/.test(t) || (!t && typeof c.valor === 'number')) return { kind: 'number', integer: t.startsWith('int'), nullable };
+    if (/^list\[str\]/.test(t)) return { kind: 'lines', nullable };
+    if ((c.valor !== null && typeof c.valor === 'object') || !/^(str|Path|RuntimePath)?( \| None)?$/.test(t) && /^(list|dict)|Config/.test(t)) return { kind: 'json', nullable };
+    if (c.path === 'description' || isPrompt(c.path) || (typeof c.valor === 'string' && c.valor.includes('\n'))) return { kind: 'text', nullable };
+    return { kind: 'line', nullable, suggestions: /(^|\.)provider$/.test(c.path) ? state.providers.map((p) => p.key) : c.path === 'app.log_level' ? ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] : null };
   }
 
-  function escapeHtml(s) { return s.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch])); }
-  function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
+  function show(c, value) {
+    if (c.secreto) return value ? 'configurada' : 'sin configurar';
+    if (value === null || value === undefined || value === '') return 'sin valor';
+    if (value === true) return 'sí';
+    if (value === false) return 'no';
+    if (Array.isArray(value)) return !value.length ? 'lista vacía' : value.every((v) => typeof v !== 'object') ? value.join(', ') : JSON.stringify(value);
+    if (typeof value === 'object') return Object.keys(value).length ? JSON.stringify(value) : 'vacío';
+    return String(value);
+  }
 
+  // Los docstrings del schema usan ``código`` y **negrita**: aquí se leen como texto.
+  const docText = (c) => (c.doc || '').replace(/``|\*\*/g, '').split(/\n\s*\n/).map((p) => p.replace(/\s*\n(?!\s*[-*] )\s*/g, ' ').trim()).join('\n\n');
+  const summary = (c) => { const p = docText(c).split('\n')[0]; const m = p.match(/^(.+?[.:])(\s+[A-ZÁÉÍÓÚ¿«`]|$)/); return (m ? m[1] : p).replace(/:$/, '.'); };
+
+  // --- Ediciones ---------------------------------------------------------------
+  function setEdit(scope, path, edit) {
+    const own = written(scope, path, true);
+    const isSecret = field(scope, path).secreto;
+    const noop = !edit || (edit.inherit ? !own : !edit.error && !isSecret && own && same(own.value, edit.value));
+    const mine = state.edits[scope] || (state.edits[scope] = {});
+    if (noop) delete mine[path]; else mine[path] = edit;
+    if (!Object.keys(mine).length) delete state.edits[scope];
+  }
+
+  function parse(c, raw) {
+    const t = typeOf(c);
+    const fail = (error) => ({ raw, value: raw, error });
+    if (raw === '' && t.nullable && !['lines', 'json'].includes(t.kind)) return { raw, value: null };
+    if (t.kind === 'number') {
+      if (raw.trim() === '') return fail('Falta un número.');
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return fail(/^\s*-?\d+,\d+\s*$/.test(raw) ? 'Usa punto para los decimales.' : 'Tiene que ser un número.');
+      if (t.integer && !Number.isInteger(n)) return fail('Tiene que ser un número entero.');
+      return { raw, value: n };
+    }
+    if (t.kind === 'bool') return { raw, value: raw === 'true' };
+    if (t.kind === 'lines') { const items = raw.split('\n').map((s) => s.trim()).filter(Boolean); return { raw, value: !items.length && t.nullable ? null : items }; }
+    if (t.kind === 'json') {
+      if (raw.trim() === '' && t.nullable) return { raw, value: null };
+      try { return { raw, value: JSON.parse(raw) }; } catch (_) { return fail('El JSON no es válido.'); }
+    }
+    return { raw, value: raw };
+  }
+
+  function rawOf(c, scope) {
+    const edit = editOf(scope, c.path);
+    if (edit && edit.raw !== undefined) return edit.raw;
+    if (c.secreto) return '';
+    const v = effective(scope, c.path).value;
+    if (v === null || v === undefined) return '';
+    const { kind } = typeOf(c);
+    if (kind === 'lines') return v.join('\n');
+    return kind === 'json' ? JSON.stringify(v, null, 2) : String(v);
+  }
+
+  const pendingList = () => Object.entries(state.edits).flatMap(([scope, m]) => Object.entries(m).map(([path, edit]) => ({ scope, path, edit })));
+
+  // --- Vista -------------------------------------------------------------------
   function render() {
-    const f = $('#filter').value.trim().toLowerCase();
-    const onlyMine = $('#only-overrides').checked;
-    const mine = layerOfThisView();
+    if (!state.views[state.scope]) return;
+    // Repintar no puede quitarle el foco a quien navega con el teclado.
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+    if (state.selected && !visibleFields(state.scope).some((c) => c.path === state.selected)) state.selected = null;
+    renderSide(); renderContent(); renderPending(); renderInspector();
+    if (focused) { const el = document.querySelector(`[data-id="${CSS.escape(focused)}"]`); if (el) el.focus({ preventScroll: true }); }
+  }
+
+  const ownCount = (fields) => fields.filter((c) => !PROFILE.includes(c.path) && written(state.scope, c.path)).length;
+  function areas(fields) {
+    return [...AREAS.map(([name]) => name), 'Otros'].map((name) => [name, fields.filter((c) => areaOf(c.path) === name)])
+      .filter(([name, list]) => list.length || (name === 'Modelo' && state.scope === GLOBAL));
+  }
+
+  function renderSide() {
+    const button = (scope, initial, label, note) => `<button type="button" class="nav scope" data-act="scope" data-value="${esc(scope)}" data-id="scope:${esc(scope)}" aria-current="${scope === state.scope}">
+      <span class="initial" aria-hidden="true">${esc(initial)}</span><span class="grow">${breakable(label)}${note ? `<small>${note}</small>` : ''}</span>${state.edits[scope] ? '<span class="dot" role="img" aria-label="con cambios sin guardar"></span>' : ''}</button>`;
+    $('#nav-global').innerHTML = button(GLOBAL, '{}', 'Global', 'La base de todos');
+    // Con muchos sub-agentes, la lista entera taparía los ajustes: se pliega y solo quedan a la vista el elegido y los que tienen cambios.
+    const fold = state.subAgents.length > 5, scrolled = $('.subs') ? $('.subs').scrollTop : 0;
+    const subs = state.subAgents.filter((s) => !fold || state.subsOpen || s === state.scope || state.edits[s]);
+    $('#nav-agents').innerHTML = state.agents.map((s) => button(s, s[0].toUpperCase(), s, '')).join('') +
+      (fold ? `<button type="button" class="nav" data-act="toggle-subs" data-id="toggle-subs" aria-expanded="${state.subsOpen}"><span class="grow">Sub-agentes</span><span class="muted small">${state.subsOpen ? 'Ocultar' : `Ver ${state.subAgents.length}`}</span></button>` : '') +
+      (subs.length ? `<div class="list subs">${subs.map((s) => button(s, s[0].toUpperCase(), s, fold ? '' : 'Sub-agente')).join('')}</div>` : '') +
+      `<button type="button" class="nav scope add" data-act="new-agent" data-id="new-agent"><span class="initial" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 2v10M2 7h10"/></svg></span>Nuevo agente</button>`;
+    if ($('.subs')) $('.subs').scrollTop = scrolled;
+    $('#areas-title').innerHTML = state.scope === GLOBAL ? 'Ajustes globales' : `Ajustes de ${breakable(state.scope)}`;
+    const fields = visibleFields(state.scope);
+    $('#nav-areas').innerHTML = [[OVERVIEW, ownCount(fields)], ...areas(fields).map(([name, list]) => [name, list.length])]
+      .map(([name, n]) => `<button type="button" class="nav" data-act="area" data-value="${name}" data-id="area:${name}" aria-current="${!state.query && name === state.area}"><span class="grow">${name}</span><span class="muted small">${n}</span></button>`).join('');
+  }
+
+  function describe(c) {
+    const own = written(state.scope, c.path), edit = editOf(state.scope, c.path), now = effective(state.scope, c.path);
+    const dot = c.path.lastIndexOf('.'), base = inherited(state.scope, c.path);
+    return {
+      prefix: c.path.slice(0, dot + 1), key: c.path.slice(dot + 1),
+      value: edit && edit.error ? edit.raw || 'vacío' : c.secreto && edit && !edit.inherit ? 'clave nueva' : show(c, now.value).split('\n')[0],
+      valueClass: `value${own ? ' own' : ''}${edit ? ' dirty' : ''}`,
+      origin: edit ? 'sin guardar' : now.from, originClass: `origin${edit ? ' pill dirty' : own ? ' pill' : ''}`,
+      base: !own ? base.from : PROFILE.includes(c.path) || c.secreto || same(base.value, own.value) ? '' : `${base.from}: ${show(c, base.value)}`,
+    };
+  }
+  const rowAttrs = (c) => `type="button" data-act="select" data-value="${esc(c.path)}" data-id="row:${esc(c.path)}" aria-pressed="${c.path === state.selected}"`;
+  function bigRow(c) {
+    const d = describe(c);
+    return `<button class="row big" ${rowAttrs(c)}><span><span class="mono"><span class="prefix">${esc(d.prefix)}</span><strong>${esc(d.key)}</strong></span><span class="small muted">${esc(summary(c))}</span></span>
+      <span class="right"><span class="${d.valueClass}">${esc(d.value)}</span><span class="origin">${esc(d.base)}</span></span></button>`;
+  }
+  function compactRow(c) {
+    const d = describe(c);
+    return `<button class="row compact" ${rowAttrs(c)}><span class="mono"><span class="prefix">${esc(d.prefix.slice(section(c.path).length + 1))}</span>${esc(d.key)}</span>
+      <span class="cell"><span class="${d.valueClass}">${esc(d.value)}</span></span><span class="right"><span class="${d.originClass}">${esc(d.origin)}</span></span></button>`;
+  }
+  function sectionList(fields) {
     const groups = new Map();
-    for (const c of state.campos) {
-      if (onlyMine && c.origen !== mine) continue;
-      if (f && !(c.path.toLowerCase().includes(f) || (c.doc || '').toLowerCase().includes(f) || String(c.valor).toLowerCase().includes(f))) continue;
-      const sec = c.path.split('.')[0];
-      if (!groups.has(sec)) groups.set(sec, []);
-      groups.get(sec).push(c);
+    for (const c of fields) { const k = PROFILE.includes(c.path) ? 'perfil' : section(c.path); groups.set(k, [...(groups.get(k) || []), c]); }
+    return [...groups].map(([name, list]) => `<section><h2 class="heading mono">${esc(name)}</h2>${list.map(compactRow).join('')}</section>`).join('');
+  }
+  const providerList = () => `<section><div class="bar heading"><h2 class="mono grow">providers</h2><button type="button" class="btn" data-act="new-provider">Añadir proveedor</button></div>${
+    state.providers.map((p) => `<div class="bar provider"><strong class="mono">${esc(p.key)}</strong><span class="muted small url">${esc(p.base_url || 'Dirección por defecto')}${p.type && p.type !== p.key ? ` · tipo ${esc(p.type)}` : ''}</span><span class="small">${p.tiene_api_key ? 'Clave configurada' : 'Sin clave'}</span><button type="button" class="btn" data-act="edit-provider" data-value="${esc(p.key)}" aria-label="Editar ${esc(p.key)}">Editar</button></div>`).join('') || '<p class="empty">Todavía no hay proveedores.</p>'}</section>`;
+
+  function overview(fields) {
+    const g = state.scope === GLOBAL;
+    const own = fields.filter((c) => !PROFILE.includes(c.path) && (written(state.scope, c.path) || editOf(state.scope, c.path)));
+    const n = ownCount(fields), rest = fields.filter((c) => !PROFILE.includes(c.path)).length - n;
+    const lead = g ? `La base que heredan todos los agentes. ${n ? `Tiene ${plural(n, 'ajuste cambiado', 'ajustes cambiados')}; los otros ${rest} siguen con su valor por defecto.` : 'Todo sigue con su valor por defecto.'}`
+      : n ? `Tiene ${plural(n, 'ajuste propio', 'ajustes propios')}. Los otros ${rest} vienen de Global o del valor por defecto.` : 'No tiene ajustes propios. Todo viene de Global o del valor por defecto.';
+    const globalOnly = [...new Set(Object.values(state.views[state.scope]).filter((c) => c.solo_global).map((c) => areaOf(c.path)))];
+    return `<div class="overview"><p class="lead">${lead}</p>
+      <section><h2>${g ? 'Lo que ya cambiaste' : `Lo que ${esc(state.scope)} hace distinto`}</h2>${own.length ? `<div class="card">${own.map(bigRow).join('')}</div>` : `<p class="muted">${g ? 'Todavía nada.' : 'Todavía nada: usa la configuración heredada tal cual.'}</p>`}</section>
+      <section><h2>Todos los ajustes</h2><div class="tiles">${areas(fields).map(([name, list]) => { const o = ownCount(list); return `<button type="button" class="tile" data-act="area" data-value="${name}" data-id="tile:${name}"><strong>${name}</strong><span class="muted small">${plural(list.length, 'ajuste', 'ajustes')}${o ? `, ${plural(o, 'propio', 'propios')}` : ''}</span></button>`; }).join('')}</div></section>
+      ${g || !globalOnly.length ? '' : '<p class="muted small">Los ajustes de toda la instancia, como el arranque o las tareas programadas, se cambian en Global.</p>'}
+      ${g ? '' : `<div><button type="button" class="btn danger" data-act="ask-delete-agent">Borrar agente</button></div>`}</div>`;
+  }
+
+  function renderContent() {
+    const fields = visibleFields(state.scope), q = state.query.trim().toLowerCase();
+    const name = state.scope === GLOBAL ? 'Global' : (state.views[state.scope].name || {}).valor || state.scope;
+    let title, html;
+    if (q) {
+      const found = fields.filter((c) => [c.path, c.doc, c.secreto ? '' : show(c, effective(state.scope, c.path).value)].join(' ').toLowerCase().includes(q));
+      const providers = state.scope === GLOBAL && 'providers'.includes(q);
+      title = `${name} · ${plural(found.length, 'resultado', 'resultados')}`;
+      html = (providers ? providerList() : '') + (sectionList(found) || (providers ? '' : '<p class="empty">Nada coincide. Prueba con otra palabra o busca en otro agente.</p>'));
+    } else {
+      const all = areas(fields);
+      if (!all.some(([a]) => a === state.area)) state.area = OVERVIEW;
+      const isOverview = state.area === OVERVIEW;
+      title = isOverview ? name : `${name} · ${state.area}`;
+      html = isOverview ? overview(fields) : (state.scope === GLOBAL && state.area === 'Modelo' ? providerList() : '') + sectionList(all.find(([a]) => a === state.area)[1]);
     }
-    const out = [];
-    for (const [sec, campos] of groups) {
-      out.push(`<section><h2>${sec}</h2><table><thead><tr><th>path</th><th>valor</th><th>origen</th><th></th></tr></thead><tbody>`);
-      for (const c of campos) {
-        const dirty = c.path in state.cambios; const inh = state.heredar.has(c.path);
-        const canInherit = c.origen === mine;
-        out.push(`<tr class="${dirty ? 'dirty' : ''} ${inh ? 'inherit' : ''}" data-row="${c.path}">
-          <td class="path">${c.path}${c.secreto ? ' <span class="badge secret">secreto</span>' : ''}<small>${c.tipo || ''}${c.default !== null && c.default !== undefined && typeof c.default !== 'object' ? ' · default: ' + escapeHtml(String(c.default)) : ''}</small>
-            ${c.doc ? `<details><summary>ayuda</summary><p>${escapeHtml(c.doc)}</p></details>` : ''}</td>
-          <td class="val">${inputFor(c)}</td>
-          <td><span class="badge ${c.origen}">${c.origen}</span></td>
-          <td class="actions">${canInherit ? `<button data-inherit="${c.path}" title="${mine === 'global' ? 'volver al default del schema' : 'volver a heredar de global'}">${inh ? 'no heredar' : 'heredar'}</button>` : ''}</td>
-        </tr>`);
+    $('#title').textContent = title;
+    $('#content').innerHTML = html;
+  }
+
+  function renderPending() {
+    const list = pendingList(), bad = list.filter((p) => p.edit.error).length;
+    $('#pending').hidden = !list.length;
+    $('#pending-text').textContent = list.length ? plural(list.length, 'cambio sin guardar', 'cambios sin guardar') : '';
+    $('#pending-error').textContent = bad ? plural(bad, 'valor no válido', 'valores no válidos') : '';
+  }
+
+  function renderInspector(keepEditor) {
+    const path = state.selected, panel = $('#inspector');
+    panel.hidden = !path; $('#app').classList.toggle('detail', !!path);
+    if (!path) return;
+    const c = field(state.scope, path), scope = state.scope, edit = editOf(scope, path), own = written(scope, path), profile = PROFILE.includes(path);
+    if (!keepEditor) {
+      const dot = path.lastIndexOf('.');
+      $('#insp-head').innerHTML = `<div class="bar" style="align-items: flex-start; flex-wrap: nowrap"><div class="grow"><p class="mono prefix">${esc(path.slice(0, dot + 1))}</p><h2 class="mono">${esc(path.slice(dot + 1))}</h2><p class="muted small">${esc(c.tipo || '')}</p></div><button type="button" class="btn" data-act="close" data-id="close">Cerrar</button></div>`;
+      $('#insp-editor').innerHTML = editor(c, scope);
+      $('#insp-doc').textContent = docText(c) || 'Este ajuste no tiene descripción.';
+    }
+    $('#insp-error').textContent = (edit && edit.error) || '';
+    const base = inherited(scope, path);
+    $('#insp-actions').innerHTML = (own && !profile ? `<button type="button" class="link" data-act="inherit" data-id="inherit">${scope === GLOBAL ? 'Volver al valor por defecto' : 'Volver a heredar'} (${esc(show(c, base.value))})</button>` : '') + (edit ? '<button type="button" class="link" data-act="undo" data-id="undo">Deshacer</button>' : '');
+    const step = (name, file, w, wins) => `<div class="step${wins ? ' wins' : w ? '' : ' none'}"><span class="small"><strong>${esc(name)}</strong> <span class="mono muted">${esc(file)}</span></span><span class="v">${w ? esc(c.secreto && w.value && w.value !== '********' ? 'clave nueva' : show(c, w.value)) : 'no lo cambia'}</span></div>`;
+    const g = written(GLOBAL, path), inGlobal = scope === GLOBAL || !!(state.views[GLOBAL][path] && !profile);
+    $('#insp-chain').innerHTML = (profile ? '' : step('Por defecto', 'de fábrica', { value: schemaDefault(path) }, !own && !g)) +
+      (inGlobal ? step('Global', fileOf(GLOBAL), g, !!g && (scope === GLOBAL || !own)) : '') + (scope === GLOBAL ? '' : step(scope, fileOf(scope, path), own, !!own));
+    $('#insp-impact').textContent = scope === GLOBAL ? impact(c) : '';
+  }
+
+  function impact(c) {
+    if (c.solo_global || !scopes().slice(1).length) return '';
+    const own = scopes().slice(1).filter((s) => written(s, c.path));
+    return own.length ? `Lo que cambies aquí no afecta a ${own.join(', ')}: ${own.length > 1 ? 'tienen' : 'tiene'} valor propio.` : 'Lo heredan todos los agentes.';
+  }
+
+  function editor(c, scope) {
+    const t = typeOf(c), raw = rawOf(c, scope), attrs = `data-editor data-id="editor" aria-label="${esc(c.path)}" aria-describedby="insp-error"`;
+    if (t.kind === 'fixed') return '<p class="small muted">Es el nombre de la carpeta del agente. No se cambia desde aquí.</p>';
+    if (t.kind === 'secret') return `<input class="input" type="password" autocomplete="new-password" ${attrs} value="${esc(raw)}" placeholder="${effective(scope, c.path, true).value ? 'Configurada. Escribe para reemplazarla' : 'Sin configurar'}">`;
+    if (t.kind === 'bool' && !t.nullable) return `<div class="bar"><button type="button" role="switch" class="switch" ${attrs} aria-checked="${raw === 'true'}"></button><span>${raw === 'true' ? 'Activado' : 'Desactivado'}</span></div>`;
+    if (t.kind === 'choice' || t.kind === 'bool') {
+      const options = t.kind === 'bool' ? [['true', 'Sí'], ['false', 'No']] : t.options.map((o) => [o, o]);
+      if (t.nullable || raw === '') options.unshift(['', 'Sin valor']);
+      if (!options.some(([v]) => v === raw)) options.push([raw, raw]); // un valor escrito a mano no se pierde al mostrarlo
+      return `<select class="input" ${attrs}>${options.map(([v, l]) => `<option value="${esc(v)}"${v === raw ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    }
+    if (['lines', 'json', 'text'].includes(t.kind)) return `${isPrompt(c.path) ? `<div class="field-bar"><span class="muted">Markdown</span>${PENCIL}</div>` : ''}<textarea class="input${t.kind === 'text' ? '' : ' mono'}" rows="${t.kind === 'text' ? 8 : 5}" ${attrs}>${'\n' + esc(raw)}</textarea>${t.kind === 'text' ? '' : `<p class="small muted">${t.kind === 'lines' ? 'Un elemento por línea' : 'Formato JSON'}</p>`}`;
+    const list = t.suggestions && t.suggestions.length ? `<datalist id="suggestions">${t.suggestions.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>` : '';
+    return `<input class="input" ${attrs} ${t.kind === 'number' ? 'inputmode="decimal"' : ''} ${list ? 'list="suggestions"' : ''} value="${esc(raw)}" placeholder="Sin valor">${list}`;
+  }
+
+  function changed(raw, repaintEditor) {
+    const c = field(state.scope, state.selected);
+    setEdit(state.scope, c.path, c.secreto && raw === '' ? null : parse(c, raw));
+    hideToast();
+    if (repaintEditor) return render();
+    renderSide(); renderContent(); renderPending(); renderInspector(true);
+  }
+
+  // --- Revisar y guardar -----------------------------------------------------------
+  function renderReview() {
+    const list = pendingList();
+    if (!list.length) { $('#review-dialog').close(); return; }
+    const groups = new Map();
+    for (const p of list) { const f = fileOf(p.scope, p.path); groups.set(f, [...(groups.get(f) || []), p]); }
+    $('#review-list').innerHTML = [...groups].map(([file, items]) => `<div><p class="mono file">${esc(file)}</p>${items.map(({ scope, path, edit }) => {
+      const c = field(scope, path), to = edit.error ? 'valor no válido' : edit.inherit ? `${show(c, effective(scope, path).value)} (${effective(scope, path).from === 'global' ? 'heredado' : 'por defecto'})` : c.secreto ? (edit.value ? 'clave nueva' : 'sin configurar') : show(c, edit.value);
+      return `<div class="diff"><span class="mono">${esc(path)}</span><button type="button" class="link" data-act="undo-one" data-scope="${esc(scope)}" data-value="${esc(path)}" aria-label="Deshacer ${esc(path)}">Deshacer</button><span class="small"><span class="old">${esc(show(c, effective(scope, path, true).value))}</span> → <span class="new">${esc(to)}</span></span></div>`;
+    }).join('')}</div>`).join('');
+    const bad = list.some((p) => p.edit.error);
+    if (bad) $('#review-error').textContent = 'Hay valores no válidos. Corrígelos o deshazlos para guardar.';
+    $('#save').disabled = bad || state.saving;
+  }
+
+  // La API escribe UNA capa por llamada y la valida entera. Global va primero: los agentes heredan de ella.
+  async function save() {
+    if (state.saving) return;
+    state.saving = true; $('#review-error').textContent = ''; renderReview();
+    let saved = 0, failure = '';
+    for (const scope of scopes().filter((s) => state.edits[s])) {
+      const cambios = {}, heredar = [], sent = state.edits[scope];
+      for (const [path, e] of Object.entries(sent)) if (e.inherit) heredar.push(path); else cambios[path] = e.value;
+      try {
+        await api('/admin/config/layer', { method: 'PUT', body: JSON.stringify({ layer: layerOf(scope), agent_id: scope === GLOBAL ? null : scope, cambios, heredar }) });
+        saved += Object.keys(sent).length; delete state.edits[scope];
+      } catch (e) {
+        failure = `No se guardó ${scope === GLOBAL ? 'config/global.yaml' : folder(scope)}: quedó como estaba.\n${e.message}`;
+        break;
       }
-      out.push('</tbody></table></section>');
     }
-    $('#tables').innerHTML = out.join('') || '<p class="muted">Nada que mostrar.</p>';
-    updateDirty();
+    state.saving = false;
+    try { if (saved) await refresh(); } catch (e) { failure = failure || `Se guardó, pero no se pudo releer la configuración.\n${e.message}`; }
+    if (failure) {
+      if (saved) failure = `${plural(saved, 'cambio de otro fichero sí se guardó', 'cambios de otros ficheros sí se guardaron')}.\n${failure}`;
+      renderReview(); $('#review-error').textContent = failure; $('#save').disabled = false;
+      if (!pendingList().length) toast(failure);
+      return;
+    }
+    $('#review-dialog').close();
+    applied(`${plural(saved, 'cambio guardado', 'cambios guardados')}.`);
   }
 
-  function parseValue(el) {
-    const kind = el.dataset.kind;
-    const raw = el.value;
-    if (kind === 'bool') return raw === 'true';
-    if (kind === 'number') { if (raw === '') return null; const n = Number(raw); if (Number.isNaN(n)) throw new Error(`${el.dataset.path}: no es un número`); return n; }
-    if (kind === 'json') { try { return JSON.parse(raw); } catch (e) { throw new Error(`${el.dataset.path}: JSON inválido (${e.message})`); } }
-    return raw;
+  // --- Avisos ------------------------------------------------------------------------
+  function toast(title, detail = '', reload = false) {
+    $('#toast').innerHTML = `<span class="grow" style="flex-basis: 260px"><strong>${esc(title)}</strong> ${esc(detail)}</span>${reload ? '<button type="button" data-act="reload-daemon">Recargar daemon</button>' : ''}<button type="button" data-act="close-toast">Cerrar</button>`;
+    $('#toast').hidden = false;
+  }
+  function hideToast() { $('#toast').hidden = true; }
+  const applied = (title) => state.daemon ? toast(title, 'El daemon sigue con la configuración anterior hasta que lo recargues.', true) : toast(title, 'Se aplica al próximo arranque, o ahora con «inaki reload».');
+
+  // --- Diálogos ------------------------------------------------------------------------
+  function openDialog(id) { const d = $(id); d.querySelector('.error').textContent = ''; d.showModal(); return d; }
+  let onConfirm = null;
+  function confirmDelete(title, text, label, run) {
+    $('#confirm-title').textContent = title; $('#confirm-text').textContent = text; $('#confirm-ok').textContent = label;
+    onConfirm = run; openDialog('#confirm-dialog');
+  }
+  function onSubmit(id, run) {
+    $(id).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.target, button = form.querySelector('button:not([type])'), error = form.querySelector('.error');
+      error.textContent = ''; button.disabled = true;
+      try { await run(form); } catch (err) { error.textContent = err.message; } finally { button.disabled = false; }
+    });
+  }
+  onSubmit('#agent-form', async (f) => {
+    const v = f.elements, id = v.agent_id.value.trim();
+    await api('/admin/config/agents', { method: 'POST', body: JSON.stringify({ agent_id: id, name: v.name.value.trim(), description: v.description.value.trim(), system_prompt: v.system_prompt.value, sub_agent: v.sub_agent.checked }) });
+    f.reset(); $('#agent-dialog').close();
+    await refresh(); go(id, OVERVIEW);
+    applied(`Agente ${id} creado.`);
+  });
+  onSubmit('#provider-form', async (f) => {
+    const v = f.elements, key = v.key.value.trim();
+    await api(`/admin/config/providers/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ type: v.type.value.trim() || null, base_url: v.base_url.value.trim() || null, api_key: v.api_key.value || null }) });
+    $('#provider-dialog').close(); f.reset();
+    await refresh(); applied(`Proveedor ${key} guardado.`);
+  });
+  onSubmit('#confirm-form', async () => { await onConfirm(); $('#confirm-dialog').close(); });
+  onSubmit('#key-form', async (f) => {
+    localStorage.setItem('inaki.adminKey', f.elements.key.value);
+    await refresh(); $('#key-dialog').close(); f.reset();
+  });
+  function openProvider(p) {
+    const f = $('#provider-form'); f.reset();
+    f.elements.key.value = p ? p.key : ''; f.elements.key.readOnly = !!p;
+    f.elements.type.value = (p && p.type) || ''; f.elements.base_url.value = (p && p.base_url) || '';
+    f.elements.api_key.placeholder = p && p.tiene_api_key ? 'Configurada. Escribe para reemplazarla' : 'Opcional';
+    $('#provider-title').textContent = p ? `Proveedor ${p.key}` : 'Nuevo proveedor';
+    $('#provider-delete').hidden = !p;
+    openDialog('#provider-dialog');
   }
 
-  $('#tables').addEventListener('change', (e) => {
-    const el = e.target; if (!el.dataset.path) return;
-    try {
-      const v = parseValue(el);
-      if (el.type === 'password' && v === '') { delete state.cambios[el.dataset.path]; }
-      else { state.cambios[el.dataset.path] = v; state.heredar.delete(el.dataset.path); }
-      msg('', '');
-    } catch (err) { msg('err', err.message); return; }
-    const row = el.closest('tr'); row.classList.add('dirty'); row.classList.remove('inherit');
-    updateDirty();
-  });
+  // --- Editor Markdown ------------------------------------------------------------------
+  // Edita el MISMO texto que el campo pequeño: cada pulsación se copia a él, así que cerrar nunca pierde nada.
+  const PENCIL = $('#agent-form .pencil').outerHTML;
+  const md = $('#md-text');
+  let mdSource = null, withVars = false;
 
-  $('#tables').addEventListener('click', (e) => {
-    const p = e.target.dataset && e.target.dataset.inherit; if (!p) return;
-    if (state.heredar.has(p)) state.heredar.delete(p); else { state.heredar.add(p); delete state.cambios[p]; }
-    render();
-  });
+  function openMarkdown(button) {
+    mdSource = button.parentElement.parentElement.querySelector('textarea');
+    $('#md-title').textContent = mdSource.id === 'new-prompt' ? 'Prompt de sistema del nuevo agente' : `${state.selected} · ${state.scope}`;
+    // Solo el prompt del agente resuelve {{VARIABLES}}: en los demás se enviarían tal cual.
+    withVars = mdSource.id === 'new-prompt' || state.selected === 'system_prompt';
+    $('#md-vars').hidden = !withVars; toggleVars(false);
+    md.value = mdSource.value;
+    togglePreview(!matchMedia('(max-width: 620px)').matches);
+    $('#md-dialog').showModal();
+    md.focus(); md.setSelectionRange(0, 0); md.scrollTop = 0;
+    refreshMarkdown();
+  }
+  function togglePreview(on) {
+    $('#md-body').classList.toggle('split', on); $('#md-preview').hidden = !on; $('#md-toggle').setAttribute('aria-pressed', on);
+    if (on) $('#md-preview').innerHTML = markdown(md.value);
+  }
+  function refreshMarkdown() {
+    if (!$('#md-preview').hidden) $('#md-preview').innerHTML = markdown(md.value);
+    $('#md-count').textContent = plural(md.value.length, 'carácter', 'caracteres');
+    refreshTools();
+  }
+  function refreshTools() { const inside = !!tableAt(); for (const k of ['row', 'col']) document.querySelector(`.tool[data-value=${k}]`).disabled = !inside; }
 
-  function updateDirty() {
-    const n = Object.keys(state.cambios).length + state.heredar.size;
-    $('#dirty-count').textContent = n ? `${n} cambio(s) sin guardar` : 'Sin cambios';
-    $('#save').disabled = n === 0;
+  // execCommand es lo único que conserva el Deshacer nativo de un textarea.
+  function replaceText(from, to, text, selFrom, selTo) {
+    md.focus(); md.setSelectionRange(from, to);
+    if (!document.execCommand(text ? 'insertText' : 'delete', false, text)) { md.setRangeText(text, from, to, 'end'); md.dispatchEvent(new Event('input', { bubbles: true })); }
+    md.setSelectionRange(selFrom, selTo === undefined ? selFrom : selTo);
+    refreshTools();
+  }
+  function lineRange() {
+    const from = md.value.lastIndexOf('\n', md.selectionStart - 1) + 1, end = md.value.indexOf('\n', Math.max(md.selectionStart, md.selectionEnd - 1));
+    return [from, end < 0 ? md.value.length : end];
+  }
+  function wrap(mark, sample) {
+    const { selectionStart: a, selectionEnd: b, value } = md, n = mark.length;
+    if (value.slice(a - n, a) === mark && value.slice(b, b + n) === mark && a >= n) return replaceText(a - n, b + n, value.slice(a, b), a - n, b - n);
+    const text = value.slice(a, b) || sample;
+    replaceText(a, b, mark + text + mark, a + n, a + n + text.length);
+  }
+  // Pone o quita un prefijo en todas las líneas tocadas por la selección.
+  function prefix(kind) {
+    const [from, to] = lineRange(), lines = md.value.slice(from, to).split('\n');
+    const own = { h1: /^# /, h2: /^## /, h3: /^### /, ul: /^(\s*)[-*+] /, ol: /^(\s*)\d+[.)] /, quote: /^> ?/ }[kind];
+    const any = /^h/.test(kind) ? /^#{1,6} / : kind === 'quote' ? own : /^(?:[-*+]|\d+[.)]) /;
+    const filled = lines.filter((l) => l.trim()), off = filled.length > 0 && filled.every((l) => own.test(l));
+    let n = 0;
+    const out = lines.map((l) => {
+      if (!l.trim() && lines.length > 1) return l;
+      const indent = kind === 'ul' || kind === 'ol' ? l.match(/^\s*/)[0] : '', bare = l.slice(indent.length).replace(any, '');
+      return indent + (off ? '' : { h1: '# ', h2: '## ', h3: '### ', ul: '- ', ol: `${++n}. `, quote: '> ' }[kind]) + bare;
+    }).join('\n');
+    if (lines.length > 1) replaceText(from, to, out, from, from + out.length); else replaceText(from, to, out, from + out.length);
+  }
+  function link() {
+    const { selectionStart: a, selectionEnd: b, value } = md, text = value.slice(a, b) || 'texto', at = a + text.length + 3;
+    replaceText(a, b, `[${text}](https://)`, at, at + 8);
+  }
+  function code() {
+    const { selectionStart: a, selectionEnd: b, value } = md, text = value.slice(a, b);
+    if (!text.includes('\n')) return wrap('`', 'código');
+    const [from, to] = lineRange(), block = value.slice(from, to);
+    replaceText(from, to, '```\n' + block + '\n```', from + 4, from + 4 + block.length);
   }
 
-  $('#save').addEventListener('click', async () => {
-    const { layer, agent_id } = currentLayer();
-    try {
-      $('#save').disabled = true;
-      const d = await api('/admin/config/layer', { method: 'PUT', body: JSON.stringify({ layer, agent_id, cambios: state.cambios, heredar: [...state.heredar] }) });
-      state.campos = d.campos; state.cambios = {}; state.heredar = new Set();
-      render();
-      msg('ok', `Guardado en la capa ${layer}${agent_id ? ' · ' + agent_id : ''}: ${d.cambiados.length} cambio(s), ${d.heredados.length} heredado(s). ${state.daemon ? 'Recargá el daemon para aplicar.' : 'Aplica al próximo arranque.'}`);
-    } catch (e) { msg('err', 'No se guardó (la capa quedó como estaba).\n' + e.message); updateDirty(); }
-  });
+  // --- Tablas: la fila y la columna nuevas se insertan junto al cursor y la tabla queda alineada.
+  const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  const cells = (line) => line.trim().replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').split(/(?<!\\)\|/).map((c) => c.trim());
+  const isTable = (lines, i) => i + 1 < lines.length && lines[i].includes('|') && lines[i + 1].includes('|') && TABLE_RULE.test(lines[i + 1]);
+  function tableAt() {
+    const lines = md.value.split('\n'), before = md.value.slice(0, md.selectionStart).split('\n'), line = before.length - 1;
+    if (!lines[line].includes('|')) return null;
+    let first = line, last = line;
+    while (first > 0 && lines[first - 1].includes('|')) first--;
+    while (last + 1 < lines.length && lines[last + 1].includes('|')) last++;
+    if (!isTable(lines, first)) return null;
+    const from = lines.slice(0, first).join('\n').length + (first ? 1 : 0), text = lines.slice(first, last + 1).join('\n');
+    const left = before[line].trimStart().replace(/^\|/, '');
+    return { from, to: from + text.length, rows: lines.slice(first, last + 1).map(cells), row: line - first, col: left.split(/(?<!\\)\|/).length - 1 };
+  }
+  function writeTable(tb, row, col) {
+    const width = Math.max(...tb.rows.map((r) => r.length)), rule = tb.rows[1];
+    const rows = tb.rows.map((r) => Array.from({ length: width }, (_, i) => r[i] || ''));
+    const sizes = Array.from({ length: width }, (_, i) => Math.max(3, ...rows.filter((_r, j) => j !== 1).map((r) => r[i].length)));
+    const out = rows.map((r, j) => '| ' + r.map((c, i) => j !== 1 ? c.padEnd(sizes[i]) : (/^:/.test(rule[i]) ? ':' : '-') + '-'.repeat(sizes[i] - 2) + (/:$/.test(rule[i]) ? ':' : '-')).join(' | ') + ' |');
+    const at = tb.from + out.slice(0, row).reduce((n, l) => n + l.length + 1, 0) + 2 + sizes.slice(0, col).reduce((n, s) => n + s + 3, 0);
+    replaceText(tb.from, tb.to, out.join('\n'), at, at + rows[row][col].length);
+  }
+  function addRow() { const tb = tableAt(); if (!tb) return; const at = Math.max(tb.row, 1) + 1; tb.rows.splice(at, 0, []); writeTable(tb, at, 0); }
+  function addColumn() {
+    const tb = tableAt(); if (!tb) return;
+    const width = Math.max(...tb.rows.map((r) => r.length)), at = Math.min(tb.col, width - 1) + 1;
+    tb.rows.forEach((r, j) => { while (r.length < at) r.push(''); r.splice(at, 0, j === 0 ? 'Columna' : j === 1 ? '---' : ''); });
+    writeTable(tb, 0, at);
+  }
+  function insertTable() {
+    // Dentro de una tabla no se puede anidar otra: va debajo.
+    const inside = tableAt(), a = inside ? inside.to : md.selectionStart, b = inside ? a : md.selectionEnd, { value } = md;
+    const head = value.slice(0, a), tail = value.slice(b);
+    const pre = !head || head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n', post = !tail || tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n';
+    const table = '| Columna 1 | Columna 2 | Columna 3 |\n| --------- | --------- | --------- |\n|           |           |           |\n|           |           |           |';
+    replaceText(a, b, pre + table + post, a + pre.length + 2, a + pre.length + 11);
+  }
+  const mdTools = { bold: () => wrap('**', 'texto'), italic: () => wrap('_', 'texto'), code, link, table: insertTable, row: addRow, col: addColumn };
 
-  // --- agentes: crear y borrar --------------------------------------------
-  $('#new-agent').addEventListener('click', () => { $('#agent-panel').hidden = false; $('#agent-form').agent_id.focus(); });
-  $('#agent-cancel').addEventListener('click', () => { $('#agent-panel').hidden = true; });
-  $('#agent-form').addEventListener('submit', async (e) => {
+  md.addEventListener('input', () => { mdSource.value = md.value; mdSource.dispatchEvent(new Event('input', { bubbles: true })); refreshMarkdown(); });
+  for (const e of ['keyup', 'click', 'select']) md.addEventListener(e, refreshTools);
+  md.addEventListener('keydown', (e) => {
+    const tool = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && { b: 'bold', i: 'italic', k: 'link' }[e.key.toLowerCase()];
+    if (tool) { e.preventDefault(); mdTools[tool](); return; }
+    // Enter continúa la lista; en un punto vacío, la termina.
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || md.selectionStart !== md.selectionEnd) return;
+    const at = md.selectionStart, from = md.value.lastIndexOf('\n', at - 1) + 1, m = md.value.slice(from, at).match(/^(\s*)([-*+]|(\d+)([.)]))( +)(.*)$/);
+    if (!m) return;
     e.preventDefault();
-    const f = e.target;
-    const body = { agent_id: f.agent_id.value.trim(), name: f.name.value.trim(), description: f.description.value.trim(), system_prompt: f.system_prompt.value, sub_agent: f.sub_agent.checked };
-    try {
-      const d = await api('/admin/config/agents', { method: 'POST', body: JSON.stringify(body) });
-      f.reset(); $('#agent-panel').hidden = true;
-      await loadAgents();
-      $('#layer').value = (body.sub_agent ? 'sub_agent:' : 'agent:') + d.creado;
-      await load();
-      msg('ok', `Agente '${d.creado}' creado. ${state.daemon ? 'Recargá el daemon para levantarlo.' : 'Arranca con el próximo daemon.'}`);
-    } catch (err) { msg('err', 'No se creó el agente (no quedó nada escrito).\n' + err.message); }
-  });
-  $('#delete-agent').addEventListener('click', async () => {
-    const { layer, agent_id } = currentLayer(); if (!agent_id) return;
-    if (!confirm(`Borrar el YAML del agente '${agent_id}' (credenciales incluidas)?\n\nSus datos (historial, memoria) NO se borran, y si su carpeta tiene memoria caliente (people/, groups/) o ext/, el borrado se rechaza.`)) return;
-    try {
-      await api(`/admin/config/agents/${encodeURIComponent(agent_id)}?sub_agent=${layer === 'sub_agent'}`, { method: 'DELETE' });
-      $('#layer').value = 'global';
-      await load();
-      msg('ok', `Agente '${agent_id}' borrado. ${state.daemon ? 'Recargá el daemon para bajar su canal.' : ''}`);
-    } catch (err) { msg('err', 'No se borró.\n' + err.message); }
+    if (!m[6].trim()) return replaceText(from, at, '', from);
+    const next = `\n${m[1]}${m[3] ? Number(m[3]) + 1 + m[4] : m[2]}${m[5]}`;
+    replaceText(at, at, next, at + next.length);
   });
 
-  // --- providers ------------------------------------------------------------
-  async function loadProviders() {
-    const d = await api('/admin/config/providers');
-    const tb = $('#providers-table tbody');
-    tb.innerHTML = d.providers.map(p => `<tr>
-      <td class="path">${escapeHtml(p.key)}</td><td>${escapeHtml(p.type || '')}<span class="muted">${p.type ? '' : '(= key)'}</span></td>
-      <td>${escapeHtml(p.base_url || '')}</td><td>${p.tiene_api_key ? '<span class="badge secret">puesta</span>' : '<span class="muted">—</span>'}</td>
-      <td class="actions"><button data-edit-provider="${escapeAttr(p.key)}">editar</button><button class="danger" data-del-provider="${escapeAttr(p.key)}">borrar</button></td>
-    </tr>`).join('') || '<tr><td colspan="5" class="muted">Sin providers.</td></tr>';
-    state.providers = d.providers;
+  // --- Variables: la lista la da el servidor, que es quien las resuelve.
+  let varIndex = 0;
+  const varMatches = () => {
+    const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), q = fold($('#vars-search').value.trim().replace(/[{}]/g, ''));
+    // Primero las que coinciden por nombre: es lo que se busca casi siempre.
+    const byName = state.variables.filter((v) => fold(v.nombre).includes(q));
+    return [...byName, ...state.variables.filter((v) => !byName.includes(v) && fold(v.doc).includes(q))];
+  };
+  function toggleVars(on) {
+    $('#vars').hidden = !on; $('[data-act=vars]').setAttribute('aria-expanded', on);
+    if (on) { $('#vars-search').value = ''; varIndex = 0; renderVars(); $('#vars-search').focus(); }
   }
-  $('#providers-table').addEventListener('click', async (e) => {
-    const ed = e.target.dataset.editProvider, del = e.target.dataset.delProvider;
-    if (ed) {
-      const p = state.providers.find(x => x.key === ed); const f = $('#provider-form');
-      f.key.value = p.key; f.type.value = p.type || ''; f.base_url.value = p.base_url || ''; f.api_key.value = ''; f.api_key.placeholder = p.tiene_api_key ? 'puesta — escribí para reemplazar' : ''; f.key.focus();
-    }
-    if (del) {
-      if (!confirm(`Borrar el provider '${del}' con su credencial?`)) return;
-      try { await api(`/admin/config/providers/${encodeURIComponent(del)}`, { method: 'DELETE' }); await load(); msg('ok', `Provider '${del}' borrado.`); }
-      catch (err) { msg('err', 'No se borró.\n' + err.message); }
-    }
+  function renderVars() {
+    const found = varMatches();
+    varIndex = Math.max(0, Math.min(varIndex, found.length - 1));
+    $('#vars-list').innerHTML = found.map((v, i) => `<li id="var-${i}" role="option" aria-selected="${i === varIndex}" data-act="insert-var" data-value="${esc(v.nombre)}"><span class="mono">{{${esc(v.nombre)}}}</span><small class="muted">${esc(v.doc)}</small></li>`).join('') || '<li class="muted">Ninguna variable coincide.</li>';
+    if (found.length) { $('#vars-search').setAttribute('aria-activedescendant', `var-${varIndex}`); $(`#var-${varIndex}`).scrollIntoView({ block: 'nearest' }); }
+    else $('#vars-search').removeAttribute('aria-activedescendant');
+  }
+  function insertVar(name) {
+    const text = `{{${name}}}`, at = md.selectionStart + text.length;
+    toggleVars(false); replaceText(md.selectionStart, md.selectionEnd, text, at);
+  }
+  $('#vars-search').addEventListener('input', () => { varIndex = 0; renderVars(); });
+  $('#vars-search').addEventListener('keydown', (e) => {
+    const move = { ArrowDown: 1, ArrowUp: -1 }[e.key], found = varMatches();
+    if (move && found.length) { e.preventDefault(); varIndex = (varIndex + move + found.length) % found.length; renderVars(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (found.length) insertVar(found[varIndex].nombre); }
   });
-  $('#provider-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const body = { type: f.type.value.trim() || null, base_url: f.base_url.value.trim() || null, api_key: f.api_key.value || null };
-    try {
-      await api(`/admin/config/providers/${encodeURIComponent(f.key.value.trim())}`, { method: 'PUT', body: JSON.stringify(body) });
-      const k = f.key.value.trim(); f.reset(); await load(); msg('ok', `Provider '${k}' guardado.`);
-    } catch (err) { msg('err', 'No se guardó (global.yaml quedó como estaba).\n' + err.message); }
-  });
+  // Esc con la lista abierta cierra la lista, no el editor.
+  $('#md-dialog').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#vars').hidden) { e.preventDefault(); toggleVars(false); md.focus(); } });
+  $('#md-dialog').addEventListener('pointerdown', (e) => { if (!e.target.closest('#md-vars')) toggleVars(false); });
+  function variableHtml(token) {
+    const name = token.slice(2, -2).toUpperCase(), known = state.variables.some((v) => v.nombre === name.replace(/\[[A-Z]{2}\]$/, ''));
+    return `<span class="var${known ? '' : ' unknown'}"${known ? '' : ' title="No es una variable conocida: queda tal cual"'}>${esc(token)}</span>`;
+  }
 
-  $('#discard').addEventListener('click', load);
-  $('#reload-view').addEventListener('click', load);
-  $('#layer').addEventListener('change', load);
-  $('#filter').addEventListener('input', render);
-  $('#only-overrides').addEventListener('change', render);
-  $('#reload-daemon').addEventListener('click', async () => {
-    try { await api('/reload', { method: 'POST' }); msg('ok', 'Reload solicitado: el daemon cierra y vuelve a levantar los canales.'); }
-    catch (e) { msg('err', e.message); }
+  // Vista previa: el Markdown habitual de un prompt. Todo el texto se escapa ANTES de añadir etiquetas.
+  const inline = (text) => text.split(/(`[^`\n]+`|\{\{[^{}\n]+\}\}|\[[^\]\n]+\]\([^)\s]+\))/).map((part, i) => {
+    if (i % 2 && part[0] === '`') return `<code>${esc(part.slice(1, -1))}</code>`;
+    if (i % 2 && part[0] === '{') return withVars ? variableHtml(part) : esc(part);
+    if (i % 2) { const [, label, url] = part.match(/^\[(.+)\]\((.+)\)$/); return /^(https?:|mailto:)/i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inline(label)}</a>` : esc(part); }
+    return esc(part).replace(/\*\*(\S|\S.*?\S)\*\*/g, '<strong>$1</strong>').replace(/~~(.+?)~~/g, '<del>$1</del>').replace(/(^|[^\w*])\*(\S|\S[^*]*?\S)\*(?![\w*])/g, '$1<em>$2</em>').replace(/(^|[^\w])_(\S|\S[^_]*?\S)_(?!\w)/g, '$1<em>$2</em>');
+  }).join('');
+  const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  function listHtml(lines) {
+    const base = lines[0].match(LIST), indent = base[1].length, ordered = /\d/.test(base[2]), items = [];
+    for (const l of lines) { const m = l.match(LIST); if (m && m[1].length <= indent) items.push({ text: m[3], rest: [] }); else items[items.length - 1].rest.push(l); }
+    const body = items.map(({ text, rest }) => { const k = rest.findIndex((l) => LIST.test(l)), own = k < 0 ? rest : rest.slice(0, k); return `<li>${[text, ...own.map((l) => l.trim())].map(inline).join('<br>')}${k < 0 ? '' : listHtml(rest.slice(k))}</li>`; }).join('');
+    return ordered ? `<ol start="${parseInt(base[2], 10)}">${body}</ol>` : `<ul>${body}</ul>`;
+  }
+  function markdown(source) {
+    const lines = source.split('\n'), out = [];
+    const starts = (i) => /^\s*(```|~~~)/.test(lines[i]) || /^#{1,6}\s/.test(lines[i]) || /^>/.test(lines[i]) || LIST.test(lines[i]) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i]) || isTable(lines, i);
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i], heading = line.match(/^(#{1,6})\s+(.*?)\s*#*$/), fence = line.match(/^\s*(```|~~~)/);
+      if (!line.trim()) { i++; continue; }
+      if (fence) { const block = []; for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) block.push(lines[i]); i++; out.push(`<pre><code>${esc(block.join('\n'))}</code></pre>`); continue; }
+      if (heading) { out.push(`<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`); i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+      if (isTable(lines, i)) {
+        const head = cells(line), align = cells(lines[i + 1]).map((c) => /^:.*:$/.test(c) ? 'center' : /:$/.test(c) ? 'right' : 'left');
+        const row = (r, tag) => `<tr>${head.map((_, k) => `<${tag} style="text-align: ${align[k] || 'left'}">${inline((r[k] || '').replace(/\\\|/g, '|'))}</${tag}>`).join('')}</tr>`;
+        let rows = ''; for (i += 2; i < lines.length && lines[i].includes('|'); i++) rows += row(cells(lines[i]), 'td');
+        out.push(`<div class="md-table"><table><thead>${row(head, 'th')}</thead><tbody>${rows}</tbody></table></div>`); continue;
+      }
+      if (/^>/.test(line)) { const block = []; for (; i < lines.length && /^>/.test(lines[i]); i++) block.push(lines[i].replace(/^> ?/, '')); out.push(`<blockquote>${markdown(block.join('\n'))}</blockquote>`); continue; }
+      if (LIST.test(line)) { const block = []; for (; i < lines.length && (LIST.test(lines[i]) || /^\s+\S/.test(lines[i])); i++) block.push(lines[i]); out.push(listHtml(block)); continue; }
+      const block = [line]; for (i++; i < lines.length && lines[i].trim() && !starts(i); i++) block.push(lines[i]);
+      out.push(`<p>${block.map(inline).join('<br>')}</p>`);
+    }
+    return out.join('');
+  }
+
+  // --- Acciones --------------------------------------------------------------------------
+  function go(scope, area) { Object.assign(state, { scope, area, query: '' }); $('#search').value = ''; render(); $('main').scrollTop = 0; }
+  const narrow = () => matchMedia('(max-width: 980px)').matches;
+  function closeDetail() {
+    const path = state.selected; state.selected = null; render();
+    const row = path && document.querySelector(`[data-id="${CSS.escape('row:' + path)}"]`); if (row) row.focus();
+  }
+  const actions = {
+    scope: (v) => go(v, state.area),
+    area: (v) => { state.selected = null; go(state.scope, v); if (narrow()) $('main').scrollIntoView(); },
+    select: (v) => { state.selected = v; render(); $('#inspector').scrollTop = 0; if (narrow()) document.querySelector('[data-id="close"]').focus(); },
+    'toggle-subs': () => { state.subsOpen = !state.subsOpen; render(); },
+    close: closeDetail,
+    inherit: () => { setEdit(state.scope, state.selected, { inherit: true }); render(); },
+    undo: () => { setEdit(state.scope, state.selected, null); render(); },
+    'undo-one': (v, el) => { setEdit(el.dataset.scope, v, null); $('#review-error').textContent = ''; render(); renderReview(); },
+    discard: () => { state.edits = {}; if ($('#review-dialog').open) $('#review-dialog').close(); render(); },
+    review: () => { $('#review-error').textContent = ''; $('#review-dialog').showModal(); renderReview(); },
+    save,
+    reread: async () => { await load(); if (state.views[GLOBAL]) toast('Configuración releída.'); },
+    'new-agent': () => openDialog('#agent-dialog'),
+    'new-provider': () => openProvider(null),
+    'edit-provider': (v) => openProvider(state.providers.find((p) => p.key === v)),
+    'close-dialog': (_, el) => el.closest('dialog').close(),
+    'ask-delete-agent': () => {
+      const id = state.scope, sub = isSub(id);
+      confirmDelete(`¿Borrar ${id}?`, `Se borra su carpeta con el prompt, la configuración y sus credenciales. No se puede deshacer. El historial y los recuerdos se conservan. Si la carpeta tiene algo más, como extensiones o notas de personas, no se borra nada.`, 'Borrar agente', async () => {
+        await api(`/admin/config/agents/${encodeURIComponent(id)}?sub_agent=${sub}`, { method: 'DELETE' });
+        delete state.edits[id]; await refresh(); applied(`Agente ${id} borrado.`);
+      });
+    },
+    'ask-delete-provider': () => {
+      const key = $('#provider-form').elements.key.value; $('#provider-dialog').close();
+      confirmDelete(`¿Borrar el proveedor ${key}?`, 'Se borra también su clave. No se puede deshacer.', 'Borrar proveedor', async () => {
+        await api(`/admin/config/providers/${encodeURIComponent(key)}`, { method: 'DELETE' });
+        await refresh(); applied(`Proveedor ${key} borrado.`);
+      });
+    },
+    'reload-daemon': async () => {
+      try { await api('/admin/reload', { method: 'POST' }); toast('Recarga pedida.', 'El daemon cierra los canales y vuelve a levantarlos.'); }
+      catch (e) { toast('No se pudo recargar.', e.message, true); }
+    },
+    'close-toast': hideToast,
+    'open-md': (_, el) => openMarkdown(el),
+    vars: () => toggleVars($('#vars').hidden),
+    'insert-var': insertVar,
+    'md-preview': () => togglePreview($('#md-preview').hidden),
+    md: (k) => (mdTools[k] || (() => prefix(k)))(),
+  };
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (el) return void actions[el.dataset.act](el.dataset.value, el);
+    const sw = e.target.closest('.switch[data-editor]');
+    if (sw) changed(String(sw.getAttribute('aria-checked') !== 'true'), true);
   });
+  $('#insp-editor').addEventListener('input', (e) => { if (e.target.matches('[data-editor]')) changed(e.target.value); });
+  $('#search').addEventListener('input', (e) => { state.query = e.target.value; state.selected = null; render(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected && !document.querySelector('dialog[open]') && e.target.id !== 'search') closeDetail(); });
+  window.addEventListener('beforeunload', (e) => { if (pendingList().length) e.preventDefault(); });
 
   load();
 })();

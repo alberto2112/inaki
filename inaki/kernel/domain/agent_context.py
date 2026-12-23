@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -9,25 +10,65 @@ from pydantic import BaseModel
 from inaki.kernel.domain.skill import Skill
 from inaki.kernel.domain.knowledge_chunk import KnowledgeChunk
 
-_VAR_RE = re.compile(
-    r"\{\{("
-    r"WORKSPACE|TIMEZONE|DATETIME|DATE|TIME|WEEKDAY_NUMBER|WEEKDAY"
-    # Las variantes específicas (CHANNEL.SENDER, CHANNEL.USERNAME, etc.) deben ir
-    # ANTES de CHANNEL "pelado" en la alternancia: regex usa first-match wins y
-    # CHANNEL solo capturaría "CHANNEL" dejando ".SENDER" colgando fuera del token.
-    r"|CHANNEL\.NAME|CHANNEL\.CHATID|CHANNEL\.CONTEXTID"
-    r"|CHANNEL\.SENDER|CHANNEL\.USERNAME|CHANNEL\.FIRST_NAME|CHANNEL\.LAST_NAME"
-    r"|CHANNEL"
-    r"|MEMORY\.HOT_FILE"
-    r")(?:\[([A-Z]{2})\])?\}\}",
-    re.IGNORECASE,
-)
-
 _WEEKDAY_NAMES: dict[str, list[str]] = {
     "EN": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     "ES": ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"],
     "FR": ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"],
 }
+
+
+@dataclass(frozen=True)
+class PromptVariable:
+    """Una variable ``{{NAME}}`` del prompt y su ayuda para quien lo escribe."""
+
+    name: str
+    doc: str
+
+
+_SENDER_NOTE = "Si el turno no tiene una persona identificada, queda sin reemplazar."
+
+# Fuente ÚNICA de las variables: de acá salen la regex que las reconoce y la lista que
+# ofrece el editor de la UI. Una nueva se agrega acá y en ``_replace``.
+PROMPT_VARIABLES: tuple[PromptVariable, ...] = (
+    PromptVariable("DATETIME", "Fecha y hora locales: 2026-05-14 09:30."),
+    PromptVariable("DATE", "Fecha local: 2026-05-14."),
+    PromptVariable("TIME", "Hora local en 24 h: 09:30."),
+    PromptVariable("TIMEZONE", "Zona horaria configurada, por ejemplo Europe/Madrid."),
+    PromptVariable("WEEKDAY", "Día de la semana en el idioma del sistema."),
+    *(
+        PromptVariable(f"WEEKDAY[{lang}]", f"Día de la semana en {label}.")
+        for lang, label in (("ES", "español"), ("EN", "inglés"), ("FR", "francés"))
+    ),
+    PromptVariable("WEEKDAY_NUMBER", "Día de la semana en número: 1 es lunes y 7 es domingo."),
+    PromptVariable("CHANNEL.SENDER", f"Nombre completo de quien escribe. {_SENDER_NOTE}"),
+    PromptVariable("CHANNEL.FIRST_NAME", f"Nombre de quien escribe. {_SENDER_NOTE}"),
+    PromptVariable("CHANNEL.LAST_NAME", f"Apellido de quien escribe. {_SENDER_NOTE}"),
+    PromptVariable("CHANNEL.USERNAME", f"Usuario de quien escribe, sin @. {_SENDER_NOTE}"),
+    PromptVariable("CHANNEL.NAME", "Canal de la conversación: telegram, cli, rest."),
+    PromptVariable("CHANNEL", "Igual que CHANNEL.NAME."),
+    PromptVariable("CHANNEL.CHATID", "Identificador del chat dentro del canal."),
+    PromptVariable(
+        "CHANNEL.CONTEXTID",
+        "Clave estable de la conversación: el usuario vinculado o, si no hay, el chat.",
+    ),
+    PromptVariable(
+        "MEMORY.HOT_FILE", "Ruta del fichero con las notas del agente sobre quien le habla."
+    ),
+    PromptVariable("WORKSPACE", "Ruta de la carpeta de trabajo del agente."),
+)
+
+# De más larga a más corta: así ``CHANNEL`` no se come el principio de ``CHANNEL.SENDER``.
+_VAR_RE = re.compile(
+    r"\{\{("
+    + "|".join(
+        re.escape(name)
+        for name in sorted(
+            {v.name.partition("[")[0] for v in PROMPT_VARIABLES}, key=lambda n: (-len(n), n)
+        )
+    )
+    + r")(?:\[([A-Z]{2})\])?\}\}",
+    re.IGNORECASE,
+)
 
 
 def _resolve_vars(

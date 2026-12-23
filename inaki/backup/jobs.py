@@ -231,7 +231,7 @@ class BackupJobs:
         with self._lock:
             self._closed = True
             # By the job's state, not the thread's liveness: a worker that already wrote
-            # ``done`` can still be alive (logging, clearing ``_active``) when the wait ends.
+            # ``done`` can still be alive (logging) when the wait ends.
             if active is not None and active.job.state in ACTIVE_STATES:
                 job = active.job
                 job.state = "interrupted"
@@ -349,6 +349,10 @@ class BackupJobs:
                 setattr(job, key, value)
             if not self._closed:
                 self._save(job)
+            # In the SAME critical section as the final state: a job seen as finished must
+            # not still hold the slot (a cancel accepted, a new export refused).
+            if not job.active and self._active is not None and self._active.job is job:
+                self._active = None
 
     def _run(
         self,
@@ -392,9 +396,6 @@ class BackupJobs:
             del password
         changes["finished_at"] = _iso(self._clock())
         self._set(job, **changes)
-        with self._lock:
-            if self._active is not None and self._active.job is job:
-                self._active = None
         logger.info("Backup: exportación %s → %s", job.id, job.state)
 
     def _purge(self, plan: ExportPlan, days: int) -> None:

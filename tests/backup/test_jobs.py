@@ -149,6 +149,53 @@ def test_cancel_stops_the_job_and_leaves_it_cancelled(tmp_path: Path) -> None:
         jobs.cancel("bk-000000000000")
 
 
+class _ProbedLock:
+    """A lock that calls ``probe`` after every release: what another thread could see."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.probe: Callable[[], None] | None = None
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_: object) -> None:
+        self._lock.release()
+        probe, self.probe = self.probe, None  # the probe itself takes the lock
+        if probe is not None:
+            probe()
+            self.probe = probe
+
+
+def test_a_job_seen_as_finished_no_longer_holds_the_slot(tmp_path: Path) -> None:
+    exporter = FakeExporter(block=True)
+    jobs = _jobs(tmp_path, exporter)
+    lock = _ProbedLock()
+    jobs._lock = lock  # type: ignore[assignment]
+    job = jobs.submit(_plan(tmp_path))
+    assert exporter.started.wait(2)
+    outcomes: list[str] = []
+
+    def probe() -> None:
+        seen = jobs.get(job.id)
+        if seen is None or seen.active:
+            return
+        try:
+            jobs.cancel(job.id)
+            outcomes.append("cancel accepted")
+        except BackupError as exc:
+            outcomes.append(str(exc))
+
+    lock.probe = probe
+    exporter.release.set()
+    for thread in threading.enumerate():
+        if thread.name == f"backup-{job.id}":
+            thread.join(2)
+
+    assert outcomes
+    assert all("ya terminó" in outcome for outcome in outcomes), outcomes
+
+
 @pytest.mark.parametrize(
     "error, message",
     [

@@ -78,6 +78,20 @@ Un override de agente se puede volver a "heredar" (borra la clave: manda
 global); en la capa global, heredar es volver al default del schema. Los
 secretos nunca se muestran: se escriben, y la vista solo dice si están puestos.
 
+La página abre en un resumen de lo que esa capa hace distinto. Al elegir un ajuste se
+abre su detalle: el editor, la cadena por defecto → global → agente y la ayuda completa
+del schema. Los cambios se acumulan entre capas y se revisan juntos antes de guardar.
+Se escribe **una capa por vez, global primero**: si una falla, las anteriores ya
+quedaron guardadas, lo pendiente se conserva y el aviso dice cuál no se escribió. En un
+agente no aparecen los ajustes que solo valen en `global.yaml` (`app`, `scheduler`, …).
+
+Los prompts (`system_prompt`, `photos.scene.prompt_template` y el del alta de un agente)
+tienen un lápiz que los abre en un editor Markdown grande, con barra de formato, tablas y
+vista previa. En el `system_prompt` se suma un buscador de variables `{{...}}`: la lista
+sale de `PROMPT_VARIABLES` (`inaki/kernel/domain/agent_context.py`), la misma que las
+resuelve en el turno. `photos.scene.prompt_template` no resuelve variables, así que ahí
+no se ofrecen.
+
 Desde la misma página se crean y borran **agentes** (regulares o sub-agentes) y
 **providers**. Borrar un agente borra su YAML, credenciales incluidas, y nada más:
 historial y memoria quedan. Un agente cuya carpeta tiene algo más que `SOUL.md` y

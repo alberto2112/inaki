@@ -88,6 +88,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`config-web-rediseno`](#config-web-rediseno) | `inaki config web` cambia de aspecto: resumen por agente, detalle de cada ajuste y revisión antes de guardar. Los prompts se editan en Markdown con buscador de variables. `/admin/config/effective` suma `solo_global` y hay una ruta nueva, `/admin/config/prompt-variables` |
 | [`token-sin-rastro`](#token-sin-rastro) | En el gateway, el token de registro que entrega la tool `users` llega como `secret.notice` (aviso en la app hasta cerrarlo) y ya no como mensaje. **Actualizar la app Android a la vez**: una anterior ignora el evento y no muestra el token |
 | [`stop-interrumpe-tools`](#stop-interrumpe-tools) | El stop (app y `/stop` de Telegram) corta en el momento la tool en curso si es `interruptible`, y al subagente de `delegate(wait=true)`; antes esperaba a que terminara. Las extensiones se actualizan aparte |
 | [`reconcile-task-por-agente`](#reconcile-task-por-agente) | Deshabilitar `memories.reconciliation.enabled` en un agente borra su tarea builtin `reconcile_memory_<id>` en el siguiente arranque o reload (antes seguía disparando y fallando). El id de esa tarea pertenece al agente y no cambia cuando otro agente habilita o deshabilita la reconciliación |
@@ -180,7 +181,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `reconcile-task-por-agente`, `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `agentes-y-providers-web`
+- **Instalación y producto**: `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `config-web-rediseno`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -192,6 +193,30 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `config-web-rediseno`
+
+**Contexto (2026-12-22).** La página de `inaki config web` mostraba todos los campos en
+una lista. Además tenía cuatro fallos: filtrar repintaba desde el valor guardado y tapaba
+una edición pendiente; cambiar de capa descartaba los cambios sin avisar; en un agente
+ofrecía ajustes del tier global que el loader rechazaba al guardar; y el botón de recargar
+el daemon llamaba a `/reload`, una ruta que no existía (la real era `/admin/reload`).
+
+**Cambio.** La página se reescribió: resumen por capa, detalle del ajuste con la cadena
+de origen y una revisión de todos los cambios antes de guardar. `GET
+/admin/config/effective` sumó `solo_global` por campo, derivado del schema con la misma
+regla con la que el loader rechaza esas claves (`is_global_only_path`). Guardar varias
+capas siguió siendo un `PUT` por capa, sin transacción común: se escribía global primero
+y se paraba en el primer fallo, conservando lo pendiente. Los prompts
+sumaron un editor Markdown en un modal, con un buscador de variables servido por la ruta
+nueva `GET /admin/config/prompt-variables`. No cambió ningún endpoint existente ni hizo
+falta acción del operador.
+
+**Invariante.** Qué se puede pisar por agente lo dice el schema: **NUNCA** una lista de
+secciones globales en el JS. Las variables del prompt salen de
+`PROMPT_VARIABLES`, de donde también sale la regex que las reconoce: **NUNCA** una segunda
+lista en la UI. Un test compara las rutas que llama la página con las que
+sirve el admin server.
 
 ### `token-sin-rastro`
 

@@ -414,6 +414,18 @@ def global_only_fields(root: str) -> frozenset[str]:
     return frozenset(from_global.model_fields) - frozenset(from_agent.model_fields)
 
 
+def is_global_only_path(path: str) -> bool:
+    """``True`` si ``path`` solo se escribe en ``global.yaml``: ningún agente lo puede pisar.
+
+    Misma derivación del schema que usan los chequeos de abajo para rechazar esas
+    claves en una capa de agente; una UI la consulta para no ofrecer editarlas ahí.
+    """
+    root, _, rest = path.partition(".")
+    if root in GlobalConfig.model_fields and root not in AgentConfig.model_fields:
+        return True
+    return rest.partition(".")[0] in global_only_fields(root)
+
+
 def _check_global_only_fields(raw: dict, context: str) -> None:
     """Rechaza, en una capa de agente, los campos del arnés de un bloque mixto.
 

@@ -504,3 +504,27 @@ def test_hot_file_variable_resolves_in_extra_sections() -> None:
         BASE_PROMPT, extra_sections=["\nEscribe en {{MEMORY.HOT_FILE}}"]
     )
     assert "Escribe en /a/hot.md" in result
+
+
+def test_every_catalogued_prompt_variable_is_resolved() -> None:
+    """El catálogo es lo que la UI ofrece: una variable listada que no resuelve sería una promesa falsa."""
+    from inaki.kernel.domain.agent_context import PROMPT_VARIABLES, _resolve_vars
+
+    values = {
+        "workspace_root": "/ws",
+        "channel": "telegram",
+        "chat_id": "1",
+        "context_id": "ana",
+        "sender_name": "Ana García",
+        "sender_username": "ana",
+        "sender_first_name": "Ana",
+        "sender_last_name": "García",
+        "hot_file": "/hot.md",
+    }
+    names = [v.name for v in PROMPT_VARIABLES]
+    assert len(names) == len(set(names)) and "WEEKDAY[ES]" in names
+    for variable in PROMPT_VARIABLES:
+        token = "{{" + variable.name + "}}"
+        resolved = _resolve_vars(f"a {token} b", "Europe/Madrid", **values)
+        assert "{{" not in resolved and resolved != "a  b", token
+        assert variable.doc, token

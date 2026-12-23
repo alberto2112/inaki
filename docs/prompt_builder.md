@@ -202,6 +202,8 @@ The sender identity also remains embedded in group message content via `format_g
 
 Any variable whose value is `None` is left as-is in the prompt (same criterion as `{{WORKSPACE}}`).
 
+The catalog lives in `PROMPT_VARIABLES` (`inaki/kernel/domain/agent_context.py`): the regex and the variable picker of `inaki config web` are both derived from it.
+
 **Any other `{{SOMETHING}}`** that doesn't match the table above **is left as-is** in the prompt (there is no generic template engine).
 
 Valid examples in the agent's `SOUL.md`:

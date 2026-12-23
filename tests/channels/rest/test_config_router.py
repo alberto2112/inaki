@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -204,3 +205,42 @@ async def test_providers_list_save_and_delete_with_guard(
         "openrouter"
     ]
     assert "ollama" not in (home / "config" / "global.yaml").read_text()
+
+
+async def test_view_marks_the_fields_an_agent_cannot_override(
+    daemon_app: FastAPI, home: Path
+) -> None:
+    """``solo_global`` sale del schema: lo mismo que el loader rechaza en una capa de agente."""
+    with (home / "config" / "global.yaml").open("a") as f:
+        f.write("photos:\n  enabled: false\n")
+    async with _client(daemon_app) as ac:
+        r = await ac.get("/admin/config/effective?agent=dev", headers={"X-Admin-Key": KEY})
+    d = r.json()
+    assert _field(d, "app.default_agent")["solo_global"] is True
+    assert _field(d, "scheduler.enabled")["solo_global"] is True
+    assert _field(d, "photos.enabled")["solo_global"] is True, "bloque mixto: solo scene se pisa"
+    assert _field(d, "llm.model")["solo_global"] is False
+    assert _field(d, "channels.telegram.token")["solo_global"] is False
+    assert _field(d, "providers.openrouter.api_key")["solo_global"] is False
+    assert _field(d, "name")["solo_global"] is False
+
+
+async def test_ui_only_calls_endpoints_the_admin_server_has(daemon_app: FastAPI) -> None:
+    """La página no tiene build ni tests de JS: una ruta mal escrita solo se vería al hacer clic."""
+    async with _client(daemon_app) as ac:
+        html = (await ac.get("/admin/config/ui")).text
+        paths = (await ac.get("/openapi.json")).json()["paths"]
+    called = set(re.findall(r"api\([`'\"](/[^`'\"?$]+)", html))
+    assert "/admin/config/layer" in called, "el patrón ya no encuentra las llamadas de la página"
+    known = {p.split("{")[0] for p in paths}
+    assert called <= known, called - known
+
+
+async def test_prompt_variables_come_from_the_kernel_catalog(daemon_app: FastAPI) -> None:
+    from inaki.kernel.domain.agent_context import PROMPT_VARIABLES
+
+    async with _client(daemon_app) as ac:
+        assert (await ac.get("/admin/config/prompt-variables")).status_code == 401
+        r = await ac.get("/admin/config/prompt-variables", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert r.json()["variables"] == [{"nombre": v.name, "doc": v.doc} for v in PROMPT_VARIABLES]

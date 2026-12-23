@@ -85,12 +85,13 @@ agente; en Telegram, el chat). `send` con un `job_id` entrega una copia ya hecha
 ## La pantalla web (`/admin/backup/ui`)
 
 El daemon sirve una pantalla para hacer copias sin CLI: `http://<host>:<puerto del admin>/admin/backup/ui`,
-enlazada desde la web de config (`/admin/config/ui`). Pide la `X-Admin-Key` igual que esa.
+enlazada desde la web de config (`/admin/config/ui`), con su mismo aspecto. Pide la
+`X-Admin-Key` igual que esa.
 
 - **Atajos**: «Copia completa», «Un agente con sus datos» (el agente, sus sub-agentes y
   extensiones sugeridos y sus bases recortadas, workspace solo con lo que cita) y «Solo
   configuración» (`global.yaml`, carpetas de agentes y extensiones; sin bases ni workspace).
-  Después se ajusta casilla a casilla.
+  Después se ajusta casilla a casilla en «Elegir uno a uno».
 - **Sugerencias**: lo que un agente elegido probablemente necesita (un sub-agente al que
   delega, una extensión que provee una tool suya, `identity`), con el motivo y un botón
   para añadirlo.

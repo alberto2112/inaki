@@ -3,150 +3,172 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inaki — Copias de seguridad</title>
+<meta name="color-scheme" content="light dark">
+<title>Inaki · Copias de seguridad</title>
 <style>
-  :root { --bg:#fafafa; --fg:#222; --muted:#777; --line:#e3e3e3; --acc:#2a6df4; --warn:#b35c00; --err:#b00020; --ok:#1b7f3b; }
+  /* Misma paleta y mismos controles que config.html: son dos páginas de la misma web. */
+  :root { --bg:#faf8ff; --surface:#fff; --side:#f1effa; --fg:#1b1b21; --muted:#5c5b68; --line:#e2e0ec; --acc:#3b5ba9; --acc-fg:#fff;
+    --tint:#dae2ff; --tint-fg:#1f3a7d; --dirty:#fff1c9; --dirty-fg:#6b4a00; --bad:#b3261e; --bad-tint:#fdeceb;
+    --shadow: 0 18px 50px -20px rgba(27, 27, 60, .4); --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17171c; --surface:#202027; --side:#2a2a33; --fg:#e6e4ec; --muted:#a9a8b5; --line:#35353f; --acc:#f2bf48; --acc-fg:#2a1e00;
+      --tint:#40361d; --tint-fg:#ffdf93; --dirty:#27375f; --dirty-fg:#c9d7ff; --bad:#ffb4ab; --bad-tint:#3a2020; --shadow: 0 18px 50px -20px #000; }
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--fg); background:var(--bg); }
-  header { position:sticky; top:0; background:#fff; border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; z-index:2; }
-  header h1 { font-size:16px; margin:0 8px 0 0; }
-  header a { color:var(--acc); text-decoration:none; }
-  input, select, button { font:inherit; }
-  input[type=password], select { padding:5px 7px; border:1px solid #bbb; border-radius:4px; background:#fff; }
-  button { padding:6px 12px; border:1px solid #bbb; border-radius:4px; background:#fff; cursor:pointer; }
-  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
-  button.danger { color:var(--err); border-color:#f4b6bd; }
-  button.link { border:0; background:none; color:var(--acc); padding:0 4px; font-size:12px; }
-  button:disabled { opacity:.5; cursor:default; }
-  main { padding: 12px 16px 40px; max-width: 1100px; margin: 0 auto; }
-  .msg { padding:10px 12px; border-radius:6px; margin:10px 0; white-space:pre-wrap; }
-  .msg.err { background:#fde8ea; color:var(--err); border:1px solid #f4b6bd; }
-  .msg.ok { background:#e6f4ea; color:var(--ok); border:1px solid #b7dfc2; }
-  .msg.warn { background:#fff3e0; color:var(--warn); border:1px solid #f5cf9a; }
-  .panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin:12px 0; }
-  .panel > h2 { font-size:15px; margin:0 0 10px; }
-  .presets { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
-  .presets button.on { border-color:var(--acc); color:var(--acc); background:#eef3fe; }
-  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
-  fieldset { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin:0; min-width:0; }
-  legend { font-weight:600; font-size:13px; padding:0 4px; }
-  legend .bulk { font-weight:normal; }
-  .item { display:flex; gap:6px; align-items:baseline; padding:2px 0; }
-  .item .name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; word-break:break-all; }
-  .item .size, .hint, .muted { color:var(--muted); font-size:12px; }
-  .hint { display:block; margin-left:22px; }
-  .empty { color:var(--muted); font-size:12px; font-style:italic; }
-  .options { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
-  .switch { display:flex; gap:8px; align-items:baseline; }
-  .suggestions { margin-top:12px; }
-  .suggestions li { margin:3px 0; }
-  .sensitive { border:1px solid #f5cf9a; background:#fffaf2; border-radius:6px; padding:10px 12px; }
-  .sensitive pre { white-space:pre-wrap; font: 13px/1.45 inherit; margin:0 0 8px; }
-  .pw { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; }
-  .pw label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
-  .submit { display:flex; gap:12px; align-items:center; margin-top:14px; flex-wrap:wrap; }
-  table { width:100%; border-collapse:collapse; }
-  td, th { text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--line); }
-  th { font-weight:600; color:var(--muted); font-size:12px; }
-  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
-  .badge.queued, .badge.running { color:#1b5e9e; border-color:#9ec3e6; background:#eef5fc; }
-  .badge.done { color:var(--ok); border-color:#b7dfc2; background:#e6f4ea; }
-  .badge.failed, .badge.interrupted { color:var(--err); border-color:#f4b6bd; background:#fde8ea; }
-  .badge.cancelled { color:var(--warn); border-color:#f5cf9a; background:#fff7ea; }
-  td details summary { cursor:pointer; color:var(--acc); font-size:12px; }
-  td details ul { margin:4px 0 0; padding-left:18px; font-size:12px; }
-  .row-actions { display:flex; gap:6px; flex-wrap:wrap; }
-  dialog { border:1px solid var(--line); border-radius:8px; max-width:560px; padding:16px 18px; }
-  dialog::backdrop { background:rgba(0,0,0,.35); }
-  dialog pre { white-space:pre-wrap; font: 13.5px/1.5 system-ui, sans-serif; margin:0 0 14px; }
-  dialog .row-actions { justify-content:flex-end; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  h1, h2, p, ul { margin: 0; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .small, small { font-size: 13px; }
+  small { display: block; color: var(--muted); font-weight: 400; }
+  .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--side); border-bottom: 1px solid var(--line); padding: 10px 22px; }
+  header h1.grow { font-size: 17px; min-width: max-content; }
+  .logo { width: 32px; height: 32px; display: block; flex: none; }
+  main { max-width: 900px; margin: 0 auto; padding: 26px 22px 60px; }
+  #content { display: flex; flex-direction: column; gap: 40px; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  section h2 { font-size: 18px; }
+  .link { border: 0; background: none; padding: 6px 0; color: var(--acc); font-size: 13px; text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+  .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 14px; min-height: 44px; white-space: nowrap; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-fg); font-weight: 600; }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .input { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 12px; min-height: 44px; }
+  input[type=checkbox] { width: 18px; height: 18px; margin: 2px 0 0; flex: none; accent-color: var(--acc); }
+  .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .preset { border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 14px 16px; text-align: left; display: flex; flex-direction: column; justify-content: flex-start; gap: 3px; }
+  .preset:hover { border-color: var(--acc); }
+  .preset[aria-pressed=true] { background: var(--tint); border-color: var(--acc); color: var(--tint-fg); }
+  .preset[aria-pressed=true] small { color: inherit; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+  .card > * + * { border-top: 1px solid var(--line); }
+  .option { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; }
+  label.option, .item { cursor: pointer; }
+  .option .input { width: min(340px, 100%); }
+  .option.wrap { flex-wrap: wrap; align-items: center; }
+  .option.wrap .grow { flex-basis: 260px; }
+  summary { cursor: pointer; }
+  .pick > summary { padding: 14px 18px; border-radius: 16px; }
+  .pick > summary small { padding-left: 17px; }
+  .tree { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px 28px; padding: 4px 18px 18px; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; position: relative; }
+  legend { font-weight: 600; padding: 0; line-height: 34px; }
+  .bulk { position: absolute; top: -34px; line-height: 21px; right: 0; display: flex; gap: 14px; }
+  .items { max-height: 288px; overflow: auto; border-top: 1px solid var(--line); }
+  .item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; }
+  .item:hover { background: var(--side); }
+  #suggestion-list, #jobs { list-style: none; padding: 0; }
+  #suggestions { padding: 14px 18px; }
+  #suggestion-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+  .pw { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  #sensitive-box { padding: 14px 18px 18px; display: grid; gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+  .job { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 14px 18px; }
+  .job + .job { border-top: 1px solid var(--line); }
+  .job > .grow { flex-basis: 300px; overflow-wrap: anywhere; }
+  .job details { font-size: 13px; }
+  .job summary { color: var(--acc); padding: 6px 0; }
+  .job details ul { padding-left: 18px; color: var(--muted); }
+  .badge { font-size: 12px; border-radius: 99px; padding: 2px 9px; background: var(--side); color: var(--muted); }
+  .badge.queued, .badge.running { background: var(--dirty); color: var(--dirty-fg); }
+  .badge.done { background: var(--tint); color: var(--tint-fg); }
+  .badge.failed, .badge.interrupted { background: var(--bad-tint); color: var(--bad); }
+  .msg { border-radius: 10px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; scroll-margin: 90px; }
+  #msg { margin-bottom: 22px; }
+  .msg.err { background: var(--bad-tint); color: var(--bad); }
+  .msg.ok { background: var(--tint); color: var(--tint-fg); }
+  .msg.warn { background: var(--dirty); color: var(--dirty-fg); }
+  .error { color: var(--bad); font-size: 13px; }
+  .error:empty { display: none; }
+  dialog { width: min(600px, calc(100% - 32px)); max-height: 86vh; overflow: auto; border: 0; border-radius: 18px; padding: 26px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(10, 10, 20, .5); }
+  dialog h2 { font-size: 21px; line-height: 1.25; }
+  dialog ul { padding-left: 20px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Inaki · Copias de seguridad</h1>
-  <a href="/admin/config/ui">Config</a>
-  <span style="flex:1"></span>
-  <label id="key-wrap" hidden>X-Admin-Key <input id="key" type="password" size="20"></label>
-  <button id="refresh">Actualizar</button>
+<header class="bar">
+  <svg class="logo" viewBox="59.965564 91.762366 135.46667 135.46667" role="img" aria-label="Inaki"><rect x="59.965564" y="91.762366" width="135.46667" height="135.46667" rx="30" fill="#18354f"/><g transform="matrix(0.90543519,0,0,0.90543519,9.8773606,18.222733)"><path fill="#b7c904" d="m 104.76953,112.71579 c -4.02331,0.67605 -15.704555,7.66013 -21.25663,20.35613 -5.552075,12.696 -8.71129,37.65678 -2.32514,52.56416 6.38615,14.90738 22.52947,22.61235 32.31997,25.02669 12.60496,4.1978 27.84842,-0.45621 32.39884,-15.70845 6.44865,-21.61479 -23.50649,-1.76798 -38.65663,-6.01595 -8.078998,-2.26528 -9.09584,-11.68296 -4.44418,-18.34899 4.65167,-6.66603 11.88046,-9.55176 18.80425,-13.08095 6.92379,-3.52919 12.07705,-8.53878 11.85447,-15.37012 -0.22258,-6.83134 -5.50269,-11.19276 -11.22106,-9.29535 -5.71837,1.89741 -10.5183,5.47819 -16.16381,2.10126 -8.64784,-5.17281 6.47761,-23.53703 -1.31008,-22.22843 z"/><path fill="#fff" d="m 137.90272,99.925045 c -16.7837,-0.24797 -23.91301,15.126815 -24.00149,17.153365 -0.19935,4.56596 6.32054,10.25808 14.3271,9.38691 8.00656,-0.87117 18.72635,-3.69728 26.77463,-1.39931 8.04828,2.29797 6.41677,12.03866 1.11449,18.32833 -5.30229,6.28967 -35.21571,13.50341 -30.90336,29.8834 4.31234,16.37999 30.77989,-4.3856 31.2844,10.79623 0.24031,7.23126 -5.66668,12.80986 -2.02496,17.40777 3.64172,4.59791 7.48298,0.24461 14.09312,-7.59603 6.61014,-7.84064 13.94216,-26.66177 14.03965,-43.46725 0.1304,-22.47624 -25.59516,-50.21107 -44.70358,-50.493415 z"/></g></svg>
+  <h1 class="grow">Copias de seguridad</h1>
+  <button type="button" class="btn" id="refresh">Actualizar</button>
+  <a class="link" href="/admin/config/ui">Volver a Configuración</a>
 </header>
 
 <main>
-  <div id="msg" hidden></div>
+  <div id="msg" role="status" hidden></div>
+  <div id="content" hidden>
+    <section aria-labelledby="new-title">
+      <h2 id="new-title">Nueva copia</h2>
+      <div class="presets">
+        <button type="button" class="preset" data-preset="full"><strong>Copia completa</strong><small>Toda la instancia: agentes, bases de datos, extensiones, configuración y workspace.</small></button>
+        <button type="button" class="preset" data-preset="agent"><strong>Un agente con sus datos</strong><small>Sus conversaciones, sus recuerdos y lo que necesita para funcionar.</small></button>
+        <button type="button" class="preset" data-preset="config"><strong>Solo configuración</strong><small>global.yaml, las carpetas de los agentes y las extensiones. Sin bases de datos ni workspace.</small></button>
+      </div>
+      <label class="field" id="preset-agent-field" hidden>Agente<select id="preset-agent" class="input" style="max-width: 340px"></select></label>
+      <p id="preset-hint" class="muted small"></p>
 
-  <section class="panel" id="new-panel" hidden>
-    <h2>Nueva copia</h2>
-    <div class="presets">
-      <span class="muted">Empezar por:</span>
-      <button type="button" data-preset="full">Copia completa</button>
-      <button type="button" data-preset="agent">Un agente con sus datos</button>
-      <select id="preset-agent" hidden></select>
-      <button type="button" data-preset="config">Solo configuración</button>
-    </div>
-    <p id="preset-hint" class="muted" hidden></p>
-
-    <div class="grid" id="tree"></div>
-
-    <div class="suggestions" id="suggestions" hidden>
-      <strong>Sugerencias</strong> <span class="muted">— lo elegido probablemente necesita esto:</span>
-      <ul id="suggestion-list"></ul>
-    </div>
-
-    <div class="options">
-      <label class="switch"><input type="checkbox" id="opt-config"> <span>Configuración global (<code>global.yaml</code>, sin credenciales) <span class="size" id="config-size"></span></span></label>
-      <label class="switch"><span>Workspace <span class="size" id="workspace-size"></span></span>
-        <select id="opt-workspace">
-          <option value="">automático (entero en una copia completa; si elegís agentes, solo lo que citan)</option>
-          <option value="all">entero</option>
-          <option value="referenced">solo los ficheros que citan los agentes elegidos</option>
-          <option value="none">nada</option>
-        </select>
-      </label>
-      <label class="switch"><input type="checkbox" id="opt-caches"> <span>Incluir datos regenerables <span class="size" id="caches-size"></span>
-        <span class="hint" style="margin-left:0">El modelo de embeddings, los índices de conocimiento, la caché de embeddings y las miniaturas. No hacen falta: el destino los vuelve a crear, pero tarda (descarga el modelo y reindexa). En la copia de algunos agentes, la caché y las miniaturas no viajan porque son de todos.</span></span></label>
-      <label class="switch"><input type="checkbox" id="opt-sensitive"> <span><strong>Incluir datos sensibles</strong> <span class="muted">(credenciales, cifradas con una contraseña)</span></span></label>
-      <div class="sensitive" id="sensitive-box" hidden>
-        <span>Las credenciales viajan cifradas en <code>secrets.enc</code>. Si olvidás la contraseña, no se pueden recuperar.</span>
-        <div class="pw">
-          <label>Contraseña (mínimo 8) <input type="password" id="pw1" autocomplete="new-password"></label>
-          <label>Repetila <input type="password" id="pw2" autocomplete="new-password"></label>
+      <div class="card">
+        <details class="pick"><summary><strong>Elegir uno a uno</strong><small id="tree-summary"></small></summary><div class="tree" id="tree"></div></details>
+        <div id="suggestions" hidden><strong>Lo elegido probablemente necesita esto</strong><ul id="suggestion-list"></ul></div>
+        <label class="option"><input type="checkbox" id="opt-config"><span class="grow">Configuración global<small>global.yaml, sin credenciales</small></span><span class="muted small" id="config-size"></span></label>
+        <div class="option wrap"><label class="grow" for="opt-workspace">Workspace <span class="muted small" id="workspace-size"></span><small>En automático va entero en una copia completa; si eliges agentes, solo lo que citan.</small></label>
+          <select id="opt-workspace" class="input">
+            <option value="">Automático</option>
+            <option value="all">Entero</option>
+            <option value="referenced">Solo lo que citan los agentes</option>
+            <option value="none">Nada</option>
+          </select></div>
+        <label class="option"><input type="checkbox" id="opt-caches"><span class="grow">Datos regenerables<small>El modelo de embeddings, los índices de conocimiento, la caché y las miniaturas. No hacen falta: el destino los vuelve a crear, pero tarda. En la copia de algunos agentes, la caché y las miniaturas no viajan porque son de todos.</small></span><span class="muted small" id="caches-size"></span></label>
+        <label class="option"><input type="checkbox" id="opt-sensitive"><span class="grow">Datos sensibles<small>Credenciales, cifradas con una contraseña</small></span></label>
+        <div id="sensitive-box" hidden>
+          <p class="small">Las credenciales viajan cifradas en <span class="mono">secrets.enc</span>. Si olvidas la contraseña, no se pueden recuperar.</p>
+          <div class="pw">
+            <label class="field">Contraseña (mínimo 8 caracteres)<input type="password" id="pw1" class="input" autocomplete="new-password"></label>
+            <label class="field">Repite la contraseña<input type="password" id="pw2" class="input" autocomplete="new-password"></label>
+          </div>
         </div>
       </div>
-    </div>
+      <div class="bar"><button type="button" class="btn primary" id="create">Crear copia</button><span id="estimate" class="muted small"></span></div>
+    </section>
 
-    <div class="submit">
-      <button class="primary" id="create">Crear copia</button>
-      <span id="estimate" class="muted"></span>
-    </div>
-  </section>
-
-  <section class="panel" id="jobs-panel" hidden>
-    <h2>Copias <span class="muted" id="retention" style="font-weight:normal"></span></h2>
-    <table>
-      <thead><tr><th>Creada</th><th>Estado</th><th>Contenido</th><th>Tamaño</th><th>Disponible hasta</th><th></th></tr></thead>
-      <tbody id="jobs"></tbody>
-    </table>
-    <p class="empty" id="no-jobs" hidden>Todavía no hay copias.</p>
-  </section>
+    <section aria-labelledby="jobs-title">
+      <div><h2 id="jobs-title">Copias hechas</h2><p id="retention" class="muted small"></p></div>
+      <ul id="jobs" class="card"></ul>
+      <p id="no-jobs" class="muted" hidden>Todavía no hay copias.</p>
+    </section>
+  </div>
 </main>
 
-<dialog id="sensitive-dialog">
-<pre>ATENCIÓN: vas a incluir datos sensibles en la copia.
+<dialog id="sensitive-dialog" aria-labelledby="sensitive-title"><div class="stack">
+  <h2 id="sensitive-title">Vas a incluir datos sensibles</h2>
+  <p>Viajan cifrados con tu contraseña, dentro de <span class="mono">secrets.enc</span>:</p>
+  <ul>
+    <li>las credenciales de la configuración (claves de API, tokens de bots, contraseñas);</li>
+    <li><span class="mono">secret.key</span> y <span class="mono">config/tool_config.yaml</span> (la configuración cifrada de las tools);</li>
+    <li>el certificado TLS del gateway y los dispositivos emparejados;</li>
+    <li>los tokens de registro de usuarios;</li>
+    <li>las tareas programadas con comandos o webhooks;</li>
+    <li>el estado de las extensiones en <span class="mono">data/</span> (sesiones, cookies).</li>
+  </ul>
+  <p>Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidas, esos datos no se pueden recuperar. Guarda la copia en un lugar seguro.</p>
+  <div class="bar" style="justify-content: flex-end"><button type="button" class="btn" id="sensitive-reject">Rechazar</button><button type="button" class="btn primary" id="sensitive-accept">Aceptar</button></div>
+</div></dialog>
 
-Viajan cifrados con tu contraseña, dentro de secrets.enc:
-  • las credenciales de la configuración (API keys, tokens de bots, contraseñas);
-  • secret.key y config/tool_config.yaml (la config cifrada de las tools);
-  • el certificado TLS del gateway y los dispositivos emparejados;
-  • los tokens de registro de usuarios;
-  • las tareas programadas con comandos o webhooks;
-  • el estado de las extensiones en data/ (sesiones, cookies).
-
-Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, esos datos no se pueden recuperar. Guardá la copia en un lugar seguro.</pre>
-  <div class="row-actions">
-    <button id="sensitive-reject">Rechazar</button>
-    <button class="primary" id="sensitive-accept">Aceptar</button>
-  </div>
-</dialog>
+<dialog id="key-dialog" aria-labelledby="key-title"><form id="key-form" class="stack">
+  <div><h2 id="key-title">Clave de administración</h2><p class="muted">Es el valor de <span class="mono">admin.auth_key</span> en global.yaml. Se guarda en este navegador.</p></div>
+  <label class="field">Clave<input id="key" class="input" type="password" required autocomplete="current-password"></label>
+  <p id="key-error" class="error" role="alert"></p>
+  <div class="bar" style="justify-content: flex-end"><button class="btn primary">Entrar</button></div>
+</form></dialog>
 
 <script>
 (() => {
@@ -162,8 +184,12 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
 
   // -- transport ---------------------------------------------------------------
   const key = () => localStorage.getItem('inaki.adminKey') || '';
-  $('#key').value = key();
-  $('#key').addEventListener('change', (e) => { localStorage.setItem('inaki.adminKey', e.target.value); init(); });
+  function askKey() {
+    const d = $('#key-dialog'); if (d.open) return;
+    $('#key-error').textContent = key() ? 'La clave guardada no es válida.' : '';
+    d.showModal();
+  }
+  $('#key-form').addEventListener('submit', (e) => { e.preventDefault(); localStorage.setItem('inaki.adminKey', $('#key').value); $('#key-dialog').close(); $('#key').value = ''; init(); });
 
   function authHeaders() { return key() ? { 'X-Admin-Key': key() } : {}; }
 
@@ -172,7 +198,7 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
     const r = await fetch(path, Object.assign({}, opts, { headers }));
     let body = null;
     try { body = await r.json(); } catch (_) {}
-    if (r.status === 401 || r.status === 403) { $('#key-wrap').hidden = false; }
+    if (r.status === 401 || r.status === 403) { askKey(); }
     if (!r.ok) {
       const d = body && body.detail;
       throw new Error(typeof d === 'string' ? d : (d && d.mensaje) || `HTTP ${r.status}`);
@@ -190,7 +216,7 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
   }
 
   // -- helpers -----------------------------------------------------------------
-  function msg(kind, text) { const m = $('#msg'); m.hidden = !text; m.className = 'msg ' + kind; m.textContent = text || ''; }
+  function msg(kind, text) { const m = $('#msg'); m.hidden = !text; m.className = 'msg ' + kind; m.textContent = text || ''; if (text) m.scrollIntoView({ block: 'nearest' }); }
   const esc = (s) => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   function human(n) {
     if (!n) return '0 B';
@@ -205,13 +231,13 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
   // -- catalog and tree ----------------------------------------------------------
   function preset(name) {
     const c = state.catalog; const ids = (list) => new Set(items(list).map(it => it.id));
-    document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === name));
-    $('#preset-agent').hidden = name !== 'agent';
-    const hint = $('#preset-hint'); hint.hidden = false;
+    document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', b.dataset.preset === name));
+    $('#preset-agent-field').hidden = name !== 'agent';
+    const hint = $('#preset-hint');
     if (name === 'full') {
       LISTS.forEach(l => state.chosen[l] = ids(l));
       $('#opt-config').checked = true; $('#opt-workspace').value = ''; $('#opt-caches').checked = false;
-      hint.textContent = 'Toda la instancia: agentes, sub-agentes, bases de datos, extensiones, configuración y workspace.';
+      hint.textContent = '';
     } else if (name === 'agent') {
       const agent = $('#preset-agent').value || (c.agents[0] && c.agents[0].id);
       if (!agent) { hint.textContent = 'No hay agentes principales.'; return; }
@@ -222,12 +248,12 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
       state.chosen.databases = new Set([...ids('databases')].filter(k => !GLOBAL_KINDS.has(k)));
       (it.suggests || []).forEach(s => { const l = CATEGORY[s.category]; if (l) state.chosen[l].add(s.id); });
       $('#opt-config').checked = true; $('#opt-workspace').value = 'referenced'; $('#opt-caches').checked = false;
-      hint.textContent = `«${agent}» con sus conversaciones, recuerdos y lo que necesita (las sugerencias ya están marcadas). Las bases compartidas se recortan a sus filas.`;
+      hint.textContent = 'Lo que este agente necesita ya está marcado. De las bases compartidas solo viajan sus filas.';
     } else {
       state.chosen.agents = ids('agents'); state.chosen.sub_agents = ids('sub_agents');
       state.chosen.extensions = ids('extensions'); state.chosen.databases = new Set();
       $('#opt-config').checked = true; $('#opt-workspace').value = 'none'; $('#opt-caches').checked = false;
-      hint.textContent = 'global.yaml, las carpetas de los agentes (prompt, config, personas) y las extensiones. Sin bases de datos ni workspace.';
+      hint.textContent = '';
     }
     renderTree();
   }
@@ -245,12 +271,11 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
     $('#tree').innerHTML = LISTS.map(list => {
       const rows = items(list).map(it => {
         const hint = itemHint(list, it);
-        return `<div><label class="item"><input type="checkbox" data-list="${list}" data-id="${esc(it.id)}" ${state.chosen[list].has(it.id) ? 'checked' : ''}>`
-          + `<span class="name">${esc(it.id)}</span><span class="size">${human(it.size)}</span></label>`
-          + (hint ? `<span class="hint">${esc(hint)}</span>` : '') + '</div>';
+        return `<label class="item"><input type="checkbox" data-list="${list}" data-id="${esc(it.id)}" ${state.chosen[list].has(it.id) ? 'checked' : ''}>`
+          + `<span class="grow"><span class="mono">${esc(it.id)}</span>${hint ? `<small>${esc(hint)}</small>` : ''}</span><span class="muted small">${human(it.size)}</span></label>`;
       }).join('');
-      const bulk = items(list).length ? ` <span class="bulk"><button type="button" class="link" data-bulk="${list}" data-on="1">todos</button><button type="button" class="link" data-bulk="${list}" data-on="0">ninguno</button></span>` : '';
-      return `<fieldset><legend>${TITLES[list]}${bulk}</legend>${rows || '<span class="empty">No hay.</span>'}</fieldset>`;
+      const bulk = items(list).length > 1 ? `<button type="button" class="link" data-bulk="${list}" data-on="1" aria-label="Marcar ${TITLES[list].toLowerCase()}: todos">Todos</button><button type="button" class="link" data-bulk="${list}" data-on="0" aria-label="Desmarcar ${TITLES[list].toLowerCase()}: ninguno">Ninguno</button>` : '';
+      return `<fieldset><legend>${TITLES[list]}</legend><div class="bulk">${bulk}</div><div class="items">${rows || '<span class="muted small">No hay.</span>'}</div></fieldset>`;
     }).join('');
     renderSuggestions(); renderEstimate();
   }
@@ -262,8 +287,8 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
       (it.suggests || []).forEach(s => {
         const target = CATEGORY[s.category];
         if (!target || state.chosen[target].has(s.id) || !items(target).some(x => x.id === s.id)) return;
-        out.push(`<li><span class="name">${esc(it.id)}</span> → ${esc(TITLES[target].toLowerCase())} <strong>${esc(s.id)}</strong> <span class="muted">(${esc(s.reason)})</span> `
-          + `<button type="button" class="link" data-add="${target}" data-id="${esc(s.id)}">añadir</button></li>`);
+        out.push(`<li><span class="grow"><span class="mono">${esc(it.id)}</span> → <strong class="mono">${esc(s.id)}</strong><small>${esc(TITLES[target])}: ${esc(s.reason)}</small></span>`
+          + `<button type="button" class="btn" data-add="${target}" data-id="${esc(s.id)}" aria-label="Añadir ${esc(s.id)}">Añadir</button></li>`);
       });
     }));
     $('#suggestion-list').innerHTML = out.join('');
@@ -285,16 +310,15 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
     const ws = workspaceMode();
     if (ws === 'all') total += c.workspaces.reduce((a, w) => a + w.size, 0);
     const cut = !allChosen('agents');
-    $('#estimate').textContent = `Tamaño estimado sin comprimir: ${cut ? 'hasta ' : ''}${human(total)}`
-      + (ws === 'referenced' ? ' + los ficheros citados del workspace' : '')
-      + (cut ? ' (las bases compartidas se recortan a los agentes elegidos)' : '') + '.';
+    $('#tree-summary').textContent = LISTS.filter(l => items(l).length).map(l => `${TITLES[l]}: ${allChosen(l) ? 'todo' : `${state.chosen[l].size} de ${items(l).length}`}`).join(' · ');
+    $('#estimate').textContent = `${cut ? 'Hasta ' : ''}${human(total)} sin comprimir${ws === 'referenced' ? ', más los ficheros citados del workspace' : ''}.`;
   }
 
   $('#tree').addEventListener('change', (e) => {
     const el = e.target; if (!el.dataset.list) return;
     const set = state.chosen[el.dataset.list];
     el.checked ? set.add(el.dataset.id) : set.delete(el.dataset.id);
-    document.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', false));
     renderSuggestions(); renderEstimate();
   });
   $('#tree').addEventListener('click', (e) => {
@@ -376,25 +400,22 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
   }
 
   function renderJobs() {
-    const rows = state.jobs.map(j => {
-      const details = [];
-      if (j.error) details.push(`<div class="msg err" style="margin:4px 0">${esc(j.error)}</div>`);
-      if (j.note) details.push(`<div class="muted">${esc(j.note)}</div>`);
+    $('#jobs').innerHTML = state.jobs.map(j => {
+      const active = j.state === 'queued' || j.state === 'running';
       const extra = [...(j.warnings || []).map(w => 'Aviso: ' + w), ...(j.omissions || []).map(o => `No incluido: ${o.what} (${o.reason})`)];
-      if (extra.length) details.push(`<details><summary>${extra.length} detalle(s)</summary><ul>${extra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`);
-      const actions = [];
-      if (j.available) actions.push(`<button data-download="${esc(j.id)}">Descargar</button>`);
-      if (j.state === 'queued' || j.state === 'running') actions.push(`<button class="danger" data-cancel="${esc(j.id)}">Cancelar</button>`);
-      return `<tr><td>${esc(when(j.created_at))}<br><span class="muted">${esc(j.id)}</span></td>`
-        + `<td><span class="badge ${esc(j.state)}">${esc(STATES[j.state] || j.state)}</span></td>`
-        + `<td>${esc(contents(j.selection))}${details.join('')}</td>`
-        + `<td>${j.size_human ? esc(j.size_human) : '—'}</td>`
-        + `<td>${j.available ? esc(when(j.expires_at)) : '—'}</td>`
-        + `<td><div class="row-actions">${actions.join('')}</div></td></tr>`;
+      const meta = [j.size_human, j.available ? `disponible hasta ${when(j.expires_at)}` : '', j.id].filter(Boolean);
+      return `<li class="job"><div class="grow"><p class="bar"><strong>${esc(when(j.created_at))}</strong><span class="badge ${esc(j.state)}">${esc(STATES[j.state] || j.state)}</span></p>`
+        + `<p>${esc(contents(j.selection))}</p><p class="muted small">${esc(meta.join(' · '))}</p>`
+        + (j.error ? `<p class="msg err">${esc(j.error)}</p>` : '') + (j.note ? `<p class="muted small">${esc(j.note)}</p>` : '')
+        + (extra.length ? `<details data-job="${esc(j.id)}" ${openDetails.has(j.id) ? 'open' : ''}><summary>${extra.length === 1 ? 'Ver 1 detalle' : `Ver ${extra.length} detalles`}</summary><ul>${extra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '')
+        + '</div>' + (j.available ? `<button type="button" class="btn" data-download="${esc(j.id)}">Descargar</button>` : '')
+        + (active ? `<button type="button" class="btn danger" data-cancel="${esc(j.id)}">Cancelar</button>` : '') + '</li>';
     }).join('');
-    $('#jobs').innerHTML = rows;
-    $('#no-jobs').hidden = !!state.jobs.length;
+    $('#no-jobs').hidden = !!state.jobs.length; $('#jobs').hidden = !state.jobs.length;
   }
+  // The list repaints while a job runs: what the operator opened stays open.
+  const openDetails = new Set();
+  $('#jobs').addEventListener('toggle', (e) => { const id = e.target.dataset.job; if (id) e.target.open ? openDetails.add(id) : openDetails.delete(id); }, true);
 
   async function loadJobs() {
     clearTimeout(state.poll);
@@ -453,9 +474,9 @@ Quien tenga el ZIP y la contraseña tiene acceso a todo eso. Si la olvidás, eso
     $('#caches-size').textContent = human(c.caches_size);
     $('#workspace-size').textContent = human(c.workspaces.reduce((a, w) => a + w.size, 0));
     $('#retention').textContent = c.retention_days > 0
-      ? `— cada copia se borra a los ${c.retention_days} días, en la siguiente exportación`
-      : '— se conservan hasta que las borres';
-    $('#new-panel').hidden = false; $('#jobs-panel').hidden = false;
+      ? `Cada copia caduca a los ${c.retention_days} días. Las caducadas se borran al crear otra.`
+      : 'Las copias se conservan hasta que las borres.';
+    $('#content').hidden = false;
     preset('full');
     if (c.warnings && c.warnings.length) msg('warn', c.warnings.join('\n'));
     await loadJobs();

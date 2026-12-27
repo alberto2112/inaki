@@ -107,6 +107,7 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
         "notify",
         "get_location",
         "send_sms",
+        "listen_sms",
         "find_contact",
         "take_photo",
         "take_screenshot",

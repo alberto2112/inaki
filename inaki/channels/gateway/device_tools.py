@@ -1,5 +1,5 @@
-"""Tools proxy de dispositivo: ``notify``, ``get_location``, ``send_sms``, ``find_contact``,
-``take_photo`` y ``take_screenshot``.
+"""Tools proxy de dispositivo: ``notify``, ``get_location``, ``send_sms``, ``listen_sms``,
+``find_contact``, ``take_photo`` y ``take_screenshot``.
 
 Cada una manda la llamada al teléfono del usuario del turno a través de la
 ``DeviceHub`` del canal y devuelve lo que el teléfono contestó. Cada instancia es de UN
@@ -10,7 +10,8 @@ de la identidad del turno (``("user", <usuario_id>)``): un turno sin usuario vin
 grupo, el scheduler) no tiene teléfono al que llamar y recibe ``device_unavailable``.
 
 Con ``owner`` la llamada va al teléfono de OTRO usuario, resuelto por nombre (sin
-mayúsculas ni tildes) o por id en el directorio de usuarios. Solo un operador puede
+mayúsculas ni tildes) o por id en el directorio de usuarios (salvo ``listen_sms``, que es solo
+del dueño del teléfono). Solo un operador puede
 hacerlo (``not_operator``), y la central solo llega a un teléfono que comparte sus tools
 (``not_shared``) las tools de ese agente. Un ``owner`` que es el propio usuario es la llamada de siempre.
 
@@ -55,6 +56,9 @@ DescribeImage = Callable[[bytes, str | None], Awaitable[str | None]]
 """``(imagen, pregunta) → descripción``; ``None`` si el agente no puede describirla."""
 
 MAX_SMS_RECIPIENTS = 20
+MAX_LISTEN_HOURS = 21 * 24
+MAX_LISTEN_PURPOSE = 500
+MAX_LISTEN_CONTEXT = 2500
 CAPTURES_DIRNAME = "device"
 """Subcarpeta del workspace del agente donde quedan las fotos y capturas del teléfono."""
 
@@ -97,6 +101,10 @@ _NON_RETRYABLE = frozenset(
         "invalid_args",
         "rejected_by_user",
         "confirmation_timeout",
+        "text_too_long",
+        "already_listening",
+        "session_failed",
+        "not_in_contacts",
     }
 )
 """Errores que no cambian por repetir la misma llamada enseguida."""
@@ -126,6 +134,9 @@ def _matches(users: Sequence[DirectoryUser], owner: str) -> list[DirectoryUser]:
 class _DeviceTool(ITool):
     """Base: resuelve usuario y central, llama y traduce la respuesta a ``ToolResult``."""
 
+    accepts_owner = True
+    """Si la llamada puede ir al teléfono de otro usuario (``owner``)."""
+
     def __init__(
         self,
         *,
@@ -138,7 +149,8 @@ class _DeviceTool(ITool):
         self._get_central = get_central
         self._get_turn_scope = get_turn_scope
         self._get_directory = get_directory or (lambda: None)
-        self.parameters_schema = _with_owner(type(self).parameters_schema)
+        if self.accepts_owner:
+            self.parameters_schema = _with_owner(type(self).parameters_schema)
 
     def available(self) -> bool:
         """Visible solo si algún teléfono conectado la otorgó a ESTE agente para este
@@ -147,6 +159,8 @@ class _DeviceTool(ITool):
         central = self._get_central()
         if user is None or central is None:
             return False
+        if not self.accepts_owner:
+            return central.target(user, self._agent.id, self.name) is not None
         return central.reachable(user, self._agent.id, self.name)
 
     def _args(self, kwargs: dict[str, Any]) -> dict[str, Any] | str:
@@ -201,6 +215,12 @@ class _DeviceTool(ITool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         owner = kwargs.pop("owner", None)
+        if owner and not self.accepts_owner:
+            return self._failure(
+                DeviceResponse.failure(
+                    "invalid_args", "'owner' is not supported: only the user's own phone."
+                )
+            )
         args = self._args(kwargs)
         if isinstance(args, str):
             return self._failure(DeviceResponse.failure("invalid_args", args))
@@ -327,7 +347,9 @@ class SendSmsTool(_DeviceTool):
         "not_in_contacts per recipient. Errors: " + _GRANT_ERRORS + ", device_timeout, "
         "tool_disabled, permission_denied, invalid_args, rejected_by_user (the user said no), "
         "confirmation_timeout (the user did not answer the confirmation in time; nothing was "
-        "sent and it is not a refusal: ask the user before trying again). Never resend after "
+        "sent and it is not a refusal: ask the user before trying again), text_too_long (more "
+        "than 3 SMS; nothing was sent, the detail says how much fits: shorten it and call again). "
+        "Never resend after "
         "device_timeout without asking the user: the SMS may have gone out. When the user "
         "names a person instead of a number, call find_contact first."
         " " + _OWNER_ERRORS
@@ -369,6 +391,92 @@ class SendSmsTool(_DeviceTool):
 
     def _retryable(self, error: str) -> bool:
         # Ni el timeout: el SMS pudo salir y un reintento lo duplicaría.
+        return False
+
+
+class ListenSmsTool(_DeviceTool):
+    """Suscribe al agente a los SMS de un número. La suscripción vive en el teléfono: el
+    servidor no sabe nada de ella y solo ve los mensajes que el teléfono manda a la sesión."""
+
+    name = "listen_sms"
+    accepts_owner = False
+    description = (
+        "Listen to the SMS that ONE phone number sends to the user's phone (the Inaki Android "
+        "app), for a limited time. Use it only when the user asks you to watch or answer "
+        "someone's SMS; sending an SMS does not need it. The phone opens a separate "
+        "conversation for that number, where each SMS received starts a turn of yours and you "
+        "answer with send_sms: nothing arrives in this conversation. Actions: start (needs "
+        "number and purpose; the user confirms on the phone; repeating it with the same number "
+        "renews it), stop (needs number) and list (what you are listening to). When the user "
+        "names a person, call find_contact first. Fill 'context' only when the user asks you to "
+        "take into account what was said here: that other conversation cannot see this one. "
+        'start returns {"listening": true, "until"} and maybe a "warning" to tell the user. '
+        "Errors: " + _GRANT_ERRORS + ", device_timeout (check with list before starting again), "
+        "tool_disabled, permission_denied, invalid_args, rejected_by_user (the user said no), "
+        "confirmation_timeout (the user did not answer; ask before trying again), "
+        "not_in_contacts (the user only allows their contacts), already_listening (another "
+        "agent listens to that number), session_failed (the conversation could not be opened; "
+        "nothing is being listened to)."
+    )
+    routing_keywords = (
+        "vigila los SMS de, escucha los mensajes de texto de, responde a sus SMS, atiende los SMS; "
+        "watch the SMS from, listen to texts from, answer their text messages; "
+        "surveille les SMS de, écoute les textos de, réponds à ses SMS"
+    )
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["start", "stop", "list"]},
+            "number": {
+                "type": "string",
+                "description": "Phone number, for start and stop (international format preferred).",
+            },
+            "purpose": {
+                "type": "string",
+                "maxLength": MAX_LISTEN_PURPOSE,
+                "description": "For start: what to do with the SMS. The user sees it to confirm.",
+            },
+            "context": {
+                "type": "string",
+                "maxLength": MAX_LISTEN_CONTEXT,
+                "description": "For start, optional: what you need to know from this conversation.",
+            },
+            "hours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": MAX_LISTEN_HOURS,
+                "description": "For start: how long to listen. Default 24; at most 21 days (504).",
+            },
+        },
+        "required": ["action"],
+    }
+
+    def _args(self, kwargs: dict[str, Any]) -> dict[str, Any] | str:
+        """Solo la forma: los topes los aplica el teléfono, que es quien suscribe."""
+        action = kwargs.get("action")
+        if action == "list":
+            return {"action": action}
+        if action not in ("start", "stop"):
+            return "'action' must be 'start', 'stop' or 'list'."
+        number = _text(kwargs, "number")
+        if number is None:
+            return "'number' must be a non-empty string."
+        args: dict[str, Any] = {"action": action, "number": number.strip()}
+        if action == "stop":
+            return args
+        purpose = _text(kwargs, "purpose")
+        if purpose is None:
+            return "'purpose' must be a non-empty string."
+        args["purpose"] = purpose
+        context = _text(kwargs, "context")
+        if context is not None:
+            args["context"] = context
+        if kwargs.get("hours") is not None:
+            args["hours"] = kwargs["hours"]
+        return args
+
+    def _retryable(self, error: str) -> bool:
+        # Ni el timeout: la suscripción pudo quedar hecha y repetirla vuelve a preguntar.
         return False
 
 
@@ -558,5 +666,5 @@ def build_device_tools(
             get_directory=get_directory,
             agent=agent,
         )
-        for cls in (NotifyTool, GetLocationTool, SendSmsTool, FindContactTool)
+        for cls in (NotifyTool, GetLocationTool, SendSmsTool, ListenSmsTool, FindContactTool)
     ] + captures

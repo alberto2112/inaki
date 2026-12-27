@@ -388,6 +388,7 @@ def test_tools_device_with_its_schemas() -> None:
         "notify",
         "get_location",
         "send_sms",
+        "listen_sms",
         "find_contact",
         "take_photo",
         "take_screenshot",
@@ -767,10 +768,12 @@ async def test_not_shared_arrives_model_without_retry() -> None:
     assert (result.error, result.retryable) == (ERROR_NOT_SHARED, False)
 
 
-def test_all_tools_device_accept_owner_optional() -> None:
+def test_all_tools_device_but_listen_sms_accept_owner_optional() -> None:
     for tool in build_device_tools(
         get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
     ):
+        if tool.name == "listen_sms":
+            continue
         assert tool.parameters_schema["properties"]["owner"]["type"] == "string"
         assert "owner" not in tool.parameters_schema.get("required", [])
         assert "not_shared" in tool.description

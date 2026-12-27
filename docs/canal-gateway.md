@@ -461,7 +461,7 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 ## Tools de dispositivo
 
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
-`send_sms`, `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
+`send_sms`, `listen_sms` (escucha por un tiempo los SMS de un número), `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
 de `send_sms`), `take_photo` (cámara trasera por defecto) y `take_screenshot`. Todas se registran (`wiring.build_gateway_device_tools`) en cada agente con
 `channels.gateway` activo, cada instancia con el id y el nombre de SU agente, y resuelven la
 `DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
@@ -493,7 +493,7 @@ fija el documento de la app; acá, lo que hace el servidor:
    recibe un transitorio `device.tool_call` con
    `{call_id, tool, args, agent: {id, name}, expires_at}` (solo sus flujos, vía
    `EventHub.publish_to_device`).
-   **Otro dueño.** Todas aceptan `owner` opcional: el nombre (sin mayúsculas ni
+   **Otro dueño.** Todas menos `listen_sms` aceptan `owner` opcional: el nombre (sin mayúsculas ni
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
    el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
@@ -508,9 +508,17 @@ fija el documento de la app; acá, lo que hace el servidor:
    workspace del agente y el modelo recibe `{path, description}`: la descripción es del
    describer de escena (`photos.scene`), guiada por el argumento `question`, que no viaja al
    teléfono. Sin describer, o si falla, llega `note` en su lugar.
-4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms` y las capturas (pueden pedir
+4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms`, `listen_sms` y las capturas (pueden pedir
    confirmación humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo
-   salir. `find_contact` y las capturas solo reintentan el `device_timeout`.
+   salir. `listen_sms` tampoco: la suscripción pudo quedar hecha. `find_contact` y las capturas solo reintentan el `device_timeout`.
+
+**SMS recibidos.** `listen_sms` (`action`: `start`, `stop` o `list`) suscribe al agente a los SMS
+de un número, 24 h por defecto y 21 días como máximo. La suscripción vive solo en el teléfono: el
+servidor no la guarda ni la conoce. El teléfono crea para ella una sesión persistente con sus
+instrucciones y manda cada SMS como un mensaje normal de esa sesión; el agente contesta con
+`send_sms`. Es solo del dueño del teléfono: no acepta `owner`, y un agente que solo tiene
+teléfonos compartidos por otros no la ve. Errores propios: `already_listening`, `session_failed` y
+`not_in_contacts`. `send_sms` rechaza con `text_too_long` un texto de más de 3 SMS, sin enviar nada.
 
 Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
 el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los

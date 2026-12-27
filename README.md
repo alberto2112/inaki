@@ -286,7 +286,7 @@ default); the provider can be declared once in the global `transcription:` block
 
 ### Gateway (client apps)
 
-The `gateway` channel serves the client apps (today, the Android app) through its own `/v1` API (REST + SSE): persistent sessions, an inbox for proactive messages, ephemeral chats whose context lives only on the device, media, and device tools (`notify`, `get_location`, `send_sms`, `find_contact`).
+The `gateway` channel serves the client apps (today, the Android app) through its own `/v1` API (REST + SSE): persistent sessions, an inbox for proactive messages, ephemeral chats whose context lives only on the device, media, and device tools (`notify`, `get_location`, `send_sms`, `listen_sms`, `find_contact`, `take_photo`, `take_screenshot`).
 
 ```yaml
 # agents/main/general/config.yaml — `enabled` makes the agent reachable from the app

@@ -40,12 +40,13 @@ TIMEOUTS_SECONDS: dict[str, float] = {
     "notify": 30.0,
     "get_location": 30.0,
     "send_sms": 120.0,
+    "listen_sms": 120.0,
     "find_contact": 30.0,
     "take_photo": 120.0,
     "take_screenshot": 120.0,
 }
-"""Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``
-y las capturas esperan más porque pueden pedir confirmación humana en el teléfono."""
+"""Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``,
+``listen_sms`` y las capturas esperan más porque pueden pedir confirmación humana en el teléfono."""
 
 CAPTURE_TOOLS = frozenset({"take_photo", "take_screenshot"})
 """Las tools cuya respuesta es una imagen: las únicas que la admiten."""

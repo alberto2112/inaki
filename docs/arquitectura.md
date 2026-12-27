@@ -185,11 +185,14 @@ regla escrita).
   en la pasada 3 por la tabla `_PER_AGENT_CHANNELS` de `inaki/app/assembly.py`; su `IChannel`,
   en la pasada 4). El gateway es **global**: un listener
   HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_GLOBAL_CHANNELS` con
-  los agentes que declaran `channels.gateway`; su config de servidor vive en
+  los agentes que tienen `channels.gateway` activo; su config de servidor vive en
   `GlobalConfig.listeners.<canal>` (un canal la registra con
   `register_channel(..., global_model=)`; `inaki.config` no lo conoce) y la de cada agente en
   `channels.<canal>`. Un listener que abre un puerto NUNCA es per-agente: dos agentes
-  disputarían el mismo `bind()`. El ensamblador no conoce a ningún canal: recorre las dos
+  disputarían el mismo `bind()`.
+  En los dos tiers un canal está activo solo si `channels.<canal>.enabled` es `true` tras el
+  merge (`AgentConfig.is_channel_active`); que el bloque exista no enciende nada.
+  → `canales-enabled`. El ensamblador no conoce a ningún canal: recorre las dos
   tablas, y las capacidades que un bloque de config declara por estructura (`WithTimestamp`:
   el prompt antepone la hora, en
   `inaki/shared/channel_capabilities.py`) las lee preguntando al bloque, no al canal.

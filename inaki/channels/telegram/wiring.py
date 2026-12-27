@@ -20,7 +20,11 @@ from inaki.channels.telegram.broadcast.buffer import BroadcastBuffer
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.tcp import TcpBroadcastAdapter
 from inaki.channels.telegram.channel import TelegramChannel
-from inaki.channels.telegram.config import TelegramChannelConfig, telegram_config
+from inaki.channels.telegram.config import (
+    TelegramChannelConfig,
+    active_telegram_config,
+    telegram_config,
+)
 from inaki.channels.telegram.files.downloader import TelegramFileDownloader
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
 from inaki.channels.telegram.files.repo import SqliteTelegramFileRepo
@@ -185,14 +189,14 @@ class TelegramAgentResources:
 
 
 def build_broadcast(agent_cfg: AgentConfig) -> TelegramAgentResources | None:
-    """``None`` si el agente no tiene canal telegram. Cada recurso deja un
+    """``None`` si el agente no tiene el canal telegram activo. Cada recurso deja un
     ``startup_event`` (nota ``broadcast-arranque-observable``): lo que la config
     declara y no se levanta tiene que verse en el log.
 
     Rol del broadcast por bloque nombrado: ``server`` (escucha en "0.0.0.0") XOR
     ``client`` (conecta a ``client.host:port``); la topología ya viene validada.
     """
-    tg_cfg = telegram_config(agent_cfg)
+    tg_cfg = active_telegram_config(agent_cfg)
     if tg_cfg is None:
         return None
     flags = build_telegram_channel_settings(tg_cfg).emit

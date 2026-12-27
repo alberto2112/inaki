@@ -111,7 +111,7 @@ def init(
         extra: dict = {}
         if typer.confirm("¿Conectar este agente a Telegram?", default=False):
             token = typer.prompt("Token del bot (BotFather)", hide_input=True)
-            telegram: dict = {"token": token}
+            telegram: dict = {"enabled": True, "token": token}
             extra["channels"] = {"telegram": telegram}
 
         CreateAgentUseCase(repo).execute(

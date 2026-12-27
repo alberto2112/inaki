@@ -30,10 +30,12 @@ from tests.app.conftest import FakeRegistry, agent_cfg, global_cfg
 
 
 class _FakeModel(BaseModel):
+    enabled: bool = False
     add_llm_timestamp: bool = False
 
 
 class _ModelWithoutCapabilities(BaseModel):
+    enabled: bool = False
     flag: bool = False
 
 
@@ -101,7 +103,7 @@ def test_per_agent_wiring_runs_only_for_whoever_declares_the_channel(
         "_PER_AGENT_CHANNELS",
         (*assembly._PER_AGENT_CHANNELS, _PerAgentChannel("falso", _wire)),
     )
-    _assemble(home, agent_cfg("con", channels={"falso": {}}), agent_cfg("sin"))
+    _assemble(home, agent_cfg("con", channels={"falso": {"enabled": True}}), agent_cfg("sin"))
     assert seen == ["con"]
 
 
@@ -131,9 +133,9 @@ def test_global_channel_built_once_with_filtered_agents_and_gate(
     monkeypatch.setattr(assembly, "_GLOBAL_CHANNELS", (_GlobalChannel("falso", _build),))
     h = _assemble(
         home,
-        agent_cfg("a1", channels={"falso": {}}),
+        agent_cfg("a1", channels={"falso": {"enabled": True}}),
         agent_cfg("a2"),
-        agent_cfg("a3", channels={"falso": {}}),
+        agent_cfg("a3", channels={"falso": {"enabled": True}}),
         gcfg=_gcfg_with_listener(),
     )
     assert len(calls) == 1
@@ -173,7 +175,7 @@ def test_global_channel_without_listener_block_uses_model_defaults(
         return _FakeChannel()
 
     monkeypatch.setattr(assembly, "_GLOBAL_CHANNELS", (_GlobalChannel("falso", _build),))
-    _assemble(home, agent_cfg("a1", channels={"falso": {}}))
+    _assemble(home, agent_cfg("a1", channels={"falso": {"enabled": True}}))
     assert seen[0].port == 1234
 
 
@@ -184,7 +186,7 @@ def test_global_channel_whose_channel_declares_no_global_model_is_loud_error(
         assembly, "_GLOBAL_CHANNELS", (_GlobalChannel("mudo", lambda *a: _FakeChannel()),)
     )
     with pytest.raises(ConfigError, match="mudo"):
-        _assemble(home, agent_cfg("a1", channels={"mudo": {}}))
+        _assemble(home, agent_cfg("a1", channels={"mudo": {"enabled": True}}))
 
 
 def test_global_channel_that_cannot_be_built_does_not_bring_down_harness(
@@ -194,5 +196,35 @@ def test_global_channel_that_cannot_be_built_does_not_bring_down_harness(
         raise ValueError("puerto ocupado")
 
     monkeypatch.setattr(assembly, "_GLOBAL_CHANNELS", (_GlobalChannel("falso", _build),))
-    h = _assemble(home, agent_cfg("a1", channels={"falso": {}}))
+    h = _assemble(home, agent_cfg("a1", channels={"falso": {"enabled": True}}))
     assert h.channels == ()
+
+
+def test_disabled_channel_is_not_wired_and_leaves_a_trace(
+    home: Path,
+    fake_edges: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Un bloque sin ``enabled`` no enciende nada, y el arranque lo dice por agente."""
+
+    def _wire(*a):
+        raise AssertionError("no debía cablearse")
+
+    monkeypatch.setattr(assembly, "_PER_AGENT_CHANNELS", (_PerAgentChannel("falso", _wire),))
+    monkeypatch.setattr(assembly, "_GLOBAL_CHANNELS", (_GlobalChannel("falso", _wire),))
+    with caplog.at_level("INFO"):
+        h = _assemble(
+            home,
+            agent_cfg("a1", channels={"falso": {}, "telegram": {"token": "T"}}),
+            gcfg=_gcfg_with_listener(),
+        )
+    assert h.channels == ()
+    skipped = {
+        getattr(r, "resource", None)
+        for r in caplog.records
+        if getattr(r, "event", "") == "startup.resource"
+        and getattr(r, "status", None) == "skip"
+        and getattr(r, "agent", None) == "a1"
+    }
+    assert {"falso", "telegram"} <= skipped

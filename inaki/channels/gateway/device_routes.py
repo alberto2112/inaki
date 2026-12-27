@@ -68,7 +68,7 @@ def register_device_routes(
     async def announce(
         body: AgentToolsRequest, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        # El mismo filtro que ``/v1/me``: el agente declara el canal y el usuario lo tiene.
+        # El mismo filtro que ``/v1/me``: el agente tiene el canal activo y el usuario lo tiene.
         reachable = {
             agent_id: AgentGrant(frozenset(grant.tools), grant.shared_with_operators)
             for agent_id, grant in body.agents.items()

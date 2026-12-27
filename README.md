@@ -262,7 +262,7 @@ Or set `INAKI_REMOTE` env var to avoid typing the flag every time.
 
 ## Channels
 
-Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/main/<id>/config.yaml` under the `channels:` key.
+Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/main/<id>/config.yaml` under the `channels:` key. A channel is active only when its effective `enabled` is `true` (default `false`): a `channels:` block in `global.yaml` can hold shared defaults without turning anything on.
 
 ### Telegram
 
@@ -270,7 +270,8 @@ Each agent can expose multiple inbound channels simultaneously. Channels are con
 # agents/main/general/config.yaml  (mode 600 — never commit it, the token lives here)
 channels:
   telegram:
-    token: "7xxxxxxx:AAF..."          # Bot token from BotFather
+    enabled: true                     # Off by default. The agent value overrides global.yaml
+    token: "7xxxxxxx:AAF..."          # Bot token from BotFather (required when enabled)
                                       # Who may talk in private is decided by user identity, not by this file:
                                       #   inaki users add alice --operator   # prints a one-time registration token
                                       # then send the token to the bot in a private chat (or open t.me/<bot>?start=<token>).
@@ -288,9 +289,10 @@ default); the provider can be declared once in the global `transcription:` block
 The `gateway` channel serves the client apps (today, the Android app) through its own `/v1` API (REST + SSE): persistent sessions, an inbox for proactive messages, ephemeral chats whose context lives only on the device, media, and device tools (`notify`, `get_location`, `send_sms`, `find_contact`).
 
 ```yaml
-# agents/main/general/config.yaml — its mere presence makes the agent reachable from the app
+# agents/main/general/config.yaml — `enabled` makes the agent reachable from the app
 channels:
-  gateway: {}
+  gateway:
+    enabled: true
 
 # global.yaml — optional; one listener per process (defaults shown)
 listeners:

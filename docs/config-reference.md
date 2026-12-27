@@ -1153,11 +1153,16 @@ El turno del CLI lleva su identidad, la misma que en Telegram y en el gateway: e
 
 Bloque ``channels.gateway`` de un agente.
 
-Su sola presencia hace al agente alcanzable desde las apps cliente (hoy, la de Android): aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente no existe para la app. Declararlo en al menos un agente abre además el listener HTTP global (``listeners.gateway``).
+Con ``enabled: true`` el agente es alcanzable desde las apps cliente (hoy, la de Android): aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Apagado, el agente no existe para la app. Basta un agente encendido para que se abra el listener HTTP global (``listeners.gateway``).
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
+| `enabled` | `bool` | `False` |  |
 | `add_llm_timestamp` | `bool` | `False` |  |
+
+**`enabled`** — Hace al agente alcanzable desde las apps cliente. Apagado por defecto: el bloque puede existir sin encender nada, por ejemplo en ``global.yaml`` como defaults.
+
+Se hereda del global campo a campo: ``true`` en ``global.yaml`` ofrece TODOS los agentes principales en la app, y cada uno puede salirse con ``enabled: false`` en su ``config.yaml``.
 
 **`add_llm_timestamp`** — Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que llega por este canal, para que el modelo razone sobre el tiempo. Apagado por defecto: la app ya muestra la hora y cada mensaje del prompt cuesta tokens.
 
@@ -1169,6 +1174,7 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
+| `enabled` | `bool` | `False` |  |
 | `token` | `str` | `''` | 🔒 |
 | `allowed_chat_ids` | `list[int]` | _(default factory)_ |  |
 | `reactions` | `bool` | `False` |  |
@@ -1176,7 +1182,11 @@ Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validaci
 | `broadcast` | `BroadcastConfig \| None` | `null` |  |
 | `groups` | `TelegramGroupsConfig \| None` | `null` |  |
 
-**`token`** — Token del bot de Telegram (BotFather). Requerido para que el canal levante.
+**`enabled`** — Enciende el bot de Telegram del agente. Apagado por defecto: el bloque puede existir sin encender nada, por ejemplo en ``global.yaml`` como defaults para todos los agentes.
+
+Se hereda del global campo a campo y cada agente lo pisa. Con ``true`` hace falta un ``token``: sin él la carga aborta nombrando al agente. Cada bot necesita su propio token, así que lo normal es encenderlo en el agente y no en el global.
+
+**`token`** — Token del bot de Telegram (BotFather). Obligatorio con ``enabled: true``.
 
 **`allowed_chat_ids`** — IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo chats privados). En un grupo autorizado cualquier usuario puede interactuar: quién habla por privado lo decide el vínculo de identidad (``inaki users``).
 
@@ -1323,7 +1333,7 @@ No es una ventana de pared: el reloj lo arranca el agente al agotar sus ``rate_l
 
 Bloque ``listeners.gateway`` de ``global.yaml``: el servidor HTTP de las apps cliente.
 
-Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los agentes que declaran ``channels.gateway``. El bloque entero es opcional: si algún agente declara el canal y este bloque falta, el listener arranca con estos defaults. El servidor no conoce su propia URL pública: la app guarda la dirección que el usuario escribe a mano (o la que trae el QR del primer arranque por navegador, tomada de la dirección con la que se abrió esa página), así que no hay ``public_url``.
+Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los agentes con ``channels.gateway.enabled: true``. El bloque entero es opcional: si algún agente enciende el canal y este bloque falta, el listener arranca con estos defaults. El servidor no conoce su propia URL pública: la app guarda la dirección que el usuario escribe a mano (o la que trae el QR del primer arranque por navegador, tomada de la dirección con la que se abrió esa página), así que no hay ``public_url``.
 
 Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 

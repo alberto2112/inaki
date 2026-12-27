@@ -178,8 +178,15 @@ falta repetir `base_url` ni `type`.
    ```yaml
    channels:
      telegram:
+       enabled: true
        token: "7xxxxxxx:AAF..."
+     gateway:
+       enabled: true
    ```
+
+   Un canal está activo solo si su `enabled` es `true` (default `false`). Se hereda de
+   `global.yaml` como cualquier campo: ahí se pueden dejar defaults de un canal con
+   `enabled: false` y encenderlo solo en los agentes que lo necesiten.
 
 4. Opcional: `ext/` con extensiones privadas de ese agente.
 5. Reiniciá el daemon: `systemctl restart inaki`.

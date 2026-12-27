@@ -49,7 +49,7 @@ def test_first_time_writes_provider_agent_and_telegram_and_validates(home: Path)
 
     agent = read_agent(home / "agents", "general")
     assert agent["name"] == "Inaki" and agent["system_prompt"] == "Sos Inaki."
-    assert agent["channels"]["telegram"] == {"token": "123:ABC"}
+    assert agent["channels"]["telegram"] == {"enabled": True, "token": "123:ABC"}
     assert oct((home / "config" / "global.yaml").stat().st_mode & 0o777) == "0o600"
 
 
@@ -92,7 +92,7 @@ def test_telegram_only_writes_token(home: Path) -> None:
 
     assert result.exit_code == 0, result.output
     telegram = read_agent(home / "agents", "general")["channels"]["telegram"]
-    assert telegram == {"token": "123:ABC"}
+    assert telegram == {"enabled": True, "token": "123:ABC"}
 
 
 def test_does_not_write_id_lists(home: Path) -> None:

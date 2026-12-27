@@ -41,7 +41,9 @@ def test_builds_only_if_agent_declares_channels_gateway(home, fake_edges) -> Non
     from tests.app.test_assembly_generic_channels import _assemble
 
     without = _assemble(home, agent_cfg("a1"))
-    with_ = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+    with_ = _assemble(
+        home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}})
+    )
 
     assert not [c for c in without.channels if isinstance(c, GatewayChannel)]
     gateways = [c for c in with_.channels if isinstance(c, GatewayChannel)]
@@ -55,7 +57,7 @@ def test_gateway_outbound_registered_only_for_whoever_declares_the_channel(
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_generic_channels import _assemble
 
-    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
 
     outbound = h.agents["a2"].channel_outbound_registry.get("gateway")
     assert isinstance(outbound, GatewayChannelOutbound)
@@ -72,7 +74,7 @@ async def test_outbound_resolves_channel_global_per_link_late(home, fake_edges) 
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_generic_channels import _assemble
 
-    h = _assemble(home, agent_cfg("a2", channels={"gateway": {}}))
+    h = _assemble(home, agent_cfg("a2", channels={"gateway": {"enabled": True}}))
     channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
     outbound = h.agents["a2"].channel_outbound_registry.get("gateway")
 
@@ -99,7 +101,7 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_generic_channels import _assemble
 
-    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
     channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
     names = {"notify", "get_location", "send_sms", "find_contact"}
 
@@ -132,7 +134,9 @@ async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) 
     from tests.app.test_assembly_generic_channels import _assemble
 
     h = _assemble(
-        home, agent_cfg("a2", channels={"gateway": {}}), agent_cfg("a3", channels={"gateway": {}})
+        home,
+        agent_cfg("a2", channels={"gateway": {"enabled": True}}),
+        agent_cfg("a3", channels={"gateway": {"enabled": True}}),
     )
     channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
     seen: list[AgentRef] = []
@@ -158,7 +162,7 @@ def test_instructions_per_session_registered_only_in_whoever_declares_channel(
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_generic_channels import _assemble
 
-    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {}}))
+    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
 
     gateway = next(c for c in h.channels if isinstance(c, GatewayChannel))
     assert h.agents["a2"].run_agent._instructions_by_channel == {"gateway": gateway.instructions}

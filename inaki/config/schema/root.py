@@ -227,6 +227,19 @@ class AgentConfig(_ConfigBaseModel):
         block = self.channels.get(name)
         return block if isinstance(block, model) else None
 
+    def is_channel_active(self, name: str) -> bool:
+        """``True`` solo si ``channels.<nombre>.enabled`` es ``true`` tras el merge.
+
+        Es el ÚNICO criterio de activación: que el bloque exista no enciende nada (puede
+        venir del global solo con defaults). Un canal cuyo modelo no tiene ``enabled``
+        (``cli``) no es activable.
+        """
+        return getattr(self.channels.get(name), "enabled", False) is True
+
+    def active_channel(self, name: str, model: type[_ChannelModel]) -> _ChannelModel | None:
+        """Como ``channel``, pero ``None`` también si el canal está apagado."""
+        return self.channel(name, model) if self.is_channel_active(name) else None
+
 
 class GlobalConfig(_ConfigBaseModel):
     """Config del sistema (``config/global.yaml``) — sin agentes.

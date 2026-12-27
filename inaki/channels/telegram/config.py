@@ -234,8 +234,16 @@ class TelegramChannelConfig(_ConfigBaseModel):
     un campo que no está acá es un typo y se rechaza como en el resto del schema.
     """
 
+    enabled: bool = False
+    """Enciende el bot de Telegram del agente. Apagado por defecto: el bloque puede existir
+    sin encender nada, por ejemplo en ``global.yaml`` como defaults para todos los agentes.
+
+    Se hereda del global campo a campo y cada agente lo pisa. Con ``true`` hace falta un
+    ``token``: sin él la carga aborta nombrando al agente. Cada bot necesita su propio
+    token, así que lo normal es encenderlo en el agente y no en el global."""
+
     token: str = Field(default="", json_schema_extra={"secret": True})
-    """Token del bot de Telegram (BotFather). Requerido para que el canal levante."""
+    """Token del bot de Telegram (BotFather). Obligatorio con ``enabled: true``."""
 
     allowed_chat_ids: list[int] = Field(default_factory=list)
     """IDs de grupos autorizados. Lista vacía = el bot NO responde en grupos (solo
@@ -269,6 +277,11 @@ class TelegramChannelConfig(_ConfigBaseModel):
 def telegram_config(cfg: AgentConfig) -> TelegramChannelConfig | None:
     """Bloque ``channels.telegram`` tipado del agente, o ``None`` si no lo declara."""
     return cfg.channel("telegram", TelegramChannelConfig)
+
+
+def active_telegram_config(cfg: AgentConfig) -> TelegramChannelConfig | None:
+    """Como ``telegram_config``, pero ``None`` también si el canal está apagado."""
+    return cfg.active_channel("telegram", TelegramChannelConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +334,31 @@ def warn_stray_broadcast(agent_id: str, merged: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
+def validate_agents(agents: dict[str, AgentConfig]) -> None:
+    """Validaciones del canal sobre los agentes regulares, ya mergeados."""
+    validate_token_present(agents)
+    validate_uniqueness(agents)
+
+
+def validate_token_present(agents: dict[str, AgentConfig]) -> None:
+    """Rechaza un Telegram encendido sin token: el operador pidió un bot que no puede nacer.
+
+    Corre sobre los agentes regulares y no en el modelo: un sub-agente hereda el bloque del
+    global y no levanta canales, así que no necesita token.
+    """
+    missing = sorted(
+        agent_id
+        for agent_id, cfg in agents.items()
+        if (tg_cfg := active_telegram_config(cfg)) is not None and not tg_cfg.token.strip()
+    )
+    if missing:
+        raise ConfigError(
+            f"Falta channels.telegram.token en agentes [{', '.join(missing)}]: tienen "
+            "'channels.telegram.enabled: true' (propio o heredado de global.yaml). Escribí el "
+            "token en agents/main/<id>/config.yaml o apagalo ahí con 'enabled: false'."
+        )
+
+
 def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
     """
     Rechaza configs donde varios agentes comparten la misma identidad de canal,
@@ -341,7 +379,7 @@ def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
     telegram_tokens: dict[str, list[str]] = {}
 
     for agent_id, cfg in agents.items():
-        tg_cfg = telegram_config(cfg)
+        tg_cfg = active_telegram_config(cfg)
         if tg_cfg is not None and tg_cfg.token:
             telegram_tokens.setdefault(tg_cfg.token, []).append(agent_id)
 
@@ -350,6 +388,8 @@ def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
         broadcast_ports: dict[int, list[str]] = {}
         for channel_name, channel_cfg in cfg.channels.items():
             bc = getattr(channel_cfg, "broadcast", None)
+            if not cfg.is_channel_active(channel_name):
+                continue
             if bc is None or bc.enabled is False or bc.server is None:
                 continue
             broadcast_ports.setdefault(bc.server.port, []).append(channel_name)
@@ -371,8 +411,8 @@ def validate_uniqueness(agents: dict[str, AgentConfig]) -> None:
         agent_lists = "; ".join(f"agentes [{', '.join(ids)}]" for ids in duplicated_tokens.values())
         raise ConfigError(
             f"Token de Telegram duplicado entre {agent_lists}. "
-            "Un token solo admite un polling activo: dejá 'channels.telegram' únicamente "
-            "en el agente que actúa como entry point; los subagentes reciben mensajes "
+            "Un token solo admite un polling activo: dejá 'channels.telegram.enabled: true' "
+            "únicamente en el agente que actúa como entry point; los subagentes reciben mensajes "
             "vía la tool 'delegate'."
         )
 
@@ -388,5 +428,5 @@ def register() -> None:
         "telegram",
         TelegramChannelConfig,
         validate_raw=warn_stray_broadcast,
-        validate_agents=validate_uniqueness,
+        validate_agents=validate_agents,
     )

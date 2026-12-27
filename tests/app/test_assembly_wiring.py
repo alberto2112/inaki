@@ -295,7 +295,7 @@ def test_without_token_no_outbound_nor_telegram_tools() -> None:
 
 
 def test_with_token_has_outbound_and_three_tools_resolve_bot_late() -> None:
-    b = draft(agent_cfg("a", channels={"telegram": {"token": "T"}}))
+    b = draft(agent_cfg("a", channels={"telegram": {"enabled": True, "token": "T"}}))
     registries = _Registries()
 
     _wire_telegram_tools(b, global_cfg(), _harness(telegram_file_repo=MagicMock()), registries)
@@ -339,7 +339,7 @@ def test_send_file_registered_for_gateway_agent() -> None:
 
 
 def test_send_file_registered_for_telegram_agent_keeping_send_to_telegram() -> None:
-    b = draft(agent_cfg("a", channels={"telegram": {"token": "T"}}))
+    b = draft(agent_cfg("a", channels={"telegram": {"enabled": True, "token": "T"}}))
     _wire_telegram_tools(b, global_cfg(), _harness(telegram_file_repo=MagicMock()), _Registries())
 
     _wire_send_file(b, global_cfg())

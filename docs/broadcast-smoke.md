@@ -34,6 +34,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    ```yaml
    channels:
      telegram:
+       enabled: true
        allowed_chat_ids: []          # will be filled after Scenario D
        groups:
          behavior: mention
@@ -49,6 +50,7 @@ after any change in `inaki/channels/telegram/broadcast/` or the Telegram handler
    ```yaml
    channels:
      telegram:
+       enabled: true
        allowed_chat_ids: []
        groups:
          behavior: mention

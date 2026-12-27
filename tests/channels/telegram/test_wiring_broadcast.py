@@ -47,7 +47,7 @@ def _agent_config(telegram: dict) -> AgentConfig:
         embedding=EmbeddingConfig(),
         memories=MemoriesConfig(),
         chat_history=ChatHistoryConfig(),
-        channels={"telegram": telegram},
+        channels={"telegram": {"enabled": True, **telegram}},
     )
 
 

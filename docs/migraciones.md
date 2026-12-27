@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`canales-enabled`](#canales-enabled) | **Apaga Telegram y la app hasta editar la config**: agregar `enabled: true` en `channels.telegram` y `channels.gateway` de cada agente que los use. Con el daemon parado y DESPUÉS de actualizar: la versión anterior rechaza la clave |
 | [`web-search-como-extension`](#web-search-como-extension) | **El agente pierde `web_search` si su carpeta no está en `app.ext_dirs`**: actualizar `ext/public` (repo `inaki-ext`) en cada máquina y comprobar con `inaki tool --list` (o el log de arranque) que la extensión `web_search` carga. La api_key ya guardada sigue valiendo: el namespace `web_search` de `tool_config.yaml` no cambió |
 | [`device-tools-por-agente`](#device-tools-por-agente) | **Actualizar la app Android**: una app vieja recibe `410` al anunciar sus tools de dispositivo y los agentes dejan de verlas. La nueva otorga cada tool a un agente; todo arranca apagado |
 | [`data-dir`](#data-dir) | **Puede impedir el arranque**: si `background_tasks.db`, `faces.db` o `telegram_files.db` estaban junto al historial del primer agente y no en `data/`, el arranque sale con exit 78 nombrando las dos rutas: moverlas (con `-wal`/`-shm`) con el daemon parado. Los `db_filename` escritos se reescriben solos y siguen apuntando a los mismos ficheros |
@@ -168,7 +169,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `canales-enabled`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -191,6 +192,35 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `canales-enabled`
+
+**El caso (2026-12-27).** Configurar un canal y activarlo eran lo mismo, y cada canal lo
+resolvía a su manera: Telegram arrancaba si había `token`, y el gateway con que existiera
+`channels.gateway`, aunque estuviera vacío. Un default como `add_llm_timestamp` escrito en
+el `channels.gateway` de `global.yaml` ofrecía TODOS los agentes en la app, y un Telegram
+sin token se salteaba con una línea INFO.
+
+**Cambio.** Nació `enabled` (default `false`) en `channels.telegram` y `channels.gateway`,
+heredado del global campo a campo. Un canal pasó a estar activo solo con `enabled: true`
+tras el merge, y ese criterio quedó en un solo lugar: `AgentConfig.is_channel_active`.
+
+- Telegram encendido sin token aborta la carga nombrando los agentes. Solo se exige a los
+  agentes principales: un sub-agente hereda el bloque pero no levanta canales.
+- El listener del gateway se abre si al menos un agente lo tiene activo. `listeners.gateway`
+  no tiene interruptor propio: dos interruptores traerían de vuelta la ambigüedad.
+- Un canal configurado y apagado deja un `startup.resource` con `status=skip` por agente.
+- `channels.cli` no cambió: dice quién habla por la consola, no arranca nada.
+- `inaki init` y el primer arranque por navegador escriben `enabled: true`.
+
+**Acción del operador** (no hubo migración automática): parar el daemon, actualizar, agregar
+`enabled: true` a cada canal en uso y arrancar. Antes de actualizar no sirve: la versión
+anterior rechaza la clave desconocida.
+
+**Invariante**: que exista un bloque de config **NUNCA** enciende un canal. Quien necesite
+saber si está activo pregunta a `is_channel_active`, no mira `channels` ni el token.
 
 ---
 

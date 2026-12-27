@@ -68,7 +68,7 @@ from inaki.app.reloader import DaemonReloader
 from inaki.app.runtime import AgentRuntime, HarnessRuntime
 from inaki.app.settings import build_one_shot_settings, build_run_agent_settings
 from inaki.channels.telegram.bot import TelegramBot
-from inaki.channels.telegram.config import telegram_config
+from inaki.channels.telegram.config import active_telegram_config
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.wiring import (
@@ -415,13 +415,14 @@ def assemble(
         _wire_broadcast(draft)
         _wire_photos(draft, global_config, harness)
         for channel_name in _PER_AGENT_CHANNELS:
-            if channel_name.name in draft.cfg.channels:
+            if draft.cfg.is_channel_active(channel_name.name):
                 channel_name.wire(draft, global_config, harness, registries)
         _wire_send_file(draft, global_config)
     _wire_memory_sub_agents(global_config, registry, drafts)
     relabel_link = _wire_identity(registry, drafts, harness, global_config)
 
     # 4. Canales
+    _log_disabled_channels(registry)
     channels = _build_channels(registry, drafts, registries, reloader, harness.identity.identify)
 
     # 5. Ensamblar
@@ -736,9 +737,7 @@ def _build_harness(
             )
 
     telegram_file_repo: IFileRecordRepo | None = None
-    if any(
-        (tg := telegram_config(cfg)) is not None and tg.token for cfg in registry.list_regular()
-    ):
+    if any(active_telegram_config(cfg) is not None for cfg in registry.list_regular()):
         telegram_file_repo = build_telegram_file_repo(data_db_path(global_cfg, TELEGRAM_FILES_DB))
 
     late_relabeler = _LateRelabeler()
@@ -914,8 +913,8 @@ def _wire_photos(b: _Draft, global_cfg: GlobalConfig, harness: _Harness) -> None
 @dataclass(frozen=True)
 class _PerAgentChannel:
     """Cableado de la pasada 3 de un canal que vive POR AGENTE: registra su outbound
-    y sus tools en el borrador. Corre solo para los agentes que declaran el canal en
-    ``channels``; la firma es la de ``_wire_telegram_tools``."""
+    y sus tools en el borrador. Corre solo para los agentes con el canal activo
+    (``AgentConfig.is_channel_active``); la firma es la de ``_wire_telegram_tools``."""
 
     name: str
     wire: Callable[["_Draft", GlobalConfig, "_Harness", _Registries], None]
@@ -925,7 +924,7 @@ class _PerAgentChannel:
 class _GlobalChannel:
     """Constructor de un canal GLOBAL (un listener por proceso, config en
     ``listeners.<nombre>``). ``construir(listener, agentes, identity_gate, reloader, avatars)`` recibe
-    el bloque del listener, SOLO los agentes regulares que declaran el canal, la
+    el bloque del listener, SOLO los agentes regulares con el canal activo, la
     compuerta de identidad, el ``DaemonReloader`` del proceso y el port de avatares; devuelve el ``IChannel`` que el daemon arranca."""
 
     name: str
@@ -937,10 +936,9 @@ class _GlobalChannel:
 def _wire_telegram_tools(
     b: _Draft, global_cfg: GlobalConfig, harness: _Harness, registries: _Registries
 ) -> None:
-    """El egress del canal y las tools que dependen del bot, para agentes con token.
+    """El egress del canal y las tools que dependen del bot, para agentes con el canal activo.
     El bot se resuelve por enlace tardío: existe recién en la pasada 4."""
-    tg_cfg = telegram_config(b.cfg)
-    if tg_cfg is None or not tg_cfg.token:
+    if active_telegram_config(b.cfg) is None:
         return
     agent_id = b.cfg.id
 
@@ -1138,6 +1136,21 @@ def _wire_identity(
 # ---------------------------------------------------------------------------
 
 
+def _log_disabled_channels(registry: AgentRegistry) -> None:
+    """Deja rastro de cada canal configurado (o heredado) que un agente tiene apagado: un bot
+    mudo por un ``enabled`` que falta tiene que verse en el log de arranque."""
+    for cfg in registry.list_regular():
+        for name, block in cfg.channels.items():
+            if hasattr(block, "enabled") and not cfg.is_channel_active(name):
+                startup_event(
+                    logger,
+                    name,
+                    status="skip",
+                    agent=cfg.id,
+                    reason=f"channels.{name}.enabled no es true",
+                )
+
+
 def _build_channels(
     registry: AgentRegistry,
     drafts: dict[str, _Draft],
@@ -1145,22 +1158,12 @@ def _build_channels(
     reloader: DaemonReloader,
     identity_gate: IIdentityGate,
 ) -> list[IChannel]:
-    """Un ``IChannel`` por agente regular con token. Un bot que no se puede
+    """Un ``IChannel`` por agente regular con Telegram activo. Un bot que no se puede
     construir se reporta como ``startup.resource`` con ``status=error`` y no
     tumba al daemon."""
     channels: list[IChannel] = []
     for agent_cfg in registry.list_regular():
-        tg_cfg = telegram_config(agent_cfg)
-        if tg_cfg is None:
-            continue
-        if not tg_cfg.token:
-            startup_event(
-                logger,
-                "telegram_bot",
-                status="skip",
-                agent=agent_cfg.id,
-                reason="channels.telegram.token no configurado",
-            )
+        if active_telegram_config(agent_cfg) is None:
             continue
         b = drafts.get(agent_cfg.id)
         if b is None:
@@ -1191,28 +1194,28 @@ def _build_global_channels(
     avatars: IAgentAvatars,
 ) -> list[IChannel]:
     """Un ``IChannel`` por canal global, construido UNA vez por proceso. Un canal
-    que ningún agente declara no se construye; uno que no se puede construir se
+    que ningún agente tiene activo no se construye; uno que no se puede construir se
     reporta como ``startup.resource`` con ``status=error`` y no tumba al daemon."""
     channels: list[IChannel] = []
     for channel_name in _GLOBAL_CHANNELS:
         agents = {
             cfg.id: registries.agents[cfg.id]
             for cfg in registry.list_regular()
-            if channel_name.name in cfg.channels and cfg.id in registries.agents
+            if cfg.is_channel_active(channel_name.name) and cfg.id in registries.agents
         }
         if not agents:
             startup_event(
                 logger,
                 channel_name.name,
                 status="skip",
-                reason=f"ningún agente declara channels.{channel_name.name}",
+                reason=f"ningún agente tiene channels.{channel_name.name}.enabled: true",
             )
             continue
         registered = registered_channel(channel_name.name)
         if registered is None or registered.global_model is None:
             raise ConfigError(
                 f"Canal global '{channel_name.name}': no registró un modelo_global. "
-                f"Los agentes {sorted(agents)} lo declaran pero no habría dónde leer "
+                f"Los agentes {sorted(agents)} lo tienen activo pero no habría dónde leer "
                 f"su listener (listeners.{channel_name.name})."
             )
         try:

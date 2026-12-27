@@ -127,7 +127,9 @@ async def test_failure_retry_logs_error_and_does_not_abort(
 
 def test_bots_receive_gate_harness(home: Path, fake_edges: AsyncMock) -> None:
     """La pasada de canales inyecta ``identity.identify`` en los ports de cada bot (IG-8)."""
-    harness = _assemble(home, agent_cfg("dev", channels={"telegram": {"token": "T"}}))
+    harness = _assemble(
+        home, agent_cfg("dev", channels={"telegram": {"enabled": True, "token": "T"}})
+    )
 
     bot: Any = harness.telegram_bots["dev"]
     assert bot._ports.identity_gate is harness.identity.identify

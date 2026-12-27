@@ -2,9 +2,9 @@
 
 El módulo ``inaki.config`` NO conoce este canal: el composition root lo registra con
 ``register()`` y el loader, la introspección y ``config-reference.md`` lo descubren por
-el registro. Declarar ``channels.gateway`` en un agente lo hace alcanzable desde la app Y
-abre el listener (no hay ``enabled``): quien configura el bloque quiere usar el agente
-desde una app cliente.
+el registro. ``channels.gateway.enabled: true`` en un agente lo hace alcanzable desde la
+app Y abre el listener. ``listeners.gateway`` no tiene interruptor propio: configura el
+servidor, no decide si arranca.
 """
 
 from __future__ import annotations
@@ -23,11 +23,19 @@ class GatewayAgentConfig(_ConfigBaseModel):
     """
     Bloque ``channels.gateway`` de un agente.
 
-    Su sola presencia hace al agente alcanzable desde las apps cliente (hoy, la de Android): aparece en
-    ``GET /v1/me`` de los usuarios que lo tienen permitido. Sin este bloque el agente
-    no existe para la app. Declararlo en al menos un agente abre además el listener
+    Con ``enabled: true`` el agente es alcanzable desde las apps cliente (hoy, la de
+    Android): aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Apagado,
+    el agente no existe para la app. Basta un agente encendido para que se abra el listener
     HTTP global (``listeners.gateway``).
     """
+
+    enabled: bool = False
+    """Hace al agente alcanzable desde las apps cliente. Apagado por defecto: el bloque
+    puede existir sin encender nada, por ejemplo en ``global.yaml`` como defaults.
+
+    Se hereda del global campo a campo: ``true`` en ``global.yaml`` ofrece TODOS los agentes
+    principales en la app, y cada uno puede salirse con ``enabled: false`` en su
+    ``config.yaml``."""
 
     add_llm_timestamp: bool = False
     """Si ``True``, el prompt antepone la fecha y hora a cada mensaje del usuario que
@@ -40,8 +48,8 @@ class GatewayListenerConfig(_ConfigBaseModel):
     Bloque ``listeners.gateway`` de ``global.yaml``: el servidor HTTP de las apps cliente.
 
     Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los
-    agentes que declaran ``channels.gateway``. El bloque entero es opcional: si algún
-    agente declara el canal y este bloque falta, el listener arranca con estos
+    agentes con ``channels.gateway.enabled: true``. El bloque entero es opcional: si algún
+    agente enciende el canal y este bloque falta, el listener arranca con estos
     defaults. El servidor no conoce su propia URL pública: la app guarda la dirección
     que el usuario escribe a mano (o la que trae el QR del primer arranque por navegador,
     tomada de la dirección con la que se abrió esa página), así que no hay ``public_url``.

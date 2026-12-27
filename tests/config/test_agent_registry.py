@@ -79,7 +79,7 @@ def _write_agent_with_channels(
 def test_registry_rejects_duplicate_telegram_token(tmp_path: Path) -> None:
     """Dos agentes con el mismo token Telegram levantarían pollings en conflicto."""
     agents_dir = tmp_path / "agents"
-    block = '  telegram:\n    token: "SAME-TOKEN"\n'
+    block = '  telegram:\n    enabled: true\n    token: "SAME-TOKEN"\n'
     _write_agent_with_channels(agents_dir, "principal", block)
     _write_agent_with_channels(agents_dir, "secundario", block)
 
@@ -95,7 +95,9 @@ def test_registry_rejects_duplicate_telegram_token(tmp_path: Path) -> None:
 def test_registry_allows_single_agent_with_telegram(tmp_path: Path) -> None:
     """Happy path: solo el agente principal declara channels.telegram."""
     agents_dir = tmp_path / "agents"
-    _write_agent_with_channels(agents_dir, "principal", '  telegram:\n    token: "UNIQUE-TOKEN"\n')
+    _write_agent_with_channels(
+        agents_dir, "principal", '  telegram:\n    enabled: true\n    token: "UNIQUE-TOKEN"\n'
+    )
     _write_agent(agents_dir, "subagente")  # sin channels
 
     registry = AgentRegistry(agents_dir, _GLOBAL_RAW)
@@ -147,10 +149,15 @@ def test_get_sub_agent_raw_unknown_id_returns_none(tmp_path: Path) -> None:
 def test_sub_agents_excluded_from_agents_with_channel(tmp_path: Path) -> None:
     """Sub-agentes con channels declarados no aparecen en agents_with_channel."""
     agents_dir = tmp_path / "agents"
-    _write_agent_with_channels(agents_dir, "principal", '  telegram:\n    token: "TOKEN-MAIN"\n')
+    _write_agent_with_channels(
+        agents_dir, "principal", '  telegram:\n    enabled: true\n    token: "TOKEN-MAIN"\n'
+    )
     # Sub-agente con channels: debe ser ignorado para canales
     _write_agent_with_channels(
-        agents_dir, "worker", '  telegram:\n    token: "TOKEN-WORKER"\n', sub=True
+        agents_dir,
+        "worker",
+        '  telegram:\n    enabled: true\n    token: "TOKEN-WORKER"\n',
+        sub=True,
     )
 
     registry = AgentRegistry(agents_dir, _GLOBAL_RAW)
@@ -164,7 +171,10 @@ def test_sub_agents_dont_trigger_channel_uniqueness_validation(tmp_path: Path) -
     agents_dir = tmp_path / "agents"
     for sub_id in ("worker_a", "worker_b"):
         _write_agent_with_channels(
-            agents_dir, sub_id, '  telegram:\n    token: "SAME-TOKEN"\n', sub=True
+            agents_dir,
+            sub_id,
+            '  telegram:\n    enabled: true\n    token: "SAME-TOKEN"\n',
+            sub=True,
         )
 
     # No debe lanzar — la validación de unicidad solo aplica a agentes regulares

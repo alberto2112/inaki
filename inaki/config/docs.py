@@ -271,7 +271,9 @@ def generate_config_reference() -> str:
     # indexado por nombre de canal, así que la recursión por anotaciones no puede
     # descubrirlos. Sin esto, los 26 campos de Telegram/Broadcast quedaban fuera
     # de una referencia que se anuncia como exhaustiva.
-    lines.append("## Channels — `agents/main/<id>/config.yaml` → `channels.<nombre>`")
+    lines.append(
+        "## Channels — `agents/main/<id>/config.yaml` (o defaults en `config/global.yaml`) → `channels.<nombre>`"
+    )
     lines.append("")
     for name, registered in registered_channels().items():
         lines.append(f"### `channels.{name}`")

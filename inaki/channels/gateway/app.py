@@ -117,7 +117,7 @@ def _avatar_versions(avatars: IAgentAvatars | None, agent_ids: list[str]) -> dic
 async def _agents_json(
     user: ResolvedUser, agents: Mapping[str, ReachableAgent], avatars: IAgentAvatars | None
 ) -> list[dict[str, str | None]]:
-    """Agentes que declaran el canal Y el usuario tiene permitidos, ordenados por id.
+    """Agentes con el canal activo Y el usuario tiene permitidos, ordenados por id.
 
     Leer la versión del avatar es E/S síncrona de un fichero pequeño por agente: va a un
     hilo para no frenar el loop.
@@ -161,7 +161,7 @@ def create_app(
     reloader: Reloader | None = None,
     avatars: IAgentAvatars | None = None,
 ) -> FastAPI:
-    """Construye la app ``/v1``. ``agentes`` son SOLO los que declaran ``channels.gateway``."""
+    """Construye la app ``/v1``. ``agentes`` son SOLO los que tienen activo ``channels.gateway``."""
     if not agents:
         raise ValueError("El canal gateway necesita al menos un agente que declare el canal.")
 
@@ -192,7 +192,7 @@ def create_app(
     global_failures = IpLimiter(pair_failures_global, window=3600.0)
     # ``redeem`` exige un ``agent_id``, y solo lo usa para elegir qué agente entrega el
     # aviso "nueva puerta vinculada" a las otras puertas del usuario. Cualquiera de los
-    # que declaran el canal sirve: tomamos el primero por orden para que sea determinista.
+    # con el canal activo sirve: tomamos el primero por orden para que sea determinista.
     warning_agent = sorted(agents)[0]
 
     @app.middleware("http")

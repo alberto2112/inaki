@@ -387,7 +387,8 @@ AgentConfig ──────────────────► AgentRunti
     ├── EmbeddingConfig ─────────► IEmbeddingProvider
     ├── MemoriesConfig ──────────► IMemoryRepository
     ├── ChatHistoryConfig ───────► IHistoryStore
-    └── channels: dict           Tools: IToolExecutor
+    └── channels: dict ─────────► IChannel, only if `enabled` (is_channel_active)
+                                 Tools: IToolExecutor
                                  Skills: ISkillRepository
 
 AgentRuntime

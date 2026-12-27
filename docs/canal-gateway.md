@@ -1,9 +1,7 @@
 # Canal gateway
 
 Referencia del canal `gateway`: la API `/v1` (REST + SSE) que sirve a las apps cliente
-(hoy, la app Android; mañana, una web o una iOS). Se llamó `android` hasta 2026-12: el
-renombre y su migración están en la nota `canal-gateway` de
-[`migraciones.md`](migraciones.md). Una
+(hoy, la app Android; mañana, una web o una iOS). Una
 sesión de la app = un contexto; hay sesiones persistentes, una Bandeja para lo proactivo y
 chats efímeros cuyo contexto solo vive en el dispositivo. La app vive en otro repo: acá
 está lo que el servidor garantiza.
@@ -16,7 +14,7 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
 | Tema | Decisión |
 |---|---|
 | Tier | **Listener global** (`listeners.gateway`, un puerto por proceso) + **config por agente** (`channels.gateway`) |
-| Quién abre el puerto | Cualquier agente que declare `channels.gateway`. No hay `enabled`: sin `listeners.gateway` rigen los defaults del modelo |
+| Quién abre el puerto | Basta un agente con `channels.gateway.enabled: true` (default `false`, heredable del global). `listeners.gateway` no tiene interruptor: configura el servidor, y si falta rigen los defaults del modelo |
 | Exposición | Listener propio en `127.0.0.1:6510` detrás de Cloudflare Tunnel. NUNCA monta `/admin` |
 | Identidad | Se empareja canjeando un token de registro de identidad; el canal no importa `inaki.identity` (usa `IIdentityGate`) |
 | Servidores | La app los guarda a mano. El servidor no conoce su URL pública; no hay `public_url` |
@@ -26,11 +24,12 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
 
 - **Global**: el listener HTTP, el hub SSE, `gateway.db` y el gestor de turnos se construyen
   UNA vez (`_GLOBAL_CHANNELS` en `inaki/app/assembly.py`, pasada 5), con los agentes que
-  declaran el canal. Su config está en `GlobalConfig.listeners.gateway`.
-- **Por agente**: `channels.gateway` (`add_llm_timestamp`). Su sola presencia
+  tienen el canal activo. Su config está en `GlobalConfig.listeners.gateway`.
+- **Por agente**: `channels.gateway` (`enabled`, `add_llm_timestamp`). `enabled: true`
   hace al agente alcanzable desde la app (aparece en `GET /v1/me` de los usuarios que lo
   tienen permitido). El outbound de cada agente se registra en la pasada 3.
-- Un agente sin el bloque no existe para la app; un usuario solo ve los agentes que
+- `enabled: true` en `global.yaml` ofrece todos los agentes principales; cada uno se sale con
+  `enabled: false`. Un agente con el canal apagado no existe para la app; un usuario solo ve los agentes que
   `ResolvedUser.permite`.
 
 ## Seguridad
@@ -460,8 +459,8 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
 `send_sms` y `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
-de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente que
-declara `channels.gateway`, cada instancia con el id y el nombre de SU agente, y resuelven la
+de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente con
+`channels.gateway` activo, cada instancia con el id y el nombre de SU agente, y resuelven la
 `DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
 agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
 de dispositivo que ningún teléfono conectado del usuario otorgó a ese agente (ni comparte otro

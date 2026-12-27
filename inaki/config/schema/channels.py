@@ -12,11 +12,14 @@ from inaki.config.schema._base import _ConfigBaseModel
 class ChannelsGlobalConfig(_ConfigBaseModel):
     """Flags transversales de presentación al usuario en cualquier canal.
 
-    Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay
-    override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…)
-    es una estructura distinta y mantiene su rol. Si el usuario pone estos
-    flags en ``agents/main/<id>/config.yaml`` por error, el merge los filtra en
-    ``load_agent_config`` para no contaminar el dict de adapters.
+    El bloque ``channels:`` de ``global.yaml`` lleva dos cosas distintas:
+
+    - **Estos flags**, que valen SOLO en el global. Escritos en
+      ``agents/main/<id>/config.yaml`` se ignoran.
+    - **Defaults de cada canal** (``channels.telegram``, ``channels.gateway``…), que todos
+      los agentes heredan campo a campo y pueden pisar. Un canal está activo en un agente
+      solo si su ``enabled`` termina en ``true`` tras ese merge: dejar acá un bloque con
+      ``enabled: false`` comparte los demás campos sin encender nada.
     """
 
     thinking_indicator: bool = False

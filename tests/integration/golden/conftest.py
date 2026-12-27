@@ -125,6 +125,7 @@ def config_files(home: Path) -> tuple[Path, Path]:
             system_prompt: "Sos un asistente de prueba. Respondé en español. Hablás con {{{{CHANNEL.SENDER}}}}."
             channels:
               telegram:
+                enabled: true
                 token: "{TELEGRAM_TOKEN}"
             """
         ),

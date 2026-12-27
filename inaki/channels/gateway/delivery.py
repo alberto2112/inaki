@@ -93,7 +93,7 @@ class ProactiveDelivery:
         misma, no un rastro, y nadie más pudo persistirla.
 
         Raises:
-            ValueError: ``chat_id`` malformado, agente que no declara el canal, usuario
+            ValueError: ``chat_id`` malformado, agente sin el canal activo, usuario
                 inexistente (sin dispositivo) o sin permiso sobre el agente.
         """
         user_id, session_id, session, deleted = await self._destination(agent_id, history, chat_id)
@@ -239,7 +239,9 @@ class ProactiveDelivery:
                 (sin dispositivo) o sin permiso sobre el agente.
         """
         if agent_id not in self._agents:
-            raise ValueError(f"El agente '{agent_id}' no declara channels.gateway.")
+            raise ValueError(
+                f"El agente '{agent_id}' no tiene activo channels.gateway (enabled: true)."
+            )
         user_id, session_id, deleted = await self._split(agent_id, history, chat_id)
         user = await self._find_user(user_id)
         if user is None:

@@ -4,7 +4,7 @@ Un canal conoce ``inaki.config`` por contrato (registra su sección), así que
 este fichero no necesita excepción: es la factory del canal. El composition
 root lo llama con lo que el bot consume de otros módulos (``BotSources``) y
 recibe piezas armadas; nunca sabe cómo se decide el rol del broadcast ni qué
-tools registra un agente con token.
+tools registra un agente con el canal activo.
 """
 
 from __future__ import annotations
@@ -20,7 +20,11 @@ from inaki.channels.telegram.broadcast.buffer import BroadcastBuffer
 from inaki.channels.telegram.broadcast.egress import BroadcastEgress
 from inaki.channels.telegram.broadcast.tcp import TcpBroadcastAdapter
 from inaki.channels.telegram.channel import TelegramChannel
-from inaki.channels.telegram.config import TelegramChannelConfig, telegram_config
+from inaki.channels.telegram.config import (
+    TelegramChannelConfig,
+    active_telegram_config,
+    telegram_config,
+)
 from inaki.channels.telegram.files.downloader import TelegramFileDownloader
 from inaki.channels.telegram.files.ports import IFileDownloader, IFileRecordRepo
 from inaki.channels.telegram.files.repo import SqliteTelegramFileRepo
@@ -185,14 +189,14 @@ class TelegramAgentResources:
 
 
 def build_broadcast(agent_cfg: AgentConfig) -> TelegramAgentResources | None:
-    """``None`` si el agente no tiene canal telegram. Cada recurso deja un
+    """``None`` si el agente no tiene el canal telegram activo. Cada recurso deja un
     ``startup_event`` (nota ``broadcast-arranque-observable``): lo que la config
     declara y no se levanta tiene que verse en el log.
 
     Rol del broadcast por bloque nombrado: ``server`` (escucha en "0.0.0.0") XOR
     ``client`` (conecta a ``client.host:port``); la topología ya viene validada.
     """
-    tg_cfg = telegram_config(agent_cfg)
+    tg_cfg = active_telegram_config(agent_cfg)
     if tg_cfg is None:
         return None
     flags = build_telegram_channel_settings(tg_cfg).emit
@@ -332,7 +336,7 @@ def build_channel(
     *,
     reloader: object | None,
 ) -> tuple[TelegramBot, TelegramChannel]:
-    """Bot + canal (``IChannel``) de un agente con token. Lanza ``ValueError`` si
+    """Bot + canal (``IChannel``) de un agente con Telegram activo. Lanza ``ValueError`` si
     el bot no se puede construir; el composition root decide si degradar."""
     bot = TelegramBot(
         build_telegram_bot_settings(cfg),

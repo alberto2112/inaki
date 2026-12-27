@@ -983,8 +983,9 @@ class AgentRegistry:
         return self._agent_dirs.get(agent_id)
 
     def agents_with_channel(self, channel_type: str) -> list[AgentConfig]:
+        """Los agentes regulares con el canal ACTIVO (``channels.<canal>.enabled``)."""
         return [
             a
             for id, a in self._agents.items()
-            if id not in self._sub_agent_ids and channel_type in a.channels
+            if id not in self._sub_agent_ids and a.is_channel_active(channel_type)
         ]

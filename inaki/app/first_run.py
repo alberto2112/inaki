@@ -415,8 +415,8 @@ class FirstRunService:
                 agent_name,
                 description="Asistente personal",
                 system_prompt=f"Eres {agent_name}, un asistente personal. {tone_line}",
-                # Declarar el canal lo hace alcanzable desde la app y abre el listener.
-                template_extra={"channels": {"gateway": {}}},
+                # Encender el canal lo hace alcanzable desde la app y abre el listener.
+                template_extra={"channels": {"gateway": {"enabled": True}}},
             )
             UpdateGlobalLayerUseCase(repo).execute(
                 {

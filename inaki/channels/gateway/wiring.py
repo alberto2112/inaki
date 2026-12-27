@@ -28,7 +28,7 @@ def build_gateway_channel(
     reloader: Reloader | None = None,
     avatars: IAgentAvatars | None = None,
 ) -> IChannel:
-    """Un ``GatewayChannel`` por proceso, con SOLO los agentes que declaran el canal.
+    """Un ``GatewayChannel`` por proceso, con SOLO los agentes con el canal activo.
 
     ``reloader`` es el ``DaemonReloader`` del proceso: sin él, ``/reload`` lo dice.
     ``avatars`` es el port del avatar de los agentes: sin él no se montan las rutas de avatar.

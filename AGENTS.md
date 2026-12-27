@@ -86,7 +86,9 @@ the wiring to the composition root.
 1. **Thin channel** — a capability is implemented ONCE (use case in its module) and exposed via
    an LLM tool plus the single admin tool endpoint (`POST /admin/tool/invoke`, client `inaki tool`).
    A channel only translates its native I/O into a turn. Never re-implement a capability per
-   channel. `docs/arquitectura.md` has the step-by-step "how to add a channel".
+   channel. `docs/arquitectura.md` has the step-by-step "how to add a channel". A channel is
+   active only when `channels.<name>.enabled` is `true` after the merge
+   (`AgentConfig.is_channel_active`); the mere presence of its block never activates it.
 2. **Resource tiers** — harness-global singletons (`knowledge`, `scheduler`, `faces`) live in
    `GlobalConfig` and the `HarnessRuntime`; per-agent resources (`memory`, `history`,
    `channels`, `llm`, `embedding`) live in `AgentConfig` and each `AgentRuntime`. Never a third

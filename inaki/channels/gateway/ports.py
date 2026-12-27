@@ -90,7 +90,7 @@ class Consolidator(Protocol):
 
 
 class ReachableAgent(Protocol):
-    """Lo que el canal lee de un ``AgentRuntime`` que declara ``channels.gateway``."""
+    """Lo que el canal lee de un ``AgentRuntime`` con ``channels.gateway`` activo."""
 
     @property
     def agent_config(self) -> AgentConfigView: ...

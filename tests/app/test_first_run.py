@@ -87,7 +87,7 @@ async def test_finish_writes_a_config_the_daemon_loader_accepts(home: Path):
     assert agent["name"] == "Iñaki"
     assert agent["system_prompt"].startswith("Eres Iñaki, un asistente personal.")
     assert "sin rodeos" in agent["system_prompt"]
-    assert agent["channels"] == {"gateway": {}}
+    assert agent["channels"] == {"gateway": {"enabled": True}}
 
     global_cfg, raw = load_global_config(home / "config")
     assert [a.id for a in AgentRegistry(home / "agents", raw).list_all()] == ["inaki"]

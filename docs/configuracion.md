@@ -19,6 +19,7 @@ Pydantic y vive en [`config-reference.md`](config-reference.md).
 | Configurar una tool (API keys de `web_search`, `exchange`…) | [`tool-config-protocol.md`](tool-config-protocol.md) |
 | Memoria caliente e instrucciones por canal (`agents/main/<id>/people/`, `groups/`, `channels/`) | [`contexto-por-entidad.md`](contexto-por-entidad.md) |
 | Acotar a qué paths llegan las file tools | [`workspace-containment.md`](workspace-containment.md) |
+| Encender Telegram o la app en un agente | [Activar un canal](#activar-un-canal) |
 | Transcripción de voz en Telegram | [`transcripcion.md`](transcripcion.md) |
 | Endpoints HTTP del daemon | [`admin-api.md`](admin-api.md) |
 | Broadcast entre Pis | [`broadcast-smoke.md`](broadcast-smoke.md) |
@@ -159,6 +160,52 @@ Un agente que necesita otra key para el mismo vendor redefine la entrada en su
 propio `agents/main/<id>/config.yaml` — el merge completa campo a campo, así que no hace
 falta repetir `base_url` ni `type`.
 
+## Activar un canal
+
+**Configurar un canal no es activarlo.** Telegram y el gateway (la app) están activos en un
+agente solo si `channels.<canal>.enabled` termina en `true` después del merge. El default es
+`false`, y que el bloque exista o tenga un token no enciende nada.
+
+```yaml
+# config/global.yaml — defaults para todos, sin encender nada
+channels:
+  telegram:
+    enabled: false
+    add_llm_timestamp: true
+listeners:
+  gateway:            # el servidor de la app: configura, no enciende
+    port: 6510
+
+# agents/main/miagente/config.yaml — se enciende donde hace falta
+channels:
+  telegram:
+    enabled: true
+    token: "7xxxxxxx:AAF..."
+  gateway:
+    enabled: true
+```
+
+| `enabled` en el global | en el agente | Resultado |
+|---|---|---|
+| ausente o `false` | ausente | apagado |
+| ausente o `false` | `true` | encendido solo en ese agente |
+| `true` | ausente | encendido (lo hereda) |
+| `true` | `false` | apagado en ese agente |
+
+- **Telegram** necesita además un `token` propio por agente. Encendido sin token, o con el
+  token de otro agente que también lo tiene encendido, la carga aborta nombrando los agentes.
+  Por eso lo normal es encenderlo en el agente y no en el global.
+- **Gateway**: la app muestra los agentes que lo tienen encendido (y que el usuario tiene
+  permitidos). `enabled: true` en el global los ofrece todos. El puerto de
+  `listeners.gateway` se abre si al menos uno lo tiene encendido; ese bloque no lleva
+  `enabled`.
+- **`channels.cli`** no lleva `enabled`: solo dice qué usuario habla por la consola.
+- Los **sub-agentes** no levantan canales, aunque hereden `enabled: true`.
+
+¿Un bot no responde? `inaki config show --agent <id> --origin` muestra el `enabled` efectivo
+y de qué capa sale; el log de arranque deja un `[startup] telegram` (o `gateway`) con
+`status=skip` por cada agente que tiene el canal configurado y apagado.
+
 ## Agregar un agente
 
 1. Creá la carpeta `agents/main/miagente/` (el nombre de la carpeta es el `id`).
@@ -178,8 +225,13 @@ falta repetir `base_url` ni `type`.
    ```yaml
    channels:
      telegram:
+       enabled: true
        token: "7xxxxxxx:AAF..."
+     gateway:
+       enabled: true
    ```
+
+   Sin `enabled: true` el canal queda apagado: ver [Activar un canal](#activar-un-canal).
 
 4. Opcional: `ext/` con extensiones privadas de ese agente.
 5. Reiniciá el daemon: `systemctl restart inaki`.

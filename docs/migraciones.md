@@ -74,6 +74,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`resultado-de-tools` (agrega `tool_ok` a `history`),
 `client-message-id` (agrega `client_message_id` a `history`),
 `biblioteca-de-medios` (agrega `origen` a `ficheros` de `gateway.db` y lo rellena desde el historial),
 `cascada-de-audios` (agrega `voz` a `ficheros` de `gateway.db`; las filas viejas no se reescriben),
@@ -170,7 +171,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `telegram-arranque-sin-red`, `canales-enabled`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -285,6 +286,22 @@ la tool invalida el token. El router no desvía un secreto a su fallback. Telegr
 
 - El cambio no borró los eventos ya guardados: quedaron hasta cumplir la retención.
 - Un outbound de terceros solo recibe `secret` cuando vale `True`.
+
+---
+
+### `resultado-de-tools`
+
+*2026-12-27.* El historial guardaba lo que respondió cada tool, pero no si falló. La app lo sabía
+en vivo (`tool.finished`), y al releer la conversación lo adivinaba por el texto: un `shell_exec`
+fallido, cuya salida es la del propio comando, se veía como correcto.
+
+**Cambio.** `Message` sumó `tool_ok` (`ToolResult.success`), que se guardó en la columna nullable
+`history.tool_ok` y salió hacia la app en los mensajes `tool`. Las llamadas que no llegaron a
+correr (`/stop`, circuit breaker, rechazos) quedaron en `false`. El LLM no lo recibe.
+
+**Migración.** Automática: la columna se agrega la primera vez que se abre `history.db`. Las filas
+anteriores quedaron en NULL (no se sabe) y salen sin el campo. Una versión anterior sigue
+abriendo la base ya migrada.
 
 ---
 

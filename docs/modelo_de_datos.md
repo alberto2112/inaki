@@ -41,6 +41,7 @@ class Message(BaseModel):
     chat_id: str | None = None
     origin: MessageOrigin | None = None      # None = the person wrote it
     client_message_id: str | None = None     # id the client gave it before sending (gateway)
+    tool_ok: bool | None = None              # whether the tool succeeded (`tool` rows); None = unknown
 ```
 
 > **Critical rule:** the history persisted in SQLite holds `USER`, `ASSISTANT` and `TOOL`
@@ -92,7 +93,8 @@ CREATE TABLE history (
     full_ref     TEXT,                         -- full output of a truncated tool result
     full_content TEXT,
     origin       TEXT,                         -- MessageOrigin; NULL = written by the person
-    client_message_id TEXT                     -- id given by the client; NULL = none sent
+    client_message_id TEXT,                    -- id given by the client; NULL = none sent
+    tool_ok      INTEGER                       -- 0/1 on `tool` rows; NULL = unknown (older rows)
 );
 CREATE INDEX idx_history_agent_channel ON history(agent_id, channel, chat_id, id);
 CREATE INDEX idx_history_uninfused     ON history(agent_id, infused);

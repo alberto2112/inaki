@@ -55,3 +55,6 @@ class Message(BaseModel):
     # Id que el CLIENTE le puso al mensaje antes de enviarlo (no es el id de la fila). Se
     # persiste con él para reconocer un reenvío; ``None`` si el canal no manda ninguno.
     client_message_id: str | None = None
+    # Si la tool terminó bien (``ToolResult.success``), en su mensaje ``tool``. Se persiste
+    # para que un cliente lo muestre; el LLM no lo ve. ``None`` = no se sabe (filas viejas).
+    tool_ok: bool | None = None

@@ -183,3 +183,44 @@ async def test_load_uninfused_excludes_infused(store):
     await store.append("agente", _user_msg("nuevo"), channel="telegram", chat_id="1")
 
     assert await _contents(store) == ["nuevo"]
+
+
+# ---------------------------------------------------------------------------
+# tool_ok
+# ---------------------------------------------------------------------------
+
+
+async def test_tool_ok_round_trips(store):
+    for ok in (True, False, None):
+        await store.append(
+            "a", Message(role=Role.TOOL, content="x", tool_call_id="c", tool_ok=ok), "gateway", "s"
+        )
+
+    page = await store.load_page("a", "gateway", "s", None, 10)
+
+    assert [m.tool_ok for _, m in reversed(page)] == [True, False, None]
+
+
+async def test_database_without_the_added_columns_keeps_its_rows(tmp_path):
+    """Una ``history.db`` de una versión anterior gana las columnas y conserva sus filas."""
+    import aiosqlite
+
+    path = str(tmp_path / "old.db")
+    old = SQLiteHistoryStore(HistoryStoreSettings(db_filename=path))
+    await old.append(
+        "a", Message(role=Role.TOOL, content="viejo", tool_call_id="c"), "gateway", "s"
+    )
+    async with aiosqlite.connect(path) as conn:
+        await conn.execute("ALTER TABLE history DROP COLUMN tool_ok")
+        await conn.commit()
+
+    store = SQLiteHistoryStore(HistoryStoreSettings(db_filename=path))
+    await store.append(
+        "a",
+        Message(role=Role.TOOL, content="nuevo", tool_call_id="d", tool_ok=False),
+        "gateway",
+        "s",
+    )
+
+    page = await store.load_page("a", "gateway", "s", None, 10)
+    assert [(m.content, m.tool_ok) for _, m in page] == [("nuevo", False), ("viejo", None)]

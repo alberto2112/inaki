@@ -16,6 +16,8 @@ Schema:
                 `origin` marca los `user` que no escribió la persona (prompt del
                 scheduler, resultado `[bg-N]`); NULL = lo escribió el usuario.
                 `client_message_id` es el id que le puso el cliente (único en su scope).
+                `tool_ok` dice si la tool terminó bien (0/1, solo en filas `tool`);
+                NULL = no se sabe.
   agent_state — una fila por agente con el estado conversacional (sticky TTLs)
                 serializado en JSON.
 """
@@ -75,9 +77,13 @@ CREATE TABLE IF NOT EXISTS history (
     full_ref     TEXT,
     full_content TEXT,
     origin       TEXT,
-    client_message_id TEXT
+    client_message_id TEXT,
+    tool_ok      INTEGER
 );
 """
+
+# Columnas que una base creada por una versión anterior puede no tener.
+_ADDED_COLUMNS = (("client_message_id", "TEXT"), ("tool_ok", "INTEGER"))
 
 # Roles que SÍ se persisten. TOOL entra con persist-tool-calls; el resto
 # (SYSTEM, TOOL_RESULT) nunca toca la DB.
@@ -88,7 +94,7 @@ _PERSISTED_ROLES = (Role.USER, Role.ASSISTANT, Role.TOOL)
 # truncado; el completo sale únicamente por `get_tool_output`.
 _COLS = (
     "role, content, created_at, channel, chat_id, tool_calls, tool_call_id, origin, "
-    "client_message_id"
+    "client_message_id, tool_ok"
 )
 
 # Índice principal: consultas filtradas por agente + canal + chat + posición.
@@ -190,7 +196,7 @@ class SQLiteHistoryStore(IHistoryStore):
 
     async def _ensure_schema(self, conn: aiosqlite.Connection) -> None:
         await conn.execute(_CREATE_TABLE)
-        await self._add_client_message_id(conn)
+        await self._add_missing_columns(conn)
         await conn.execute(_CREATE_INDEX)
         await conn.execute(_CREATE_INFUSED_INDEX)
         await conn.execute(_CREATE_CHANNEL_CHAT_INDEX)
@@ -201,17 +207,18 @@ class SQLiteHistoryStore(IHistoryStore):
         await conn.commit()
 
     @staticmethod
-    async def _add_client_message_id(conn: aiosqlite.Connection) -> None:
-        """Agrega la columna a una base creada antes de ``client_message_id`` (idempotente)."""
+    async def _add_missing_columns(conn: aiosqlite.Connection) -> None:
+        """Agrega a una base ya creada las columnas de :data:`_ADDED_COLUMNS` (idempotente)."""
         columns = {r["name"] for r in await conn.execute_fetchall("PRAGMA table_info(history)")}
-        if "client_message_id" in columns:
-            return
-        try:
-            await conn.execute("ALTER TABLE history ADD COLUMN client_message_id TEXT")
-        except sqlite3.OperationalError as exc:
-            # Otra conexión la agregó entre el chequeo y el ALTER: ya está. El resto sube.
-            if "duplicate column name" not in str(exc).lower():
-                raise
+        for column, kind in _ADDED_COLUMNS:
+            if column in columns:
+                continue
+            try:
+                await conn.execute(f"ALTER TABLE history ADD COLUMN {column} {kind}")
+            except sqlite3.OperationalError as exc:
+                # Otra conexión la agregó entre el chequeo y el ALTER: ya está. El resto sube.
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
     async def append(
         self,
@@ -239,8 +246,8 @@ class SQLiteHistoryStore(IHistoryStore):
             cursor = await conn.execute(
                 "INSERT INTO history "
                 "(agent_id, role, content, created_at, channel, chat_id, tool_calls, "
-                "tool_call_id, full_ref, full_content, origin, client_message_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "tool_call_id, full_ref, full_content, origin, client_message_id, "
+                "tool_ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     agent_id,
                     message.role.value,
@@ -254,6 +261,7 @@ class SQLiteHistoryStore(IHistoryStore):
                     full_output.content if full_output else None,
                     message.origin.value if message.origin else None,
                     message.client_message_id,
+                    message.tool_ok,
                 ),
             )
             await conn.commit()
@@ -865,6 +873,10 @@ class SQLiteHistoryStore(IHistoryStore):
             client_message_id = row["client_message_id"]
         except (KeyError, IndexError):
             client_message_id = None
+        try:
+            tool_ok = row["tool_ok"]
+        except (KeyError, IndexError):
+            tool_ok = None
         tool_calls = None
         if tool_calls_raw:
             try:
@@ -881,4 +893,5 @@ class SQLiteHistoryStore(IHistoryStore):
             tool_call_id=tool_call_id,
             origin=MessageOrigin(origin_raw) if origin_raw else None,
             client_message_id=client_message_id,
+            tool_ok=None if tool_ok is None else bool(tool_ok),
         )

@@ -90,6 +90,7 @@ async def test_persist_on_truncates_head_and_tail_and_archives_full(agent_config
     assert tool_msg.content.endswith("]…\n" + "T" * 12)
     assert f'ref="{file_path.ref}"' in tool_msg.content
     assert file_path.content == full
+    assert tool_msg.tool_ok is True
 
 
 async def test_persist_on_does_not_archive_short_result(agent_config, mocks):

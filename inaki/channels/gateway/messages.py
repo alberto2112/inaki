@@ -52,7 +52,8 @@ def message_json(
     """``row_id`` es el rowid de ``history.db``; ``None`` si todavía no se conoce.
 
     ``adjuntos`` (``{file_id, nombre, mime, tamano}``) solo sale si el mensaje trae alguno, y
-    ``client_message_id`` solo si el cliente le puso uno al enviarlo.
+    ``client_message_id`` solo si el cliente le puso uno al enviarlo. ``tool_ok`` (si la tool
+    terminó bien) solo sale en un mensaje ``tool`` del que se sabe.
     ``referencias`` (``ruta → file:<id>``) reescribe en el contenido las rutas del servidor."""
     output: dict[str, Any] = {
         "id": row_id,
@@ -68,6 +69,8 @@ def message_json(
         output["tool_calls"] = message.tool_calls
     if message.tool_call_id:
         output["tool_call_id"] = message.tool_call_id
+    if message.tool_ok is not None:
+        output["tool_ok"] = message.tool_ok
     return output
 
 

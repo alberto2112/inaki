@@ -143,6 +143,8 @@ Notas de forma:
   `inaki agents avatar rm <agent_id>`; no hace falta recargar el daemon, el `GET` lee el
   fichero en cada petición.
 
+- Un mensaje `tool` lleva `tool_ok` (`true`/`false`: si la tool terminó bien). Falta en los
+  guardados antes de `resultado-de-tools`: no se sabe.
 - `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
   hay más). Los mensajes tienen la misma forma que el evento `message.created`, para que el
   cliente deduplique por `id`. Omite los `user` que no escribió la persona (`origin` en

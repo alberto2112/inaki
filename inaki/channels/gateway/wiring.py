@@ -12,7 +12,7 @@ from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.channels.gateway.outbound import GatewayChannelOutbound
 from inaki.channels.gateway.devices import AgentRef, DeviceHub
 from inaki.channels.gateway.ports import ReachableAgent, UserDirectory
-from inaki.channels.gateway.device_tools import build_device_tools
+from inaki.channels.gateway.device_tools import DescribeImage, build_device_tools
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
@@ -67,13 +67,16 @@ def build_gateway_device_tools(
     *,
     agent_id: str,
     agent_name: str,
+    workspace: str,
+    describe: DescribeImage | None = None,
 ) -> list[ITool]:
-    """``notify``, ``get_location``, ``send_sms`` y ``find_contact`` de UN agente, con enlace tardío al canal.
+    """Las tools de dispositivo de UN agente, con enlace tardío al canal.
 
     Igual que el outbound: el canal existe recién en la pasada 5, así que la central de
     dispositivos se resuelve al ejecutar. Sin canal, las tools contestan
     ``device_unavailable``. ``directorio`` (los usuarios de ``identity``) resuelve el
-    ``owner`` con el que un operador llega al teléfono de otro usuario.
+    ``owner`` con el que un operador llega al teléfono de otro usuario. ``workspace`` es donde
+    quedan las fotos y capturas; ``describe``, el describer de escena del agente (``None`` = sin él).
     """
 
     def _central() -> DeviceHub | None:
@@ -85,4 +88,6 @@ def build_gateway_device_tools(
         get_turn_scope=get_turn_scope,
         get_directory=lambda: directory,
         agent=AgentRef(id=agent_id, name=agent_name),
+        workspace=workspace,
+        describe=describe,
     )

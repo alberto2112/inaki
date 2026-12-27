@@ -41,9 +41,14 @@ TIMEOUTS_SECONDS: dict[str, float] = {
     "get_location": 30.0,
     "send_sms": 120.0,
     "find_contact": 30.0,
+    "take_photo": 120.0,
+    "take_screenshot": 120.0,
 }
 """Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``
-espera más porque puede pedir confirmación humana en el teléfono."""
+y las capturas esperan más porque pueden pedir confirmación humana en el teléfono."""
+
+CAPTURE_TOOLS = frozenset({"take_photo", "take_screenshot"})
+"""Las tools cuya respuesta es una imagen: las únicas que la admiten."""
 
 CALL_EVENT = "device.tool_call"
 
@@ -92,6 +97,10 @@ class UnknownCallError(Exception):
     """Id desconocido, vencido o de otro dispositivo. Responde ``404 llamada_desconocida``."""
 
 
+class NotACaptureError(Exception):
+    """La llamada es de una tool que no contesta con una imagen. Responde ``422``."""
+
+
 class CallResolvedError(Exception):
     """La llamada ya tiene respuesta. Responde ``409 llamada_resuelta``."""
 
@@ -108,6 +117,7 @@ class DeviceResponse:
     result: dict[str, Any] | None = None
     error: str | None = None
     detail: str | None = None
+    image: bytes | None = None
 
     @classmethod
     def failure(cls, error: str, detail: str | None = None) -> DeviceResponse:
@@ -117,6 +127,7 @@ class DeviceResponse:
 @dataclass
 class _Call:
     device_id: str
+    tool: str
     future: asyncio.Future[DeviceResponse]
     expires: datetime
 
@@ -242,7 +253,7 @@ class DeviceHub:
         call_id = secrets.token_urlsafe(16)
         expires = self._clock() + timedelta(seconds=wait)
         future: asyncio.Future[DeviceResponse] = asyncio.get_running_loop().create_future()
-        self._calls[call_id] = _Call(device_id, future, expires)
+        self._calls[call_id] = _Call(device_id, tool, future, expires)
         start = time.monotonic()
         try:
             delivered = self._hub.publish_to_device(
@@ -316,6 +327,14 @@ class DeviceHub:
 
     def resolver(self, device_id: str, call_id: str, response: DeviceResponse) -> None:
         """Entrega la respuesta del dispositivo a la llamada que la espera."""
+        self._open_call(device_id, call_id).future.set_result(response)
+
+    def expects_image(self, device_id: str, call_id: str) -> None:
+        """Comprueba, ANTES de leer el cuerpo, que la llamada sigue abierta y admite imagen."""
+        if self._open_call(device_id, call_id).tool not in CAPTURE_TOOLS:
+            raise NotACaptureError(call_id)
+
+    def _open_call(self, device_id: str, call_id: str) -> _Call:
         self._purge()
         call = self._calls.get(call_id)
         if call is None or call.device_id != device_id:
@@ -324,7 +343,7 @@ class DeviceHub:
             raise CallResolvedError(call_id)
         if call.expires <= self._clock():
             raise UnknownCallError(call_id)
-        call.future.set_result(response)
+        return call
 
     def in_flight(self) -> int:
         """Llamadas registradas (pendientes o resueltas que aún no vencieron)."""

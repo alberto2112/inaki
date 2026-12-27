@@ -119,6 +119,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `PUT /v1/device/agent-tools` | `{agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (tope 50 tools por agente; el flag por defecto `false`) | 200 `{agents: {<agent_id>: {tools, shared_with_operators}}, ignored: {agents: [...], tools: {<agent_id>: [...]}}}` (lo aceptado y lo ignorado, ordenado) | 422 |
 | `PUT /v1/device/tools` | (cualquiera; retirada) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
 | `POST /v1/device/tool-calls/{call_id}` | `{status: "ok", result}` o `{status: "error", error, detail?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
+| `POST /v1/device/tool-calls/{call_id}/image` | el JPEG crudo (tope 10 MB); solo `take_photo` y `take_screenshot` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta`, 413 `imagen_demasiado_grande`, 422 `imagen_invalida` / `llamada_sin_imagen` |
 
 Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
 `solicitud_invalida` (campo y motivo, sin echar el valor), 429 `limite_excedido` (con
@@ -460,8 +461,8 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 ## Tools de dispositivo
 
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
-`send_sms` y `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
-de `send_sms`). Las cuatro se registran (`wiring.build_gateway_device_tools`) en cada agente con
+`send_sms`, `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
+de `send_sms`), `take_photo` (cámara trasera por defecto) y `take_screenshot`. Todas se registran (`wiring.build_gateway_device_tools`) en cada agente con
 `channels.gateway` activo, cada instancia con el id y el nombre de SU agente, y resuelven la
 `DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
 agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
@@ -492,7 +493,7 @@ fija el documento de la app; acá, lo que hace el servidor:
    recibe un transitorio `device.tool_call` con
    `{call_id, tool, args, agent: {id, name}, expires_at}` (solo sus flujos, vía
    `EventHub.publish_to_device`).
-   **Otro dueño.** Las cuatro tools aceptan `owner` opcional: el nombre (sin mayúsculas ni
+   **Otro dueño.** Todas aceptan `owner` opcional: el nombre (sin mayúsculas ni
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
    el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
@@ -502,10 +503,14 @@ fija el documento de la app; acá, lo que hace el servidor:
    muestre quién pidió la llamada.
 3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
-   (hasta `expires_at`; después, 404).
-4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms` (puede pedir
+   (hasta `expires_at`; después, 404). Una captura correcta contesta con la imagen en
+   `.../image`; sus errores van por la ruta de siempre. La imagen queda en `device/` del
+   workspace del agente y el modelo recibe `{path, description}`: la descripción es del
+   describer de escena (`photos.scene`), guiada por el argumento `question`, que no viaja al
+   teléfono. Sin describer, o si falla, llega `note` en su lugar.
+4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms` y las capturas (pueden pedir
    confirmación humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo
-   salir. `find_contact` solo reintenta el `device_timeout`.
+   salir. `find_contact` y las capturas solo reintentan el `device_timeout`.
 
 Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
 el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los

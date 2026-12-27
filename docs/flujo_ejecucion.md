@@ -281,7 +281,9 @@ CREATE TABLE history (
     tool_call_id TEXT,
     full_ref     TEXT,                 -- full output of a truncated tool result
     full_content TEXT,
-    origin       TEXT                  -- NULL = written by the person (see MessageOrigin)
+    origin       TEXT,                 -- NULL = written by the person (see MessageOrigin)
+    client_message_id TEXT,            -- id given by the client; NULL = none sent
+    tool_ok      INTEGER               -- 0/1 on `tool` rows; NULL = unknown
 );
 ```
 

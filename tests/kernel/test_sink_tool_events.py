@@ -63,7 +63,7 @@ def _tools(ok: bool = True, privileged: str | None = None) -> MagicMock:
     return tools
 
 
-async def _run(sink, tools, *names: str) -> None:
+async def _run(sink, tools, *names: str, trace: list[Message] | None = None) -> None:
     await run_tool_loop(
         llm=_llm(*names),
         tools=tools,
@@ -74,6 +74,7 @@ async def _run(sink, tools, *names: str) -> None:
         circuit_breaker_threshold=3,
         agent_id="a",
         intermediate_sink=sink,
+        tool_trace=trace,
     )
 
 
@@ -94,6 +95,18 @@ async def test_failing_tool_is_notified_with_ok_false():
     sink = _RecordingSink()
     await _run(sink, _tools(ok=False), "web_search")
     assert ("finished", "web_search", False) in sink.events
+
+
+async def test_tool_message_keeps_how_it_ended():
+    """También la rechazada, que no corre ni se avisa: el historial dice que no salió bien."""
+    for tools, name, expected in (
+        (_tools(), "web_search", True),
+        (_tools(ok=False), "web_search", False),
+        (_tools(privileged="config"), "config", False),
+    ):
+        trace: list[Message] = []
+        await _run(_RecordingSink(), tools, name, trace=trace)
+        assert [m.tool_ok for m in trace if m.role is Role.TOOL] == [expected]
 
 
 async def test_rejected_tool_is_not_notified_because_it_does_not_run():

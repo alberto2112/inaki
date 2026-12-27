@@ -161,6 +161,7 @@ class _IncomingMessage(BaseModel):
     timestamp: datetime | None = None
     tool_calls: list[dict[str, Any]] | None = None
     tool_call_id: str | None = None
+    tool_ok: bool | None = None
 
 
 def validate_history(raw_history: object, data_size: int) -> list[Message]:

@@ -118,6 +118,7 @@ async def test_stop_interrupts_running_tool_and_wraps_up():
     assert cleaned.is_set()
     assert turn.executed == ["slow"]
     assert turn.tool_results == [_INTERRUPTED_TOOL_RESULT, _CANCELLED_TOOL_RESULT]
+    assert [m.tool_ok for m in turn.trace if m.role == Role.TOOL] == [False, False]
     turn.sink.tool_finished.assert_awaited_once_with("slow", False)
     assert turn.llm.complete.await_args.kwargs["tools"] is None
 

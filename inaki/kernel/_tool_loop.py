@@ -644,6 +644,7 @@ async def run_tool_loop(
                     role=Role.TOOL,
                     content=_CANCELLED_TOOL_RESULT,
                     tool_call_id=tc_id,
+                    tool_ok=False,
                 )
                 working_messages.append(cancel_msg)
                 if tool_trace is not None:
@@ -663,6 +664,7 @@ async def run_tool_loop(
                         "sabés, o pedile ayuda para resolver el bloqueo."
                     ),
                     tool_call_id=tc_id,
+                    tool_ok=False,
                 )
                 working_messages.append(circuit_msg)
                 if tool_trace is not None:
@@ -757,6 +759,7 @@ async def run_tool_loop(
                 role=Role.TOOL,
                 content=result.output,
                 tool_call_id=tc_id,
+                tool_ok=result.success,
             )
             working_messages.append(result_msg)
             if tool_trace is not None:

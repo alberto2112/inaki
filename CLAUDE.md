@@ -49,7 +49,7 @@ de 2026-09, nota `refactor-modular` en [`docs/migraciones.md`](docs/migraciones.
 La ley entre paquetes la verifica `lint-imports`. Lo único que import-linter no expresa, el
 allowlist de terceros del kernel, lo verifica `tests/kernel/test_kernel_third_parties.py`
 (incluye `TYPE_CHECKING` e imports locales) como **ratchet**: `KERNEL_THIRD_PARTY_DEBT` quedó
-vacía el 2026-06-13. **NUNCA agregar entradas a `DEUDA_*`**; resolvé el acoplamiento con
+vacía el 2026-06-13. **NUNCA agregar entradas a `KERNEL_THIRD_PARTY_DEBT`**; resolvé el acoplamiento con
 Settings VOs, Protocols estructurales, o reubicando el wiring al composition root.
 
 ### Las tres reglas estructurales — leer antes de agregar código

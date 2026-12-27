@@ -76,6 +76,3 @@ coverage.xml
 # Agent Teams Lite — skill registry cache
 .atl/
 .claude/
-
-# Script de actualización local
-update.sh

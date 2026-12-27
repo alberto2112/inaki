@@ -88,6 +88,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`telegram-arranque-sin-red`](#telegram-arranque-sin-red) | Si no hay internet al arrancar, el bot de Telegram reintenta en segundo plano hasta conectar; antes quedaba mudo hasta reiniciar el servicio |
 | [`config-web-rediseno`](#config-web-rediseno) | `inaki config web` cambia de aspecto: resumen por agente, detalle de cada ajuste y revisión antes de guardar. Los prompts se editan en Markdown con buscador de variables. `/admin/config/effective` suma `solo_global` y hay una ruta nueva, `/admin/config/prompt-variables` |
 | [`token-sin-rastro`](#token-sin-rastro) | En el gateway, el token de registro que entrega la tool `users` llega como `secret.notice` (aviso en la app hasta cerrarlo) y ya no como mensaje. **Actualizar la app Android a la vez**: una anterior ignora el evento y no muestra el token |
 | [`stop-interrumpe-tools`](#stop-interrumpe-tools) | El stop (app y `/stop` de Telegram) corta en el momento la tool en curso si es `interruptible`, y al subagente de `delegate(wait=true)`; antes esperaba a que terminara. Las extensiones se actualizan aparte |
@@ -168,7 +169,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `telegram-arranque-sin-red`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -191,6 +192,27 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+
+---
+
+### `telegram-arranque-sin-red`
+
+**El caso (2026-12-27).** Tras un corte de luz, la Pi terminaba de arrancar antes de que el
+router tuviera internet. `TelegramChannel.start()` llamaba a la API de Telegram una sola
+vez, sin DNS fallaba con `NetworkError`, y el runner lo logueaba y seguía. El bot quedaba
+mudo hasta reiniciar el servicio: el proceso estaba vivo, así que systemd no hacía nada.
+`After=network-online.target` no alcanzaba, porque solo garantiza la red local.
+
+**Cambio.** Un fallo de red al conectar dejó de ser definitivo: `start()` vuelve, el resto
+del daemon arranca, y una tarea de fondo reintenta sin tope de intentos, con esperas de 5 s
+que se duplican hasta 60 s. El log muestra `telegram_bot` con `status=error` al fallar y con
+`status=ok` al conectar. Un token inválido siguió fallando en el acto, sin reintentos.
+
+De paso, un arranque fallido pasó a liberar el puerto del broadcast: el runner no detiene un
+canal que no arrancó, y el reload siguiente encontraba el puerto ocupado.
+
+**Invariante**: un fallo de red al arrancar un canal **NUNCA** es definitivo. Se reintenta en
+el canal, no con una espera de la unidad systemd, que dejaría parado todo el arnés.
 
 ---
 

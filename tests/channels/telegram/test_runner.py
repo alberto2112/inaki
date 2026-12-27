@@ -7,8 +7,15 @@ un bug donde el aviso 'online' nunca se ejecutaba.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from telegram.error import BadRequest, InvalidToken, NetworkError
+
+from inaki.channels.telegram import channel as channel_module
 from inaki.channels.telegram.channel import TelegramChannel
 
 
@@ -92,8 +99,6 @@ async def test_broadcast_starts_before_bot_and_stops_after() -> None:
 
 async def test_failed_broadcast_bind_does_not_block_bot(caplog) -> None:
     """``broadcast-arranque-observable``: el error se ve como startup.resource, el bot arranca."""
-    import logging
-
     bot, _updater, order = _make_mock_bot()
     broadcast = MagicMock()
     broadcast.start = AsyncMock(side_effect=OSError("address already in use"))
@@ -106,3 +111,124 @@ async def test_failed_broadcast_bind_does_not_block_bot(caplog) -> None:
     errors = [r for r in caplog.records if getattr(r, "resource", None) == "broadcast"]
     assert errors and errors[0].status == "error"
     assert "address already in use" in errors[0].reason
+
+
+# --- arranque sin red (``telegram-arranque-sin-red``) ---
+
+
+async def _wait_until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(2):
+        while not condition():
+            await asyncio.sleep(0)
+
+
+def _fail_first(mock: AsyncMock, *errors: Exception) -> None:
+    """Hace fallar las primeras llamadas del mock y deja pasar las siguientes."""
+    pending = list(errors)
+    succeed = mock.side_effect
+
+    def effect(**kwargs):
+        if pending:
+            raise pending.pop(0)
+        return succeed(**kwargs)
+
+    mock.side_effect = effect
+
+
+@pytest.fixture
+def retry_delays(monkeypatch) -> list[float]:
+    """Anula la espera entre intentos y registra cuánto habría durado cada una."""
+    delays: list[float] = []
+
+    async def no_wait(seconds: float) -> None:
+        delays.append(seconds)
+
+    monkeypatch.setattr(channel_module, "_wait_before_retry", no_wait)
+    return delays
+
+
+async def test_start_without_network_retries_until_polling(retry_delays, caplog) -> None:
+    bot, _updater, order = _make_mock_bot()
+    _fail_first(bot.application.initialize, *[NetworkError("sin DNS")] * 6)
+    channel = TelegramChannel("a", bot)
+
+    with caplog.at_level(logging.INFO):
+        await channel.start()  # no levanta: el resto del daemon sigue arrancando
+        await _wait_until(lambda: "polling" in order)
+        await asyncio.sleep(0)
+
+    assert order == [
+        "initialize",
+        "start",
+        "commands",
+        "username",
+        "trigger",
+        "announce",
+        "polling",
+    ]
+    assert retry_delays == [5, 10, 20, 40, 60, 60]
+    events = [r for r in caplog.records if getattr(r, "resource", None) == "telegram_bot"]
+    assert [e.status for e in events] == ["error", "ok"]
+    assert "sin DNS" in events[0].reason
+
+    order.clear()
+    await channel.stop()
+    assert order == ["updater.stop", "stop", "shutdown"]
+
+
+async def test_network_lost_before_polling_does_not_repeat_previous_steps(retry_delays) -> None:
+    """La red puede caer a mitad: ``Application.start`` y la suscripción van UNA vez."""
+    bot, updater, order = _make_mock_bot()
+    _fail_first(updater.start_polling, NetworkError("sin red"))
+
+    await TelegramChannel("a", bot).start()
+    await _wait_until(lambda: "polling" in order)
+
+    assert order.count("start") == 1
+    assert order.count("trigger") == 1
+
+
+async def test_stop_cancels_pending_retry_and_releases_broadcast() -> None:
+    bot, _updater, order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(side_effect=NetworkError("sin DNS"))
+    broadcast = MagicMock(start=AsyncMock(), stop=AsyncMock())
+    channel = TelegramChannel("a", bot, broadcast)
+    await channel.start()
+
+    async with asyncio.timeout(2):
+        await channel.stop()
+
+    broadcast.stop.assert_awaited_once()
+    assert "polling" not in order
+    assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("telegram-connect")]
+
+
+@pytest.mark.parametrize("error", [InvalidToken("rechazado"), BadRequest("malformado")])
+async def test_non_network_failure_propagates_and_releases_broadcast(error, retry_delays) -> None:
+    """Esperar no arregla un token malo: falla en el acto y no deja el puerto tomado."""
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(side_effect=error)
+    broadcast = MagicMock(start=AsyncMock(), stop=AsyncMock())
+
+    with pytest.raises(type(error)):
+        await TelegramChannel("a", bot, broadcast).start()
+
+    assert retry_delays == []
+    broadcast.stop.assert_awaited_once()
+
+
+async def test_invalid_token_found_while_retrying_stops_and_is_logged(retry_delays, caplog) -> None:
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(
+        side_effect=[NetworkError("sin DNS"), InvalidToken("rechazado")]
+    )
+
+    def error_reasons() -> list[str]:
+        return [r.reason for r in caplog.records if getattr(r, "status", None) == "error"]
+
+    with caplog.at_level(logging.ERROR):
+        await TelegramChannel("a", bot).start()
+        await _wait_until(lambda: len(error_reasons()) == 2)
+
+    assert "rechazado" in error_reasons()[1]
+    assert bot.application.initialize.await_count == 2

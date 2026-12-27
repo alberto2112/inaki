@@ -16,11 +16,19 @@ Orden de arranque (cada paso tiene un porqué):
    ANTES del polling (``initialize()`` no dispara ``post_init``; ver
    ``_announce_back_online``), y por eso el polling arranca con
    ``drop_pending_updates=False``: el backlog ya se confirmó a mano.
+
+Si los pasos 2–4 fallan por RED, ``start()`` vuelve igual y una tarea de fondo los
+reintenta hasta conectar (``telegram-arranque-sin-red``): tras un corte de luz la
+máquina arranca antes de que el router tenga internet. Cualquier otro fallo (token
+inválido) propaga: esperar no lo arregla.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+
+from telegram.error import BadRequest, NetworkError
 
 from inaki.kernel.ports.channel_port import IChannel
 from inaki.channels.telegram.bot import TelegramBot
@@ -28,6 +36,18 @@ from inaki.channels.telegram.broadcast.tcp import TcpBroadcastAdapter
 from inaki.observability import startup_event
 
 logger = logging.getLogger(__name__)
+
+_RETRY_INITIAL_SECONDS = 5.0
+_RETRY_MAX_SECONDS = 60.0
+
+
+async def _wait_before_retry(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+def _is_network_failure(exc: Exception) -> bool:
+    """``BadRequest`` hereda de ``NetworkError`` pero es un request malformado, no la red."""
+    return isinstance(exc, NetworkError) and not isinstance(exc, BadRequest)
 
 
 class TelegramChannel(IChannel):
@@ -42,7 +62,11 @@ class TelegramChannel(IChannel):
         self._agent_id = agent_id
         self._bot = bot
         self._broadcast = broadcast
+        # Pasos ya dados del arranque: un reintento retoma, no repite (``Application.start``
+        # levanta si ya corre, y suscribirse dos veces duplicaría cada broadcast).
         self._bot_started = False
+        self._trigger_subscribed = False
+        self._retry_task: asyncio.Task[None] | None = None
 
     @property
     def bot(self) -> TelegramBot:
@@ -70,18 +94,69 @@ class TelegramChannel(IChannel):
                     reason=f"el puerto queda cerrado y ningún cliente podrá conectarse: {exc}",
                 )
 
+        try:
+            await self._connect()
+        except Exception as exc:
+            if not _is_network_failure(exc):
+                # El runner no detiene un canal que no arrancó: lo ya abierto (el puerto
+                # del broadcast) se libera acá o el próximo reload lo encuentra ocupado.
+                await self.stop()
+                raise
+            startup_event(
+                logger,
+                "telegram_bot",
+                status="error",
+                agent=self._agent_id,
+                reason=f"sin red con Telegram: el bot queda mudo hasta que un reintento conecte: {exc}",
+            )
+            self._retry_task = asyncio.create_task(
+                self._retry_until_connected(), name=f"telegram-connect:{self._agent_id}"
+            )
+
+    async def _connect(self) -> None:
+        """Lleva el bot hasta el polling. Reentrante: retoma donde un intento previo falló."""
         app = self._bot.application
         await app.initialize()
-        await app.start()
-        self._bot_started = True
+        if not self._bot_started:
+            await app.start()
+            self._bot_started = True
         await self._bot.setup_commands()
         await self._bot.verify_bot_username()
-        await self._bot.subscribe_broadcast_trigger()
+        if not self._trigger_subscribed:
+            await self._bot.subscribe_broadcast_trigger()
+            self._trigger_subscribed = True
         await self._bot.announce_back_online()
         updater = app.updater
         assert updater is not None, "PTB Application sin updater — config inesperada"
         await updater.start_polling(drop_pending_updates=False)
         startup_event(logger, "telegram_bot", status="ok", agent=self._agent_id, mode="polling")
+
+    async def _retry_until_connected(self) -> None:
+        """Reintenta sin tope mientras el fallo sea de red; otro fallo se loguea y corta."""
+        delay = _RETRY_INITIAL_SECONDS
+        while True:
+            await _wait_before_retry(delay)
+            try:
+                await self._connect()
+                return
+            except Exception as exc:  # noqa: BLE001 — tarea de fondo: nadie más lo vería
+                if not _is_network_failure(exc):
+                    startup_event(
+                        logger,
+                        "telegram_bot",
+                        status="error",
+                        agent=self._agent_id,
+                        reason=f"el bot queda mudo y no se reintenta: {exc}",
+                    )
+                    logger.exception("Telegram '%s': el bot no arrancó", self._agent_id)
+                    return
+                delay = min(delay * 2, _RETRY_MAX_SECONDS)
+                logger.warning(
+                    "Telegram '%s': sigue sin red, próximo intento en %.0f s: %s",
+                    self._agent_id,
+                    delay,
+                    exc,
+                )
 
     async def stop(self) -> None:
         """Detiene el bot cumpliendo el contrato de drenaje de ``IChannel.stop``.
@@ -90,6 +165,10 @@ class TelegramChannel(IChannel):
         los handlers en vuelo (con ``concurrent_updates`` cada update ES una de ellas),
         así que la respuesta de un turno que pidió el reload llega antes del corte.
         """
+        if self._retry_task is not None:
+            self._retry_task.cancel()
+            await asyncio.gather(self._retry_task, return_exceptions=True)
+            self._retry_task = None
         if self._bot_started:
             app = self._bot.application
             updater = app.updater

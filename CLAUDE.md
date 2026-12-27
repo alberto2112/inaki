@@ -374,6 +374,9 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** dejar el `bind()` de un puerto dentro de una tarea de fondo mientras el caller
   loguea éxito: un arranque que no puede fallar es un arranque que no se puede
   diagnosticar. → `broadcast-arranque-observable`
+- **NUNCA** dar por definitivo un fallo de RED al arrancar un canal: tras un corte de luz la
+  máquina arranca antes que internet. Se reintenta en segundo plano, en el canal; un token
+  inválido sí falla en el acto. → `telegram-arranque-sin-red`
 - **NUNCA** degradar a `WARNING` un wiring que se saltea recursos declarados en la config
   — el daemon arranca sano y el operador no tiene pista. → `broadcast-arranque-observable`
 - **NUNCA** descartar en silencio un bloque de config escrito en el nivel equivocado: si

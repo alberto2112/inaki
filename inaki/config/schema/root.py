@@ -159,8 +159,10 @@ class AgentConfig(_ConfigBaseModel):
 
     Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá
     **ya validados y coercionados a su modelo Pydantic** por ``_validate_channels``.
-    Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para
-    iterar o preguntar qué canales declaró el agente.
+    Para acceso tipado usá ``channel(nombre, Modelo)``; el dict directo sirve para
+    iterar los bloques. Que un bloque exista no significa que el canal esté activo:
+    puede venir de ``global.yaml`` solo con defaults. Lo está si su ``enabled`` es
+    ``true`` tras el merge, y eso lo responde ``is_channel_active(nombre)``.
 
     No se cambia en runtime con ``config set``: acá viven el token y
     los chats permitidos, y cambiarlos desde un chat sería escalar privilegios.
@@ -288,6 +290,9 @@ class GlobalConfig(_ConfigBaseModel):
         default=ChannelsGlobalConfig(), json_schema_extra={"fijo_en_runtime": True}
     )
     """Flags de presentación transversales a todos los canales. Solo global.
+
+    En el mismo bloque del YAML se pueden escribir defaults por canal
+    (``channels.telegram``, ``channels.gateway``…): esos sí los hereda cada agente.
 
     No se cambia en runtime con ``config set``: es la misma superficie de canales
     que el bloque del agente, y esa decide quién puede hablarle al bot."""

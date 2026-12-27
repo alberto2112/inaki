@@ -181,7 +181,7 @@ regla escrita).
   abstracción formal de "pools" encima: para 2 recursos es over-engineering.
 
 - **Canales: por agente o globales** — Un canal también cae en uno de los dos tiers.
-  Telegram es **per-agente**: un `IChannel` por agente con la sección configurada (cableado
+  Telegram es **per-agente**: un `IChannel` por agente con el canal activo (cableado
   en la pasada 3 por la tabla `_PER_AGENT_CHANNELS` de `inaki/app/assembly.py`; su `IChannel`,
   en la pasada 4). El gateway es **global**: un listener
   HTTP por proceso, construido UNA vez en la pasada 5 desde la tabla `_GLOBAL_CHANNELS` con
@@ -192,7 +192,7 @@ regla escrita).
   disputarían el mismo `bind()`.
   En los dos tiers un canal está activo solo si `channels.<canal>.enabled` es `true` tras el
   merge (`AgentConfig.is_channel_active`); que el bloque exista no enciende nada.
-  → `canales-enabled`. El ensamblador no conoce a ningún canal: recorre las dos
+  El ensamblador no conoce a ningún canal: recorre las dos
   tablas, y las capacidades que un bloque de config declara por estructura (`WithTimestamp`:
   el prompt antepone la hora, en
   `inaki/shared/channel_capabilities.py`) las lee preguntando al bloque, no al canal.
@@ -259,19 +259,22 @@ son los mínimos. Paso a paso, con lo que el kernel y el composition root espera
    registra con `register_channel(name, model, validate_raw=...,
    validate_agents=...)` de `inaki/config/channels.py`, llamado desde
    `inaki/channels/__init__.py::register_installed_channels()`. El módulo config no conoce
-   ningún canal: lee el registro.
+   ningún canal: lee el registro. Declará `enabled: bool = False` en el modelo: es lo único
+   que activa el canal, y sin ese campo no arranca nunca. Preguntá por él con
+   `cfg.is_channel_active(name)` o `cfg.active_channel(name, Model)`, nunca mirando si el
+   bloque existe (puede venir del global solo con defaults).
 4. **`<canal>/wiring.py`** es la factory: `build_<canal>_settings(cfg)` (config → Settings VO
    del canal), `build_<canal>_outbound(...)`, `build_channel(...)`. Es el ÚNICO fichero del
    paquete que importa `inaki.config`.
 5. **El composition root** (`inaki/app/assembly.py`) lo cablea en la pasada 3 (outbound y
    tools propias del canal, registrados en el `ChannelOutboundRegistry` del agente) y en
-   la pasada 4 (`_build_channels`: un `IChannel` por agente con la sección configurada).
+   la pasada 4 (`_build_channels`: un `IChannel` por agente con el canal activo).
    El runner (`inaki/app/runner.py::_start_channels`) arranca cada `IChannel` sin saber
    cuál es; uno que falle al arrancar no tumba a los demás.
    Un canal que abre un puerto propio (como el gateway) es **global**: se registra en
    `_GLOBAL_CHANNELS` (pasada 5), su config de servidor va en `listeners.<canal>` con
-   `register_channel(..., global_model=)` y lo arranca cualquier agente que declare
-   `channels.<canal>`.
+   `register_channel(..., global_model=)` y arranca si al menos un agente tiene
+   `channels.<canal>.enabled: true`. `listeners.<canal>` no lleva interruptor propio.
 6. **La ley**: agregá el paquete al contrato `independence` de los canales en
    `pyproject.toml`. Si el canal necesita algo de otro módulo, lo recibe por constructor
    desde el ensamblador; nunca importa `inaki.app`.

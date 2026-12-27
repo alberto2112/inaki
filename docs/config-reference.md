@@ -68,6 +68,8 @@ Los flags ``enabled`` de consolidación y reconciliación son PER-AGENTE: declar
 
 **`channels`** — Flags de presentación transversales a todos los canales. Solo global.
 
+En el mismo bloque del YAML se pueden escribir defaults por canal (``channels.telegram``, ``channels.gateway``…): esos sí los hereda cada agente.
+
 No se cambia en runtime con ``config set``: es la misma superficie de canales que el bloque del agente, y esa decide quién puede hablarle al bot.
 
 **`skills`** — Defaults de la selección RAG de skills. Heredable por agente.
@@ -458,7 +460,14 @@ Default ``True``: el agente principal tiene memoria episódica de sus propias ac
 
 Flags transversales de presentación al usuario en cualquier canal.
 
-Se configura SOLO a nivel global (``global.yaml`` → ``channels:``). No hay override per-agent: ``AgentConfig.channels`` (dict de adapters telegram/cli/…) es una estructura distinta y mantiene su rol. Si el usuario pone estos flags en ``agents/main/<id>/config.yaml`` por error, el merge los filtra en ``load_agent_config`` para no contaminar el dict de adapters.
+El bloque ``channels:`` de ``global.yaml`` lleva dos cosas distintas:
+
+- **Estos flags**, que valen SOLO en el global. Escritos en
+  ``agents/main/<id>/config.yaml`` se ignoran.
+- **Defaults de cada canal** (``channels.telegram``, ``channels.gateway``…), que todos
+  los agentes heredan campo a campo y pueden pisar. Un canal está activo en un agente
+  solo si su ``enabled`` termina en ``true`` tras ese merge: dejar acá un bloque con
+  ``enabled: false`` comparte los demás campos sin encender nada.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -792,8 +801,6 @@ Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el age
 
 **`enabled`** — Si el agente transcribe los audios que le llegan por cualquier canal (notas de voz, audios, video notes). Apagado por defecto, como cualquier capacidad que manda datos a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por agente: el global puede declarar el provider y cada agente encenderlo o apagarlo. No tiene que ver con que el agente hable.
 
-Antes se decidía por canal con ``channels.<canal>.voice_enabled``.
-
 **`provider`** — KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat).
 
 **`model`** — Modelo de transcripción, en el nombre que espera el provider.
@@ -1075,7 +1082,7 @@ Pisa campo a campo el bloque global: ``transcription: {enabled: true}`` la encie
 
 **`channels`** — Adapters de canal del agente, indexados por su clave en ``channels:``.
 
-Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá **ya validados y coercionados a su modelo Pydantic** por ``_validate_channels``. Para acceso tipado usá ``canal(nombre, Modelo)``; el dict directo sirve para iterar o preguntar qué canales declaró el agente.
+Los bloques de los canales REGISTRADOS (``inaki.config.channels``) llegan acá **ya validados y coercionados a su modelo Pydantic** por ``_validate_channels``. Para acceso tipado usá ``channel(nombre, Modelo)``; el dict directo sirve para iterar los bloques. Que un bloque exista no significa que el canal esté activo: puede venir de ``global.yaml`` solo con defaults. Lo está si su ``enabled`` es ``true`` tras el merge, y eso lo responde ``is_channel_active(nombre)``.
 
 No se cambia en runtime con ``config set``: acá viven el token y los chats permitidos, y cambiarlos desde un chat sería escalar privilegios.
 
@@ -1133,7 +1140,7 @@ El resto del bloque es del tier harness-global y no tiene campo acá a propósit
 
 Útil para que cada agente describa las fotos con su voz (``prompt_template``) o con otro vendor/modelo. Lo que no declara lo hereda del global. Sin el pipeline de fotos activo en el global (``photos`` ausente o ``enabled: false``) no tiene efecto, igual que el resto de ``photos``.
 
-## Channels — `agents/main/<id>/config.yaml` → `channels.<nombre>`
+## Channels — `agents/main/<id>/config.yaml` (o defaults en `config/global.yaml`) → `channels.<nombre>`
 
 ### `channels.cli`
 
@@ -1170,7 +1177,7 @@ Se hereda del global campo a campo: ``true`` en ``global.yaml`` ofrece TODOS los
 
 Config tipada del canal Telegram.
 
-Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin validación, rechazar lo desconocido habría roto configs sin dar un diagnóstico útil. Desde que el canal se valida contra el registro de canales, un campo que no está acá es un typo y se rechaza como en el resto del schema.
+Se valida al cargar: un campo que no está acá es un typo y se rechaza, como en el resto del schema.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|

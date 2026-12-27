@@ -8,6 +8,10 @@ agentes (identidades de canal repetidas). Lo registra el composition root con lo
 canales INSTALADOS (``inaki.channels.register_installed_channels``); con cien
 canales publicados y dos instalados, el schema conoce dos.
 
+Un canal que arranca algo declara en su modelo ``enabled: bool = False``: es lo único que
+lo activa (``AgentConfig.is_channel_active``). Sin ese campo nunca se activa, como ``cli``,
+que solo configura.
+
 Consumidores: ``AgentConfig._validate_channels`` y ``GlobalConfig._validate_listeners``
 (validación), ``loader`` (hooks), ``introspection`` (secretos) y ``docs``
 (``config-reference.md``).

@@ -262,7 +262,7 @@ Or set `INAKI_REMOTE` env var to avoid typing the flag every time.
 
 ## Channels
 
-Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/main/<id>/config.yaml` under the `channels:` key. A channel is active only when its effective `enabled` is `true` (default `false`): a `channels:` block in `global.yaml` can hold shared defaults without turning anything on.
+Each agent can expose multiple inbound channels simultaneously. Channels are configured per-agent in `agents/main/<id>/config.yaml` under the `channels:` key. A channel is active only when its effective `enabled` is `true` (default `false`): a `channels:` block in `global.yaml` can hold shared defaults without turning anything on, and each agent enables the channels it needs. Details: [`docs/configuracion.md`](docs/configuracion.md#activar-un-canal).
 
 ### Telegram
 
@@ -300,6 +300,8 @@ listeners:
     host: 127.0.0.1
     port: 6510
 ```
+
+The app lists only the agents that have the channel enabled, and the listener opens when at least one does; `listeners.gateway` configures the server and has no switch of its own. Setting `channels.gateway.enabled: true` in `global.yaml` exposes every main agent.
 
 The listener never mounts `/admin` and is meant to sit behind a tunnel (e.g. Cloudflare Tunnel). Devices pair by redeeming a registration token: `inaki users add <id> --qr` prints the pairing QR with the server fingerprint. Full reference: [`docs/canal-gateway.md`](docs/canal-gateway.md).
 

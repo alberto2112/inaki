@@ -228,10 +228,8 @@ class TelegramChannelConfig(_ConfigBaseModel):
     """
     Config tipada del canal Telegram.
 
-    Tuvo ``extra="allow"`` mientras el bloque no se validaba al cargar: sin
-    validación, rechazar lo desconocido habría roto configs sin dar un
-    diagnóstico útil. Desde que el canal se valida contra el registro de canales,
-    un campo que no está acá es un typo y se rechaza como en el resto del schema.
+    Se valida al cargar: un campo que no está acá es un typo y se rechaza, como en el
+    resto del schema.
     """
 
     enabled: bool = False

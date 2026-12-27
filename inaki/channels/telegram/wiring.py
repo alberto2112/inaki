@@ -4,7 +4,7 @@ Un canal conoce ``inaki.config`` por contrato (registra su sección), así que
 este fichero no necesita excepción: es la factory del canal. El composition
 root lo llama con lo que el bot consume de otros módulos (``BotSources``) y
 recibe piezas armadas; nunca sabe cómo se decide el rol del broadcast ni qué
-tools registra un agente con token.
+tools registra un agente con el canal activo.
 """
 
 from __future__ import annotations
@@ -336,7 +336,7 @@ def build_channel(
     *,
     reloader: object | None,
 ) -> tuple[TelegramBot, TelegramChannel]:
-    """Bot + canal (``IChannel``) de un agente con token. Lanza ``ValueError`` si
+    """Bot + canal (``IChannel``) de un agente con Telegram activo. Lanza ``ValueError`` si
     el bot no se puede construir; el composition root decide si degradar."""
     bot = TelegramBot(
         build_telegram_bot_settings(cfg),

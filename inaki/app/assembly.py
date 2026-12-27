@@ -23,7 +23,7 @@ anterior como PARÁMETROS (no como atributos que "ya deberían estar"):
    irá al runtime. Las mutaciones legítimas (registrar una tool,
    ``set_background_queue``, ``set_extractor``) actúan sobre los objetos; el
    runtime nunca las ve.
-4. **Canales** — bot + ``TelegramChannel`` por agente con token.
+4. **Canales** — bot + ``TelegramChannel`` por agente con Telegram activo.
 5. **Ensamblar** — ``AgentRuntime`` por agente y ``HarnessRuntime``: el único
    sitio que construye los runtimes, inmutables.
 

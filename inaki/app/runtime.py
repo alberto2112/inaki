@@ -5,7 +5,7 @@ proceso entero (tier harness-global) con sus agentes, canales y servicios.
 Los construye ``inaki.app.assembly.assemble`` UNA vez, al final, cuando todo
 existe: ningún consumidor vuelve a preguntar ``getattr(x, "y", None)`` para
 saber si algo "ya se wireó". Un campo ``X | None`` significa que la capacidad
-no está configurada para ese agente (sub-agente, sin token, fotos apagadas),
+no está configurada para ese agente (sub-agente, canal apagado, fotos apagadas),
 nunca que falta una pasada.
 """
 

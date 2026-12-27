@@ -22,9 +22,7 @@ class TranscriptionConfig(_ConfigBaseModel):
     voz, audios, video notes). Apagado por defecto, como cualquier capacidad que manda
     datos a un servicio externo: hay que pedirlo con ``enabled: true``. Se pisa por
     agente: el global puede declarar el provider y cada agente encenderlo o apagarlo.
-    No tiene que ver con que el agente hable.
-
-    Antes se decidía por canal con ``channels.<canal>.voice_enabled``."""
+    No tiene que ver con que el agente hable."""
 
     provider: str = "groq"
     """KEY del registry ``providers:`` que transcribe (endpoint Whisper OpenAI-compat)."""

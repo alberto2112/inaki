@@ -58,8 +58,6 @@ transcription:
 Sin `enabled: true` (o sin bloque en ninguno de los dos niveles) el agente no
 transcribe: ni transcripción ni turno; el file_id y un bloque de attachment `@audio`
 se persisten igual (persistencia simétrica).
-Hasta 2026-12 el interruptor era `channels.<canal>.voice_enabled` (nota
-`transcription-enabled` en `migraciones.md`).
 
 ## Flujo del handler de voz
 

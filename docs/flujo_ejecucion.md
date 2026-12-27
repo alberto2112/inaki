@@ -198,14 +198,15 @@ when and with what. Five explicit passes:
                     ConsolidateAllAgents, SchedulerBundle, photos singletons,
                     telegram file repo, identity (ONE identity.db, harness-global)
 3. cross-wire       _wire_delegation, _wire_scheduler, _wire_broadcast, _wire_photos,
-                    the per-channel tools (_PER_AGENT_CHANNELS: _wire_telegram_tools,
+                    the tools of each ACTIVE channel (_PER_AGENT_CHANNELS: _wire_telegram_tools,
                     _wire_gateway), _wire_send_file, _wire_memory_sub_agents and
                     _wire_identity (`users` tool and relabeler per agent) — register tools
                     on the draft's objects; the runtime never sees the mutation
-4. channels         TelegramBot + TelegramChannel per agent with a token
+4. channels         TelegramBot + TelegramChannel per agent with channels.telegram.enabled;
+                    a configured but disabled channel is logged as startup.resource/skip
 5. freeze           AgentRuntime per agent (_freeze), then the global channels
                     (_GLOBAL_CHANNELS: the gateway, built once after the agents are
-                    frozen), then HarnessRuntime — immutable dataclasses
+                    frozen, only if some agent has channels.gateway.enabled), then HarnessRuntime — immutable dataclasses
 ```
 
 Late binding: the router, the dispatcher and the Telegram tools must resolve an

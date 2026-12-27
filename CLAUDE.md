@@ -64,7 +64,9 @@ Resumen operativo. El texto completo, con el porqué y los antipatrones, está e
    turno. Un canal nuevo es UN paquete bajo `inaki/channels/<nombre>/` que implementa el
    contrato del kernel (`inaki/kernel/ports/channel_port.py`: `IChannel` + `IChannelOutbound`)
    y REGISTRA su sección de config con `register_channel(...)` (`inaki/config/channels.py`)
-   desde `inaki/channels/__init__.py`. El módulo config no conoce ningún canal: el loader
+   desde `inaki/channels/__init__.py`. Está activo solo con `channels.<nombre>.enabled: true`
+   tras el merge (`AgentConfig.is_channel_active`); que el bloque exista **NUNCA** lo enciende
+   → `canales-enabled`. El módulo config no conoce ningún canal: el loader
    (validación), la introspección y `config-reference.md` leen el registro. **Antipatrón**: que cada canal implemente pasarelas de los CLI — es una
    explosión N×M. Excepción CERRADA: los slash commands de Telegram son el panel del
    OPERADOR (admin-only, deterministas, sin LLM); extender uno existente es aceptable,

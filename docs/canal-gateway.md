@@ -1,9 +1,7 @@
 # Canal gateway
 
 Referencia del canal `gateway`: la API `/v1` (REST + SSE) que sirve a las apps cliente
-(hoy, la app Android; mañana, una web o una iOS). Se llamó `android` hasta 2026-12: el
-renombre y su migración están en la nota `canal-gateway` de
-[`migraciones.md`](migraciones.md). Una
+(hoy, la app Android; mañana, una web o una iOS). Una
 sesión de la app = un contexto; hay sesiones persistentes, una Bandeja para lo proactivo y
 chats efímeros cuyo contexto solo vive en el dispositivo. La app vive en otro repo: acá
 está lo que el servidor garantiza.

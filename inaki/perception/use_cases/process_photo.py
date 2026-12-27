@@ -131,7 +131,7 @@ class ProcessPhotoUseCase:
             annotated_image = self._annotator.draw_numbered(image_bytes, unknown)
 
         # 6. Descripción de escena (siempre que haya describer; degrade graceful)
-        scene_description = await self._describe_scene(image_bytes, prompt=scene_prompt)
+        scene_description = await self.describe_scene(image_bytes, prompt=scene_prompt)
 
         # 7. Construir contexto textual en español
         text_context = self._build_context(
@@ -238,7 +238,7 @@ class ProcessPhotoUseCase:
             )
         return face_matches
 
-    async def _describe_scene(self, image_bytes: bytes, prompt: str | None = None) -> str | None:
+    async def describe_scene(self, image_bytes: bytes, prompt: str | None = None) -> str | None:
         """Llama al describer si está configurado. Degrade graceful en error."""
         if self._scene_describer is None:
             return None

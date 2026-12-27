@@ -103,7 +103,14 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
 
     h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
     channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
-    names = {"notify", "get_location", "send_sms", "find_contact"}
+    names = {
+        "notify",
+        "get_location",
+        "send_sms",
+        "find_contact",
+        "take_photo",
+        "take_screenshot",
+    }
 
     assert all(n in h.agents["a2"].tools for n in names)
     assert not any(n in h.agents["a1"].tools for n in names)

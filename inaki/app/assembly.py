@@ -986,7 +986,8 @@ def _wire_gateway(
     b: _Draft, global_cfg: GlobalConfig, harness: _Harness, registries: _Registries
 ) -> None:
     """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo
-    (``notify``, ``get_location``, ``send_sms``, ``find_contact``). El canal global se resuelve por enlace
+    (``notify``, ``get_location``, ``send_sms``, ``find_contact``, ``take_photo``,
+    ``take_screenshot``). El canal global se resuelve por enlace
     tardío: existe recién en la pasada 5."""
 
     def _channel() -> object | None:
@@ -999,6 +1000,9 @@ def _wire_gateway(
         directory=harness.identity.store,
         agent_id=b.cfg.id,
         agent_name=b.cfg.name,
+        workspace=str(b.workspace),
+        # ``_wire_photos`` corre antes: sin fotos, la captura se entrega sin descripción.
+        describe=b.process_photo.describe_scene if b.process_photo else None,
     ):
         b.tools.register(tool)
 

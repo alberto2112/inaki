@@ -380,11 +380,18 @@ def test_tools_device_with_its_schemas() -> None:
     tools = {
         t.name: t
         for t in build_device_tools(
-            get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV
+            get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
         )
     }
 
-    assert set(tools) == {"notify", "get_location", "send_sms", "find_contact"}
+    assert set(tools) == {
+        "notify",
+        "get_location",
+        "send_sms",
+        "find_contact",
+        "take_photo",
+        "take_screenshot",
+    }
     assert tools["notify"].parameters_schema["required"] == ["title", "text"]
     assert set(tools["get_location"].parameters_schema["properties"]) == {"owner"}
     to = tools["send_sms"].parameters_schema["properties"]["to"]
@@ -762,7 +769,7 @@ async def test_not_shared_arrives_model_without_retry() -> None:
 
 def test_all_tools_device_accept_owner_optional() -> None:
     for tool in build_device_tools(
-        get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV
+        get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
     ):
         assert tool.parameters_schema["properties"]["owner"]["type"] == "string"
         assert "owner" not in tool.parameters_schema.get("required", [])

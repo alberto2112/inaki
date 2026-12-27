@@ -405,7 +405,7 @@ async def test_not_granted_reaches_the_model_without_retry_and_says_who_can_fix_
 
 def test_every_device_tool_documents_not_granted() -> None:
     for tool in build_device_tools(
-        get_central=lambda: None, get_turn_scope=lambda: None, agent=DEV
+        get_central=lambda: None, get_turn_scope=lambda: None, workspace=".", agent=DEV
     ):
         assert ERROR_NOT_GRANTED in tool.description
 

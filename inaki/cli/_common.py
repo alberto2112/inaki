@@ -135,8 +135,10 @@ def echo_json(data: object) -> None:
 
 
 def printable(text: str) -> str:
-    """Sin caracteres de control: un mensaje no puede mandarle secuencias a la terminal."""
-    return "".join(c for c in text if c.isprintable() or c in "\n\t")
+    """Sin caracteres de control: un mensaje no puede mandarle secuencias a la terminal.
+
+    El ``U+200D`` se salva porque une los emojis compuestos."""
+    return "".join(c for c in text if c.isprintable() or c in "\n\t\u200d")
 
 
 def local_minute(moment: datetime) -> str:

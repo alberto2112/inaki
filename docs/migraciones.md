@@ -90,7 +90,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
-| [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
+| [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
 | [`sessions-cli`](#sessions-cli) | Comando nuevo `inaki sessions` (`find`, `list`, `mark`, `show`): las sesiones del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`telegram-arranque-sin-red`](#telegram-arranque-sin-red) | Si no hay internet al arrancar, el bot de Telegram reintenta en segundo plano hasta conectar; antes quedaba mudo hasta reiniciar el servicio |
 | [`config-web-rediseno`](#config-web-rediseno) | `inaki config web` cambia de aspecto: resumen por agente, detalle de cada ajuste y revisión antes de guardar. Los prompts se editan en Markdown con buscador de variables. `/admin/config/effective` suma `solo_global` y hay una ruta nueva, `/admin/config/prompt-variables` |
@@ -209,6 +209,10 @@ valor. Se agregaron `inaki logs` (envuelve journalctl, sin paginador) e `inaki c
 `inaki status` reunió el estado del servicio, del daemon, de los canales y de la máquina. Se
 usa cuando algo anda mal, así que ninguna sección tapa a las demás: una config rota se informa
 y no lo aborta, a diferencia del resto del CLI.
+
+`inaki history` (`search`, `last`, `export`) estrenó un lector propio, con la base abierta en
+`mode=ro`: `SQLiteHistoryStore` pasa por `_ensure_schema` en cada lectura, que escribe. Como
+cada agente puede tener su fichero, une por fecha y no por id.
 
 Sin cambios de schema ni acción del operador.
 

@@ -48,6 +48,28 @@ Envuelve `journalctl --unit=inaki.service --no-pager`. `--since` acepta lo mismo
 journalctl (`-30m`, `today`, `2026-01-31 08:00`) y sin `--lines` no recorta. Devuelve el exit
 code de journalctl. Necesita systemd.
 
+## `inaki history`
+
+```bash
+inaki history search "avión" --role user --limit 50
+inaki history last --chat-id 7331
+inaki history export 7331 --agent general > chat.md
+inaki history export -1001582404077 --format json --desde 2026-12-01 --hasta 2026-12-15
+```
+
+Lee la base de cada agente (`chat_history.db_filename`) en **solo lectura**, con o sin el
+daemon corriendo. Muestra lo que se dijo: el rastro de tools queda afuera, y lo que no escribió
+la persona sale marcado como `user (scheduler)` o `user (background)`.
+
+- `search` busca texto literal sin distinguir mayúsculas ni acentos, primero lo más nuevo.
+  `last` imprime en orden cronológico. Los dos muestran 20 por defecto (`--limit`).
+- `--agent` y `--channel` acotan los tres comandos. En `export` hacen falta cuando el mismo
+  chat id existe en más de una conversación: en Telegram, el privado de una persona tiene el
+  mismo id con todos los bots. Sin ellos falla y lista las opciones.
+- `--desde` y `--hasta` aceptan `AAAA-MM-DD` o ISO con hora, en `user.timezone`. Una fecha sin
+  hora en `--hasta` incluye ese día entero.
+- La consolidación de memoria borra mensajes viejos: no encontrar algo no prueba que no pasó.
+
 ## `inaki config get`
 
 ```bash

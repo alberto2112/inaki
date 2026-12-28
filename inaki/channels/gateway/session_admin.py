@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-import unicodedata
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -20,14 +19,12 @@ from inaki.channels.gateway.ports import PaginableHistory
 from inaki.channels.gateway.service import SessionNotFoundError, SessionService
 from inaki.channels.gateway.sessions import Session, SqliteSessions
 from inaki.shared.message import Message, Role
+from inaki.shared.text import excerpt_of, fold
 
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 200
 """Filas de historial por lectura."""
-
-_EXCERPT_CONTEXT = 60
-"""Caracteres que rodean a la coincidencia en el fragmento."""
 
 _ID_PREFIX = re.compile(r"[0-9a-f]+")
 
@@ -78,25 +75,6 @@ class MarkResult:
     changed: bool
 
 
-def _fold(text: str) -> str:
-    """``texto`` sin mayúsculas ni acentos."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
-def _excerpt(text: str, needle: str) -> str | None:
-    """La coincidencia de ``needle`` (ya plegado) con su contexto, en una línea, o ``None``."""
-    start = _fold(text).find(needle)
-    if start < 0:
-        return None
-    # Plegar puede cambiar el largo ("ß" → "ss"): se vuelve a la posición del original.
-    positions = [i for i, char in enumerate(text) for _ in _fold(char)]
-    first, last = positions[start], positions[start + len(needle) - 1]
-    begin, end = max(first - _EXCERPT_CONTEXT, 0), last + 1 + _EXCERPT_CONTEXT
-    body = " ".join(text[begin:end].split())
-    return ("…" if begin > 0 else "") + body + ("…" if end < len(text) else "")
-
-
 def _visible(message: Message) -> bool:
     """Lo que la app muestra como conversación: ni rastro de tools ni prompts del sistema."""
     return (
@@ -128,7 +106,7 @@ class SessionAdmin:
 
     async def find(self, text: str, *, user_id: str | None = None, limit: int) -> SessionPage:
         """Sesiones con ``texto`` en el título o en un mensaje visible."""
-        needle = _fold(text.strip())
+        needle = fold(text.strip())
         if not needle:
             raise ValueError("El texto a buscar está vacío.")
         found: list[SessionRow] = []
@@ -141,7 +119,7 @@ class SessionAdmin:
                     excerpt = await self._find_in_messages(session, needle)
                 except _HistoryUnavailable:
                     unsearched.add(session.agent_id)
-            if excerpt is not None or needle in _fold(session.title or ""):
+            if excerpt is not None or needle in fold(session.title or ""):
                 found.append(SessionRow(session, row.unread, excerpt))
         return SessionPage(tuple(found[:limit]), len(found), tuple(sorted(unsearched)))
 
@@ -191,7 +169,7 @@ class SessionAdmin:
 
     async def _find_in_messages(self, session: Session, needle: str) -> str | None:
         async for _, message in self._visible_messages(session):
-            excerpt = _excerpt(message.content, needle)
+            excerpt = excerpt_of(message.content, needle)
             if excerpt is not None:
                 return excerpt
         return None

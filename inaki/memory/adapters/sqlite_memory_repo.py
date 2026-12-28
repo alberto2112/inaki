@@ -66,7 +66,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_embeddings USING vec0(
 
 
 class SQLiteMemoryRepository(IMemoryRepository):
-    def __init__(self, db_path: str, embedder: IEmbeddingProvider) -> None:
+    def __init__(self, db_path: str, embedder: IEmbeddingProvider | None = None) -> None:
         self._db_path = db_path
         self._embedder = embedder
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)

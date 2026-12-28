@@ -76,6 +76,26 @@ la persona sale marcado como `user (scheduler)` o `user (background)`.
   hora en `--hasta` incluye ese día entero.
 - La consolidación de memoria borra mensajes viejos: no encontrar algo no prueba que no pasó.
 
+## `inaki memory`
+
+```bash
+inaki memory list --user marta --limit 50
+inaki memory search "qué desayuna" --user marta
+inaki memory show 3f2b8c1e-…            # id completo
+inaki memory delete 3f2b8c1e-… --yes
+```
+
+Los recuerdos de todos los agentes, directo contra sus bases (`memories.db_filename`), con o
+sin el daemon corriendo.
+
+- `--user` filtra por la persona registrada (`inaki users list`), no por un chat con ese id.
+- `search` busca por **significado**, igual que la tool `memory`: carga el modelo de embeddings,
+  así que tarda más que `list`, y siempre devuelve lo más parecido aunque se parezca poco (mirá
+  `similitud`). Con un proveedor de embeddings externo, el texto buscado se le envía.
+- `delete` pide confirmación salvo `--yes`. Es un borrado lógico: la fila queda marcada en la
+  base y `show` la muestra como `borrado`. Además regenera el resumen (digest) que el agente
+  lee en cada turno; si eso falla sale con exit 1, y repetir el comando lo reintenta.
+
 ## `inaki config get`
 
 ```bash

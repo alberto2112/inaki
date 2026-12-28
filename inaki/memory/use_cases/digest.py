@@ -60,19 +60,20 @@ class DigestWriter:
             lines.append(f"- [{date_str}] {m.content}{tag_suffix}")
         return "\n".join(lines) + "\n"
 
-    async def write(self, channel: str | None, chat_id: str | None) -> None:
+    async def write(self, channel: str | None, chat_id: str | None) -> bool:
         """
         Regenera el digest markdown del scope ``(channel, chat_id)``.
 
         Nunca propaga excepciones — un fallo no aborta al caller (consolidación
-        nocturna o un `create` en vivo de la tool `memory`).
+        nocturna o un `create` en vivo de la tool `memory`). Devuelve ``False`` si falló:
+        el digest en disco quedó como estaba.
         """
         path = self._settings.digest_file(IdentityScope(channel or "", chat_id or ""))
         if path is None:
             # Sin carpeta de entidad (sub-agente, o recuerdo sin canal ni chat):
             # no hay digest que mantener.
             logger.debug("Digest scope=(%r, %r) sin carpeta de entidad: omitido", channel, chat_id)
-            return
+            return True
         try:
             latest = await self._memory.get_recent(
                 self._settings.digest_size,
@@ -90,6 +91,7 @@ class DigestWriter:
                 path,
                 len(latest),
             )
+            return True
         except Exception as exc:  # noqa: BLE001 — best-effort
             logger.error(
                 "No se pudo regenerar el digest scope=(%r, %r): %s",
@@ -97,3 +99,4 @@ class DigestWriter:
                 chat_id,
                 exc,
             )
+            return False

@@ -51,6 +51,26 @@ _CANCEL_WRAPUP_INSTRUCTION = (
     "unfinished, and where any partial results live (file paths, task ids). Keep it short."
 )
 
+# ``close_at_limit``: aviso y cierre de un turno que agota sus iteraciones. Como la
+# instrucción de /stop, viven solo en working_messages: nunca se persisten ni se graban.
+_LIMIT_NOTICE = (
+    "[system] You have {left} iterations left for this task. Start wrapping up: finish only "
+    "what is essential, save any partial work, and give your final answer before they run "
+    "out. State clearly what is still missing."
+)
+_LIMIT_CLOSING_INSTRUCTION = (
+    "[system] You have used all your iterations and cannot call any more tools. Give your "
+    "final answer NOW, in the output format you were asked for, with everything you have "
+    "found or produced so far, in full. State what is unfinished or unverified, and where any "
+    "partial results live (file paths). Do not present missing work as done."
+)
+
+
+def _limit_notice_at(max_iterations: int) -> int:
+    """Con cuántas iteraciones restantes se avisa: un 10%, y como mínimo 2."""
+    return max(2, max_iterations // 10)
+
+
 # Resultado sintético para las tool calls de un batch que quedaron sin ejecutar
 # cuando el kill-switch cortó a mitad. Mantiene el pairing protocolar
 # assistant+tool_calls ↔ tool results (sin esto, el provider tira 400).
@@ -321,6 +341,7 @@ async def run_tool_loop(
     tracer: ITurnTracer | None = None,
     operator_turn: bool = False,
     without_trace: bool = False,
+    close_at_limit: bool = False,
 ) -> str:
     """
     Ejecuta el loop LLM + tool-dispatch hasta obtener respuesta final o
@@ -333,6 +354,9 @@ async def run_tool_loop(
         system_prompt: Prompt de sistema a pasar al LLM.
         tool_schemas: Schemas de tools disponibles para el LLM.
         max_iterations: Límite de iteraciones del loop.
+        close_at_limit: avisa al modelo cuando le quedan pocas iteraciones y, al agotarlas,
+            le pide SIEMPRE un informe con lo que tenga (``closing_report`` del error). Es
+            para turnos cuyo trabajo solo sale por la respuesta final: una delegación.
         circuit_breaker_threshold: Número de fallos de una tool antes de abrir el circuit breaker.
         agent_id: ID del agente (solo para logging).
         request_delay_seconds: Espera (segundos) antes de cada ``llm.complete()``
@@ -505,6 +529,8 @@ async def run_tool_loop(
     # resetea con el drain in-flight): lo que importa es si ya pegamos al provider.
     made_llm_call = False
 
+    limit_noticed = not close_at_limit
+
     iteration = 0
     while iteration < max_iterations:
         # Checkpoint A — drenar antes de llamar al LLM. Cualquier mensaje
@@ -538,6 +564,14 @@ async def run_tool_loop(
             logger.info("[kill-switch] cancel detectado (checkpoint A) agent=%s", agent_id)
             cancelled = True
             break
+
+        # Sin trabajo previo (``iteration == 0``) no hay nada que cerrar todavía.
+        left = max_iterations - iteration
+        if not limit_noticed and iteration > 0 and left <= _limit_notice_at(max_iterations):
+            working_messages.append(
+                Message(role=Role.USER, content=_LIMIT_NOTICE.format(left=left))
+            )
+            limit_noticed = True
 
         if made_llm_call and request_delay_seconds > 0:
             await asyncio.sleep(request_delay_seconds)
@@ -865,7 +899,12 @@ async def run_tool_loop(
     # textual de la situación. Esto evita que el caller reciba un string vacío
     # (que por ejemplo en Telegram dispara "Message text is empty") y le da al
     # usuario información accionable sobre por qué se agotó el loop.
-    if not last_text.strip():
+    # Con ``close_at_limit`` se pide aunque haya texto: el de la última iteración es la
+    # narración de lo que iba a hacer, no un informe de lo que hizo.
+    closing_report = ""
+    if close_at_limit:
+        working_messages.append(Message(role=Role.USER, content=_LIMIT_CLOSING_INSTRUCTION))
+    if close_at_limit or not last_text.strip():
         try:
             # Misma cortesía con el rate limiter: esta llamada sigue inmediata
             # a la última del loop, así que la espaciamos también.
@@ -876,7 +915,9 @@ async def run_tool_loop(
                 system_prompt,
                 tools=None,
             )
-            last_text = fallback.text
+            if close_at_limit:
+                closing_report = fallback.text.strip()
+            last_text = fallback.text if fallback.text.strip() else last_text
             tracer.trace("llm.response", iteration="fallback", text=last_text, tool_calls=[])
         except Exception as exc:  # noqa: BLE001
             logger.warning(
@@ -886,4 +927,4 @@ async def run_tool_loop(
             )
             logger.debug("Fallback LLM call tras max_iterations falló: %s", exc)
 
-    raise ToolLoopMaxIterationsError(last_response=last_text)
+    raise ToolLoopMaxIterationsError(last_response=last_text, closing_report=closing_report)

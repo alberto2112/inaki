@@ -733,7 +733,7 @@ En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y los p
 
 **`max_iterations_per_sub`** — Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
 
-Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
+Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Cuando le queda un 10% (mínimo 2) el sub-agente recibe un aviso para que cierre, y si las agota se le pide con una llamada extra, sin tools, un informe de lo que tenga: el que delega lo recibe marcado como incompleto. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`timeout_seconds`** — Presupuesto de reloj de una llamada delegada, en segundos.
 
@@ -1104,7 +1104,7 @@ Config de delegación por agente: si delega, a quién, y con qué presupuesto.
 
 **`max_iterations_per_sub`** — Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
 
-Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
+Equivalente de ``tools.tool_call_max_iterations`` para el turno one-shot del sub-agente, y con default más generoso (10 vs 5): al sub se le delega una tarea completa, no un intercambio conversacional. Cuando le queda un 10% (mínimo 2) el sub-agente recibe un aviso para que cierre, y si las agota se le pide con una llamada extra, sin tools, un informe de lo que tenga: el que delega lo recibe marcado como incompleto. Lo fija el agente que delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa.
 
 **`timeout_seconds`** — Presupuesto de reloj de una llamada delegada, en segundos.
 

@@ -91,6 +91,7 @@ class RunAgentOneShotUseCase:
         *,
         recorder: IDelegationTranscript | None = None,
         previous_history: Sequence[Message] = (),
+        close_at_limit: bool = False,
     ) -> str:
         """
         Ejecuta el agente sobre `task` y retorna la respuesta final del LLM.
@@ -113,6 +114,9 @@ class RunAgentOneShotUseCase:
                               ``task``; no se vuelven a anotar. Con ``recorder``, su
                               ``trace`` DEBE ser ese mismo historial (el recorder
                               reabierto lo trae precargado).
+            close_at_limit: avisa al agente cerca del límite de iteraciones y le pide un
+                            informe al agotarlas (``closing_report`` del error). Lo activan
+                            las delegaciones; las consolidaciones de memoria no.
 
         Returns:
             Respuesta final en texto del LLM.
@@ -198,6 +202,7 @@ class RunAgentOneShotUseCase:
                     request_delay_seconds=self._cfg.request_delay_seconds,
                     tool_trace=tool_trace,
                     persist_message=persist_message,
+                    close_at_limit=close_at_limit,
                     tracer=self._tracer.bind(
                         agent_id=self._cfg.agent_id, turn_id=uuid.uuid4().hex[:12], mode="one_shot"
                     ),

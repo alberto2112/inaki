@@ -109,11 +109,17 @@ class TooManyActiveTasksError(SchedulerError):
 
 
 class ToolLoopMaxIterationsError(InakiError):
-    """El tool-loop alcanzó el límite de iteraciones sin completar la tarea."""
+    """El tool-loop alcanzó el límite de iteraciones sin completar la tarea.
 
-    def __init__(self, last_response: str) -> None:
+    ``last_response`` es lo último que dijo el modelo, que puede ser solo narración ("voy a
+    buscar X"). ``closing_report`` es el informe que se le pidió al llegar al límite; vacío si
+    el turno no lo pide (``close_at_limit``) o si esa llamada falló.
+    """
+
+    def __init__(self, last_response: str, *, closing_report: str = "") -> None:
         super().__init__(f"Max iterations reached. Last response: {last_response!r}")
         self.last_response = last_response
+        self.closing_report = closing_report
 
 
 # ---------------------------------------------------------------------------

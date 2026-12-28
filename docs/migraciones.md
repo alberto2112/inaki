@@ -91,6 +91,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`informe-al-agotar-iteraciones`](#informe-al-agotar-iteraciones) | Un sub-agente que agota sus iteraciones entrega lo que tenga, marcado `INCOMPLETE`, en vez de un error sin contenido. Cuesta una llamada más al LLM |
 | [`proveedor-saturado`](#proveedor-saturado) | Ante un 429/503/529 del proveedor LLM el turno espera y reintenta (hasta 2 minutos) en vez de fallar. Un `[bg-N]` que no se pudo entregar queda UNA vez en el historial y la persona recibe un aviso en el chat |
 | [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history`, `inaki memory` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
 | [`sessions-cli`](#sessions-cli) | Comando nuevo `inaki sessions` (`find`, `list`, `mark`, `show`): las sesiones del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
@@ -197,9 +198,37 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `informe-al-agotar-iteraciones`
+
+*2026-12-28.* Una delegación síncrona gastó sus 128 iteraciones y el padre recibió 168
+caracteres de error. Relanzó la tarea entera. Había tres defectos:
+
+1. El sub-agente no sabía que se le acababa el presupuesto.
+2. Al agotarlo, el tool loop solo pedía una respuesta final si la última vuelta no traía texto,
+   y un "voy a buscar X" contaba como respuesta.
+3. `delegate` síncrono descartaba incluso ese texto.
+
+**Cambio.** `run_tool_loop(close_at_limit=True)`, que activan las delegaciones síncronas y en
+segundo plano:
+
+- con un 10% de iteraciones restantes (mínimo 2) agrega un aviso para que cierre;
+- al agotarlas pide SIEMPRE, sin tools, un informe con lo que haya y lo que falta. Viaja en
+  `ToolLoopMaxIterationsError.closing_report`.
+
+El padre lo recibe como `failed` / `max_iterations_exceeded` (en segundo plano,
+`failed (max_iterations)`), con `INCOMPLETE` en el resumen y el informe entero, aunque el hijo
+haya declarado `success`. El aviso y el pedido no se graban en el transcript. Los turnos
+normales y las consolidaciones de memoria no cambiaron, y el corte por `timeout_seconds` siguió
+sin pedir informe.
+
+**Observable.** Una llamada más al LLM por delegación agotada.
+
+**Invariante.** NUNCA tomar el texto de la última iteración como resultado: es la narración de
+lo que iba a hacer. Y NUNCA presentar como `success` lo que entregó un hijo cortado por el límite.
 
 ### `proveedor-saturado`
 

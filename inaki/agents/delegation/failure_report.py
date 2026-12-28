@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
+from inaki.agents.delegation.result_contract import incomplete_result
 from inaki.agents.delegation.workdirs import relative_path
 from inaki.kernel.domain.background_task import (
     BackgroundTask,
@@ -190,8 +191,13 @@ def _headline(task: BackgroundTask, failure: DelegationFailure) -> str:
     return _HEADLINES[failure.kind]
 
 
-def render_failure(task: BackgroundTask, failure: DelegationFailure) -> str:
-    """Mensaje ``[bg-N] failed (...)`` que recibe el padre. Las líneas sin dato se omiten."""
+def render_failure(
+    task: BackgroundTask, failure: DelegationFailure, *, closing_report: str = ""
+) -> str:
+    """Mensaje ``[bg-N] failed (...)`` que recibe el padre. Las líneas sin dato se omiten.
+
+    ``closing_report`` es lo que entregó un hijo que agotó sus iteraciones: va entero al final.
+    """
     header = f"[{task.id}] failed ({failure.kind}): {_headline(task, failure)}"
     if failure.kind == "unknown_target":
         # Nunca corrió: no hay presupuesto gastado ni transcript que inspeccionar.
@@ -203,7 +209,7 @@ def render_failure(task: BackgroundTask, failure: DelegationFailure) -> str:
         f"- budget: {task.timeout_seconds}s / {task.max_iterations} iterations"
         f" — used {failure.elapsed_seconds}s / {failure.iterations_used} iterations",
     ]
-    if failure.last_step:
+    if failure.last_step and not closing_report:  # con informe, el último paso ES el informe
         lines.append(f"- last step: {failure.last_step}")
     if failure.in_flight_tool is not None:
         tool = failure.in_flight_tool
@@ -225,6 +231,11 @@ def render_failure(task: BackgroundTask, failure: DelegationFailure) -> str:
     lines.append(
         f"Inspect the full transcript with background_tasks(action=inspect, task_id={task.id})."
     )
+    if closing_report:
+        partial = incomplete_result(closing_report, "The child ran out of iterations.")
+        lines += ["", partial.summary]
+        if partial.details:
+            lines += ["", partial.details]
     return "\n".join(lines)
 
 

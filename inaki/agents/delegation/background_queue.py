@@ -80,7 +80,7 @@ from inaki.kernel.ports.delegation_transcript_port import (
     IDelegationTranscript,
     NullDelegationTranscript,
 )
-from inaki.shared.errors import AgentNotFoundError, LLMError
+from inaki.shared.errors import AgentNotFoundError, LLMError, ToolLoopMaxIterationsError
 from inaki.shared.message import Message, MessageOrigin, Role
 from inaki.shared.skip_marker import SKIP_MARKER, is_skip_response
 
@@ -1702,6 +1702,7 @@ class BackgroundDelegationQueueAdapter:
                     max_iterations=task.max_iterations,
                     timeout_seconds=task.timeout_seconds,
                     recorder=recorder,
+                    close_at_limit=True,
                 )
             else:
                 raw = await one_shot.execute(
@@ -1711,14 +1712,16 @@ class BackgroundDelegationQueueAdapter:
                     timeout_seconds=task.timeout_seconds,
                     recorder=recorder,
                     previous_history=recorder.trace[:from_seq],
+                    close_at_limit=True,
                 )
         except Exception as exc:  # noqa: BLE001
             failure = classify_failure(exc, recorder.trace, task, time.monotonic() - start)
             logger.warning(
                 "background-delegation %s falló (%s): %s", task.id, failure.kind, failure.detail
             )
+            report = exc.closing_report if isinstance(exc, ToolLoopMaxIterationsError) else ""
             return _Outcome(
-                content=render_failure(task, failure),
+                content=render_failure(task, failure, closing_report=report),
                 failure=failure,
                 iterations_used=failure.iterations_used,
             )

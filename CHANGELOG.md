@@ -1,0 +1,90 @@
+# Changelog
+
+What changed in each version of the Inaki core, newest first. Versions follow
+[Semantic Versioning](https://semver.org/).
+
+This file started with 3.1.0. Earlier entries were reconstructed from the git history and are a
+summary: versions were not bumped regularly, so 3.0.0 gathers more than seven months of work.
+Breaking changes and the steps they need are explained in
+[`docs/migraciones.md`](docs/migraciones.md) (Spanish).
+
+## [3.1.0] - 2026-12-28
+
+### Added
+
+- Every conversation can have its own instructions on any channel, not only in gateway sessions:
+  a Telegram chat or group takes them too. They apply from the next turn and win over the
+  agent's hot memory.
+- `inaki sessions instructions` shows, sets or clears them from the terminal, without the daemon.
+- This changelog.
+
+### Changed
+
+- Conversation instructions moved from `gateway.db` to each agent's `history.db`. The gateway
+  moves the existing ones when it starts. The `/v1` API keeps its shape.
+- `/v1/sessions/{id}/instructions` answers 404 `agente_no_disponible` when the session's agent is
+  no longer reachable, like the messages route.
+
+### Fixed
+
+- LLM calls wait and retry on 429, 503 and 529 instead of failing the turn, and the result of a
+  background delegation is delivered only once.
+- A sub-agent that runs out of iterations returns what it has, marked as incomplete, instead of
+  an error with no content.
+
+## [3.0.0] - 2026-12-28
+
+Everything since 2.2.1. The major number acknowledges the breaking changes accumulated since then.
+
+### Breaking
+
+- Channels start only with an explicit `enabled: true`.
+- Each agent is a folder (`SOUL.md` plus `config.yaml`), and its hot memory and digest live in it.
+- People are identified once per instance (`inaki users`); `allowed_user_ids` and
+  `operator_user_ids` are gone.
+- Databases are anchored in `app.data_dir`, and unknown config keys stop the startup.
+- Migrations for installations older than 2026-12-13 were removed.
+- `web_search` is an extension, no longer a builtin tool.
+
+### Added
+
+- Gateway channel for client apps (Android): persistent and ephemeral sessions, media, device
+  tools, slash commands and message queue.
+- Backups of the instance or of some agents, from the CLI, the web, a tool or the app.
+- Setup and config in the browser: first run, effective config per layer and prompt editor.
+- Background delegations that survive a restart and can pause to ask a question.
+- Memory reconciliation, one `memory` tool and search in the raw history.
+- Mid-turn messages, `/stop`, and tools pinned or loaded on demand.
+- Native Anthropic provider and `custom` OpenAI-compatible endpoints.
+- `inaki init`, `inaki service install`, relocatable home (`--home`), and terminal diagnostics:
+  `status`, `logs`, `history`, `memory` and `sessions`.
+
+### Changed
+
+- The code is organized as a kernel, feature modules and a composition root, with the
+  dependencies between them checked by `lint-imports`.
+
+## [2.2.1] - 2026-05-03
+
+### Added
+
+- `inaki` reports its version.
+
+### Fixed
+
+- Telegram broadcasts are stored before the rate limiter, which now only applies to assistant
+  responses.
+
+## [2.1.0] - 2026-05-03
+
+### Added
+
+- Photo recognition: faces, scene description and enrollment.
+- Multi-agent Telegram broadcast between machines on the same LAN.
+- Sub-agents, pluggable knowledge sources and an OpenAI Responses provider.
+- Memory and history isolated per channel and chat, with memory management tools.
+- Remote CLI and `/reload` without restarting the service.
+
+## [2.0.0] - 2026-04-09
+
+First version in this repository.

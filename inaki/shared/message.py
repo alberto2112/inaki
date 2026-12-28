@@ -24,6 +24,16 @@ class MessageOrigin(str, Enum):
     BACKGROUND = "background"  # ``[bg-N]`` result of a background delegation
 
 
+class MessageDelivery(str, Enum):
+    """Where a stored ``user`` message is while the agent has not read it yet.
+
+    ``None`` on ``Message.delivery`` means the agent read it (or nobody tracks it).
+    """
+
+    QUEUED = "encolado"  # waits for the live turn to drain it; it can be withdrawn
+    DEPOSITED = "depositado"  # stored without a turn; the next turn reads it
+
+
 class Message(BaseModel):
     role: Role
     content: str
@@ -58,3 +68,9 @@ class Message(BaseModel):
     # Si la tool terminó bien (``ToolResult.success``), en su mensaje ``tool``. Se persiste
     # para que un cliente lo muestre; el LLM no lo ve. ``None`` = no se sabe (filas viejas).
     tool_ok: bool | None = None
+    # Dónde está el mensaje mientras el agente no lo leyó (ver ``MessageDelivery``). Se
+    # persiste en ``history.db``; ``None`` = ya lo leyó. En lo que devuelven el drenaje y
+    # ``take_waiting`` es el estado que TENÍA: dice cuáles se acaban de leer.
+    delivery: MessageDelivery | None = None
+    # Id de la fila, solo en lo que devuelven el drenaje y ``take_waiting``.
+    row_id: int | None = None

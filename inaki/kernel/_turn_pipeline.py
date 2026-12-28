@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -618,6 +618,9 @@ class RecordingIntermediateSink(IIntermediateSink):
     async def tool_finished(self, name: str, ok: bool) -> None:
         await self._inner.tool_finished(name, ok)
 
+    async def messages_taken(self, messages: Sequence[Message]) -> None:
+        await self._inner.messages_taken(messages)
+
 
 class PersistingIntermediateSink(IIntermediateSink):
     """Envuelve un sink real y persiste cada emisión EN CALIENTE.
@@ -650,3 +653,6 @@ class PersistingIntermediateSink(IIntermediateSink):
 
     async def tool_finished(self, name: str, ok: bool) -> None:
         await self._inner.tool_finished(name, ok)
+
+    async def messages_taken(self, messages: Sequence[Message]) -> None:
+        await self._inner.messages_taken(messages)

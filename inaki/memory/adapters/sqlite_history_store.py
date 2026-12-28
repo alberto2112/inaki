@@ -18,6 +18,8 @@ Schema:
                 `client_message_id` es el id que le puso el cliente (único en su scope).
                 `tool_ok` dice si la tool terminó bien (0/1, solo en filas `tool`);
                 NULL = no se sabe.
+                `delivery` dice dónde está un `user` que el agente no leyó: `encolado`
+                (espera al turno vivo) o `depositado` (sin turno); NULL = ya lo leyó.
   agent_state — una fila por agente con el estado conversacional (sticky TTLs)
                 serializado en JSON.
 """
@@ -44,7 +46,7 @@ from inaki.kernel.ports.history_port import (
     ToolOutputArchive,
 )
 from inaki.shared.identity import IdentityScope
-from inaki.shared.message import Message, MessageOrigin, Role
+from inaki.shared.message import Message, MessageDelivery, MessageOrigin, Role
 
 logger = logging.getLogger(__name__)
 
@@ -78,12 +80,13 @@ CREATE TABLE IF NOT EXISTS history (
     full_content TEXT,
     origin       TEXT,
     client_message_id TEXT,
-    tool_ok      INTEGER
+    tool_ok      INTEGER,
+    delivery     TEXT
 );
 """
 
 # Columnas que una base creada por una versión anterior puede no tener.
-_ADDED_COLUMNS = (("client_message_id", "TEXT"), ("tool_ok", "INTEGER"))
+_ADDED_COLUMNS = (("client_message_id", "TEXT"), ("tool_ok", "INTEGER"), ("delivery", "TEXT"))
 
 # Roles que SÍ se persisten. TOOL entra con persist-tool-calls; el resto
 # (SYSTEM, TOOL_RESULT) nunca toca la DB.
@@ -94,8 +97,11 @@ _PERSISTED_ROLES = (Role.USER, Role.ASSISTANT, Role.TOOL)
 # truncado; el completo sale únicamente por `get_tool_output`.
 _COLS = (
     "role, content, created_at, channel, chat_id, tool_calls, tool_call_id, origin, "
-    "client_message_id, tool_ok"
+    "client_message_id, tool_ok, delivery"
 )
+
+# Lo encolado no existe para el agente hasta que el drenaje lo lee: ni contexto ni memoria.
+_NOT_QUEUED = f"delivery IS NOT '{MessageDelivery.QUEUED.value}'"
 
 # Índice principal: consultas filtradas por agente + canal + chat + posición.
 _CREATE_INDEX = """
@@ -247,7 +253,7 @@ class SQLiteHistoryStore(IHistoryStore):
                 "INSERT INTO history "
                 "(agent_id, role, content, created_at, channel, chat_id, tool_calls, "
                 "tool_call_id, full_ref, full_content, origin, client_message_id, "
-                "tool_ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "tool_ok, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     agent_id,
                     message.role.value,
@@ -262,6 +268,7 @@ class SQLiteHistoryStore(IHistoryStore):
                     message.origin.value if message.origin else None,
                     message.client_message_id,
                     message.tool_ok,
+                    message.delivery.value if message.delivery else None,
                 ),
             )
             await conn.commit()
@@ -302,6 +309,7 @@ class SQLiteHistoryStore(IHistoryStore):
         before_id: int | None = None,
     ) -> list[Message]:
         filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        filters += f" AND {_NOT_QUEUED}"
         if before_id is not None:
             filters += " AND id < ?"
             params = (*params, before_id)
@@ -456,19 +464,109 @@ class SQLiteHistoryStore(IHistoryStore):
         # cuando un mensaje nuevo expulsa a otro del borde, y eso hacía
         # invisible el drainage in-flight en conversaciones largas (bug del
         # "para" ignorado, 2026-07-12).
+        #
+        # Lo encolado se lee esté donde esté respecto del cursor: puede haber quedado
+        # detrás de la respuesta del turno que no llegó a leerlo.
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        messages = await self._read_and_mark(
+            f"{filters} AND role = 'user' AND (id > ? OR delivery = ?)",
+            (*params, after_id, MessageDelivery.QUEUED.value),
+        )
+        # El cursor nunca retrocede por una fila encolada más vieja.
+        return max([after_id, *(m.row_id or 0 for m in messages)]), messages
+
+    async def take_waiting(
+        self,
+        agent_id: str,
+        up_to_id: int,
+        channel: str = "",
+        chat_id: str = "",
+        delivery: MessageDelivery = MessageDelivery.DEPOSITED,
+    ) -> list[Message]:
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        return await self._read_and_mark(
+            f"{filters} AND id <= ? AND delivery = ?",
+            (*params, up_to_id, delivery.value),
+        )
+
+    async def _read_and_mark(self, where: str, params: tuple) -> list[Message]:
+        """Las filas de ``where``, marcadas como leídas en la MISMA transacción.
+
+        Leer y retirar compiten por la fila: ``BEGIN IMMEDIATE`` hace que gane uno solo. Sin
+        nada por marcar (lo normal en cada checkpoint) no toma el lock de escritura.
+        """
+        sql = f"SELECT id, {_COLS} FROM history WHERE {where} ORDER BY id ASC"
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            rows = list(await conn.execute_fetchall(sql, params))
+            if any(r["delivery"] for r in rows):
+                await conn.execute("BEGIN IMMEDIATE")
+                rows = list(await conn.execute_fetchall(sql, params))
+                await conn.executemany(
+                    "UPDATE history SET delivery = NULL WHERE id = ?",
+                    [(r["id"],) for r in rows if r["delivery"]],
+                )
+                await conn.commit()
+        messages = []
+        for r in rows:
+            message = self._row_to_message(r)
+            message.row_id = int(r["id"])
+            messages.append(message)
+        return messages
+
+    async def withdraw_queued(
+        self, agent_id: str, channel: str, chat_id: str, client_message_ids: Sequence[str]
+    ) -> list[tuple[int, str]] | None:
+        if not client_message_ids:
+            return []
+        filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
+        marks = ", ".join("?" for _ in client_message_ids)
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            await conn.execute("BEGIN IMMEDIATE")
+            rows = list(
+                await conn.execute_fetchall(
+                    f"SELECT id, client_message_id, delivery FROM history WHERE {filters} "
+                    f"AND client_message_id IN ({marks}) ORDER BY id ASC",
+                    (*params, *client_message_ids),
+                )
+            )
+            queued = [
+                (int(r["id"]), str(r["client_message_id"]))
+                for r in rows
+                if r["delivery"] == MessageDelivery.QUEUED.value
+            ]
+            first = client_message_ids[0]
+            if any(r["client_message_id"] == first for r in rows) and all(
+                cmid != first for _, cmid in queued
+            ):
+                await conn.rollback()
+                return None
+            await conn.executemany("DELETE FROM history WHERE id = ?", [(i,) for i, _ in queued])
+            await conn.commit()
+        return queued
+
+    async def enrich_queued(self, agent_id: str, message_id: int, content: str) -> bool:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            cursor = await conn.execute(
+                "UPDATE history SET content = ? WHERE agent_id = ? AND id = ? AND delivery = ?",
+                (content, agent_id, message_id, MessageDelivery.QUEUED.value),
+            )
+            await conn.commit()
+            return (cursor.rowcount or 0) > 0
+
+    async def last_queued_id(self, agent_id: str, channel: str = "", chat_id: str = "") -> int:
         filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:
             await self._ensure_schema(conn)
             rows = list(
                 await conn.execute_fetchall(
-                    f"SELECT id, {_COLS} FROM history WHERE {filters} "
-                    "AND role = 'user' AND id > ? ORDER BY id ASC",
-                    (*params, after_id),
+                    f"SELECT COALESCE(MAX(id), 0) FROM history WHERE {filters} AND delivery = ?",
+                    (*params, MessageDelivery.QUEUED.value),
                 )
             )
-        if not rows:
-            return after_id, []
-        return int(rows[-1]["id"]), [self._row_to_message(r) for r in rows]
+        return int(rows[0][0])
 
     async def search(
         self,
@@ -526,7 +624,7 @@ class SQLiteHistoryStore(IHistoryStore):
             "COALESCE(ci.identity_chat_id, h.chat_id) AS ident_chat_id "
             "FROM history h LEFT JOIN conversation_identity ci "
             "ON ci.agent_id = h.agent_id AND ci.channel = h.channel AND ci.chat_id = h.chat_id "
-            "WHERE h.agent_id = ? AND h.infused = 0"
+            f"WHERE h.agent_id = ? AND h.infused = 0 AND h.{_NOT_QUEUED}"
         )
         params: list = [agent_id]
         # Filtro opcional por canal de la conversación.
@@ -567,7 +665,7 @@ class SQLiteHistoryStore(IHistoryStore):
             await self._ensure_schema(conn)
             rows = await conn.execute_fetchall(
                 "SELECT COUNT(*) FROM history WHERE agent_id = ? AND channel = ? "
-                "AND chat_id = ? AND infused = 0 "
+                f"AND chat_id = ? AND infused = 0 AND {_NOT_QUEUED} "
                 "AND role IN ('user', 'assistant') AND tool_calls IS NULL",
                 (agent_id, conversation.channel, conversation.chat_id),
             )
@@ -877,6 +975,10 @@ class SQLiteHistoryStore(IHistoryStore):
             tool_ok = row["tool_ok"]
         except (KeyError, IndexError):
             tool_ok = None
+        try:
+            delivery_raw = row["delivery"]
+        except (KeyError, IndexError):
+            delivery_raw = None
         tool_calls = None
         if tool_calls_raw:
             try:
@@ -894,4 +996,5 @@ class SQLiteHistoryStore(IHistoryStore):
             origin=MessageOrigin(origin_raw) if origin_raw else None,
             client_message_id=client_message_id,
             tool_ok=None if tool_ok is None else bool(tool_ok),
+            delivery=MessageDelivery(delivery_raw) if delivery_raw else None,
         )

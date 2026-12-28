@@ -91,16 +91,24 @@ _TRACE_REJECTION = (
 _MAX_INFLIGHT_ITER_RESETS = 3
 
 
-async def _drain_new_user_messages(inflight: IInflightSource | None) -> list[Message]:
+async def _drain_new_user_messages(
+    inflight: IInflightSource | None, sink: IIntermediateSink
+) -> list[Message]:
     """Mensajes ``role=user`` llegados desde el último checkpoint.
 
     La fuente decide de dónde salen: ``history.db`` con cursor por rowid
     monotónico (turno persistente) o una cola en memoria (turno efímero). Sin
     fuente, el loop corre en modo legacy (sin in-flight injection).
+
+    A los que estaban esperando (``delivery``) se los cuenta al sink: ya son del agente.
     """
     if inflight is None:
         return []
-    return await inflight.pending()
+    drained = await inflight.pending()
+    waiting = [m for m in drained if m.delivery is not None]
+    if waiting:
+        await sink.messages_taken(waiting)
+    return drained
 
 
 async def _cancel_requested(
@@ -503,7 +511,7 @@ async def run_tool_loop(
         # role=user que el inbound adapter haya persistido en history mientras
         # estábamos ejecutando tools en la iteración previa se incorpora ahora
         # a working_messages y el LLM lo ve en la próxima llamada.
-        drained = await _drain_new_user_messages(inflight_source)
+        drained = await _drain_new_user_messages(inflight_source, sink)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(
@@ -560,7 +568,7 @@ async def run_tool_loop(
             # final (segundos con un provider remoto). Con este checkpoint la
             # ventana residual sí es la que CLAUDE.md declara: los pocos ms que
             # van de acá hasta `mark_idle`.
-            drained = await _drain_new_user_messages(inflight_source)
+            drained = await _drain_new_user_messages(inflight_source, sink)
             if not drained:
                 return response.text
 
@@ -801,7 +809,7 @@ async def run_tool_loop(
         # individuales). Eso violaría el contrato de los providers: la API de
         # OpenAI/DeepSeek requiere que todos los tool_result de un mismo
         # assistant(tool_calls) lleguen juntos antes del próximo mensaje.
-        drained = await _drain_new_user_messages(inflight_source)
+        drained = await _drain_new_user_messages(inflight_source, sink)
         if drained:
             working_messages.extend(drained)
             reroute_extra_used += await _reroute_visible_tools(

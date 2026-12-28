@@ -33,6 +33,8 @@ exhausted or the LLM stops calling tools.
   cursor, immune to the `max_messages` window. When messages are found, the
   iteration counter resets to 0 — at most `_MAX_INFLIGHT_ITER_RESETS` (3) times per turn;
   past that cap the message is still incorporated but the counter keeps running.
+- Rows still waiting (`delivery = 'encolado'`) are drained wherever the cursor is, and marked
+  read in the same transaction; the sink is told which ones (`messages_taken`).
 - Without an in-flight source (`inflight=None`) injection is disabled.
 
 > The invariants this loop must not break (drain at checkpoint C, never reset the
@@ -283,7 +285,8 @@ CREATE TABLE history (
     full_content TEXT,
     origin       TEXT,                 -- NULL = written by the person (see MessageOrigin)
     client_message_id TEXT,            -- id given by the client; NULL = none sent
-    tool_ok      INTEGER               -- 0/1 on `tool` rows; NULL = unknown
+    tool_ok      INTEGER,              -- 0/1 on `tool` rows; NULL = unknown
+    delivery     TEXT                  -- "encolado" | "depositado" on an unread `user` row; NULL = read
 );
 ```
 

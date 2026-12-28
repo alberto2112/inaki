@@ -75,7 +75,7 @@ from inaki.shared.channel_context import (
 )
 from inaki.shared.errors import ToolLoopMaxIterationsError
 from inaki.shared.identity import USER_CHANNEL, IdentityScope
-from inaki.shared.message import Message, MessageOrigin, Role
+from inaki.shared.message import Message, MessageDelivery, MessageOrigin, Role
 from inaki.shared.skip_marker import is_skip_response
 
 logger = logging.getLogger(__name__)
@@ -135,6 +135,8 @@ class _HistorySource(Protocol):
     """
 
     persists: bool
+    taken: list[Message]
+    """Los mensajes que esperaban y entraron en el contexto del turno (tras ``open_file``)."""
 
     async def load(self) -> list[Message]: ...
 
@@ -151,6 +153,13 @@ class _HistorySource(Protocol):
     async def save_state(self, status: ConversationState) -> None: ...
 
 
+async def _announce_taken(source: _HistorySource, sink: IIntermediateSink | None) -> None:
+    """Avisa UNA vez de los mensajes que este turno marcó como leídos."""
+    taken, source.taken = source.taken, []
+    if taken and sink is not None:
+        await sink.messages_taken(taken)
+
+
 class _PersistedHistory:
     """``history.db``: exactamente el comportamiento previo de ``_execute_turn``."""
 
@@ -163,6 +172,7 @@ class _PersistedHistory:
         ephemeral: bool,
         user_row_id: int | None = None,
         before_id: int | None = None,
+        take_queued: bool = False,
     ) -> None:
         self._uc = uc
         self._history = uc._history
@@ -172,7 +182,9 @@ class _PersistedHistory:
         self._ephemeral = ephemeral
         self._user_row_id = user_row_id
         self._before_id = before_id
+        self._take_queued = take_queued
         self.persists = not ephemeral
+        self.taken: list[Message] = []
 
     async def load(self) -> list[Message]:
         # Aislar historial por (channel, chat_id) salvo que merge_chats esté activo.
@@ -180,12 +192,48 @@ class _PersistedHistory:
         # (p. ej. privado de Telegram viendo mensajes del grupo).
         merge = self._uc._settings.merge_chats
         channel, chat_id = (None, None) if merge else (self._channel, self._chat_id)
+        if self._take_queued:
+            return await self._load_with_queued(channel, chat_id)
         if self._before_id is None:
             return await self._history.load(self._agent_id, channel=channel, chat_id=chat_id)
         # Lo que llegó después del mensaje del turno lo trae el drain.
-        return await self._history.load(
+        history = await self._history.load(
             self._agent_id, channel=channel, chat_id=chat_id, before_id=self._before_id
         )
+        if self._ephemeral or self._user_row_id is None:
+            return history
+        # Lo que un reinicio dejó en la cola se escribió antes que el mensaje de este turno: va
+        # delante de él, no detrás como lo que trae el drain.
+        self.taken = await self._history.take_waiting(
+            self._agent_id,
+            self._user_row_id,
+            self._channel,
+            self._chat_id,
+            delivery=MessageDelivery.QUEUED,
+        )
+        # El mensaje del turno solo está en el historial si el turno sale de su fila.
+        own = 1 if self._before_id > self._user_row_id and history else 0
+        cut = len(history) - own
+        return [*history[:cut], *self.taken, *history[cut:]]
+
+    async def _load_with_queued(self, channel: str | None, chat_id: str | None) -> list[Message]:
+        """El historial y, al final, los mensajes encolados que ningún turno llegó a leer.
+
+        Van detrás de la respuesta anterior aunque su fila sea más vieja: el agente ve lo que
+        ya contestó y después lo que le falta contestar. Sin ninguno (los retiraron) no hay
+        turno: un mensaje viejo sin respuesta no se contesta ahora.
+        """
+        last = await self._history.last_row_id(
+            self._agent_id, channel=self._channel, chat_id=self._chat_id
+        )
+        history = await self._history.load(
+            self._agent_id, channel=channel, chat_id=chat_id, before_id=last + 1
+        )
+        self._user_row_id, queued = await self._history.load_user_messages_since(
+            self._agent_id, last, channel=self._channel, chat_id=self._chat_id
+        )
+        self.taken = [m for m in queued if m.delivery is not None]
+        return [*history, *queued] if self.taken else []
 
     async def load_state(self) -> ConversationState:
         return await self._history.load_state(
@@ -214,6 +262,12 @@ class _PersistedHistory:
         if history_cursor is None:
             history_cursor = await self._history.last_row_id(
                 self._agent_id, channel=self._channel, chat_id=self._chat_id
+            )
+        if self.persists:
+            self.taken.extend(
+                await self._history.take_waiting(
+                    self._agent_id, history_cursor or 0, self._channel, self._chat_id
+                )
             )
         return {
             "history_store": self._history,
@@ -270,6 +324,7 @@ class _InjectedHistory:
         self._state = status or ConversationState()
         self._inflight = inflight
         self.new: list[Message] = []
+        self.taken: list[Message] = []
         self.final_state: ConversationState = self._state
 
     async def load(self) -> list[Message]:
@@ -507,6 +562,7 @@ class RunAgentUseCase:
         identity: IdentityScope | None = None,
         origin: MessageOrigin | None = None,
         user_row_id: int | None = None,
+        take_queued: bool = False,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -583,6 +639,8 @@ class RunAgentUseCase:
                 respuesta de un comando) ni se pierde ni deja el turno sin pregunta. Con
                 ``user_input``, es la fila de ese texto y no se vuelve a guardar; sin él, el
                 trailing batch termina en ella.
+            take_queued: el turno responde a los mensajes ``encolado`` que el turno anterior no
+                llegó a leer (sin ``user_input`` ni ``user_row_id``). Sin ninguno, no corre.
         """
         # Una sola fuente de verdad: con ctx presente, el scope (channel, chat_id)
         # se deriva de él salvo override explícito del caller.
@@ -619,6 +677,7 @@ class RunAgentUseCase:
                     identity=identity,
                     origin=origin,
                     user_row_id=user_row_id,
+                    take_queued=take_queued,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -719,6 +778,7 @@ class RunAgentUseCase:
         identity: IdentityScope | None = None,
         origin: MessageOrigin | None = None,
         user_row_id: int | None = None,
+        take_queued: bool = False,
         source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
         without_trace: bool = False,
@@ -736,7 +796,14 @@ class RunAgentUseCase:
             if user_row_id is not None and user_input is None:
                 before_id = user_row_id + 1  # history-derived: la fila es parte del historial
             source = _PersistedHistory(
-                self, agent_id, channel, chat_id, ephemeral, user_row_id, before_id
+                self,
+                agent_id,
+                channel,
+                chat_id,
+                ephemeral,
+                user_row_id,
+                before_id,
+                take_queued,
             )
         turn = (tracer or self._tracer).bind(
             agent_id=agent_id, turn_id=uuid.uuid4().hex[:12], channel=channel, chat_id=chat_id
@@ -780,6 +847,8 @@ class RunAgentUseCase:
             extra_sections_snapshot.append(instructions_section)
 
         history = await source.load()
+        # Ya figuran como leídos: se avisa ahora, aunque el turno falle antes de llegar al LLM.
+        await _announce_taken(source, intermediate_sink)
 
         # Modo "history-derived": el caller ya persistió los mensajes vía
         # ``record_user_message``. La query para embedding/routing se deriva del
@@ -872,6 +941,7 @@ class RunAgentUseCase:
         )
 
         drain_kwargs = await source.open_file(user_msg)
+        await _announce_taken(source, intermediate_sink)
 
         # incremental-persist: la persistencia del rastro del turno (narración +
         # tool calls) puede ocurrir EN CALIENTE, mensaje a mensaje, o en batch al

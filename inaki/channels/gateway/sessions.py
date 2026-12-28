@@ -233,6 +233,33 @@ class SqliteSessions:
                 rows = await cur.fetchall()
         return [_session(f) for f in rows]
 
+    async def list_all(self, user_id: str | None = None) -> list[Session]:
+        """Las sesiones de TODOS los usuarios (o las de uno), la más reciente primero.
+
+        Solo para el operador de la máquina (``inaki sessions``): la API usa ``list_items``.
+        """
+        if user_id is not None:
+            return await self.list_items(user_id)
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT {_SESSION_COLS} FROM sesiones ORDER BY actualizada DESC, session_id DESC"
+            ) as cur:
+                rows = await cur.fetchall()
+        return [_session(f) for f in rows]
+
+    async def find_by_prefix(self, prefix: str) -> list[Session]:
+        """Las sesiones de cualquier usuario cuyo id empieza por ``prefix`` (solo operador)."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            async with db.execute(
+                f"SELECT {_SESSION_COLS} FROM sesiones "
+                "WHERE substr(session_id, 1, ?) = ? ORDER BY session_id",
+                (len(prefix), prefix),
+            ) as cur:
+                rows = await cur.fetchall()
+        return [_session(f) for f in rows]
+
     async def rename(
         self, user_id: str, session_id: str, title: str, now_ts: datetime
     ) -> Session | None:

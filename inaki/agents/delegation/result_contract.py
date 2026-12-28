@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from inaki.kernel._result_parser import parse_delegation_result
+from inaki.kernel.domain.delegation_result import DelegationResult
 
 # ---------------------------------------------------------------------------
 # Result-format footer
@@ -191,6 +192,31 @@ def render_result(
         header = f"[{task_id}] {parsed.status}: {parsed.summary}"
     content = f"{header}\n\n{parsed.details}" if parsed.details else header
     return RenderedResult(content=content, result_status=parsed.status, parse_error=False)
+
+
+def incomplete_result(raw: str, headline: str) -> DelegationResult:
+    """Informe de un hijo que agotó sus iteraciones: ``failed``, con lo que alcanzó a hacer.
+
+    El ``status`` que declare el hijo no cuenta: lo cortó el límite, y un ``success`` haría que
+    el padre diera por completo un trabajo a medias. Sin bloque JSON va el texto crudo.
+    """
+    parsed = parse_delegation_result(raw)
+    said = ""
+    details: str | None = raw
+    if parsed.reason != "result_parse_error":
+        said = f" Its own summary: {parsed.summary}"
+        details = parsed.details
+        if parsed.question:
+            said += f" Its open question: {parsed.question}"
+    return DelegationResult(
+        status="failed",
+        summary=(
+            f"INCOMPLETE — {headline} It reported what it had so far.{said} Use it, and if "
+            "more is needed delegate only what is missing."
+        ),
+        details=details,
+        reason="max_iterations_exceeded",
+    )
 
 
 def _render_pause(task_id: str, question: str, details: str | None, workdir: str | None) -> str:

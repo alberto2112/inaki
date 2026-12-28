@@ -28,7 +28,7 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
-from inaki.agents.delegation.result_contract import with_footer
+from inaki.agents.delegation.result_contract import incomplete_result, with_footer
 from inaki.agents.delegation.sqlite_task_store import RETENTION_DAYS, RETENTION_LAST
 from inaki.agents.delegation.workdirs import relative_path
 from inaki.kernel.domain.background_task import (
@@ -510,6 +510,7 @@ class DelegateTool(ITool):
                 system_prompt=effective_system_prompt,
                 max_iterations=self._max_iterations_per_sub,
                 timeout_seconds=self._timeout_seconds,
+                close_at_limit=True,
             )
         except asyncio.TimeoutError:
             logger.warning(
@@ -523,19 +524,21 @@ class DelegateTool(ITool):
                 reason="timeout",
             )
             return self._build_tool_result(result)
-        except ToolLoopMaxIterationsError:
+        except ToolLoopMaxIterationsError as exc:
             logger.warning(
-                "DelegateTool: agente '%s' alcanzó max_iterations=%d",
+                "DelegateTool: agente '%s' alcanzó max_iterations=%d (informe parcial: %d chars)",
                 agent_id,
                 self._max_iterations_per_sub,
+                len(exc.closing_report),
             )
+            headline = (
+                f"Agent '{agent_id}' exceeded the maximum number of iterations "
+                f"({self._max_iterations_per_sub})."
+            )
+            if exc.closing_report:
+                return self._build_tool_result(incomplete_result(exc.closing_report, headline))
             result = DelegationResult(
-                status="failed",
-                summary=(
-                    f"Agent '{agent_id}' exceeded the maximum number of iterations "
-                    f"({self._max_iterations_per_sub})."
-                ),
-                reason="max_iterations_exceeded",
+                status="failed", summary=headline, reason="max_iterations_exceeded"
             )
             return self._build_tool_result(result)
         except Exception as exc:  # noqa: BLE001

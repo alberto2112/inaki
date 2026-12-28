@@ -146,6 +146,10 @@ class _HistorySource(Protocol):
         """Registra el user del turno y devuelve los kwargs de drain del tool loop."""
         ...
 
+    async def discard_input(self) -> None:
+        """Quita el user que registró ``open_file``: el turno falló y se va a repetir."""
+        ...
+
     async def register(self, msg: Message) -> None: ...
 
     async def record_trace(self, msg: Message) -> None: ...
@@ -183,6 +187,7 @@ class _PersistedHistory:
         self._user_row_id = user_row_id
         self._before_id = before_id
         self._take_queued = take_queued
+        self._own_row: int | None = None
         self.persists = not ephemeral
         self.taken: list[Message] = []
 
@@ -259,6 +264,7 @@ class _PersistedHistory:
             history_cursor = await self._history.append(
                 self._agent_id, user_msg, channel=self._channel, chat_id=self._chat_id
             )
+            self._own_row = history_cursor
         if history_cursor is None:
             history_cursor = await self._history.last_row_id(
                 self._agent_id, channel=self._channel, chat_id=self._chat_id
@@ -274,6 +280,11 @@ class _PersistedHistory:
             "scope": (self._agent_id, self._channel, self._chat_id),
             "history_cursor": history_cursor,
         }
+
+    async def discard_input(self) -> None:
+        if self._own_row is not None:
+            await self._history.delete_message(self._agent_id, self._own_row)
+            self._own_row = None
 
     async def register(self, msg: Message) -> None:
         await self._history.append(
@@ -343,6 +354,9 @@ class _InjectedHistory:
             _InflightThatRecords(self._inflight, self.new) if self._inflight is not None else None
         )
         return {"history_store": None, "inflight": inflight}
+
+    async def discard_input(self) -> None:
+        """Nada que quitar: si el turno falla, ``new`` no sale de acá."""
 
     async def register(self, msg: Message) -> None:
         self.new.append(msg)
@@ -563,6 +577,7 @@ class RunAgentUseCase:
         origin: MessageOrigin | None = None,
         user_row_id: int | None = None,
         take_queued: bool = False,
+        discard_input_on_failure: bool = False,
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -641,6 +656,10 @@ class RunAgentUseCase:
                 trailing batch termina en ella.
             take_queued: el turno responde a los mensajes ``encolado`` que el turno anterior no
                 llegó a leer (sin ``user_input`` ni ``user_row_id``). Sin ninguno, no corre.
+            discard_input_on_failure: si el turno lanza, ``user_input`` NO queda en el
+                historial. Para el caller que va a repetir el turno con el mismo texto: sin
+                esto cada intento deja otra copia. Exige ``skip_marker``: solo en esos turnos
+                el rastro se escribe al final, y quitar el user no deja nada huérfano.
         """
         # Una sola fuente de verdad: con ctx presente, el scope (channel, chat_id)
         # se deriva de él salvo override explícito del caller.
@@ -678,6 +697,7 @@ class RunAgentUseCase:
                     origin=origin,
                     user_row_id=user_row_id,
                     take_queued=take_queued,
+                    discard_input_on_failure=discard_input_on_failure,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -779,6 +799,7 @@ class RunAgentUseCase:
         origin: MessageOrigin | None = None,
         user_row_id: int | None = None,
         take_queued: bool = False,
+        discard_input_on_failure: bool = False,
         source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
         without_trace: bool = False,
@@ -1073,6 +1094,19 @@ class RunAgentUseCase:
                 "No pude completar la tarea: se alcanzó el límite de "
                 "iteraciones de tools sin obtener una respuesta final."
             )
+        except Exception:
+            # Con persistencia en caliente ya hay rastro del turno detrás del user: se queda.
+            if discard_input_on_failure and not incremental:
+                try:
+                    await source.discard_input()
+                except Exception as exc:  # noqa: BLE001 — manda el error del turno
+                    logger.error(
+                        "No se pudo quitar del historial el mensaje de un turno fallido "
+                        "(agent=%s): %s; el reintento lo va a duplicar",
+                        agent_id,
+                        type(exc).__name__,
+                    )
+            raise
 
         # Detección tolerante del skip_marker (ver inaki.shared.skip_marker): si el
         # marcador aparece en cualquier parte de la respuesta, descartamos persistencia.

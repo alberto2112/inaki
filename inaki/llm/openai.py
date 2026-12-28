@@ -22,9 +22,8 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
-import httpx
-
 from inaki.llm.base import BaseLLMProvider, ResolvedLLMConfig
+from inaki.llm.http_client import post_json
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.shared.errors import LLMError
 from inaki.shared.message import Message, Role
@@ -72,27 +71,13 @@ class OpenAIProvider(BaseLLMProvider):
             payload["tools"] = self._convert_tools(tools)
             payload["tool_choice"] = "auto"
 
-        # El mensaje de error incluye el tipo de excepción y el timeout: muchas
-        # ``httpx.HTTPError`` (ReadTimeout, ConnectTimeout) tienen ``__str__``
-        # vacío y, sin esto, el operador no puede diagnosticar.
-        try:
-            async with httpx.AsyncClient(timeout=self._cfg.timeout_seconds) as client:
-                resp = await client.post(
-                    f"{self._base_url}/responses",
-                    headers=self._headers,
-                    json=payload,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-        except httpx.HTTPStatusError as exc:
-            body = exc.response.text[:500]
-            raise LLMError(f"OpenAI Responses HTTP {exc.response.status_code}: {body}") from exc
-        except httpx.HTTPError as exc:
-            detail = str(exc) or repr(exc)
-            raise LLMError(
-                f"OpenAI Responses HTTP error ({type(exc).__name__}, "
-                f"timeout={self._cfg.timeout_seconds}s): {detail}"
-            ) from exc
+        data = await post_json(
+            "OpenAI Responses",
+            f"{self._base_url}/responses",
+            payload,
+            headers=self._headers,
+            timeout=self._cfg.timeout_seconds,
+        )
 
         output = data.get("output", [])
         text_blocks, tool_calls = self._parse_output(output)

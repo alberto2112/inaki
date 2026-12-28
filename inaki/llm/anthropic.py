@@ -31,6 +31,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from inaki.llm.base import BaseLLMProvider, ResolvedLLMConfig
+from inaki.llm.http_client import post_json, status_error
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.shared.errors import ConfigError, LLMError
 from inaki.shared.message import Message, Role
@@ -446,25 +447,14 @@ class AnthropicProvider(BaseLLMProvider):
         )
 
     async def _request(self, payload: dict) -> dict:
-        """POST a ``/messages``; devuelve el JSON crudo. Envuelve errores en LLMError."""
-        try:
-            async with httpx.AsyncClient(timeout=self._cfg.timeout_seconds) as client:
-                resp = await client.post(
-                    f"{self._base_url}/messages",
-                    headers=self._headers,
-                    json=payload,
-                )
-                resp.raise_for_status()
-                return resp.json()
-        except httpx.HTTPStatusError as exc:
-            body = exc.response.text[:500]
-            raise LLMError(f"Anthropic HTTP {exc.response.status_code}: {body}") from exc
-        except httpx.HTTPError as exc:
-            detail = str(exc) or repr(exc)
-            raise LLMError(
-                f"Anthropic HTTP error ({type(exc).__name__}, "
-                f"timeout={self._cfg.timeout_seconds}s): {detail}"
-            ) from exc
+        """POST a ``/messages``; devuelve el JSON crudo. Errores → ``LLMError``."""
+        return await post_json(
+            "Anthropic",
+            f"{self._base_url}/messages",
+            payload,
+            headers=self._headers,
+            timeout=self._cfg.timeout_seconds,
+        )
 
     async def complete(
         self,
@@ -544,8 +534,7 @@ class AnthropicProvider(BaseLLMProvider):
                             )
         except httpx.HTTPStatusError as exc:
             await exc.response.aread()
-            body = exc.response.text[:500]
-            raise LLMError(f"Anthropic HTTP {exc.response.status_code}: {body}") from exc
+            raise status_error("Anthropic", exc.response) from exc
         except httpx.HTTPError as exc:
             detail = str(exc) or repr(exc)
             raise LLMError(

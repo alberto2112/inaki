@@ -418,6 +418,11 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
+    async def delete_message(self, agent_id: str, message_id: int) -> None:
+        """Borra UNA fila del agente. Sin efecto si ya no está."""
+        ...
+
+    @abstractmethod
     async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int:
         """Borra las filas del scope con ``id >= from_id`` y devuelve cuántas.
 

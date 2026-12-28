@@ -91,6 +91,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`proveedor-saturado`](#proveedor-saturado) | Ante un 429/503/529 del proveedor LLM el turno espera y reintenta (hasta 2 minutos) en vez de fallar. Un `[bg-N]` que no se pudo entregar queda UNA vez en el historial y la persona recibe un aviso en el chat |
 | [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history`, `inaki memory` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
 | [`sessions-cli`](#sessions-cli) | Comando nuevo `inaki sessions` (`find`, `list`, `mark`, `show`): las sesiones del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`telegram-arranque-sin-red`](#telegram-arranque-sin-red) | Si no hay internet al arrancar, el bot de Telegram reintenta en segundo plano hasta conectar; antes quedaba mudo hasta reiniciar el servicio |
@@ -195,10 +196,47 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
   `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
-- **Providers LLM y embeddings**: `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
+- **Delegación**: `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `proveedor-saturado`
+
+*2026-12-28.* Tres sub-agentes en paralelo agotaron el límite de tokens por minuto del
+proveedor. Los tres murieron con entre 100 y 123 iteraciones hechas por un 429 que pedía
+esperar 18-22 s, y la entrega de sus resultados falló por lo mismo. Había tres defectos:
+
+1. Ningún provider reintentaba, y `LLMError` no llevaba ni el código HTTP ni la espera pedida.
+2. El turno guarda el mensaje ANTES de llamar al LLM, así que cada intento de entrega dejó
+   otra copia del `[bg-N]`: nueve filas para tres tareas.
+3. El aviso a la persona dependía del mismo LLM que estaba saturado. No le llegó nada, y la
+   fila quedó con `notified=1`, así que tampoco se habría avisado tras un reinicio.
+
+**Cambio.**
+
+- `inaki/llm/http_client.py::post_json` pasó a ser el único camino de red de `complete()` en
+  todos los providers. Reintenta 429, 503 y 529: hasta 5 veces y 120 s de espera acumulada,
+  con lo que pide `Retry-After` o el texto del error ("try again in 18s") y, sin indicación,
+  2, 4, 8, 16 y 32 s, más un desfase al azar. Si el servidor pide más que ese tope, o la cuenta no
+  tiene saldo (`insufficient_quota`), falla en el acto. Timeouts y cortes de red no se
+  reintentan. `stream()` tampoco: ningún turno lo usa.
+- `LLMError` sumó `status_code` y `retry_after`.
+- `execute(discard_input_on_failure=True)` (y `ILLMDispatcher.dispatch`) quita del historial el
+  mensaje de un turno que falló. La cola lo pide en los intentos que va a repetir; tras el
+  último el `[bg-N]` se queda, y el padre lo ve en su próximo turno.
+- Una entrega fallida manda al canal original un texto fijo, sin LLM y sin el error crudo, y lo
+  guarda en el historial. `notified` pasa a 1 recién cuando ese aviso salió: si también falla,
+  el próximo arranque avisa. Una pregunta (`awaiting_input`) sin entregar avisa igual, y se
+  re-despacha al arrancar como antes.
+
+**Observable.** Un turno con el proveedor saturado puede tardar hasta 2 minutos más por llamada
+antes de fallar, y `/stop` no corta esa espera. En una delegación cuenta contra su
+`timeout_seconds`. El log deja un WARNING por reintento, sin el cuerpo de la respuesta.
+
+**Invariantes.** NUNCA un provider LLM con su propio POST en `complete()`: pasa por
+`post_json`. NUNCA repetir un turno sin quitar antes el mensaje que dejó el intento fallido.
+NUNCA hacer depender del LLM el aviso de que el LLM falló.
 
 ### `cola-de-mensajes`
 

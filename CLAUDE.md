@@ -209,6 +209,12 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** presentar como `running` una delegación cuyo hijo ya terminó, ni dejar su
   resultado solo en una variable local de un camino que puede fallar: una entrega fallida
   es `delivery_failed`, con el resultado guardado y cancelable. → `bg-stuck-task`
+- **NUNCA** repetir un turno sin quitar el mensaje que guardó el intento fallido
+  (`discard_input_on_failure`), ni hacer depender del LLM el aviso de que el LLM falló: la
+  entrega fallida de un `bg-N` manda un texto fijo al canal. → `proveedor-saturado`
+- **NUNCA** un provider LLM con su propio POST en `complete()`: pasa por
+  `inaki/llm/http_client.py::post_json`, que espera y reintenta ante 429/503/529. Un 429 que
+  sube hasta el tool loop tira todas las iteraciones hechas. → `proveedor-saturado`
 - **NUNCA** reportar el fallo de una delegación con `str(exc)` crudo: un `TimeoutError` no
   trae mensaje y el padre recibe un `failed: TimeoutError: ` que no explica nada. El fallo
   se clasifica (`timeout` / `max_iterations` / `exception`) y nunca queda con `detail` vacío.

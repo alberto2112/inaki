@@ -104,8 +104,10 @@ CREATE UNIQUE INDEX idx_history_client_message
     ON history(agent_id, channel, chat_id, client_message_id) WHERE client_message_id IS NOT NULL;
 ```
 
-The same file holds `agent_state` (sticky conversational state, PK `(agent_id, channel, chat_id)`)
-and `conversation_identity` (identity of a conversation, stored once per conversation, not per row).
+The same file holds three tables with PK `(agent_id, channel, chat_id)`: `agent_state` (sticky
+conversational state), `conversation_identity` (identity of a conversation, stored once per
+conversation, not per row) and `conversation_instructions` (instructions a person set for that
+conversation). `clear()` keeps the last two.
 
 History is **scoped by `(agent_id, channel, chat_id)`** — Telegram groups, private chats and CLI are completely isolated. `clear()` performs a hard-delete for the scope. `trim()` (post-consolidation) keeps the last N CONVERSATIONAL messages per scope (the tool-call trace does not spend the budget). `infused` gates re-extraction in consolidation. Separate database from `data/inaki.db` to avoid interfering with the `sqlite-vec` extension.
 
@@ -329,7 +331,7 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 > `llm_port`, `memory_port`, `embedding_port`, `embedding_cache_port`, `tool_port`, `skill_port`,
 > `history_port`, `scope_registry_port`, `knowledge_port`, `channel_port`, `identity_port`,
 > `tool_config_port`, `turn_tracer_port`, `llm_dispatcher_port`, `background_delegation_port`,
-> `delegation_transcript_port`, `conversation_instructions_port`, `agent_avatar_port`), each with its docstrings.
+> `delegation_transcript_port`, `agent_avatar_port`), each with its docstrings.
 > Ports that belong to a feature module live in that module's `ports/` (scheduler, perception).
 > The table below is an orientation map of the ones you meet first, not an inventory: a
 > hand-maintained copy of every signature rots, and this one did.

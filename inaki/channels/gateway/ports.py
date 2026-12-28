@@ -143,7 +143,22 @@ class ReachableAgent(Protocol):
     """``None`` si no hay disparo manual: ``/scheduler run`` lo dice."""
 
 
-class PaginableHistory(Protocol):
+class InstructionsStore(Protocol):
+    """Las instrucciones de cada conversación, en el historial del agente."""
+
+    async def load_instructions(self, agent_id: str, conversation: IdentityScope) -> str: ...
+
+    async def save_instructions(
+        self,
+        agent_id: str,
+        conversation: IdentityScope,
+        text: str,
+        *,
+        only_if_absent: bool = False,
+    ) -> None: ...
+
+
+class PaginableHistory(InstructionsStore, Protocol):
     """Lectura paginada del historial de una conversación (``IHistoryStore.load_page``)."""
 
     async def load_page(

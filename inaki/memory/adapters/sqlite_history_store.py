@@ -45,6 +45,7 @@ from inaki.kernel.ports.history_port import (
     PendingBatch,
     ToolOutputArchive,
 )
+from inaki.shared.conversation_instructions import clean_instructions
 from inaki.shared.identity import IdentityScope
 from inaki.shared.message import Message, MessageDelivery, MessageOrigin, Role
 
@@ -154,6 +155,17 @@ CREATE TABLE IF NOT EXISTS conversation_identity (
 );
 """
 
+# Instrucciones propias de una conversación: una fila solo si tiene. ``clear`` no la toca.
+_CREATE_INSTRUCTIONS_TABLE = """
+CREATE TABLE IF NOT EXISTS conversation_instructions (
+    agent_id TEXT NOT NULL,
+    channel  TEXT NOT NULL,
+    chat_id  TEXT NOT NULL,
+    text     TEXT NOT NULL,
+    PRIMARY KEY (agent_id, channel, chat_id)
+);
+"""
+
 
 def _escape_like(text: str) -> str:
     """Escapa los comodines de ``LIKE`` (``%`` ``_``) y el propio ``\\`` para
@@ -209,6 +221,7 @@ class SQLiteHistoryStore(IHistoryStore):
         await conn.execute(_CREATE_FULL_REF_INDEX)
         await conn.execute(_CREATE_STATE_TABLE)
         await conn.execute(_CREATE_IDENTITY_TABLE)
+        await conn.execute(_CREATE_INSTRUCTIONS_TABLE)
         await conn.execute(_CREATE_CLIENT_MESSAGE_INDEX)
         await conn.commit()
 
@@ -947,6 +960,46 @@ class SQLiteHistoryStore(IHistoryStore):
                 "identity_chat_id = excluded.identity_chat_id",
                 (agent_id, conversation.channel, conversation.chat_id, *identity),
             )
+            await conn.commit()
+
+    async def load_instructions(self, agent_id: str, conversation: IdentityScope) -> str:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            async with conn.execute(
+                "SELECT text FROM conversation_instructions "
+                "WHERE agent_id = ? AND channel = ? AND chat_id = ?",
+                (agent_id, *conversation),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return row["text"] if row else ""
+
+    async def save_instructions(
+        self,
+        agent_id: str,
+        conversation: IdentityScope,
+        text: str,
+        *,
+        only_if_absent: bool = False,
+    ) -> None:
+        if not conversation.channel or not conversation.chat_id:
+            raise ValueError("Las instrucciones necesitan una conversación con canal y chat.")
+        clean = clean_instructions(text)
+        on_conflict = "NOTHING" if only_if_absent else "UPDATE SET text = excluded.text"
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            if clean:
+                await conn.execute(
+                    "INSERT INTO conversation_instructions (agent_id, channel, chat_id, text) "
+                    "VALUES (?, ?, ?, ?) "
+                    f"ON CONFLICT(agent_id, channel, chat_id) DO {on_conflict}",
+                    (agent_id, *conversation, clean),
+                )
+            elif not only_if_absent:
+                await conn.execute(
+                    "DELETE FROM conversation_instructions "
+                    "WHERE agent_id = ? AND channel = ? AND chat_id = ?",
+                    (agent_id, *conversation),
+                )
             await conn.commit()
 
     def _row_to_message(self, row: aiosqlite.Row) -> Message:

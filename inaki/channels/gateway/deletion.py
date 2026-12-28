@@ -12,8 +12,9 @@ posee y nada más:
    ``consolidar``, si había turno se vuelve a medir ``pendientes`` tras la espera: lo que el
    turno escribió al cancelarse no se borra sin preguntar (``409 sin_consolidar``);
 2. consolidar (solo ``consolidar=si``): si falla, ``502 consolidacion_fallida`` y no se borra;
-3. ``history.db``: ``clear`` del scope. NO toca ``conversation_identity``: de ahí se recupera
-   el dueño cuando llega un ``bg-N`` a una sesión ya borrada;
+3. ``history.db``: ``clear`` del scope y las instrucciones de la sesión. NO toca
+   ``conversation_identity``: de ahí se recupera el dueño cuando llega un ``bg-N`` a una
+   sesión ya borrada;
 4. ficheros: filas de la sesión y, solo si ninguna otra fila (de nadie) usa esa ruta, el
    fichero en disco (el almacén es por sha256 y se comparte);
 5. eventos durables, cursor de leído y fila de ``sesiones`` (una transacción): los eventos
@@ -42,6 +43,7 @@ from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import SqliteFiles
 from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.sessions import Session, SqliteSessions
 from inaki.channels.gateway.turns import TurnManager
@@ -62,6 +64,7 @@ class DeletionService:
         hub: EventHub,
         turns: TurnManager,
         agents: Mapping[str, ReachableAgent],
+        instructions: SessionInstructions,
         turn_wait: float = TURN_WAIT_SECONDS,
     ) -> None:
         self._sessions = sessions
@@ -69,6 +72,7 @@ class DeletionService:
         self._hub = hub
         self._turns = turns
         self._agents = agents
+        self._instructions = instructions
         self._wait = turn_wait
 
     async def delete(self, session: Session, consolidate: bool | None) -> bool:
@@ -128,10 +132,13 @@ class DeletionService:
             consolidated = True
 
         await agent.history.clear_history(CHANNEL, sid)
+        await self._instructions.delete(session)
         directory = Path(agent.agent_config.workspace.path).expanduser().resolve() / "gateway"
         await self._files.delete_session_with_disk(session.user_id, sid, directory)
         await self._sessions.delete(session.user_id, sid)
         await self._hub.publish(session.user_id, "session.deleted", {"session_id": sid}, True)
+        # Otra vez, ya sin sesión: un guardado simultáneo pudo escribirlas entre medias.
+        await self._instructions.delete(session)
         return consolidated
 
     @staticmethod

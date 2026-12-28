@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.commands import Reloader
 from inaki.channels.gateway.config import GatewayListenerConfig
@@ -37,14 +36,8 @@ def build_gateway_channel(
 
     ``reloader`` es el ``DaemonReloader`` del proceso: sin él, ``/reload`` lo dice.
     ``avatars`` es el port del avatar de los agentes: sin él no se montan las rutas de avatar.
-
-    Registra en cada uno la fuente de instrucciones por sesión: así todo turno de una
-    sesión del gateway (también un recordatorio o un ``[bg-N]`` que vuelve a ella) las ve.
     """
-    channel = GatewayChannel(listener, agents, identity_gate, reloader=reloader, avatars=avatars)
-    for agent in agents.values():
-        agent.run_agent.register_channel_instructions(CHANNEL, channel.instructions)
-    return channel
+    return GatewayChannel(listener, agents, identity_gate, reloader=reloader, avatars=avatars)
 
 
 def build_session_admin(

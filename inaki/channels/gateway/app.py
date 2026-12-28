@@ -44,6 +44,7 @@ from inaki.channels.gateway.device_routes import register_device_routes
 from inaki.channels.gateway.ephemeral_routes import register_ephemeral_routes
 from inaki.channels.gateway.file_routes import register_file_routes
 from inaki.channels.gateway.session_routes import register_session_routes
+from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
@@ -151,6 +152,7 @@ def create_app(
     sessions: SqliteSessions | None = None,
     hub: EventHub | None = None,
     service: SessionService | None = None,
+    instructions: SessionInstructions | None = None,
     turns: TurnManager | None = None,
     ephemerals: EphemeralManager | None = None,
     devices: DeviceHub | None = None,
@@ -173,6 +175,9 @@ def create_app(
     sessions = sessions or SqliteSessions(store.path)
     hub = hub or EventHub(sessions, retention_hours=72)
     service = service or SessionService(sessions, hub)
+    instructions = instructions or SessionInstructions(
+        sessions, {agent_id: a.history_store for agent_id, a in agents.items()}
+    )
     file_store = file_store or FileStore(SqliteFiles(store.path))
     turns = turns or TurnManager(sessions=sessions, hub=hub, agents=agents, files=file_store.files)
     ephemerals = ephemerals or EphemeralManager(
@@ -322,6 +327,7 @@ def create_app(
         identity_gate=identity_gate,
         agents=agents,
         service=service,
+        instructions=instructions,
         turns=turns,
         hub=hub,
         sse_heartbeat_seconds=sse_heartbeat_seconds,
@@ -343,6 +349,7 @@ def create_app(
             hub=hub,
             turns=turns,
             agents=agents,
+            instructions=instructions,
             turn_wait=delete_wait,
         ),
     )

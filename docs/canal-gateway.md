@@ -96,6 +96,7 @@ inaki sessions find <texto> [--user X] [--limit N]
 inaki sessions list [--unread] [--user X] [--limit N]
 inaki sessions mark <read|unread> <id|prefijo> [<id|prefijo> ...]
 inaki sessions show <id|prefijo> [--limit N]
+inaki sessions instructions <id|prefijo|canal:chat_id> [--agent X] [--set T | --file F | --clear]
 ```
 
 - Un prefijo vale si es único. `mark` resuelve todos los ids antes de escribir: si uno no
@@ -103,8 +104,13 @@ inaki sessions show <id|prefijo> [--limit N]
 - `find` busca en títulos y mensajes sin distinguir mayúsculas ni acentos. Solo alcanza lo que
   sigue en `history.db`: la retención del historial también recorta la búsqueda.
 - `--limit` vale 20 por defecto. Los avisos salen por stderr.
-- `--json` en los cuatro. `mark` devuelve
-  `[{"session_id", "titulo", "accion": "read"|"unread", "cambiado": true|false}]`; los demás,
+- `instructions` sin opciones muestra las instrucciones de la conversación. `--set`, `--file`
+  (`-` lee la entrada estándar) y `--clear` las cambian desde el turno siguiente, con o sin
+  daemon. También alcanza a otros canales: `telegram:-100123`. Si con ese chat habla más de un
+  agente, o ninguno todavía, hace falta `--agent`.
+- `--json` en los cinco. `mark` devuelve
+  `[{"session_id", "titulo", "accion": "read"|"unread", "cambiado": true|false}]`; `instructions`,
+  `{"agent_id", "channel", "chat_id", "instrucciones"}`; los demás,
   la sesión de la API más `usuario_id` (y `fragmento` en `find`, `mensajes` en `show`; `null` en
   `mensajes` es que no se pudo leer el historial).
 - `mark` guarda el evento `unread.changed`, pero corre en otro proceso y no puede repartirlo.
@@ -132,7 +138,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
 | `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
-| `GET /v1/sessions/{id}/instructions` | | 200 `{session_id, instrucciones}` (`""` si no tiene) | 404 `sesion_no_encontrada` |
+| `GET /v1/sessions/{id}/instructions` | | 200 `{session_id, instrucciones}` (`""` si no tiene) | 404 `sesion_no_encontrada` / `agente_no_disponible` |
 | `PUT /v1/sessions/{id}/instructions` | `{instrucciones}` (se recorta, tope 4000; `""` las borra; idempotente; también en la Bandeja) | 200 `{session_id, instrucciones}` | 404, 422 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
@@ -507,7 +513,7 @@ guarda nada de él.
    y no se borra nada (la app pregunta). `consolidar=si` consolida solo esa conversación y
    borra; `consolidar=no` borra sin aprender. Si consolidar falla: 502
    `consolidacion_fallida` y no se borra.
-4. Se borran `history.db` (el scope), las filas de ficheros (el fichero en disco solo si
+4. Se borran `history.db` (el scope y sus instrucciones), las filas de ficheros (el fichero en disco solo si
    ninguna otra fila lo usa: el almacén es por sha256), los eventos durables, el cursor de
    leído y la fila de la sesión, y se emite `session.deleted`.
 
@@ -589,15 +595,19 @@ la clase de la excepción.
 
 ## Instrucciones por sesión
 
-Cada sesión persistente (y la Bandeja) puede tener instrucciones propias, que se guardan en
-`gateway.db` (`instrucciones_sesion`) y se borran con la sesión. El canal registra
-`SessionInstructions` en el `run_agent` de cada agente
-(`register_channel_instructions`, puerto `IConversationInstructions`): es el kernel quien
-las pide en TODO turno con scope `(gateway, session_id)`, así que también las ven un
-recordatorio o un `[bg-N]` que vuelven a la sesión. Entran al final del system prompt como
-`## Instructions for this conversation` y se suman a la memoria caliente del usuario (`agents/main/<id>/people/{uid}/hot.md`), sin reemplazarla.
-Un turno efímero no tiene. Si la lectura falla, el turno sigue sin ellas. Cambiarlas no publica
-ningún evento: valen desde el turno siguiente. Los demás canales no registran fuente y no cambian.
+Cada sesión persistente (y la Bandeja) puede tener instrucciones propias. No son del canal:
+viven en el `history.db` del agente (`conversation_instructions`), como las de cualquier otra
+conversación, y el kernel las suma a todo turno de la sesión, también a un recordatorio o un
+`[bg-N]` que vuelven a ella. Qué son y cómo conviven con la memoria caliente está en
+[`contexto-por-entidad.md`](contexto-por-entidad.md#instrucciones-de-una-conversación).
+
+El canal pone la API (`GET`/`PUT /v1/sessions/{id}/instructions`) y las borra con la sesión
+(`instructions.py`). Un turno efímero no tiene. Cambiarlas no publica ningún evento: valen desde
+el turno siguiente.
+
+Una versión anterior las guardaba en `gateway.db` (`instrucciones_sesion`). El arranque del canal
+pasa a `history.db` las que queden, sin pisar las nuevas; las de un agente que no tiene el canal
+activo esperan ahí hasta que lo tenga.
 
 ## Para extender el canal
 

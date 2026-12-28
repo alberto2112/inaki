@@ -1,5 +1,7 @@
 """``inaki sessions`` — las sesiones del gateway, directo contra ``gateway.db`` (sin daemon).
 
+``instructions`` alcanza además a las conversaciones de los otros canales (``telegram:<chat>``).
+
 Los mensajes salen del ``history.db`` de cada agente. Marcar deja guardado el evento
 ``unread.changed``, pero este proceso no puede repartirlo: una app conectada no se entera al
 instante (ver ``docs/canal-gateway.md``).
@@ -28,7 +30,9 @@ from inaki.cli._common import (
 if TYPE_CHECKING:
     from inaki.channels.gateway.session_admin import SessionAdmin, SessionPage, SessionRow
 
-sessions_app = typer.Typer(help="Sesiones del gateway: buscar, listar, mostrar y marcar.")
+sessions_app = typer.Typer(
+    help="Sesiones del gateway: buscar, listar, mostrar, marcar e instrucciones."
+)
 
 _T = TypeVar("_T")
 
@@ -48,10 +52,11 @@ def _group(ctx: typer.Context) -> None:
     reject_remote(ctx, "sessions")
 
 
-def _admin(*, with_history: bool = False) -> "SessionAdmin | None":
+def _admin(*, with_history: bool = False, for_writing: bool = False) -> "SessionAdmin | None":
     """La vista de operador del home de instancia, o ``None`` si aún no hay ``gateway.db``.
 
-    Los ficheros que faltan no se crean: consultar no puede inventar una base vacía.
+    Los ficheros que faltan no se crean (consultar no puede inventar una base vacía), salvo
+    ``for_writing``: un agente que aún no conversó estrena ahí su historial.
     """
     from inaki.channels.gateway.config import GatewayListenerConfig
     from inaki.channels.gateway.wiring import build_session_admin
@@ -71,7 +76,7 @@ def _admin(*, with_history: bool = False) -> "SessionAdmin | None":
     histories = {
         cfg.id: build_history_store(cfg)
         for cfg in agents
-        if Path(cfg.chat_history.db_filename).is_file()
+        if for_writing or Path(cfg.chat_history.db_filename).is_file()
     }
     return build_session_admin(
         listener.db_filename, histories, retention_hours=listener.event_retention_hours
@@ -235,3 +240,124 @@ def show(
             typer.echo(f"\n{stamp}{message.role.value}:\n{printable(message.content)}")
     if detail.truncated:
         notice(f"se muestran los últimos {limit} mensajes (ver --limit).")
+
+
+@sessions_app.command("instructions")
+def instructions(
+    ref: str = typer.Argument(
+        ..., metavar="SESION", help="Id o prefijo de una sesión del gateway, o CANAL:CHAT_ID."
+    ),
+    agent: Optional[str] = typer.Option(
+        None, "--agent", "-a", metavar="ID", help="Agente de la conversación CANAL:CHAT_ID."
+    ),
+    new_text: Optional[str] = typer.Option(
+        None, "--set", metavar="TEXTO", help="Reemplaza las instrucciones."
+    ),
+    file: Optional[typer.FileText] = typer.Option(
+        None, "--file", metavar="RUTA", help="Las reemplaza con el fichero ('-' lee la entrada)."
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Las borra."),
+    as_json: bool = _JSON,
+) -> None:
+    """Muestra o cambia las instrucciones propias de una conversación.
+
+    Valen desde el turno siguiente, sin reiniciar el daemon. Ej: `instructions
+    telegram:-100123 --set "Respondé en inglés"`.
+    """
+    if sum((new_text is not None, file is not None, clear)) > 1:
+        fail("--set, --file y --clear se excluyen: usá uno.")
+    if file is not None:
+        try:
+            new_text = file.read()
+        except UnicodeDecodeError:
+            fail("el fichero no es texto UTF-8.")
+    if new_text is not None and not new_text.strip():
+        fail("el texto está vacío: para borrar las instrucciones usá --clear.")
+    change = "" if clear else new_text
+
+    channel, separator, chat_id = ref.strip().partition(":")
+    if not separator or channel == "gateway":
+        if agent is not None:
+            fail("--agent solo vale con CANAL:CHAT_ID: una sesión del gateway ya tiene agente.")
+        agent_id, channel, chat_id, text = _session_instructions(
+            chat_id if separator else channel, change
+        )
+    else:
+        agent_id, text = _chat_instructions(channel, chat_id, agent, change)
+
+    if as_json:
+        echo_json(
+            {"agent_id": agent_id, "channel": channel, "chat_id": chat_id, "instrucciones": text}
+        )
+        return
+    where = f"{channel}:{chat_id} (agente {agent_id})"
+    if change:
+        typer.echo(f"Instrucciones guardadas en {where}.")
+    elif clear:
+        typer.echo(f"Instrucciones borradas en {where}.")
+    else:
+        typer.echo(printable(text) or "(sin instrucciones)")
+
+
+def _session_instructions(prefix: str, change: str | None) -> tuple[str, str, str, str]:
+    admin = _admin(with_history=True, for_writing=change is not None)
+    if admin is None:
+        fail("todavía no hay sesiones del gateway.")
+    session, text = _run(
+        admin.instructions(prefix) if change is None else admin.set_instructions(prefix, change)
+    )
+    return session.agent_id, "gateway", session.session_id, text
+
+
+def _chat_instructions(
+    channel: str, chat_id: str, agent_id: str | None, change: str | None
+) -> tuple[str, str]:
+    from inaki.cli._common import resolve_dirs
+    from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.boundary import config_boundary
+    from inaki.config.channels import registered_channels
+    from inaki.config.home import get_inaki_home
+    from inaki.memory.adapters.sqlite_history_reader import (
+        HistoryFilter,
+        HistoryReadError,
+        SqliteHistoryReader,
+    )
+    from inaki.memory.wiring import build_history_store
+    from inaki.shared.identity import IdentityScope
+
+    config_dir, agents_dir = resolve_dirs()
+    with config_boundary(str(get_inaki_home())):
+        _, global_raw = load_global_config(config_dir)
+        agents = {cfg.id: cfg for cfg in AgentRegistry(agents_dir, global_raw).list_all()}
+    # Los que conversan declaran ``enabled``; ``cli`` solo configura y su chat no tiene id.
+    channels = [n for n, c in registered_channels().items() if "enabled" in c.model.model_fields]
+    if channel not in channels:
+        fail(f"no existe el canal '{channel}': usá uno de {', '.join(channels)}.")
+    if not chat_id:
+        fail(f"falta el chat: {channel}:CHAT_ID.")
+    if agent_id is not None and agent_id not in agents:
+        fail(f"no existe el agente '{agent_id}'.")
+
+    reader = SqliteHistoryReader([cfg.chat_history.db_filename for cfg in agents.values()])
+    try:
+        found = reader.conversations(HistoryFilter(agent_id, channel, chat_id))
+    except HistoryReadError as exc:
+        fail(str(exc))
+    if agent_id is None:
+        candidates = [a for a, _ in found if a in agents]
+        if not candidates:
+            fail(f"no hay mensajes de {channel}:{chat_id}: indicá el agente con --agent.")
+        if len(candidates) > 1:
+            fail(f"{channel}:{chat_id} habla con {', '.join(candidates)}: elegí con --agent.")
+        [agent_id] = candidates
+    elif not found:
+        notice(f"'{agent_id}' no tiene mensajes de {channel}:{chat_id}; revisá el chat.")
+
+    cfg = agents[agent_id]
+    if change is None and not Path(cfg.chat_history.db_filename).is_file():
+        return agent_id, ""
+    store = build_history_store(cfg)
+    scope = IdentityScope(channel, chat_id)
+    if change is not None:
+        _run(store.save_instructions(agent_id, scope, change))
+    return agent_id, _run(store.load_instructions(agent_id, scope))

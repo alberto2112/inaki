@@ -18,6 +18,7 @@ Personal AI assistant designed to run as a systemd service on a **Raspberry Pi 5
 - **Multi-Pi broadcast** — multiple Inaki instances on the same LAN can collaborate in a shared Telegram group via HMAC-signed TCP
 - **Extensions** — drop a `manifest.py` in `~/.inaki/ext/` and the tools/skills are auto-discovered
 - **Users and roles** — one identity per person across channels (`inaki users`), with operator and guest roles and a one-time registration token to link Telegram or pair the Android app
+- **Instructions per conversation** — a Telegram chat, a group or an app session can carry its own instructions, on top of the agent's prompt
 - **Backups** — export the instance, or some agents, to a ZIP from the CLI, the admin web page, the `backup` tool or the Android app; credentials only travel encrypted with a password you choose
 - **Config in the browser** — the effective config, with the layer each value comes from, editable per layer (`inaki config web`, or `/admin/config/ui` on the daemon)
 
@@ -240,6 +241,13 @@ inaki agents avatar set dev photo.png  # Agent picture, stored in its folder (no
 inaki config show --origin       # Effective config with the layer each value comes from
 inaki config web                 # Same view, editable per layer, in the browser (no daemon needed; loopback, no auth)
 inaki config web --host 0.0.0.0  # Reachable from the LAN: requires admin.auth_key (same key as the admin API)
+inaki config get llm.model       # A single effective value
+inaki status                     # Service, daemon, channels, next tasks, disk and memory
+inaki logs --since "1 hour ago"  # Service log
+inaki history search "text"      # Stored conversations, read-only; also: last, export
+inaki memory list --user marta   # What the agents remember; also: search, show, delete
+inaki sessions list --unread     # Gateway sessions; also: find, show, mark
+inaki sessions instructions telegram:<chat_id> --set "Answer in English"  # Instructions for one conversation
 inaki backup inspect             # What can be exported: sizes, rows per agent, dependencies
 inaki backup export              # The whole instance to a ZIP (or --agent X…); see docs/backup.md
 inaki tool <name> '{...}'        # Run any tool on the daemon, exactly as the LLM would
@@ -406,6 +414,9 @@ Shared fixtures in [`tests/conftest.py`](tests/conftest.py): `agent_config`, `mo
 | [`docs/face-recognition.md`](docs/face-recognition.md) | Face recognition pipeline |
 | [`docs/backup.md`](docs/backup.md) | Backups: the ZIP format, what travels and what does not |
 | [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md) | Multi-Pi broadcast smoke test |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each version |
+| [`docs/diagnostico-cli.md`](docs/diagnostico-cli.md) | Diagnostics from the terminal |
+| [`docs/contexto-por-entidad.md`](docs/contexto-por-entidad.md) | Channel instructions, conversation instructions and hot memory |
 | [`docs/migraciones.md`](docs/migraciones.md) | Breaking changes and operator actions, by date |
 
 ---

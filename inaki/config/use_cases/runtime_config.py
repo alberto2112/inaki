@@ -147,17 +147,21 @@ class RuntimeConfigUseCase:
         ]
 
     def suggestions(self, path: str, limit: int = 5) -> list[str]:
-        """Paths parecidos a ``path``. Para que un fallo diga por dónde seguir.
+        """Paths parecidos a ``path``. Para que un fallo diga por dónde seguir."""
+        return suggest_paths(list(self._fields), path, limit)
 
-        Primero los que comparten prefijo (el caso real: el LLM pidió
-        ``llm.modelo`` o se quedó en ``llm``), y si no hay, los tipográficamente
-        cercanos.
-        """
-        prefix = path.rsplit(".", 1)[0] if "." in path else path
-        siblings = [p for p in self._fields if p.startswith(f"{prefix}.")]
-        if siblings:
-            return sorted(siblings)[:limit]
-        return get_close_matches(path, list(self._fields), n=limit, cutoff=0.5)
+
+def suggest_paths(known: list[str], path: str, limit: int = 5) -> list[str]:
+    """Los de ``known`` parecidos a ``path``.
+
+    Primero los que comparten prefijo (el caso real: se pidió ``llm.modelo`` o
+    ``llm``), y si no hay, los tipográficamente cercanos.
+    """
+    prefix = path.rsplit(".", 1)[0] if "." in path else path
+    siblings = [p for p in known if p.startswith(f"{prefix}.")]
+    if siblings:
+        return sorted(siblings)[:limit]
+    return get_close_matches(path, known, n=limit, cutoff=0.5)
 
 
 def _is_runtime(path: str, paths_runtime: frozenset[str]) -> bool:

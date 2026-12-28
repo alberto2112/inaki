@@ -7,9 +7,11 @@ y todos los comandos lo vean.
 
 from __future__ import annotations
 
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import NoReturn, Optional
 
 import typer
 
@@ -109,3 +111,33 @@ def require_daemon(client) -> None:
             file=sys.stderr,
         )
         raise typer.Exit(code=1)
+
+
+def fail(message: str) -> NoReturn:
+    """Una línea de error por stderr y exit 1."""
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
+
+
+def notice(message: str) -> None:
+    """Un aviso por stderr: no ensucia un ``--json`` ni un export redirigido."""
+    typer.echo(f"Aviso: {message}", err=True)
+
+
+def reject_remote(ctx: typer.Context, command: str) -> None:
+    """Corta un comando que solo sabe leer la máquina donde corre."""
+    if ctx.obj and ctx.obj.get("remote_url"):
+        fail(f"`inaki {command}` trabaja sobre la instancia local: no admite --remote.")
+
+
+def echo_json(data: object) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def printable(text: str) -> str:
+    """Sin caracteres de control: un mensaje no puede mandarle secuencias a la terminal."""
+    return "".join(c for c in text if c.isprintable() or c in "\n\t")
+
+
+def local_minute(moment: datetime) -> str:
+    return moment.astimezone().strftime("%Y-%m-%d %H:%M")

@@ -2,7 +2,7 @@
 
 Cada comando vive en su módulo (``init``, ``chat``, ``daemon``, ``admin``, ``tool``, ``send``,
 ``scheduler``, ``knowledge``, ``service``, ``users``, ``backup``, ``agents``,
-``sessions``) y se registra acá. Los helpers compartidos están en
+``sessions``, ``logs``) y se registra acá. Los helpers compartidos están en
 ``_common``; el bootstrap del daemon en ``inaki.app``.
 """
 
@@ -16,7 +16,7 @@ import typer
 
 from inaki import __version__
 from inaki.channels import register_installed_channels
-from inaki.cli import admin, chat, config_web, daemon, init, send, tool
+from inaki.cli import admin, chat, config_web, daemon, init, logs, send, tool
 from inaki.cli.chat import invoke_default_chat, invoke_task
 from inaki.cli.agents import agents_app
 from inaki.cli.backup import backup_app
@@ -59,6 +59,7 @@ app.add_typer(backup_app, name="backup", help="Copias de seguridad de la instanc
 app.command()(init.init)
 app.command()(chat.chat)
 app.command()(daemon.daemon)
+app.command()(logs.logs)
 app.command()(admin.inspect)
 app.command()(admin.reload)
 app.command(name="gen-docs", hidden=True)(admin.gen_docs)

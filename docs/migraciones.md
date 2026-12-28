@@ -90,7 +90,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
-| [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki logs` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
+| [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
 | [`sessions-cli`](#sessions-cli) | Comando nuevo `inaki sessions` (`find`, `list`, `mark`, `show`): las sesiones del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`telegram-arranque-sin-red`](#telegram-arranque-sin-red) | Si no hay internet al arrancar, el bot de Telegram reintenta en segundo plano hasta conectar; antes quedaba mudo hasta reiniciar el servicio |
 | [`config-web-rediseno`](#config-web-rediseno) | `inaki config web` cambia de aspecto: resumen por agente, detalle de cada ajuste y revisión antes de guardar. Los prompts se editan en Markdown con buscador de variables. `/admin/config/effective` suma `solo_global` y hay una ruta nueva, `/admin/config/prompt-variables` |
@@ -204,7 +204,13 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 Mirar una instancia obligaba a recordar `journalctl` y a volcar la config entera para leer un
 valor. Se agregaron `inaki logs` (envuelve journalctl, sin paginador) e `inaki config get`
 (un valor de la config efectiva, con la misma validación y los mismos secretos redactados que
-`config show`). Sin cambios de schema ni acción del operador.
+`config show`).
+
+`inaki status` reunió el estado del servicio, del daemon, de los canales y de la máquina. Se
+usa cuando algo anda mal, así que ninguna sección tapa a las demás: una config rota se informa
+y no lo aborta, a diferencia del resto del CLI.
+
+Sin cambios de schema ni acción del operador.
 
 ### `sessions-cli`
 

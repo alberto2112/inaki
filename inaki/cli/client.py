@@ -54,7 +54,7 @@ class DaemonClient:
         try:
             resp = httpx.get(f"{self._base_url}/health", timeout=_DEFAULT_TIMEOUT)
             return resp.status_code == 200
-        except (httpx.ConnectError, httpx.TimeoutException):
+        except httpx.HTTPError:
             return False
 
     # ------------------------------------------------------------------

@@ -21,6 +21,7 @@ inaki config show --secrets      # qué credenciales están puestas y cuáles fa
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki sessions list --unread     # sesiones del gateway sin daemon: `find`, `list`, `mark read|unread`, `show` (ids por prefijo)
 inaki config get llm.model       # un valor efectivo suelto (`--agent`, `--json`)
+inaki status                     # servicio, daemon, canales, próximas tareas, disco y memoria (exit 1 si el daemon no responde)
 inaki logs --since "1 hour ago"  # journalctl del servicio, sin paginador (`--lines`, `--follow`)
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
 inaki agents avatar set <id> <imagen>  # foto del agente en su carpeta (sin daemon); `rm <id>` la quita
@@ -454,7 +455,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 | Documento | Contiene |
 |---|---|
-| [`docs/diagnostico-cli.md`](docs/diagnostico-cli.md) | Diagnóstico desde la terminal: `inaki logs`, `inaki config get` |
+| [`docs/diagnostico-cli.md`](docs/diagnostico-cli.md) | Diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki config get` |
 | [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md) | Smoke test del broadcast TCP entre Pis + bootstrap |
 
 > Los subdirectorios de `docs/` están gitignoreados: son material de trabajo

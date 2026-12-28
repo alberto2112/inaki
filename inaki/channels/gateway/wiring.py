@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.channel import GatewayChannel
@@ -11,7 +12,11 @@ from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.channels.gateway.outbound import GatewayChannelOutbound
 from inaki.channels.gateway.devices import AgentRef, DeviceHub
-from inaki.channels.gateway.ports import ReachableAgent, UserDirectory
+from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.ports import PaginableHistory, ReachableAgent, UserDirectory
+from inaki.channels.gateway.service import SessionService
+from inaki.channels.gateway.session_admin import SessionAdmin
+from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.device_tools import DescribeImage, build_device_tools
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
@@ -40,6 +45,22 @@ def build_gateway_channel(
     for agent in agents.values():
         agent.run_agent.register_channel_instructions(CHANNEL, channel.instructions)
     return channel
+
+
+def build_session_admin(
+    db_filename: str | Path,
+    histories: Mapping[str, PaginableHistory],
+    *,
+    retention_hours: int,
+) -> SessionAdmin:
+    """La vista de operador de las sesiones, sin levantar el canal (``inaki sessions``).
+
+    El hub no tiene suscriptores: publicar solo PERSISTE el evento durable, que la app
+    recupera al reconectar con ``Last-Event-ID``.
+    """
+    sessions = SqliteSessions(db_filename)
+    hub = EventHub(sessions, retention_hours=retention_hours)
+    return SessionAdmin(sessions, SessionService(sessions, hub), histories)
 
 
 def build_gateway_outbound(

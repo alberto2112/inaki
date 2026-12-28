@@ -87,6 +87,30 @@ Administración (sin daemon, no hay UI de admin en la app): `inaki users add|tok
 `inaki users links <id>` lista las puertas; `inaki users unlink gateway <device_id>`
 corta un dispositivo.
 
+### Sesiones desde la terminal: `inaki sessions`
+
+Para el operador de la máquina, sobre las sesiones de todos los usuarios y sin daemon:
+
+```bash
+inaki sessions find <texto> [--user X] [--limit N]
+inaki sessions list [--unread] [--user X] [--limit N]
+inaki sessions mark <read|unread> <id|prefijo> [<id|prefijo> ...]
+inaki sessions show <id|prefijo> [--limit N]
+```
+
+- Un prefijo vale si es único. `mark` resuelve todos los ids antes de escribir: si uno no
+  existe o es ambiguo, no cambia ninguna sesión.
+- `find` busca en títulos y mensajes sin distinguir mayúsculas ni acentos. Solo alcanza lo que
+  sigue en `history.db`: la retención del historial también recorta la búsqueda.
+- `--limit` vale 20 por defecto. Los avisos salen por stderr.
+- `--json` en los cuatro. `mark` devuelve
+  `[{"session_id", "titulo", "accion": "read"|"unread", "cambiado": true|false}]`; los demás,
+  la sesión de la API más `usuario_id` (y `fragmento` en `find`, `mensajes` en `show`; `null` en
+  `mensajes` es que no se pudo leer el historial).
+- `mark` guarda el evento `unread.changed`, pero corre en otro proceso y no puede repartirlo.
+  Una app que se reconecta lo recupera con `Last-Event-ID`; una conectada en ese momento no
+  refresca el contador hasta volver a consultar las sesiones.
+
 ## API `/v1`
 
 Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositivo>`

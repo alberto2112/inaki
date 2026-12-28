@@ -173,6 +173,7 @@ def mock_history() -> AsyncMock:
     # Sin esto un AsyncMock devuelve un MagicMock truthy como "identidad guardada".
     history.load_identity.return_value = None
     history.save_identity.return_value = None
+    history.load_instructions.return_value = ""
     # Cursor de drainage in-flight: sin filas nuevas por default.
     history.last_row_id.return_value = 0
     history.load_user_messages_since.return_value = (0, [])

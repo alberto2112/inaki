@@ -49,6 +49,30 @@ la memoria caliente y aunque no la haya. Son por agente: para compartir texto en
 agentes, usá `@include(<archivo>)` (relativo al home de instancia). Solo se leen
 cuando el turno llega por un canal; un trigger del scheduler sin canal no las tiene.
 
+## Instrucciones de una conversación
+
+Las escribe una persona para UNA conversación `(agente, canal, chat)`: "en este grupo respondé en
+inglés". Se guardan en `history.db` (`conversation_instructions`, tope de 4000 caracteres), no en
+la carpeta del agente, y entran al final del system prompt.
+
+| | Memoria caliente (`hot.md`) | Instrucciones de una conversación |
+|---|---|---|
+| La escribe | el agente | una persona: CLI o app |
+| Va con | la persona en todos sus canales, o el grupo | un solo chat o sesión |
+| Si se contradicen | | mandan |
+
+```bash
+inaki sessions instructions telegram:-1001234567890 --agent ana --set "Respondé en inglés"
+inaki sessions instructions telegram:-1001234567890 --agent ana --clear
+```
+
+- Valen desde el turno siguiente, sin reiniciar, y también en un recordatorio o un `[bg-N]` que
+  vuelve a esa conversación.
+- `/clear` y `/new` no las borran; eliminar la sesión en la app, sí.
+- Ninguna tool las edita. El agente las lee, pero no las cambia por su cuenta.
+- El chat del CLI y un turno REST sin `chat_id` no tienen: su conversación no tiene nombre. Para
+  el CLI está `channels/cli.md`.
+
 ## Cómo cada canal resuelve la entidad
 
 | Canal | Carpeta de la entidad |

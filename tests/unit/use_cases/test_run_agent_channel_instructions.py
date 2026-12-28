@@ -1,4 +1,4 @@
-"""Instrucciones de conversación que aporta el canal dueño del scope ``(channel, chat_id)``."""
+"""Instrucciones de la conversación ``(channel, chat_id)`` en el system prompt, en cualquier canal."""
 
 from __future__ import annotations
 
@@ -7,19 +7,9 @@ import pytest
 from inaki.app.settings import build_run_agent_settings
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.run_agent import RunAgentUseCase
+from inaki.shared.identity import IdentityScope
 
-
-class FakeSource:
-    def __init__(self, texts: dict[str, str] | None = None, error: Exception | None = None):
-        self._texts = texts or {}
-        self._error = error
-        self.requested: list[str] = []
-
-    async def instructions(self, chat_id: str) -> str:
-        self.requested.append(chat_id)
-        if self._error is not None:
-            raise self._error
-        return self._texts.get(chat_id, "")
+HEADING = "## Instructions for this conversation"
 
 
 @pytest.fixture
@@ -42,51 +32,80 @@ def _prompt(mock_llm) -> str:
     return mock_llm.complete.call_args.args[1]
 
 
-async def test_channel_instructions_enter_system_prompt(uc, mock_llm) -> None:
-    source = FakeSource({"s1": "Respondé siempre en inglés."})
-    uc.register_channel_instructions("gateway", source)
+@pytest.mark.parametrize(("channel", "chat_id"), [("gateway", "s1"), ("telegram", "-100123")])
+async def test_instructions_enter_the_prompt_on_any_channel(
+    uc, mock_llm, mock_history, agent_config, channel: str, chat_id: str
+) -> None:
+    mock_history.load_instructions.return_value = "Respondé siempre en inglés."
 
-    await uc.execute("hola", channel="gateway", chat_id="s1")
+    await uc.execute("hola", channel=channel, chat_id=chat_id)
 
     prompt = _prompt(mock_llm)
-    assert "## Instructions for this conversation" in prompt
+    assert HEADING in prompt
     assert "Respondé siempre en inglés." in prompt
-    assert source.requested == ["s1"]
+    mock_history.load_instructions.assert_awaited_once_with(
+        agent_config.id, IdentityScope(channel, chat_id)
+    )
 
 
-async def test_other_channel_does_not_query_source_or_receive_section(uc, mock_llm) -> None:
-    source = FakeSource({"s1": "Respondé siempre en inglés."})
-    uc.register_channel_instructions("gateway", source)
+async def test_the_prompt_says_they_win_over_the_agent_notes(uc, mock_llm, mock_history) -> None:
+    mock_history.load_instructions.return_value = "Sé breve."
 
-    await uc.execute("hola", channel="telegram", chat_id="s1")
+    await uc.execute("hola", channel="telegram", chat_id="1")
 
-    assert "Instructions for this conversation" not in _prompt(mock_llm)
-    assert source.requested == []
+    section = _prompt(mock_llm).split(HEADING)[1]
+    assert "take precedence" in section.split("Sé breve.")[0]
 
 
-async def test_without_instructions_no_section(uc, mock_llm) -> None:
-    uc.register_channel_instructions("gateway", FakeSource({"s1": "   "}))
+async def test_an_unnamed_conversation_is_not_queried(uc, mock_llm, mock_history) -> None:
+    mock_history.load_instructions.return_value = "Sé breve."
+
+    await uc.execute("hola")
+
+    assert HEADING not in _prompt(mock_llm)
+    mock_history.load_instructions.assert_not_awaited()
+
+
+async def test_without_instructions_no_section(uc, mock_llm, mock_history) -> None:
+    mock_history.load_instructions.return_value = ""
 
     await uc.execute("hola", channel="gateway", chat_id="s1")
 
-    assert "Instructions for this conversation" not in _prompt(mock_llm)
+    assert HEADING not in _prompt(mock_llm)
 
 
-async def test_failing_source_does_not_break_turn(uc, mock_llm) -> None:
-    uc.register_channel_instructions("gateway", FakeSource(error=RuntimeError("db caída")))
+async def test_a_failing_read_does_not_break_the_turn(uc, mock_llm, mock_history) -> None:
+    mock_history.load_instructions.side_effect = RuntimeError("db caída")
 
     response = await uc.execute("hola", channel="gateway", chat_id="s1")
 
     assert response == "ok"
-    assert "Instructions for this conversation" not in _prompt(mock_llm)
+    assert HEADING not in _prompt(mock_llm)
 
 
-async def test_existing_extra_sections_are_kept(uc, mock_llm) -> None:
+async def test_an_injected_turn_has_no_instructions(uc, mock_llm, mock_history) -> None:
+    """El turno efímero nunca toca ``history.db``."""
+    mock_history.load_instructions.return_value = "Sé breve."
+
+    await uc.execute_injected(
+        history=[],
+        status=None,
+        user_input="hola",
+        ctx=None,
+        channel="gateway",
+        chat_id="efimera",
+        identity=None,
+    )
+
+    assert HEADING not in _prompt(mock_llm)
+    mock_history.load_instructions.assert_not_awaited()
+
+
+async def test_existing_extra_sections_are_kept(uc, mock_llm, mock_history) -> None:
     uc.set_extra_system_sections(["SECCION-DISCOVERY"])
-    uc.register_channel_instructions("gateway", FakeSource({"s1": "Sé breve."}))
+    mock_history.load_instructions.return_value = "Sé breve."
 
     await uc.execute("hola", channel="gateway", chat_id="s1")
 
     prompt = _prompt(mock_llm)
-    assert "SECCION-DISCOVERY" in prompt
     assert prompt.index("SECCION-DISCOVERY") < prompt.index("Sé breve.")

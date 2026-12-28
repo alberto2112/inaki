@@ -14,6 +14,7 @@ from inaki.channels.gateway.deletion import DeletionService
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import File, SqliteFiles
 from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.media import MediaService, Result
 from inaki.channels.gateway.resends import ResendGuard
 from inaki.channels.gateway.rewind import RewindService
@@ -30,6 +31,7 @@ from inaki.channels.gateway.uploads import CLIENT_MESSAGE_ID, read_input
 from inaki.channels.gateway.turns import Receipt, TurnManager
 from inaki.channels.gateway.withdraw import WithdrawService
 from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.shared.conversation_instructions import MAX_INSTRUCTIONS_CHARS
 from inaki.shared.message import Message
 
 STATUS_DUPLICATE = "duplicado"
@@ -59,14 +61,10 @@ class RenameRequest(BaseModel):
         return value
 
 
-MAX_INSTRUCTIONS = 4000
-"""Tope de caracteres de las instrucciones de una sesión (van en cada system prompt)."""
-
-
 class InstructionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    instrucciones: str = Field(max_length=MAX_INSTRUCTIONS)
+    instrucciones: str = Field(max_length=MAX_INSTRUCTIONS_CHARS)
 
     @field_validator("instrucciones")
     @classmethod
@@ -165,6 +163,7 @@ def register_session_routes(
     identity_gate: IIdentityGate,
     agents: Mapping[str, ReachableAgent],
     service: SessionService,
+    instructions: SessionInstructions,
     turns: TurnManager,
     hub: EventHub,
     sse_heartbeat_seconds: float,
@@ -411,10 +410,7 @@ def register_session_routes(
     async def view_instructions(
         session_id: str, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        try:
-            text = await service.get_instructions(auth.user.user_id, session_id)
-        except SessionNotFoundError:
-            raise _not_found() from None
+        text = await instructions.load(await _turn_session(auth, session_id))
         return {"session_id": session_id, "instrucciones": text}
 
     @app.put("/v1/sessions/{session_id}/instructions")
@@ -423,8 +419,9 @@ def register_session_routes(
     ) -> dict[str, Any]:
         """Fija las instrucciones de la sesión (``""`` las borra); valen desde el turno
         siguiente."""
+        session = await _turn_session(auth, session_id)
         try:
-            text = await service.set_instructions(auth.user.user_id, session_id, body.instrucciones)
+            text = await instructions.save(session, body.instrucciones)
         except SessionNotFoundError:
             raise _not_found() from None
         return {"session_id": session_id, "instrucciones": text}

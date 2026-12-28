@@ -1,16 +1,21 @@
-"""Instrucciones propias de una sesión: ``/v1/sessions/{id}/instructions`` y su fuente."""
+"""Instrucciones propias de una sesión: ``/v1/sessions/{id}/instructions`` y su paso a ``history.db``."""
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from inaki.channels.gateway.service import SessionInstructions
+from inaki.channels.gateway.instructions import SessionInstructions
+from inaki.channels.gateway.service import SessionNotFoundError
 from inaki.channels.gateway.sessions import PERSISTENT_TYPE, SqliteSessions
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
+from inaki.memory.adapters.sqlite_history_store import SQLiteHistoryStore
+from inaki.shared.identity import IdentityScope
 from tests.channels.gateway.conftest import link
 from tests.conftest import FakeIdentityGate
 
@@ -107,34 +112,113 @@ def test_routes_require_bearer(client: TestClient) -> None:
     assert client.put(_url("s1"), json={"instrucciones": "x"}).status_code == 401
 
 
-async def test_source_provides_session_instructions(tmp_path: Path) -> None:
-    sessions = SqliteSessions(tmp_path / "gateway.db")
+async def _legacy_row(sessions: SqliteSessions, sid: str, text: str) -> None:
+    """Una fila como las que dejaba la versión que guardaba las instrucciones en ``gateway.db``."""
+    await sessions.ensure_schema()
+    async with sessions._connect() as db:
+        await db.execute("INSERT INTO instrucciones_sesion VALUES (?, 'marta', ?)", (sid, text))
+        await db.commit()
+
+
+async def _legacy_ids(sessions: SqliteSessions) -> list[str]:
+    async with sessions._connect() as db:
+        return [
+            r[0] for r in await db.execute_fetchall("SELECT session_id FROM instrucciones_sesion")
+        ]
+
+
+@pytest.fixture
+def sessions(tmp_path: Path) -> SqliteSessions:
+    return SqliteSessions(tmp_path / "gateway.db")
+
+
+def test_api_writes_where_the_turn_reads(
+    client: TestClient, h_marta: dict[str, str], history: SQLiteHistoryStore
+) -> None:
+    sid = _create(client, h_marta)
+    client.put(_url(sid), json={"instrucciones": "Sé breve."}, headers=h_marta)
+
+    scope = IdentityScope("gateway", sid)
+    assert asyncio.run(history.load_instructions("dev", scope)) == "Sé breve."
+
+
+async def test_deleting_forgets_them(sessions: SqliteSessions, history: SQLiteHistoryStore) -> None:
     s = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
-    await sessions.set_instructions("marta", s.session_id, "Sé breve.")
-    source = SessionInstructions(sessions)
+    instructions = SessionInstructions(sessions, {"dev": history})
+    await instructions.save(s, "Sé breve.")
 
-    assert await source.instructions(s.session_id) == "Sé breve."
-    assert await source.instructions("efimera-o-inexistente") == ""
+    await instructions.delete(s)
+
+    assert await instructions.load(s) == ""
 
 
-async def test_deleting_session_deletes_its_instructions(tmp_path: Path) -> None:
-    sessions = SqliteSessions(tmp_path / "gateway.db")
+async def test_saving_on_a_session_deleted_meanwhile_leaves_nothing(
+    sessions: SqliteSessions, history: SQLiteHistoryStore
+) -> None:
     s = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
-    await sessions.set_instructions("marta", s.session_id, "Sé breve.")
+    await sessions.delete("marta", s.session_id)
 
-    assert await sessions.delete("marta", s.session_id) is True
-    # Re-crear con el mismo id no hereda nada de la sesión borrada.
-    await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW, session_id=s.session_id)
+    with pytest.raises(SessionNotFoundError):
+        await SessionInstructions(sessions, {"dev": history}).save(s, "Sé breve.")
 
-    assert await SessionInstructions(sessions).instructions(s.session_id) == ""
+    assert await history.load_instructions("dev", IdentityScope("gateway", s.session_id)) == ""
 
 
-async def test_instructions_of_nonexistent_session_are_not_saved(tmp_path: Path) -> None:
-    sessions = SqliteSessions(tmp_path / "gateway.db")
+async def test_migration_moves_rows_once_and_never_overwrites(
+    sessions: SqliteSessions, history: SQLiteHistoryStore
+) -> None:
+    old = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
+    edited = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
+    orphan = await sessions.create("marta", "retirado", PERSISTENT_TYPE, None, NOW)
+    for s in (old, edited, orphan):
+        await _legacy_row(sessions, s.session_id, "Vieja.")
+    await history.save_instructions("dev", IdentityScope("gateway", edited.session_id), "Nueva.")
+    instructions = SessionInstructions(sessions, {"dev": history})
+
+    await instructions.migrate()
+
+    assert await instructions.load(old) == "Vieja."
+    assert await instructions.load(edited) == "Nueva."
+    # La de un agente que no está se conserva: se reintenta cuando vuelva.
+    assert await _legacy_ids(sessions) == [orphan.session_id]
+
+    await instructions.save(old, "")
+    await instructions.migrate()
+    assert await instructions.load(old) == ""
+
+
+async def test_a_pending_legacy_row_is_adopted_and_does_not_come_back(
+    sessions: SqliteSessions, history: SQLiteHistoryStore
+) -> None:
+    """Sin migración previa (CLI con el daemon parado) se ve la vieja, y borrarla es definitivo."""
     s = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
+    await _legacy_row(sessions, s.session_id, "Vieja.")
+    instructions = SessionInstructions(sessions, {"dev": history})
 
-    await sessions.set_instructions("marta", "borrada", "Sé breve.")
-    await sessions.set_instructions("luis", s.session_id, "Ajena.")
+    assert await instructions.load(s) == "Vieja."
+    await _legacy_row(sessions, s.session_id, "Vieja.")
+    await instructions.save(s, "")
+    await instructions.migrate()
 
-    assert await sessions.instructions("borrada") == ""
-    assert await sessions.instructions(s.session_id) == ""
+    assert await instructions.load(s) == ""
+
+
+async def test_a_failing_history_does_not_stop_the_migration(
+    sessions: SqliteSessions, history: SQLiteHistoryStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Broken:
+        async def save_instructions(self, *_: object, **__: object) -> None:
+            raise sqlite3.OperationalError("Secreto de Marta.")
+
+    bad = await sessions.create("marta", "roto", PERSISTENT_TYPE, None, NOW)
+    good = await sessions.create("marta", "dev", PERSISTENT_TYPE, None, NOW)
+    for s in (bad, good):
+        await _legacy_row(sessions, s.session_id, "Vieja.")
+    instructions = SessionInstructions(sessions, {"roto": Broken(), "dev": history})  # type: ignore[dict-item]
+
+    await instructions.migrate()
+
+    assert await instructions.load(good) == "Vieja."
+    assert await _legacy_ids(sessions) == [bad.session_id]
+    [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "roto" in record.getMessage() and "Secreto" not in caplog.text

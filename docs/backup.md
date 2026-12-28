@@ -163,8 +163,8 @@ junto a su DDL, en un `DatabaseSpec` de `inaki/shared/backup_spec.py`):
   todos pasa a la lista explícita, para que la copia no otorgue acceso a agentes que no
   trae. Los vínculos del gateway no viajan (sus dispositivos tampoco). Con el nivel sensible,
   solo viajan los tokens de registro de los usuarios que viajan.
-- **Gateway**: las sesiones de los agentes elegidos con sus ficheros, instrucciones y
-  marcas de no leído.
+- **Gateway**: las sesiones de los agentes elegidos con sus ficheros y marcas de no
+  leído. Las instrucciones de cada conversación viajan con el historial de su agente.
 - **Scheduler**: una tarea pertenece al agente que la EJECUTA (`agent_id` del payload, o
   quien la creó si no lo tiene). Las que creó un agente elegido (o el CLI) y no ejecuta
   ninguno de los elegidos salen listadas como `otro agente`.

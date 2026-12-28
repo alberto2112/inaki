@@ -22,6 +22,7 @@ HISTORY_BACKUP_SPEC = DatabaseSpec(
         TableRule("history", keep=_AGENT),
         TableRule("agent_state", keep=_AGENT),
         TableRule("conversation_identity", keep=_AGENT),
+        TableRule("conversation_instructions", keep=_AGENT),
         TableRule("message_face_metadata", keep=_AGENT),
     ),
     closures=(

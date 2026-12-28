@@ -74,6 +74,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`instrucciones-por-conversacion` (agrega la tabla `conversation_instructions` a `history.db` y pasa ahí las instrucciones de sesión de `gateway.db`),
 `cola-de-mensajes` (agrega `delivery` a `history`),
 `resultado-de-tools` (agrega `tool_ok` a `history`),
 `client-message-id` (agrega `client_message_id` a `history`),
@@ -91,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`instrucciones-por-conversacion`](#instrucciones-por-conversacion) | Cualquier conversación, también un chat o grupo de Telegram, puede tener instrucciones propias; se editan con `inaki sessions instructions` (ver [`contexto-por-entidad.md`](contexto-por-entidad.md#instrucciones-de-una-conversación)) |
 | [`informe-al-agotar-iteraciones`](#informe-al-agotar-iteraciones) | Un sub-agente que agota sus iteraciones entrega lo que tenga, marcado `INCOMPLETE`, en vez de un error sin contenido. Cuesta una llamada más al LLM |
 | [`proveedor-saturado`](#proveedor-saturado) | Ante un 429/503/529 del proveedor LLM el turno espera y reintenta (hasta 2 minutos) en vez de fallar. Un `[bg-N]` que no se pudo entregar queda UNA vez en el historial y la persona recibe un aviso en el chat |
 | [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history`, `inaki memory` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
@@ -183,7 +185,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `broadcast-cross-agent-events`,
   `multi-agent-telegram-broadcast`, `telegram-group-auth`,
   `telegram-photo-recognition`, `drop-per-agent-rest`
-- **Contexto per-entidad**: `channel-contextid`, `group-context-by-chat-id`
+- **Contexto per-entidad**: `instrucciones-por-conversacion`, `channel-contextid`, `group-context-by-chat-id`
   *(superseded)*, `per-user-context-files` *(superseded)*
 - **Memoria**: `busqueda-de-memoria-por-scope`, `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
@@ -201,6 +203,30 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `instrucciones-por-conversacion`
+
+*2026-12-28.* Las instrucciones propias de una conversación existían solo en las sesiones del
+gateway: vivían en `gateway.db` y el canal se las aportaba al kernel por un puerto que ningún otro
+canal implementaba. Un chat de Telegram no podía tenerlas, y el CLI no podía cambiarlas.
+
+Se consideró unificar las sesiones de todos los canales en un fichero y se descartó: la
+conversación ya era común (`history.db`, por agente, canal y chat), y lo demás de `gateway.db`
+(títulos, Bandeja, no leídos, eventos) era de la app.
+
+**Cambio.** La tabla `conversation_instructions` de `history.db` pasó a guardarlas para cualquier
+canal. El kernel las lee directo del historial y desaparecieron `IConversationInstructions` y
+`register_channel_instructions`. El prompt dice que mandan sobre la memoria caliente, que siguió
+siendo del agente. Se agregó `inaki sessions instructions`.
+
+**Migración.** El arranque del canal gateway pasó las filas de `instrucciones_sesion` a
+`history.db`: copia sin pisar lo que hubiera y después borra, así que un corte entre medias repite
+la copia. Leer o editar una sesión pasa la suya aunque el canal no haya arrancado. Volver a una
+versión anterior deja de ver las ya migradas.
+
+**Invariante**: son configuración de la conversación, no historial: `clear` **NUNCA** las borra; el
+borrado de la sesión, sí. Y **NUNCA** una tool para editarlas: lo que el agente anota por su
+cuenta va en `hot.md`.
 
 ### `informe-al-agotar-iteraciones`
 

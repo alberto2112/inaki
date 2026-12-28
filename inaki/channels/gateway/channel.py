@@ -23,7 +23,8 @@ from inaki.channels.gateway.files import FileStore, SqliteFiles
 from inaki.channels.gateway.origin_backfill import backfill_origin
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.ports import ReachableAgent
-from inaki.channels.gateway.service import SessionInstructions, SessionService
+from inaki.channels.gateway.instructions import SessionInstructions
+from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
 from inaki.channels.gateway.tls import ensure_certificate
@@ -71,8 +72,9 @@ class GatewayChannel(IChannel):
         self.hub = EventHub(self._sessions, retention_hours=config.event_retention_hours)
         """Hub SSE del canal: el turno y la entrega proactiva publican por acá."""
         service = SessionService(self._sessions, self.hub)
-        self.instructions = SessionInstructions(self._sessions)
-        """Instrucciones por sesión: el wiring la registra en el ``run_agent`` de cada agente."""
+        self._instructions = SessionInstructions(
+            self._sessions, {agent_id: a.history_store for agent_id, a in agents.items()}
+        )
         self._files = SqliteFiles(config.db_filename)
         file_store = FileStore(self._files)
         self.turns = TurnManager(
@@ -105,6 +107,7 @@ class GatewayChannel(IChannel):
             sessions=self._sessions,
             hub=self.hub,
             service=service,
+            instructions=self._instructions,
             turns=self.turns,
             ephemerals=self.ephemerals,
             devices=self.devices,
@@ -159,6 +162,7 @@ class GatewayChannel(IChannel):
         await self._sessions.ensure_schema()
         await self._files.ensure_schema()
         await backfill_origin(self._files, self._agents)
+        await self._instructions.migrate()
         self.hub.reopen()
         self.turns.reopen()
         self.ephemerals.reopen()

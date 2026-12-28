@@ -160,6 +160,12 @@ class _FakeHistoryStore(IHistoryStore):
     async def save_identity(self, *args, **kwargs) -> None:  # noqa: ARG002
         return None
 
+    async def load_instructions(self, *args, **kwargs) -> str:  # noqa: ARG002
+        return ""
+
+    async def save_instructions(self, *args, **kwargs) -> None:  # noqa: ARG002
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -19,6 +19,7 @@ from inaki.identity.adapters.sqlite_identity_store import _SCHEMA as IDENTITY_SC
 from inaki.memory.adapters.backup import HISTORY_BACKUP_SPEC, MEMORIES_BACKUP_SPEC
 from inaki.memory.adapters.sqlite_history_store import (
     _CREATE_IDENTITY_TABLE,
+    _CREATE_INSTRUCTIONS_TABLE,
     _CREATE_STATE_TABLE,
 )
 from inaki.memory.adapters.sqlite_history_store import _CREATE_TABLE as HISTORY_DDL
@@ -33,7 +34,13 @@ from inaki.shared.backup_spec import DatabaseSpec
 
 
 def _history(conn: sqlite3.Connection) -> None:
-    for ddl in (HISTORY_DDL, _CREATE_STATE_TABLE, _CREATE_IDENTITY_TABLE, FACE_METADATA_DDL):
+    for ddl in (
+        HISTORY_DDL,
+        _CREATE_STATE_TABLE,
+        _CREATE_IDENTITY_TABLE,
+        _CREATE_INSTRUCTIONS_TABLE,
+        FACE_METADATA_DDL,
+    ):
         conn.execute(ddl)
 
 

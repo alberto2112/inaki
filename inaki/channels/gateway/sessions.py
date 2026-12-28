@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiosqlite
 
@@ -69,7 +69,8 @@ _SCHEMA = (
         PRIMARY KEY (usuario_id, session_id)
     )
     """,
-    # Instrucciones propias de una sesión: una fila solo si tiene; vaciarlas borra la fila.
+    # HEREDADA: las instrucciones viven en ``history.db`` (``instructions.py``). Solo guarda
+    # filas anteriores que aún no se pasaron; nada nuevo se escribe acá.
     """
     CREATE TABLE IF NOT EXISTS instrucciones_sesion (
         session_id TEXT PRIMARY KEY,
@@ -99,6 +100,12 @@ class Event:
     kind: str
     payload: dict[str, Any]
     created: datetime
+
+
+class LegacyInstructions(NamedTuple):
+    session_id: str
+    agent_id: str
+    text: str
 
 
 def generate_session_id() -> str:
@@ -296,8 +303,8 @@ class SqliteSessions:
         return await self.get(user_id, session_id)
 
     async def delete(self, user_id: str, session_id: str) -> bool:
-        """Borra la sesión, sus eventos durables, su cursor de leído y sus instrucciones,
-        en UNA transacción.
+        """Borra la sesión, sus eventos durables, su cursor de leído y las
+        instrucciones heredadas, en UNA transacción.
 
         Los eventos llevan el contenido de la sesión (``message.created``): S2 pide que el
         contexto desaparezca de la base de datos. Algunos cargan el id en ``$.session_id`` y
@@ -370,40 +377,26 @@ class SqliteSessions:
             )
             await db.commit()
 
-    # --- instrucciones -------------------------------------------------------------
+    # --- instrucciones (solo lo heredado: ver ``instructions.py``) -------------------
 
-    async def set_instructions(self, user_id: str, session_id: str, text: str) -> None:
-        """Guarda las instrucciones de la sesión; un texto vacío las borra.
+    async def legacy_instructions(self, session_id: str | None = None) -> list[LegacyInstructions]:
+        """Lo que una versión anterior guardó acá y aún no pasó al ``history.db`` del agente."""
+        await self.ensure_schema()
+        only = "" if session_id is None else " WHERE i.session_id = ?"
+        params = () if session_id is None else (session_id,)
+        async with self._connect() as db:
+            rows = await db.execute_fetchall(
+                "SELECT i.session_id, s.agent_id, i.texto FROM instrucciones_sesion i "
+                f"JOIN sesiones s ON s.session_id = i.session_id{only}",
+                params,
+            )
+        return [LegacyInstructions(*row) for row in rows]
 
-        Solo escribe si la sesión existe y es del usuario (la condición vive en el
-        ``INSERT``): una sesión borrada entre medias no deja una fila huérfana.
-        """
+    async def drop_legacy_instructions(self, session_id: str) -> None:
         await self.ensure_schema()
         async with self._connect() as db:
-            if text:
-                await db.execute(
-                    "INSERT INTO instrucciones_sesion (session_id, usuario_id, texto) "
-                    "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sesiones "
-                    "WHERE usuario_id = ? AND session_id = ?) "
-                    "ON CONFLICT(session_id) DO UPDATE SET texto = excluded.texto",
-                    (session_id, user_id, text, user_id, session_id),
-                )
-            else:
-                await db.execute(
-                    "DELETE FROM instrucciones_sesion WHERE usuario_id = ? AND session_id = ?",
-                    (user_id, session_id),
-                )
+            await db.execute("DELETE FROM instrucciones_sesion WHERE session_id = ?", (session_id,))
             await db.commit()
-
-    async def instructions(self, session_id: str) -> str:
-        """Las instrucciones de la sesión por su id (único en la tabla); ``""`` si no tiene."""
-        await self.ensure_schema()
-        async with self._connect() as db:
-            async with db.execute(
-                "SELECT texto FROM instrucciones_sesion WHERE session_id = ?", (session_id,)
-            ) as cur:
-                row = await cur.fetchone()
-        return str(row[0]) if row else ""
 
     # --- eventos durables ---------------------------------------------------------
 

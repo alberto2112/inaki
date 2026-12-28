@@ -39,7 +39,6 @@ from inaki.kernel.domain.protocol_history import (
 from inaki.kernel.domain.inflight import IInflightSource
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
 from inaki.kernel.ports.channel_port import IIntermediateSink
-from inaki.kernel.ports.conversation_instructions_port import IConversationInstructions
 from inaki.kernel.ports.embedding_port import IEmbeddingProvider
 from inaki.kernel.ports.history_port import IHistoryStore, ToolOutputArchive
 from inaki.kernel.ports.knowledge_port import IKnowledgeRetriever
@@ -391,6 +390,13 @@ class InspectResult:
     system_prompt: str
 
 
+_INSTRUCTIONS_PREAMBLE = (
+    "## Instructions for this conversation\n\n"
+    "Set by a person for this conversation only. If they conflict with your own notes about "
+    "the person or the group, these take precedence."
+)
+
+
 class RunAgentUseCase:
     def __init__(
         self,
@@ -428,8 +434,6 @@ class RunAgentUseCase:
         # Extra sections injected by wire_delegation (task 6.1).
         # Empty by default — non-breaking when delegation is disabled.
         self._extra_system_sections: list[str] = []
-        # Fuentes de instrucciones por conversación, una por canal que las registre.
-        self._instructions_by_channel: dict[str, IConversationInstructions] = {}
 
     def set_background_queue(self, queue: IBackgroundDelegationQueue | None) -> None:
         """Inyecta la cola de background-delegation tras la construcción del use case.
@@ -458,27 +462,20 @@ class RunAgentUseCase:
         """
         self._extra_system_sections = list(sections)
 
-    def register_channel_instructions(
-        self, channel: str, source: IConversationInstructions
-    ) -> None:
-        """Registra la fuente de instrucciones por conversación de ``channel``.
-
-        Solo los turnos cuyo scope es ``channel`` la consultan; registrar otra vez para
-        el mismo canal reemplaza la anterior.
-        """
-        self._instructions_by_channel[channel] = source
-
     async def _instructions_section(self, channel: str, chat_id: str) -> str:
         """La sección con las instrucciones de la conversación, o ``""``.
 
-        Una fuente que falla no tumba el turno: se loguea y el turno sigue sin ellas.
+        Vale para TODO turno de ese scope, sea cual sea el canal: el del usuario, un
+        recordatorio que vuelve a la conversación o un ``[bg-N]``. Una lectura que falla no
+        tumba el turno: se loguea y el turno sigue sin ellas.
         """
-        source = self._instructions_by_channel.get(channel)
-        if source is None or not chat_id:
+        if not channel or not chat_id:
             return ""
         try:
-            text = (await source.instructions(chat_id)).strip()
-        except Exception as exc:  # noqa: BLE001 — la fuente es del canal, el turno sigue
+            text = await self._history.load_instructions(
+                self._settings.agent_id, IdentityScope(channel, chat_id)
+            )
+        except Exception as exc:  # noqa: BLE001 — sin instrucciones, pero con respuesta
             logger.warning(
                 "No se pudieron leer las instrucciones de %s:%s (%s)",
                 channel,
@@ -488,7 +485,7 @@ class RunAgentUseCase:
             return ""
         if not text:
             return ""
-        return "## Instructions for this conversation\n\n" + text
+        return f"{_INSTRUCTIONS_PREAMBLE}\n\n{text}"
 
     def _snapshot_sender(
         self, ctx: ChannelContext | None
@@ -812,6 +809,7 @@ class RunAgentUseCase:
         sticky state, debug de foto).
         """
         agent_id = self._settings.agent_id
+        injected = source is not None
         if source is None:
             before_id = user_row_id
             if user_row_id is not None and user_input is None:
@@ -861,11 +859,12 @@ class RunAgentUseCase:
         # y sin ella el LLM no sabría que el path local del bloque es accionable.
         extra_sections_snapshot.append(ATTACHMENTS_SECTION)
 
-        # Instrucciones propias de esta conversación (si el canal dueño las aporta).
-        # Van al final: son lo más específico del prompt.
-        instructions_section = await self._instructions_section(channel, chat_id)
-        if instructions_section:
-            extra_sections_snapshot.append(instructions_section)
+        # Instrucciones propias de esta conversación. Van al final: son lo más específico
+        # del prompt. Un turno inyectado no tiene: nunca toca ``history.db``.
+        if not injected:
+            instructions_section = await self._instructions_section(channel, chat_id)
+            if instructions_section:
+                extra_sections_snapshot.append(instructions_section)
 
         history = await source.load()
         # Ya figuran como leídos: se avisa ahora, aunque el turno falle antes de llegar al LLM.

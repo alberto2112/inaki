@@ -298,8 +298,10 @@ CREATE TABLE history (
 Indexes: `idx_history_agent_channel (agent_id, channel, chat_id, id)`,
 `idx_history_uninfused (agent_id, infused)`, `idx_history_channel_chat (channel, chat_id)`
 and the partial `idx_history_full_ref (agent_id, full_ref) WHERE full_ref IS NOT NULL`.
-The same file holds `agent_state` (sticky conversational state per agent/channel/chat) and
-`conversation_identity` (identity of a conversation, once per conversation).
+The same file holds `agent_state` (sticky conversational state per agent/channel/chat),
+`conversation_identity` (identity of a conversation, once per conversation) and
+`conversation_instructions` (instructions set by a person for that conversation, added to the
+system prompt of its turns).
 
 `user` and `assistant` rows are always persisted. `tool` rows (the assistant+tool_calls
 ↔ tool result trace) are persisted only when `chat_history.persist_tool_calls` is on — see

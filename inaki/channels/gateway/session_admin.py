@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from inaki.channels.gateway.auth import CHANNEL
+from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.ports import PaginableHistory
 from inaki.channels.gateway.service import SessionNotFoundError, SessionService
 from inaki.channels.gateway.sessions import Session, SqliteSessions
@@ -94,6 +95,7 @@ class SessionAdmin:
         self._sessions = sessions
         self._service = service
         self._histories = histories
+        self._instructions = SessionInstructions(sessions, histories)
 
     async def list_items(
         self, *, user_id: str | None = None, unread_only: bool = False, limit: int
@@ -151,6 +153,26 @@ class SessionAdmin:
                     raise UnknownSessionError(session.session_id) from None
             results.append(MarkResult(session, changed))
         return results
+
+    async def instructions(self, prefix: str) -> tuple[Session, str]:
+        session = await self._resolve(prefix)
+        self._require_history(session)
+        return session, await self._instructions.load(session)
+
+    async def set_instructions(self, prefix: str, text: str) -> tuple[Session, str]:
+        """Fija las instrucciones de la sesión (``""`` las borra); valen desde el turno siguiente."""
+        session = await self._resolve(prefix)
+        self._require_history(session)
+        try:
+            return session, await self._instructions.save(session, text)
+        except SessionNotFoundError:  # se borró entre medias
+            raise UnknownSessionError(session.session_id) from None
+
+    def _require_history(self, session: Session) -> None:
+        if session.agent_id not in self._histories:
+            raise ValueError(
+                f"no hay historial del agente '{session.agent_id}', que es donde se guardan."
+            )
 
     async def _resolve(self, prefix: str) -> Session:
         clean = prefix.strip().lower()

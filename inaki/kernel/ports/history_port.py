@@ -504,3 +504,30 @@ class IHistoryStore(ABC):
         ``clear`` NO la borra: es una asociación, no historial.
         """
         ...
+
+    @abstractmethod
+    async def load_instructions(self, agent_id: str, conversation: IdentityScope) -> str:
+        """Instrucciones propias de la conversación ``(channel, chat_id)``; ``""`` si no tiene.
+
+        Las escribe una persona (app o CLI), no el agente: su memoria caliente va aparte.
+        """
+        ...
+
+    @abstractmethod
+    async def save_instructions(
+        self,
+        agent_id: str,
+        conversation: IdentityScope,
+        text: str,
+        *,
+        only_if_absent: bool = False,
+    ) -> None:
+        """Fija las instrucciones de la conversación (recortadas); ``""`` las borra.
+
+        ``only_if_absent`` no toca las que ya haya. ``clear`` NO las borra: son
+        configuración de la conversación, no historial.
+
+        Raises:
+            ValueError: si el texto supera el tope o la conversación no tiene canal y chat.
+        """
+        ...

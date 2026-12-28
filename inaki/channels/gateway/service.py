@@ -1,4 +1,4 @@
-"""Casos de uso de sesiones: crear, listar, renombrar, leídos, instrucciones y la Bandeja.
+"""Casos de uso de sesiones: crear, listar, renombrar, leídos y la Bandeja.
 
 Es la API que el resto del canal (turno, proactivos) reutiliza: ``bandeja()`` entrega la
 Bandeja de ``(usuario, agente)`` creándola —y avisando ``session.created``— la primera vez.
@@ -55,20 +55,6 @@ async def announce_session(
     await hub.publish(
         user_id, "session.updated", {"session": session_to_json(session, unread_items)}, True
     )
-
-
-class SessionInstructions:
-    """Fuente de instrucciones por conversación del canal (``IConversationInstructions``).
-
-    El ``chat_id`` de un turno del gateway es la ``session_id``. Una id que no es de una
-    sesión persistente (un turno efímero) no tiene instrucciones.
-    """
-
-    def __init__(self, sessions: SqliteSessions) -> None:
-        self._sessions = sessions
-
-    async def instructions(self, chat_id: str) -> str:
-        return await self._sessions.instructions(chat_id)
 
 
 class SessionService:
@@ -151,17 +137,6 @@ class SessionService:
             user_id, "unread.changed", {"session_id": session_id, "no_leidos": unread_items}, True
         )
         return unread_items
-
-    async def get_instructions(self, user_id: str, session_id: str) -> str:
-        session = await self.get(user_id, session_id)
-        return await self._sessions.instructions(session.session_id)
-
-    async def set_instructions(self, user_id: str, session_id: str, text: str) -> str:
-        """Fija (no acumula) las instrucciones de la sesión; ``""`` las borra. Devuelve
-        las que quedaron. La Bandeja también las admite."""
-        await self.get(user_id, session_id)
-        await self._sessions.set_instructions(user_id, session_id, text)
-        return await self._sessions.instructions(session_id)
 
     async def mark_read(self, user_id: str, session_id: str, seq: int) -> int:
         """Avanza el cursor de leído (nunca retrocede), avisa y devuelve los no leídos."""

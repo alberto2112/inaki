@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 from inaki.app.assembly import _GLOBAL_CHANNELS
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
@@ -22,17 +20,15 @@ def test_builder_returns_ichannel_with_name(tmp_path, monkeypatch) -> None:
 
     set_inaki_home(tmp_path)
     try:
-        run_agent = MagicMock()
         channel = build_gateway_channel(
             GatewayListenerConfig(),
-            {"dev": fake_agent("dev", run_agent=run_agent)},
+            {"dev": fake_agent("dev")},
             FakeIdentityGate(),  # type: ignore[dict-item]
         )
     finally:
         set_inaki_home(None)
     assert isinstance(channel, GatewayChannel)
     assert channel.name == "gateway"
-    run_agent.register_channel_instructions.assert_called_once_with("gateway", channel.instructions)
 
 
 def test_builds_only_if_agent_declares_channels_gateway(home, fake_edges) -> None:
@@ -162,16 +158,3 @@ async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) 
         reset_current_turn_scope(token)
 
     assert seen == [AgentRef(id=a, name=h.agents[a].agent_config.name) for a in ("a2", "a3")]
-
-
-def test_instructions_per_session_registered_only_in_whoever_declares_channel(
-    home, fake_edges
-) -> None:
-    from tests.app.conftest import agent_cfg
-    from tests.app.test_assembly_generic_channels import _assemble
-
-    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
-
-    gateway = next(c for c in h.channels if isinstance(c, GatewayChannel))
-    assert h.agents["a2"].run_agent._instructions_by_channel == {"gateway": gateway.instructions}
-    assert h.agents["a1"].run_agent._instructions_by_channel == {}

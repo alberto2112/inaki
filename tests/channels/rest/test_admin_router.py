@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,6 +11,8 @@ from httpx import ASGITransport, AsyncClient
 from inaki.scheduler.domain.manual_run_result import ManualRunResult
 from inaki.kernel.run_agent import AgentInfoDTO, InspectResult
 from inaki.channels.rest.app import create_admin_app
+from inaki.channels.rest.routers import admin as admin_router
+from inaki.kernel.ports.channel_port import ChannelState, ChannelStatus, IChannel
 from inaki.shared.errors import TaskNotFoundError
 
 
@@ -298,3 +301,70 @@ async def test_protected_endpoint_403_when_no_auth_key_configured(admin_app_no_a
     ) as ac:
         resp = await ac.post("/scheduler/reload")
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# GET /admin/status — every channel reports itself
+# ---------------------------------------------------------------------------
+
+
+class _Channel(IChannel):
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+
+class _Reporting(_Channel):
+    async def status(self) -> ChannelStatus | None:
+        return ChannelStatus(self.name, ("a", "b"), ChannelState.RETRYING, "no network")
+
+
+class _Failing(_Channel):
+    async def status(self) -> ChannelStatus | None:
+        raise RuntimeError("bot123:SECRET")
+
+
+class _Hanging(_Channel):
+    async def status(self) -> ChannelStatus | None:
+        await asyncio.Event().wait()
+        return None
+
+
+async def _get_status(app: object, key: str = "test-secret"):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:  # type: ignore[arg-type]
+        return await ac.get("/admin/status", headers={"X-Admin-Key": key})
+
+
+async def test_status_requires_the_key(admin_app, mock_app_container) -> None:
+    mock_app_container.channels = ()
+    assert (await _get_status(admin_app, "wrong")).status_code in (401, 403)
+
+
+async def test_status_lists_every_channel(
+    admin_app, mock_app_container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(admin_router, "_CHANNEL_STATUS_TIMEOUT_SECONDS", 0.05)
+    mock_app_container.channels = (
+        _Failing("broken"),
+        _Reporting("slack"),
+        _Channel("silent"),
+        _Hanging("slow"),
+    )
+
+    response = await _get_status(admin_app)
+
+    assert response.status_code == 200
+    assert "SECRET" not in response.text
+    broken, slack, silent, slow = response.json()["channels"]
+    assert slack == {
+        "channel": "slack",
+        "agents": ["a", "b"],
+        "state": "retrying",
+        "detail": "no network",
+    }
+    assert silent == {"channel": "silent", "agents": [], "state": "unknown", "detail": None}
+    assert (broken["state"], "RuntimeError" in broken["detail"]) == ("unknown", True)
+    assert (slow["channel"], slow["state"]) == ("slow", "unknown")

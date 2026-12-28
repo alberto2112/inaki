@@ -2,7 +2,7 @@
 
 Cada comando vive en su módulo (``init``, ``chat``, ``daemon``, ``admin``, ``tool``, ``send``,
 ``scheduler``, ``knowledge``, ``service``, ``users``, ``backup``, ``agents``,
-``sessions``) y se registra acá. Los helpers compartidos están en
+``sessions``, ``history``, ``memory``, ``status``, ``logs``) y se registra acá. Los helpers compartidos están en
 ``_common``; el bootstrap del daemon en ``inaki.app``.
 """
 
@@ -16,11 +16,13 @@ import typer
 
 from inaki import __version__
 from inaki.channels import register_installed_channels
-from inaki.cli import admin, chat, config_web, daemon, init, send, tool
+from inaki.cli import admin, chat, config_web, daemon, init, logs, send, status, tool
 from inaki.cli.chat import invoke_default_chat, invoke_task
 from inaki.cli.agents import agents_app
 from inaki.cli.backup import backup_app
+from inaki.cli.history import history_app
 from inaki.cli.knowledge import knowledge_app
+from inaki.cli.memory import memory_app
 from inaki.cli.scheduler import scheduler_app
 from inaki.cli.service import service_app
 from inaki.cli.sessions import sessions_app
@@ -53,12 +55,16 @@ app.add_typer(service_app, name="service", help="Instalar o quitar la unidad sys
 app.add_typer(users_app, name="users", help="Alta y administración de usuarios (sin daemon)")
 app.add_typer(gateway_app, name="gateway", help="Canal gateway: huella del certificado TLS")
 app.add_typer(sessions_app, name="sessions", help="Sesiones del gateway (sin daemon)")
+app.add_typer(history_app, name="history", help="Historial de conversaciones (solo lectura)")
+app.add_typer(memory_app, name="memory", help="Recuerdos de los agentes (sin daemon)")
 app.add_typer(agents_app, name="agents", help="Agentes: avatar (sin daemon)")
 app.add_typer(backup_app, name="backup", help="Copias de seguridad de la instancia (sin daemon)")
 
 app.command()(init.init)
 app.command()(chat.chat)
 app.command()(daemon.daemon)
+app.command()(status.status)
+app.command()(logs.logs)
 app.command()(admin.inspect)
 app.command()(admin.reload)
 app.command(name="gen-docs", hidden=True)(admin.gen_docs)

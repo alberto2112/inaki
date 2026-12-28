@@ -90,6 +90,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`diagnostico-cli`](#diagnostico-cli) | Comandos nuevos de diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history`, `inaki memory` e `inaki config get` (ver [`diagnostico-cli.md`](diagnostico-cli.md)) |
 | [`sessions-cli`](#sessions-cli) | Comando nuevo `inaki sessions` (`find`, `list`, `mark`, `show`): las sesiones del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`telegram-arranque-sin-red`](#telegram-arranque-sin-red) | Si no hay internet al arrancar, el bot de Telegram reintenta en segundo plano hasta conectar; antes quedaba mudo hasta reiniciar el servicio |
 | [`config-web-rediseno`](#config-web-rediseno) | `inaki config web` cambia de aspecto: resumen por agente, detalle de cada ajuste y revisión antes de guardar. Los prompts se editan en Markdown con buscador de variables. `/admin/config/effective` suma `solo_global` y hay una ruta nueva, `/admin/config/prompt-variables` |
@@ -185,7 +186,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
 - **Scheduler**: `reconcile-task-por-agente`, `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
-- **Instalación y producto**: `sessions-cli`, `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `config-web-rediseno`, `agentes-y-providers-web`
+- **Instalación y producto**: `diagnostico-cli`, `sessions-cli`, `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `config-web-rediseno`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
@@ -197,6 +198,37 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `diagnostico-cli`
+
+Mirar una instancia obligaba a recordar `journalctl` y a volcar la config entera para leer un
+valor. Se agregaron `inaki logs` (envuelve journalctl, sin paginador) e `inaki config get`
+(un valor de la config efectiva, con la misma validación y los mismos secretos redactados que
+`config show`).
+
+`inaki status` reunió el estado del servicio, del daemon, de los canales y de la máquina. Se
+usa cuando algo anda mal, así que ninguna sección tapa a las demás: una config rota se informa
+y no lo aborta, a diferencia del resto del CLI.
+
+Que un canal hubiera arrancado bien no probaba que siguiera conectado, y desde fuera del
+proceso no había cómo saberlo. `IChannel` ganó `status()` (optativo: por defecto el canal "no
+informa") y el daemon, `GET /admin/status`, que recorre los canales sin conocer ninguno.
+
+`inaki history` (`search`, `last`, `export`) estrenó un lector propio, con la base abierta en
+`mode=ro`: `SQLiteHistoryStore` pasa por `_ensure_schema` en cada lectura, que escribe. Como
+cada agente puede tener su fichero, une por fecha y no por id.
+
+`inaki memory` (`list`, `search`, `show`, `delete`) consulta agente por agente y une después,
+con el filtro dentro de cada búsqueda. `delete` regenera el digest del agente dueño: sin eso el
+recuerdo borrado seguía en el prompt. Para poder avisar si falla, `DigestWriter.write` pasó a
+devolver si lo consiguió.
+
+Sin cambios de schema ni acción del operador. `inaki status` contra un daemon todavía no
+reiniciado muestra los canales según la config.
+
+**Invariante**: el estado de un canal lo cuenta el canal (`IChannel.status`); `inaki status` y
+`/admin/status` **NUNCA** preguntan por uno en particular. Y el detalle **NUNCA** lleva
+`str(exc)`: puede traer el token.
 
 ### `sessions-cli`
 

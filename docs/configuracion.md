@@ -37,6 +37,7 @@ verdad**, y de dónde sale cada valor:
 inaki config show --agent dev --origin   # config efectiva + capa de origen
 inaki config show --secrets              # qué credenciales están puestas y cuáles faltan
 inaki config show --json                 # legible por máquina
+inaki config get llm.model --agent dev   # un solo valor efectivo (o un bloque: `llm`)
 inaki config web                         # la misma vista, editable, en http://127.0.0.1:6498/admin/config/ui
 ```
 

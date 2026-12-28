@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 
@@ -11,20 +12,26 @@ from inaki.channels.rest.routers.deps import check_admin_auth, resolve_agent
 from inaki.channels.rest.schemas import (
     AgentInfoResponse,
     AgentsResponse,
+    ChannelStatusItem,
     ConsolidateRequest,
     ConsolidateResponse,
     DaemonReloadResponse,
+    DaemonStatusResponse,
     HealthResponse,
     InspectRequest,
     SchedulerReloadResponse,
     SchedulerRunRequest,
     SchedulerRunResponse,
 )
+from inaki.kernel.ports.channel_port import IChannel
 from inaki.shared.errors import TaskNotFoundError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+_CHANNEL_STATUS_TIMEOUT_SECONDS = 8.0
+"""Tope por canal: por debajo del timeout del cliente, así uno colgado no tapa a los demás."""
 
 
 # ---------------------------------------------------------------------------
@@ -35,6 +42,36 @@ router = APIRouter()
 @router.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     return HealthResponse()
+
+
+@router.get(
+    "/admin/status",
+    response_model=DaemonStatusResponse,
+    dependencies=[Depends(check_admin_auth)],
+)
+async def daemon_status(request: Request) -> DaemonStatusResponse:
+    """El estado de cada canal del daemon, contado por el propio canal."""
+    channels = request.app.state.app_container.channels
+    items = await asyncio.gather(*(_channel_status(channel) for channel in channels))
+    return DaemonStatusResponse(channels=list(items))
+
+
+async def _channel_status(channel: IChannel) -> ChannelStatusItem:
+    """``unknown`` si el canal no informa o si preguntarle falla (sin el texto del error)."""
+    detail = None
+    try:
+        status = await asyncio.wait_for(channel.status(), _CHANNEL_STATUS_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — un canal roto no tapa a los demás
+        logger.warning("El canal '%s' no pudo informar su estado: %s", channel.name, type(exc))
+        status, detail = None, f"no pudo informar su estado ({type(exc).__name__})"
+    if status is None:
+        return ChannelStatusItem(channel=channel.name, agents=[], state="unknown", detail=detail)
+    return ChannelStatusItem(
+        channel=status.name,
+        agents=list(status.agents),
+        state=status.state.value,
+        detail=status.detail,
+    )
 
 
 @router.get(

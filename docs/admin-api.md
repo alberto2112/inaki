@@ -20,6 +20,7 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | POST | `/scheduler/reload` | Recarga el scheduler |
 | POST | `/scheduler/run` | Dispara una tarea ahora — body `{"task_id": N}`. Corrida de prueba no destructiva: dispara el trigger una vez sin tocar `status`/`next_run`/`executions_remaining`. `404` si la tarea no existe. Cliente: `inaki scheduler run <ID>` |
 | POST | `/admin/reload` | Hot-reload del daemon (cierra canales, recarga config, reinicia). Es el reload MANUAL: descarta los cambios de runtime de `config` (`operation: set`) y los lista en `overrides_descartados` |
+| GET | `/admin/status` | El estado de cada canal, contado por el propio canal. Cliente: `inaki status`. Ver [`/admin/status`](#get-adminstatus) |
 | GET | `/admin/agents` | Lista los ids de agente registrados |
 | GET | `/admin/agent/info` | Metadata del agente (`?agent_id=X` → id, name, description) |
 | POST | `/admin/chat/turn` | Manda un turno de chat a un agente |
@@ -133,6 +134,32 @@ reinicio). `overrides_descartados` trae una línea por cada cambio descartado
 campo. El reload que dispara `set` NO pasa por acá: conserva los cambios.
 
 El cliente puede perder la conexión cuando el admin server se reinicia; es esperado.
+
+## GET `/admin/status`
+
+```json
+// Response 200
+{
+  "channels": [
+    {"channel": "telegram", "agents": ["dev"], "state": "retrying", "detail": "sin red con Telegram (NetworkError)"},
+    {"channel": "gateway", "agents": ["dev", "general"], "state": "ok", "detail": "127.0.0.1:6510"}
+  ]
+}
+```
+
+Le pregunta a cada `IChannel` del proceso (`status()`), a todos a la vez y con un tope de 8 s
+por canal: uno colgado o roto no tapa a los demás. Telegram tiene una entrada por agente; el
+gateway, una sola.
+
+| `state` | Significa |
+|---|---|
+| `ok` | Funciona. Telegram lo comprueba con un `getMe` en el momento |
+| `retrying` | Sin conexión; el canal la recupera solo |
+| `error` | No arrancó o se cayó: no vuelve sin intervención |
+| `stopped` | No está arrancado |
+| `unknown` | El canal no informa su estado, o falló al hacerlo |
+
+`detail` nombra el tipo del error, nunca su texto: el de Telegram puede incluir el token.
 
 ## POST `/admin/chat/turn`
 

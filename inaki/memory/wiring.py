@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
 
 from inaki.config import AgentConfig, MemoriesConfig
 from inaki.kernel.domain.agent_settings import (
@@ -30,6 +31,7 @@ from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
 from inaki.llm.wiring import LLMProviderFactory
 from inaki.memory.adapters.sqlite_history_store import HistoryStoreSettings, SQLiteHistoryStore
 from inaki.memory.adapters.sqlite_memory_repo import SQLiteMemoryRepository
+from inaki.memory.memory_admin import AgentMemories, MemoryAdmin
 from inaki.memory.tools.memory_tool import MemoryTool
 from inaki.memory.tools.search_history_tool import SearchHistoryTool
 from inaki.memory.tools.tool_output_tool import ToolOutputTool
@@ -98,6 +100,37 @@ def build_digest_writer(
         agent_id=cfg.id,
         settings=build_memory_settings(cfg.memories, agent_dir=agent_dir),
     )
+
+
+def build_memory_admin(
+    agents: Iterable[AgentConfig],
+    *,
+    agent_dir: Callable[[str], Path | None],
+    create_embedder: Callable[[AgentConfig], IEmbeddingProvider],
+) -> MemoryAdmin:
+    """La vista de operador de los recuerdos, sin levantar los agentes (``inaki memory``).
+
+    Una base que no existe se saltea: consultar no puede crearla. ``create_embedder`` se
+    llama una vez por config de embeddings distinta, y solo si hay una búsqueda."""
+    repos: dict[str, SQLiteMemoryRepository] = {}
+    embedders: list[tuple[AgentConfig, Callable[[], IEmbeddingProvider]]] = []
+
+    def _embedder(cfg: AgentConfig) -> Callable[[], IEmbeddingProvider]:
+        for other, known in embedders:
+            if other.embedding == cfg.embedding and other.providers == cfg.providers:
+                return known
+        embedders.append((cfg, cache(lambda: create_embedder(cfg))))
+        return embedders[-1][1]
+
+    found = []
+    for cfg in agents:
+        path = cfg.memories.db_filename
+        if not Path(path).is_file():
+            continue
+        repo = repos.setdefault(path, SQLiteMemoryRepository(path))
+        digest = build_digest_writer(cfg, repo, agent_dir=agent_dir(cfg.id) or "")
+        found.append(AgentMemories(cfg.id, repo, digest, _embedder(cfg)))
+    return MemoryAdmin(found)
 
 
 def build_digest_regenerator(

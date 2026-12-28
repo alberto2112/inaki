@@ -20,6 +20,11 @@ inaki service install            # unidad systemd generada desde el paquete (sin
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
 inaki sessions list --unread     # sesiones del gateway sin daemon: `find`, `list`, `mark read|unread`, `show` (ids por prefijo)
+inaki config get llm.model       # un valor efectivo suelto (`--agent`, `--json`)
+inaki status                     # servicio, daemon, canales, próximas tareas, disco y memoria (exit 1 si el daemon no responde)
+inaki logs --since "1 hour ago"  # journalctl del servicio, sin paginador (`--lines`, `--follow`)
+inaki history search "texto"     # historial en solo lectura: `search`, `last`, `export <chat-id>`
+inaki memory list --user marta   # recuerdos de todos los agentes: `list`, `search` (semántica), `show`, `delete`
 inaki config web                 # la misma vista, editable por capa, en el navegador (también en el daemon: /admin/config/ui)
 inaki agents avatar set <id> <imagen>  # foto del agente en su carpeta (sin daemon); `rm <id>` la quita
 inaki backup export              # la instancia (o --agent X…) en un ZIP; credenciales solo cifradas con --include-sensitive (ver docs/backup.md)
@@ -374,6 +379,8 @@ Cada una salió de un fallo en producción. El caso completo está en
   disco puede arreglarlo (overrides en memoria). → `config-rota-no-reinicia`
 - **NUNCA** volver al rol implícito por presencia de campo en la config de broadcast, ni
   duplicar `auth` por rol. → `broadcast-topology-config`
+- **NUNCA** exponer el estado de un canal con `str(exc)` (puede llevar el token) ni con código por
+  canal fuera de su paquete: cada uno lo cuenta en `IChannel.status()`. → `diagnostico-cli`
 - **NUNCA** dejar el `bind()` de un puerto dentro de una tarea de fondo mientras el caller
   loguea éxito: un arranque que no puede fallar es un arranque que no se puede
   diagnosticar. → `broadcast-arranque-observable`
@@ -452,6 +459,7 @@ Cada una salió de un fallo en producción. El caso completo está en
 
 | Documento | Contiene |
 |---|---|
+| [`docs/diagnostico-cli.md`](docs/diagnostico-cli.md) | Diagnóstico desde la terminal: `inaki status`, `inaki logs`, `inaki history`, `inaki memory`, `inaki config get` |
 | [`docs/broadcast-smoke.md`](docs/broadcast-smoke.md) | Smoke test del broadcast TCP entre Pis + bootstrap |
 
 > Los subdirectorios de `docs/` están gitignoreados: son material de trabajo

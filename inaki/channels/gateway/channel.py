@@ -29,7 +29,7 @@ from inaki.channels.gateway.store import SqliteDevices
 from inaki.channels.gateway.tls import ensure_certificate
 from inaki.channels.gateway.turns import TurnManager
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
-from inaki.kernel.ports.channel_port import IChannel
+from inaki.kernel.ports.channel_port import ChannelState, ChannelStatus, IChannel
 from inaki.kernel.ports.identity_port import IIdentityGate
 
 logger = logging.getLogger(__name__)
@@ -120,10 +120,33 @@ class GatewayChannel(IChannel):
         self._server: uvicorn.Server | None = None
         self._task: asyncio.Task[None] | None = None
         self._sock: socket.socket | None = None
+        self._failure: str | None = None
+        """Tipo del error que impidió arrancar, para ``status()``."""
 
     async def start(self) -> None:
         if self._task is not None:
             return
+        try:
+            await self._listen()
+        except Exception as exc:
+            self._failure = type(exc).__name__
+            raise
+        self._failure = None
+
+    async def status(self) -> ChannelStatus:
+        state, detail = self._probe()
+        return ChannelStatus(self.name, tuple(sorted(self._agents)), state, detail)
+
+    def _probe(self) -> tuple[ChannelState, str | None]:
+        if self._failure is not None:
+            return ChannelState.ERROR, f"no arrancó ({self._failure})"
+        if self._task is None or self._sock is None:
+            return ChannelState.STOPPED, None
+        if self._task.done():
+            return ChannelState.ERROR, "el servidor HTTP terminó"
+        return ChannelState.OK, f"{self._cfg.host}:{self._cfg.port}"
+
+    async def _listen(self) -> None:
         cfg = self._cfg
         if not _is_loopback(cfg.host):
             logger.warning(

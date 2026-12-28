@@ -8,15 +8,22 @@ instante (ver ``docs/canal-gateway.md``).
 from __future__ import annotations
 
 import asyncio
-import json
 import sqlite3
 from collections.abc import Awaitable
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Optional, TypeVar
 
 import typer
+
+from inaki.cli._common import (
+    echo_json,
+    fail,
+    local_minute,
+    notice,
+    printable,
+    reject_remote,
+)
 
 if TYPE_CHECKING:
     from inaki.channels.gateway.session_admin import SessionAdmin, SessionPage, SessionRow
@@ -38,13 +45,7 @@ _JSON = typer.Option(False, "--json", help="Salida JSON.")
 
 @sessions_app.callback()
 def _group(ctx: typer.Context) -> None:
-    if ctx.obj and ctx.obj.get("remote_url"):
-        _fail("`inaki sessions` trabaja sobre la instancia local: no admite --remote.")
-
-
-def _fail(message: str) -> NoReturn:
-    typer.echo(f"Error: {message}", err=True)
-    raise typer.Exit(code=1)
+    reject_remote(ctx, "sessions")
 
 
 def _admin(*, with_history: bool = False) -> "SessionAdmin | None":
@@ -85,30 +86,21 @@ def _run(coro: Awaitable[_T]) -> _T:
         return asyncio.run(coro)  # type: ignore[arg-type]
     except AmbiguousSessionError as exc:
         lines = [f"  {s.session_id}  {_title(s.title)}" for s in exc.candidates]
-        _fail("\n".join([str(exc), *lines]))
+        fail("\n".join([str(exc), *lines]))
     except (UnknownSessionError, ValueError) as exc:
-        _fail(str(exc))
+        fail(str(exc))
     except (sqlite3.Error, OSError) as exc:
-        _fail(f"no pude usar la base de datos: {exc}")
-
-
-def _printable(text: str) -> str:
-    """Sin caracteres de control: un mensaje no puede mandarle secuencias a la terminal."""
-    return "".join(c for c in text if c.isprintable() or c in "\n\t")
+        fail(f"no pude usar la base de datos: {exc}")
 
 
 def _title(title: str | None) -> str:
-    return _printable(" ".join((title or "").split())) or "(sin título)"
-
-
-def _when(moment: datetime) -> str:
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    return printable(" ".join((title or "").split())) or "(sin título)"
 
 
 def _line(row: "SessionRow") -> str:
     s = row.session
     return (
-        f"{s.session_id}  {_when(s.updated)}  {s.user_id}  {s.agent_id}  "
+        f"{s.session_id}  {local_minute(s.updated)}  {s.user_id}  {s.agent_id}  "
         f"no leídos={row.unread}  {_title(s.title)}"
     )
 
@@ -119,17 +111,9 @@ def _to_json(row: "SessionRow") -> dict[str, Any]:
     return {**session_to_json(row.session, row.unread), "usuario_id": row.session.user_id}
 
 
-def _echo_json(data: object) -> None:
-    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
-
-
-def _notice(message: str) -> None:
-    typer.echo(f"Aviso: {message}", err=True)
-
-
 def _notice_limit(page: "SessionPage") -> None:
     if len(page.rows) < page.total:
-        _notice(f"se muestran {len(page.rows)} de {page.total} sesiones (ver --limit).")
+        notice(f"se muestran {len(page.rows)} de {page.total} sesiones (ver --limit).")
 
 
 @sessions_app.command("find")
@@ -143,20 +127,20 @@ def find(
     from inaki.channels.gateway.session_admin import SessionPage
 
     if not text.strip():
-        _fail("el texto a buscar está vacío.")
+        fail("el texto a buscar está vacío.")
     admin = _admin(with_history=True)
     page = _run(admin.find(text, user_id=user, limit=limit)) if admin else SessionPage((), 0)
     for agent_id in page.unsearched_agents:
-        _notice(f"no pude leer los mensajes del agente '{agent_id}': solo busqué en los títulos.")
+        notice(f"no pude leer los mensajes del agente '{agent_id}': solo busqué en los títulos.")
     if as_json:
-        _echo_json([{**_to_json(r), "fragmento": r.excerpt} for r in page.rows])
+        echo_json([{**_to_json(r), "fragmento": r.excerpt} for r in page.rows])
     elif not page.rows:
         typer.echo("Sin coincidencias.")
     else:
         for row in page.rows:
             typer.echo(_line(row))
             if row.excerpt is not None:
-                typer.echo(f"    {_printable(row.excerpt)}")
+                typer.echo(f"    {printable(row.excerpt)}")
     _notice_limit(page)
 
 
@@ -177,7 +161,7 @@ def list_items(
         else SessionPage((), 0)
     )
     if as_json:
-        _echo_json([_to_json(r) for r in page.rows])
+        echo_json([_to_json(r) for r in page.rows])
     elif not page.rows:
         typer.echo("No hay sesiones.")
     else:
@@ -195,10 +179,10 @@ def mark(
     """Marca sesiones como leídas o no leídas; si un id falla no cambia ninguna."""
     admin = _admin()
     if admin is None:
-        _fail("todavía no hay sesiones del gateway.")
+        fail("todavía no hay sesiones del gateway.")
     results = _run(admin.mark(ids, unread=state is ReadState.UNREAD))
     if as_json:
-        _echo_json(
+        echo_json(
             [
                 {
                     "session_id": r.session.session_id,
@@ -227,27 +211,27 @@ def show(
 
     admin = _admin(with_history=True)
     if admin is None:
-        _fail("todavía no hay sesiones del gateway.")
+        fail("todavía no hay sesiones del gateway.")
     detail = _run(admin.show(session_id, limit=limit))
     session = detail.row.session
     if detail.messages is None:
-        _notice(f"no pude leer los mensajes del agente '{session.agent_id}'.")
+        notice(f"no pude leer los mensajes del agente '{session.agent_id}'.")
     if as_json:
         messages = (
             None if detail.messages is None else [message_json(i, m) for i, m in detail.messages]
         )
-        _echo_json({**_to_json(detail.row), "mensajes": messages})
+        echo_json({**_to_json(detail.row), "mensajes": messages})
     else:
         typer.echo(_title(session.title))
         typer.echo(f"id: {session.session_id}")
         typer.echo(f"usuario: {session.user_id}")
         typer.echo(f"agente: {session.agent_id}")
         typer.echo(f"tipo: {session.kind}")
-        typer.echo(f"creada: {_when(session.created)}")
-        typer.echo(f"actualizada: {_when(session.updated)}")
+        typer.echo(f"creada: {local_minute(session.created)}")
+        typer.echo(f"actualizada: {local_minute(session.updated)}")
         typer.echo(f"no leídos: {detail.row.unread}")
         for _, message in detail.messages or ():
-            stamp = f"{_when(message.timestamp)}  " if message.timestamp else ""
-            typer.echo(f"\n{stamp}{message.role.value}:\n{_printable(message.content)}")
+            stamp = f"{local_minute(message.timestamp)}  " if message.timestamp else ""
+            typer.echo(f"\n{stamp}{message.role.value}:\n{printable(message.content)}")
     if detail.truncated:
-        _notice(f"se muestran los últimos {limit} mensajes (ver --limit).")
+        notice(f"se muestran los últimos {limit} mensajes (ver --limit).")

@@ -177,6 +177,8 @@ def mock_history() -> AsyncMock:
     history.last_row_id.return_value = 0
     history.load_user_messages_since.return_value = (0, [])
     history.load_page.return_value = []
+    history.take_waiting.return_value = []
+    history.last_queued_id.return_value = 0
     return history
 
 

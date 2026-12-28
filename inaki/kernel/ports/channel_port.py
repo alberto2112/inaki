@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -57,6 +58,7 @@ from typing import Protocol
 
 from inaki.kernel.domain.dispatch_result import DispatchResult
 from inaki.kernel.domain.outbound_kind import OutboundKind
+from inaki.shared.message import Message
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +171,10 @@ class IChannelOutbound(ABC):
             RuntimeError: Si el canal no está disponible (ej: bot no configurado).
         """
 
+    async def messages_taken(self, *, chat_id: str, messages: Sequence[Message]) -> None:
+        """Un turno que entrega a ``chat_id`` leyó mensajes que esperaban. Default: nada."""
+        return None
+
     async def history_chat_id(self, chat_id: str) -> str:
         """El ``chat_id`` del scope de historial donde vive la conversación de ``chat_id``.
 
@@ -219,6 +225,14 @@ class IIntermediateSink(ABC):
         """Terminó la tool ``name``; ``ok`` es ``ToolResult.success``. Default: nada."""
         return None
 
+    async def messages_taken(self, messages: Sequence[Message]) -> None:
+        """El agente acaba de leer mensajes del usuario que estaban esperando.
+
+        El kernel AVISA antes de la llamada al LLM que los incluye; el canal decide si lo
+        muestra. Cada uno trae ``row_id`` y el ``delivery`` que tenía. Default: nada.
+        """
+        return None
+
 
 class NullIntermediateSink(IIntermediateSink):
     """Sink que descarta los mensajes intermedios.
@@ -266,6 +280,17 @@ class OutboundIntermediateSink(IIntermediateSink):
     async def thinking(self) -> None:
         if self._outbound.shows_thinking:
             await self.emit("Thinking...")
+
+    async def messages_taken(self, messages: Sequence[Message]) -> None:
+        try:
+            await self._outbound.messages_taken(chat_id=self._chat_id, messages=messages)
+        except Exception as exc:  # noqa: BLE001 — un aviso perdido no vale un turno roto
+            logger.warning(
+                "Aviso de lectura no entregado a %s:%s: %s",
+                self._outbound.channel_name,
+                self._chat_id,
+                type(exc).__name__,
+            )
 
     async def emit(self, text: str) -> None:
         try:

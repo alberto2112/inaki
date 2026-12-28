@@ -128,6 +128,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
 | `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` / `agente_no_disponible` / `mensaje_no_encontrado` (`around`), 422 |
 | `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?, client_message_id?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`, `client_message_id?`) | 202 `{estado, adjuntos?, aviso?, mensaje_id?, client_message_id?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no vale), 503 `servidor_reiniciando` |
+| `POST /v1/sessions/{id}/messages/withdraw` | `{client_message_ids: [...]}` (1..100; el primero es el que se edita) | 200 `{retirados: [...]}` | 404, 409 `mensaje_entregado`, 422 |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
 | `PUT /v1/sessions/{id}/unread` | `{no_leida: bool}` (fija el estado, idempotente; `true` cuenta al menos 1, `false` lee hasta el final) | 200 `{session_id, no_leidos}` | 404 |
@@ -189,8 +190,8 @@ Notas de forma:
   repite un comando ni corre un turno. Así la app puede reenviar ante la duda. Sin el campo,
   la respuesta y los mensajes son los de siempre. Lógica en `channels/gateway/resends.py`.
 - **`capacidades`** (en `GET /v1/me`): lo que este servidor acepta y uno anterior rechazaría
-  (un campo JSON desconocido es 422). Hoy, `client_message_id`. Un servidor sin la clave no
-  tiene ninguna.
+  (un campo JSON desconocido es 422). Hoy, `client_message_id` y `message_queue` (ver
+  [Mensajes en cola](#mensajes-en-cola)). Un servidor sin la clave no tiene ninguna.
 
 ## SSE: `GET /v1/events`
 
@@ -198,7 +199,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 
 | Tipo | Durable |
 |---|---|
-| `message.created`, `messages.truncated`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
+| `message.created`, `messages.taken`, `messages.truncated`, `messages.withdrawn`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `secret.notice`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
 | `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
@@ -247,14 +248,45 @@ Cada `session.updated` lleva la fecha y los no leídos tras ese mensaje (la list
   `rebobinado_invalido`; en ambos rechazos no se borró nada. El `agent_state` no se toca y lo
   ya consolidado en memoria se queda. Lógica en `channels/gateway/rewind.py`.
 
-- **Ocupado**: un mensaje con el scope ocupado se persiste y se incorpora al turno en curso
-  (`message.created` del usuario + `inflight.ack`). `GET /v1/sessions` marca `trabajando`.
+- **Ocupado**: un mensaje con el scope ocupado se persiste como `encolado` y se incorpora al
+  turno en curso (`message.created` del usuario + `inflight.ack`). `GET /v1/sessions` marca
+  `trabajando`. Ver [Mensajes en cola](#mensajes-en-cola).
 - **Cancelar**: `POST .../cancel` cancela el turno vivo de esa sesión.
 - **`trabajando`** lo suelta solo la tarea que lo puso: una tarea vieja que termina no libera
   la marca de la nueva.
 - **Fallo**: `turn.failed` lleva `error_clase` (clasificada, nunca el texto de la excepción).
 - **Reinicio**: durante `stop()` un mensaje nuevo recibe 503 `servidor_reiniciando`; el
   drenaje espera los turnos en vuelo y su entrega.
+
+## Mensajes en cola
+
+Un mensaje del usuario puede estar guardado sin que el agente lo haya leído. Lo dice el campo
+`entrega`, en `message.created` y en `GET .../messages`:
+
+| `entrega` | Qué pasa con él |
+|---|---|
+| ausente | El agente ya lo leyó, o lo lee ahora porque es el que arranca el turno |
+| `encolado` | Llegó con el scope ocupado: espera a que el turno vivo lo drene. Se puede retirar |
+| `depositado` | Se guardó sin turno (un fichero sin instrucción, una voz sin transcribir): lo lee el próximo turno |
+
+- **`messages.taken`** `{session_id, ids, client_message_ids}`: el agente acaba de leerlos. Sale
+  antes de la llamada al LLM que los incluye. También lo publica un turno de fondo (scheduler,
+  `bg-N`) que lea la cola de la sesión.
+- **Retirar** (`POST .../messages/withdraw`): saca de la cola mensajes que el agente no leyó,
+  para que la app los edite y los vuelva a enviar. Si el agente ya leyó el PRIMERO, 409
+  `mensaje_entregado` y no se retira nada; uno posterior que ya se leyó queda como está y no
+  vuelve en `retirados`. Un id que no está cuenta como retirado: reintentar es seguro. Se van
+  la fila, sus ficheros y su `message.created` guardado, y sale el durable
+  **`messages.withdrawn`** `{session_id, ids, client_message_ids}`. Lógica en
+  `channels/gateway/withdraw.py`. El servidor no sabe de ediciones ni pausa nada: lo que se
+  edita vive en el teléfono.
+- **Reenvío**: la respuesta `duplicado` lleva `entrega` si el mensaje sigue sin leer.
+- **Al terminar un turno**, si quedó algo `encolado` corre otro turno que lo contesta, después
+  de la respuesta anterior. También si el turno falló o se canceló; no durante el apagado.
+  Lo que un reinicio dejó en la cola lo lee el próximo turno de la sesión, antes que el mensaje
+  que lo arrancó.
+- Lo `encolado` no entra en el contexto de un turno ni en la consolidación de memoria hasta que
+  se lee. En `history.db` es la columna `delivery`.
 
 ## Comandos slash
 

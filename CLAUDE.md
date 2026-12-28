@@ -181,6 +181,8 @@ Cada una salió de un fallo en producción. El caso completo está en
   rowid monotónico. → `in-flight-message-injection`
 - **NUNCA** cerrar el tool loop sin drenar (checkpoint C): si el ACK le prometió al usuario
   "lo incorporo", incorporalo. → `in-flight-message-injection`
+- **NUNCA** leer un mensaje `encolado` sin marcarlo leído en la misma transacción: leer y
+  retirar (la app lo edita) compiten por la fila y gana uno solo. → `cola-de-mensajes`
 - **NUNCA** persistir un borrador que el usuario no vio — no entregado ⇒ no persistido,
   misma regla que `__SKIP__`. → `in-flight-message-injection`
 - **NUNCA** dejar que un drain resetee el contador de iteraciones sin tope: de esa

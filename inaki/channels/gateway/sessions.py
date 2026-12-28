@@ -13,6 +13,7 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -351,6 +352,23 @@ class SqliteSessions:
             )
             await db.commit()
             return cur.rowcount
+
+    async def delete_message_events(
+        self, user_id: str, session_id: str, message_ids: Sequence[int]
+    ) -> None:
+        """Borra los ``message.created`` guardados de estos mensajes (retirados de la cola)."""
+        if not message_ids:
+            return
+        await self.ensure_schema()
+        marks = ", ".join("?" for _ in message_ids)
+        async with self._connect() as db:
+            await db.execute(
+                "DELETE FROM eventos WHERE usuario_id = ? AND tipo = 'message.created' "
+                "AND json_extract(payload, '$.session_id') = ? "
+                f"AND json_extract(payload, '$.message.id') IN ({marks})",
+                (user_id, session_id, *message_ids),
+            )
+            await db.commit()
 
     # --- instrucciones -------------------------------------------------------------
 

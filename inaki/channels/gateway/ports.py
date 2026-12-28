@@ -178,6 +178,14 @@ class PaginableHistory(Protocol):
 
     async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int: ...
 
+    async def withdraw_queued(
+        self, agent_id: str, channel: str, chat_id: str, client_message_ids: Sequence[str]
+    ) -> list[tuple[int, str]] | None: ...
+
+    async def enrich_queued(self, agent_id: str, message_id: int, content: str) -> bool: ...
+
+    async def last_queued_id(self, agent_id: str, channel: str = "", chat_id: str = "") -> int: ...
+
 
 class DirectoryUser(Protocol):
     """Lo que las tools de dispositivo leen de un usuario (``User`` de ``identity``)."""

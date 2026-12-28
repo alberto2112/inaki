@@ -26,8 +26,9 @@ from inaki.channels.gateway.service import (
     session_to_json,
 )
 from inaki.channels.gateway.sessions import Session
-from inaki.channels.gateway.uploads import read_input
+from inaki.channels.gateway.uploads import CLIENT_MESSAGE_ID, read_input
 from inaki.channels.gateway.turns import Receipt, TurnManager
+from inaki.channels.gateway.withdraw import WithdrawService
 from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.shared.message import Message
 
@@ -71,6 +72,25 @@ class InstructionsRequest(BaseModel):
     @classmethod
     def _trim(cls, value: str) -> str:
         return value.strip()
+
+
+MAX_WITHDRAWN = 100
+"""Tope de mensajes que se retiran de la cola en una petición."""
+
+
+class WithdrawRequest(BaseModel):
+    """El primero es el que se edita; los demás, los que le siguen en la cola."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_message_ids: list[str] = Field(min_length=1, max_length=MAX_WITHDRAWN)
+
+    @field_validator("client_message_ids")
+    @classmethod
+    def _valid_ids(cls, value: list[str]) -> list[str]:
+        if not all(CLIENT_MESSAGE_ID.fullmatch(cmid) for cmid in value):
+            raise ValueError("cada id lleva de 1 a 64 letras, números, guiones o guiones bajos")
+        return value
 
 
 class UnreadRequest(BaseModel):
@@ -153,6 +173,7 @@ def register_session_routes(
     max_upload_mb: int,
     deletion: DeletionService,
     rewind: RewindService,
+    withdraw: WithdrawService,
 ) -> None:
     resends = ResendGuard(agents)
 
@@ -313,10 +334,32 @@ def register_session_routes(
                     await rewind.rewind(session, entry.rewind_from)
                 result = await media.receive(auth.user, session, entry)
         output = result.a_json()
+        if existing is not None:
+            # Al que reenvía le falta saber si su mensaje sigue en la cola.
+            history = agents[session.agent_id].history_store
+            page = await history.load_page(session.agent_id, CHANNEL, session_id, existing + 1, 1)
+            if page and page[0][0] == existing and page[0][1].delivery is not None:
+                output["entrega"] = page[0][1].delivery.value
         if entry.client_message_id is not None:
             output["mensaje_id"] = result.receipt.row_id
             output["client_message_id"] = entry.client_message_id
         return output
+
+    @app.post("/v1/sessions/{session_id}/messages/withdraw")
+    async def withdraw_messages(
+        session_id: str, body: WithdrawRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        """Saca de la cola mensajes que el agente todavía no leyó, para editarlos en la app.
+
+        ``200 {retirados}`` con los pedidos que ya no están en la sesión (uno que no existía
+        cuenta: reintentar es seguro); ``409 mensaje_entregado``, sin retirar nada, si el agente
+        ya leyó el primero.
+        """
+        session = await _turn_session(auth, session_id)
+        ids = list(dict.fromkeys(body.client_message_ids))
+        # Un envío del mismo mensaje que sigue en marcha termina de guardarse antes.
+        async with resends.claim(session, ids[0]):
+            return {"retirados": await withdraw.withdraw(session, ids)}
 
     @app.delete("/v1/sessions/{session_id}")
     async def delete(

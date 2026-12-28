@@ -520,6 +520,19 @@ class SqliteFiles:
             directory,
         )
 
+    async def erase_messages(
+        self, user_id: str, session_id: str, message_ids: Sequence[int], directory: Path
+    ) -> None:
+        """Lo mismo, solo con los ficheros de estos mensajes (retirarlos de la cola)."""
+        if not message_ids:
+            return
+        marks = ", ".join("?" for _ in message_ids)
+        await self._delete_and_unlink(
+            f"usuario_id = ? AND session_id = ? AND mensaje_id IN ({marks})",
+            (user_id, session_id, *message_ids),
+            directory,
+        )
+
     async def discard(self, file_ids: list[str], directory: Path) -> None:
         """Descarta ficheros recién guardados que nunca llegaron a un mensaje (misma regla)."""
         if not file_ids:

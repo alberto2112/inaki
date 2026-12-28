@@ -5,7 +5,7 @@ from datetime import datetime
 
 from inaki.kernel.domain.conversation_state import ConversationState
 from inaki.shared.identity import IdentityScope
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageDelivery, Role
 
 
 @dataclass(frozen=True)
@@ -124,6 +124,8 @@ class IHistoryStore(ABC):
             chat_id: Si no es ``None``, filtra por chat_id exacto.
             before_id: Si no es ``None``, solo las filas ANTERIORES a esa (la ventana
                 se cuenta desde ahí hacia atrás).
+
+        Los mensajes ``encolado`` quedan afuera: el agente los lee por el drenaje.
         """
         ...
 
@@ -203,7 +205,50 @@ class IHistoryStore(ABC):
         donde ``new_cursor`` es el id de la última fila devuelta — o
         ``after_id`` intacto si no hay filas nuevas. Consulta por rowid, NUNCA
         sobre la ventana ``max_messages`` (ver ``last_row_id``).
+
+        Las filas ``encolado`` del scope entran SIEMPRE, también las anteriores al cursor
+        (que no retrocede), y quedan leídas en la misma transacción. Cada mensaje trae su
+        ``row_id`` y, en ``delivery``, el estado que tenía.
         """
+        ...
+
+    @abstractmethod
+    async def take_waiting(
+        self,
+        agent_id: str,
+        up_to_id: int,
+        channel: str = "",
+        chat_id: str = "",
+        delivery: MessageDelivery = MessageDelivery.DEPOSITED,
+    ) -> list[Message]:
+        """Marca leídos los mensajes del scope en ese estado con id <= ``up_to_id``.
+
+        Los devuelve con su ``row_id`` y el ``delivery`` que tenían. Los ``depositado`` ya están
+        en el contexto del turno que arranca; los ``encolado`` no: los pone quien los toma.
+        """
+        ...
+
+    @abstractmethod
+    async def withdraw_queued(
+        self, agent_id: str, channel: str, chat_id: str, client_message_ids: Sequence[str]
+    ) -> list[tuple[int, str]] | None:
+        """Borra del scope los mensajes ``encolado`` con esos ids de cliente.
+
+        Devuelve ``(id de fila, client_message_id)`` de los borrados. ``None``, sin borrar
+        nada, si el PRIMERO existe y ya no está encolado. Un id que no existe se ignora (el
+        reintento es seguro) y uno posterior que ya se leyó se deja como está. Es atómico
+        contra ``load_user_messages_since``: cada mensaje se lee o se retira, nunca ambas.
+        """
+        ...
+
+    @abstractmethod
+    async def enrich_queued(self, agent_id: str, message_id: int, content: str) -> bool:
+        """Reemplaza el contenido de la fila SOLO si sigue ``encolado``; dice si lo hizo."""
+        ...
+
+    @abstractmethod
+    async def last_queued_id(self, agent_id: str, channel: str = "", chat_id: str = "") -> int:
+        """El id del último mensaje ``encolado`` del scope; ``0`` si no espera ninguno."""
         ...
 
     @abstractmethod
@@ -373,9 +418,7 @@ class IHistoryStore(ABC):
         ...
 
     @abstractmethod
-    async def delete_from(
-        self, agent_id: str, channel: str, chat_id: str, from_id: int
-    ) -> int:
+    async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int:
         """Borra las filas del scope con ``id >= from_id`` y devuelve cuántas.
 
         Es el "rebobinar": NO toca el ``agent_state`` del scope ni las filas de otros scopes.

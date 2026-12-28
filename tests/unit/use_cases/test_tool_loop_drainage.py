@@ -83,6 +83,18 @@ class _FakeHistoryStore(IHistoryStore):
         return new[-1][0], [m for _, m in new]
 
     # Métodos no usados por el tool loop — stubs para satisfacer el ABC.
+    async def take_waiting(self, *args, **kwargs) -> list[Message]:  # noqa: ARG002
+        return []
+
+    async def withdraw_queued(self, *args, **kwargs) -> list[tuple[int, str]] | None:  # noqa: ARG002
+        return []
+
+    async def enrich_queued(self, *args, **kwargs) -> bool:  # noqa: ARG002
+        return False
+
+    async def last_queued_id(self, *args, **kwargs) -> int:  # noqa: ARG002
+        return 0
+
     async def append(self, *args, **kwargs) -> int | None:  # noqa: ARG002
         return None
 

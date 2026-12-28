@@ -11,7 +11,7 @@ solo necesita la segunda.
 from __future__ import annotations
 
 from inaki.kernel.ports.history_port import IHistoryStore
-from inaki.shared.message import Message, Role
+from inaki.shared.message import Message, MessageDelivery, Role
 
 
 class ConversationHistory:
@@ -26,6 +26,7 @@ class ConversationHistory:
         chat_id: str = "",
         *,
         client_message_id: str | None = None,
+        delivery: MessageDelivery | None = None,
     ) -> int | None:
         """Persiste un mensaje ``role=user`` sin invocar al LLM y devuelve el id de su fila.
 
@@ -33,11 +34,17 @@ class ConversationHistory:
         usuarios o bots vía broadcast) llegan dentro de una ventana de delay y
         se acumulan individualmente. Cuando el delay vence, el turno se ejecuta
         sin ``user_input`` y deriva el "turno actual" del trailing batch.
-        ``client_message_id``: el id que le puso el cliente, si lo manda.
+        ``client_message_id``: el id que le puso el cliente, si lo manda. ``delivery``: dónde
+        queda si el agente no lo lee ahora mismo (``None``: no se sigue).
         """
         return await self._history.append(
             self._agent_id,
-            Message(role=Role.USER, content=content, client_message_id=client_message_id),
+            Message(
+                role=Role.USER,
+                content=content,
+                client_message_id=client_message_id,
+                delivery=delivery,
+            ),
             channel=channel,
             chat_id=chat_id,
         )
@@ -49,6 +56,7 @@ class ConversationHistory:
         chat_id: str = "",
         *,
         client_message_id: str | None = None,
+        delivery: MessageDelivery | None = None,
     ) -> int:
         """Persiste un mensaje ``role=user`` y devuelve el ``history_id`` de la fila.
 
@@ -57,7 +65,12 @@ class ConversationHistory:
         """
         row_id = await self._history.append(
             self._agent_id,
-            Message(role=Role.USER, content=content, client_message_id=client_message_id),
+            Message(
+                role=Role.USER,
+                content=content,
+                client_message_id=client_message_id,
+                delivery=delivery,
+            ),
             channel=channel,
             chat_id=chat_id,
         )

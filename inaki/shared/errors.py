@@ -7,7 +7,22 @@ class AgentNotFoundError(InakiError):
 
 
 class LLMError(InakiError):
-    """Error al llamar al proveedor LLM."""
+    """Error al llamar al proveedor LLM.
+
+    ``status_code`` es el HTTP que devolvió (``None`` si no hubo respuesta) y ``retry_after``
+    los segundos que pidió esperar: quien reintenta o le explica el fallo a una persona no
+    tiene que leerlos del mensaje.
+    """
+
+    def __init__(
+        self,
+        *args: object,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(*args)
+        self.status_code = status_code
+        self.retry_after = retry_after
 
 
 class ConfigError(InakiError):

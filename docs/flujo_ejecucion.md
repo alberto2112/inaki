@@ -236,6 +236,11 @@ bootstrap `on_startup` hook (`background_warnings`, composed with `compose_on_st
 *schedules* one grouped notice per conversation (interrupted tasks and still-unannounced pending
 questions together), so channel startup is never blocked by it.
 
+**Note:** delivering a result runs a full parent turn, up to 3 attempts. An attempt that will be
+repeated removes its `[bg-N]` row from the history (`discard_input_on_failure`), so at most one copy
+remains. If all fail, the task is `delivery_failed` and the user gets a fixed notice on the original
+channel, without the LLM; `notified` is set only once that notice is out.
+
 **Pausa y reanudación de un hijo background** (`delegation-resume`). El hijo ya no es
 "stateless" de punta a punta: puede pausar UNA vez por tramo con una pregunta.
 

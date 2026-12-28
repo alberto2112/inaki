@@ -440,6 +440,7 @@ class TestHappyPathDispatch:
             skip_marker=SKIP_MARKER,
             skip_routing=True,  # un [bg-N] es un resultado, no una intención del usuario
             origin=MessageOrigin.BACKGROUND,  # no lo escribió la persona
+            discard_input_on_failure=True,  # si falla se repite: que no deje otra copia
         )
 
     async def test_each_task_runs_with_its_caller_budget(self) -> None:

@@ -80,7 +80,7 @@ from inaki.kernel.ports.delegation_transcript_port import (
     IDelegationTranscript,
     NullDelegationTranscript,
 )
-from inaki.shared.errors import AgentNotFoundError
+from inaki.shared.errors import AgentNotFoundError, LLMError
 from inaki.shared.message import Message, MessageOrigin, Role
 from inaki.shared.skip_marker import SKIP_MARKER, is_skip_response
 
@@ -95,9 +95,11 @@ logger = logging.getLogger(__name__)
 
 # Reintentos del dispatch del resultado al scope original. El dispatch corre un
 # turno del LLM padre: los fallos suelen ser transitorios, así que reintentamos
-# unas pocas veces con backoff lineal corto antes de dejar la task visible.
+# unas pocas veces con backoff lineal corto antes de dejar la task visible. La espera ante
+# un proveedor saturado ya la hizo el provider LLM; si aun así pide más, se le respeta.
 _DISPATCH_ATTEMPTS = 3
 _DISPATCH_RETRY_DELAY = 0.5  # segundos; el delay efectivo es delay * intento
+_DISPATCH_MAX_DELAY = 60.0  # tope de lo que se le respeta al ``retry_after`` del proveedor
 
 # Capacidad que se pierde cuando el store falla: el prefijo de TODO log de degradación, para
 # que un operador pueda buscarlo (REQ-BGP-8).
@@ -221,6 +223,35 @@ def _still_paused(task: BackgroundTask, paused_at: datetime) -> bool:
     ``finished_at`` (que cada pausa fija y cada resume limpia) sí.
     """
     return task.status == "awaiting_input" and task.finished_at == paused_at
+
+
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    """Espera antes del intento siguiente: la propia o la que pidió el proveedor, la mayor."""
+    asked = exc.retry_after if isinstance(exc, LLMError) else None
+    return max(_DISPATCH_RETRY_DELAY * attempt, min(asked or 0.0, _DISPATCH_MAX_DELAY))
+
+
+def _undelivered_notice(task: BackgroundTask, exc: Exception) -> str:
+    """Aviso fijo para la PERSONA cuando el padre no pudo procesar el resultado.
+
+    Nunca lleva ``str(exc)``: el cuerpo del error del proveedor trae ids de la cuenta.
+    """
+    if task.status == "awaiting_input":
+        outcome = "necesita una respuesta para continuar"
+        what = "su pregunta"
+    else:
+        outcome = "falló" if task.failure is not None else "terminó"
+        what = "el resultado"
+    if isinstance(exc, LLMError):
+        saturated = exc.status_code == 429
+        reason = "llegó a su límite de uso" if saturated else "no respondió"
+        reason = f"el proveedor del modelo {reason}"
+    else:
+        reason = "hubo un error interno"
+    return (
+        f"⚠️ La tarea en segundo plano {task.id} ({task.target_agent_id}) {outcome}, pero no "
+        f"pude procesar {what}: {reason}. Está todo guardado: escríbeme y lo retomo."
+    )
 
 
 def _iterations_used(trace: list[Message]) -> int:
@@ -1096,7 +1127,9 @@ class BackgroundDelegationQueueAdapter:
         async def mark() -> None:
             await self._mark_warned(tasks)
 
-        error = await self._dispatch_to_scope(tasks[0], warning, after_dispatch=mark)
+        error = await self._dispatch_to_scope(
+            tasks[0], warning, after_dispatch=mark, keep_if_undelivered=False
+        )
         if error is not None:
             logger.error(
                 "background-delegation: no se pudo avisar a '%s' (%s:%s) de %d delegación(es) "
@@ -1357,6 +1390,7 @@ class BackgroundDelegationQueueAdapter:
             exc_info=exc,
         )
         error = f"internal error: {kind}"
+        cause = exc
         try:
             if task.status in ("queued", "running"):
                 content, failure = _internal_failure(task, kind)
@@ -1372,6 +1406,7 @@ class BackgroundDelegationQueueAdapter:
                     await self._transition(task, "delivered")
                     return
                 error = f"{type(last_error).__name__}: {last_error}"
+                cause = last_error
         except Exception as exc2:  # noqa: BLE001 — el rescate no puede relanzar
             logger.error(
                 "background-delegation %s: falló también el rescate de la task (%s: %s)",
@@ -1383,7 +1418,7 @@ class BackgroundDelegationQueueAdapter:
             error = f"{error}; rescue failed: {type(exc2).__name__}: {exc2}"
         if task.status in ("delivering", "running", "queued"):
             with suppress(Exception):
-                await self._transition(task, "delivery_failed", error=error)
+                await self._fail_delivery(task, cause, error)
 
     async def _lifecycle(self, task: BackgroundTask) -> None:
         """Cuerpo de ``_run_task``: ``running`` → hijo → ``delivering`` → dispatch → cierre.
@@ -1433,9 +1468,7 @@ class BackgroundDelegationQueueAdapter:
         if last_error is None:
             await self._transition(task, "delivered")
             return
-        await self._transition(
-            task, "delivery_failed", error=f"{type(last_error).__name__}: {last_error}"
-        )
+        await self._fail_delivery(task, last_error, f"{type(last_error).__name__}: {last_error}")
         logger.error(
             "background-delegation %s: no se pudo entregar el resultado tras %d "
             "intentos (último error: %s); la task queda en delivery_failed con el "
@@ -1445,6 +1478,42 @@ class BackgroundDelegationQueueAdapter:
             task.error,
             exc_info=last_error,
         )
+
+    async def _fail_delivery(self, task: BackgroundTask, exc: Exception, error: str) -> None:
+        """``delivery_failed`` y aviso a la persona, sin pasar por el LLM que acaba de fallar.
+
+        Con canal, la fila queda ``notified=False`` HASTA que el aviso sale: si tampoco se
+        pudo enviar, o el daemon muere en el medio, el próximo arranque lo reintenta. Sin
+        canal no hay a quién avisar y sigue siendo solo visible en el prompt del padre.
+        """
+        has_channel = self._conversational_target(task) is not None
+        await self._transition(task, "delivery_failed", error=error, notified=not has_channel)
+        if await self._notify_user(task, exc):
+            task.notified = True
+            await self._persist(task, notified=True)
+
+    async def _notify_user(self, task: BackgroundTask, exc: Exception) -> bool:
+        """Manda ``_undelivered_notice`` al canal original. ``True`` si salió. Nunca lanza.
+
+        Se guarda en el historial: ningún turno lo va a escribir, y un padre que no lo viera
+        negaría haberlo mandado.
+        """
+        target = self._conversational_target(task)
+        if target is None or self._result_sender is None:
+            return False
+        try:
+            await self._result_sender.send_message(
+                target, _undelivered_notice(task, exc), agent_id=task.caller_agent_id
+            )
+        except Exception as send_exc:  # noqa: BLE001 — el aviso no puede tumbar el cierre
+            logger.error(
+                "background-delegation %s: tampoco se pudo avisar a %s de la entrega fallida (%s)",
+                task.id,
+                target,
+                type(send_exc).__name__,
+            )
+            return False
+        return True
 
     async def _pause(self, task: BackgroundTask, outcome: "_Outcome") -> "_Outcome | None":
         """``running`` → ``awaiting_input`` y aviso al padre de la pregunta (REQ-RES-2, REQ-RES-4).
@@ -1500,6 +1569,9 @@ class BackgroundDelegationQueueAdapter:
                 task,
                 outcome.content,
                 after_dispatch=partial(self._mark_question_notified, task, paused_at),
+                # El próximo arranque la re-despacha entera, y hasta entonces el padre ya la
+                # ve en su sección in-flight: guardarla acá la dejaría dos veces.
+                keep_if_undelivered=False,
             )
             if last_error is None:
                 return None
@@ -1515,6 +1587,9 @@ class BackgroundDelegationQueueAdapter:
                 return None
             task.error = f"{type(last_error).__name__}: {last_error}"
             await self._persist(task, error=task.error)
+            # ``notified`` sigue en False: la persona se entera, pero al padre le falta la
+            # pregunta y el próximo arranque se la re-despacha.
+            await self._notify_user(task, last_error)
             logger.error(
                 "background-delegation %s: no se pudo avisar al padre de la pregunta del hijo "
                 "tras %d intentos (último error: %s); la task sigue en awaiting_input sin "
@@ -1772,6 +1847,7 @@ class BackgroundDelegationQueueAdapter:
         content: str,
         *,
         after_dispatch: Callable[[], Awaitable[None]] | None = None,
+        keep_if_undelivered: bool = True,
     ) -> Exception | None:
         """Inyecta ``content`` en el scope de ``task`` con reintentos y entrega la
         respuesta del padre al canal (FIX bg-result-delivery).
@@ -1790,6 +1866,13 @@ class BackgroundDelegationQueueAdapter:
         al LLM), así que la mayoría de los fallos son transitorios (red, timeout
         del provider) — un puñado de reintentos con backoff corto los cubre sin
         sobreingeniar.
+
+        El turno guarda ``content`` ANTES de llamar al LLM, así que cada intento fallido
+        dejaría otra copia en el historial (FIX ``bg-entrega-sin-duplicados``): los intentos
+        que se van a repetir la quitan. Tras el último se queda, y el próximo turno del padre
+        ve el resultado; con ``keep_if_undelivered=False`` tampoco, para lo que el próximo
+        arranque vuelve a mandar entero. Si el daemon para ENTRE dos intentos no queda copia,
+        pero el resultado sigue en el store y el aviso de arranque dice cómo recuperarlo.
 
         El ``skip_marker`` le permite al padre optar por silencio deliberado
         (``__SKIP__``): en ese caso ``execute()`` ya descartó la persistencia y
@@ -1821,6 +1904,9 @@ class BackgroundDelegationQueueAdapter:
                     # Ni el ``[bg-N]`` ni el aviso los escribió la persona: se guardan
                     # marcados para que la app del gateway no los muestre como suyos.
                     origin=MessageOrigin.BACKGROUND,
+                    discard_input_on_failure=(
+                        attempt < _DISPATCH_ATTEMPTS or not keep_if_undelivered
+                    ),
                 )
             except AgentNotFoundError as dispatch_exc:
                 logger.warning(
@@ -1840,7 +1926,7 @@ class BackgroundDelegationQueueAdapter:
                     dispatch_exc,
                 )
                 if attempt < _DISPATCH_ATTEMPTS:
-                    await asyncio.sleep(_DISPATCH_RETRY_DELAY * attempt)
+                    await asyncio.sleep(_retry_delay(dispatch_exc, attempt))
                 continue
             if after_dispatch is not None:
                 await after_dispatch()

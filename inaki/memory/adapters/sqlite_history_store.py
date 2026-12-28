@@ -804,6 +804,14 @@ class SQLiteHistoryStore(IHistoryStore):
                     found[int(r["id"])] = (Role(r["role"]), r["origin"])
         return found
 
+    async def delete_message(self, agent_id: str, message_id: int) -> None:
+        async with self._conn() as conn:
+            await self._ensure_schema(conn)
+            await conn.execute(
+                "DELETE FROM history WHERE agent_id = ? AND id = ?", (agent_id, message_id)
+            )
+            await conn.commit()
+
     async def delete_from(self, agent_id: str, channel: str, chat_id: str, from_id: int) -> int:
         filters, params = _build_where_filters(agent_id, channel=channel, chat_id=chat_id)
         async with self._conn() as conn:

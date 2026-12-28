@@ -19,4 +19,5 @@ class ILLMDispatcher(Protocol):
         skip_marker: str | None = None,
         skip_routing: bool = False,
         origin: MessageOrigin | None = None,
+        discard_input_on_failure: bool = False,
     ) -> str: ...

@@ -142,6 +142,9 @@ class _FakeHistoryStore(IHistoryStore):
     async def is_user_message(self, *args, **kwargs) -> bool:  # noqa: ARG002
         return False
 
+    async def delete_message(self, *args, **kwargs) -> None:  # noqa: ARG002
+        return None
+
     async def delete_from(self, *args, **kwargs) -> int:  # noqa: ARG002
         return 0
 

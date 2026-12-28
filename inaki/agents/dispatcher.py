@@ -51,6 +51,7 @@ class LLMDispatcherAdapter:
         skip_marker: str | None = None,
         skip_routing: bool = False,
         origin: MessageOrigin | None = None,
+        discard_input_on_failure: bool = False,
     ) -> str:
         agent = self._agents.get(agent_id)
         if agent is None:
@@ -66,4 +67,5 @@ class LLMDispatcherAdapter:
                 skip_marker=skip_marker,
                 skip_routing=skip_routing,
                 origin=origin,
+                discard_input_on_failure=discard_input_on_failure,
             )

@@ -30,6 +30,7 @@ from typing import ClassVar
 import httpx
 
 from inaki.llm.base import BaseLLMProvider, ResolvedLLMConfig
+from inaki.llm.http_client import post_json, status_error
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.shared.errors import LLMError
 from inaki.shared.message import Message
@@ -114,28 +115,14 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return f"{self._base_url}/chat/completions"
 
     async def _request(self, payload: dict) -> dict:
-        """POST a ``/chat/completions``; devuelve el JSON crudo. Errores → ``LLMError``.
-
-        El mensaje de error incluye el tipo de excepción y el timeout: muchas
-        ``httpx.HTTPError`` (ReadTimeout, ConnectTimeout, RemoteProtocolError)
-        tienen ``__str__`` vacío y, sin esto, el operador no puede diagnosticar.
-        """
-        try:
-            async with httpx.AsyncClient(timeout=self._cfg.timeout_seconds) as client:
-                resp = await client.post(self._chat_url, headers=self._headers, json=payload)
-                resp.raise_for_status()
-                return resp.json()
-        except httpx.HTTPStatusError as exc:
-            body = exc.response.text[:500]
-            raise LLMError(
-                f"{self._provider_label} HTTP {exc.response.status_code}: {body}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            detail = str(exc) or repr(exc)
-            raise LLMError(
-                f"{self._provider_label} HTTP error ({type(exc).__name__}, "
-                f"timeout={self._cfg.timeout_seconds}s): {detail}"
-            ) from exc
+        """POST a ``/chat/completions``; devuelve el JSON crudo. Errores → ``LLMError``."""
+        return await post_json(
+            self._provider_label,
+            self._chat_url,
+            payload,
+            headers=self._headers,
+            timeout=self._cfg.timeout_seconds,
+        )
 
     # -- API pública (ILLMProvider) ----------------------------------------
 
@@ -183,10 +170,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                             continue
         except httpx.HTTPStatusError as exc:
             await exc.response.aread()
-            body = exc.response.text[:500]
-            raise LLMError(
-                f"{self._provider_label} HTTP {exc.response.status_code}: {body}"
-            ) from exc
+            raise status_error(self._provider_label, exc.response) from exc
         except httpx.HTTPError as exc:
             detail = str(exc) or repr(exc)
             raise LLMError(

@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from inaki.llm.base import BaseLLMProvider, ResolvedLLMConfig
+from inaki.llm.http_client import post_json
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.shared.errors import LLMError
 from inaki.shared.message import Message
@@ -112,19 +113,7 @@ class OllamaProvider(BaseLLMProvider):
         if tools:
             payload["tools"] = tools
 
-        try:
-            async with httpx.AsyncClient(timeout=120) as client:
-                resp = await client.post(
-                    f"{self._base_url}/api/chat",
-                    json=payload,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-        except httpx.HTTPStatusError as exc:
-            body = exc.response.text[:500]
-            raise LLMError(f"Ollama HTTP {exc.response.status_code}: {body}") from exc
-        except httpx.HTTPError as exc:
-            raise LLMError(f"Ollama HTTP error: {exc}") from exc
+        data = await post_json("Ollama", f"{self._base_url}/api/chat", payload, timeout=120)
 
         message = data.get("message", {})
         content = message.get("content") or ""

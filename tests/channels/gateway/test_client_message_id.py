@@ -411,6 +411,13 @@ async def test_a_message_with_files_sent_again_is_kept_once(
     ((row_id, _),) = await _users(env, sid)
     assert first["estado"] != "duplicado"
     assert first["mensaje_id"] == row_id
-    assert again == {"estado": "duplicado", "mensaje_id": row_id, "client_message_id": CMID}
+    # Un depósito sigue sin leer: el reenvío lo dice.
+    unread = {"entrega": "depositado"} if first["estado"] == "depositado" else {}
+    assert again == {
+        "estado": "duplicado",
+        "mensaje_id": row_id,
+        "client_message_id": CMID,
+        **unread,
+    }
     uploads = sum(1 for part in files)
     assert env.query(env.db_gateway, "SELECT COUNT(*) FROM ficheros") == [(uploads,)]

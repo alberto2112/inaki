@@ -132,14 +132,11 @@ async def test_photo_analysis_is_rewritten_as_file_id(
 
     fid = r.json()["adjuntos"][0]["file_id"]
     path = (await e.file(fid)).path
-    # history.db: la ruta real, también en el delta del análisis
-    assert f"@analysis (for {path}): Se ve un gato en una ventana." in [
-        c for _, c in await e.rows(sid)
-    ]
+    # history.db: la ruta real, en la misma fila que el análisis (la foto seguía en cola)
+    block = "@photo gato.jpg (image/jpeg) at {}\n@analysis: Se ve un gato en una ventana."
+    assert block.format(path) in [c for _, c in await e.rows(sid)]
     messages = await _page(e, sid)
-    assert f"@analysis (for file:{fid}): Se ve un gato en una ventana." in [
-        m["content"] for m in messages
-    ]
+    assert block.format(f"file:{fid}") in [m["content"] for m in messages]
     assert all(path not in m["content"] for m in messages)
 
 

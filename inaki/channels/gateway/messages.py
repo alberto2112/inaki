@@ -9,6 +9,7 @@ from typing import Any
 
 from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.files import File, SqliteFiles
+from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.ports import PaginableHistory
 from inaki.shared.message import Message, Role
 
@@ -53,7 +54,8 @@ def message_json(
 
     ``adjuntos`` (``{file_id, nombre, mime, tamano}``) solo sale si el mensaje trae alguno, y
     ``client_message_id`` solo si el cliente le puso uno al enviarlo. ``tool_ok`` (si la tool
-    terminó bien) solo sale en un mensaje ``tool`` del que se sabe.
+    terminó bien) solo sale en un mensaje ``tool`` del que se sabe. ``entrega`` (``encolado`` o
+    ``depositado``) solo sale en un mensaje del usuario que el agente todavía no leyó.
     ``referencias`` (``ruta → file:<id>``) reescribe en el contenido las rutas del servidor."""
     output: dict[str, Any] = {
         "id": row_id,
@@ -65,6 +67,8 @@ def message_json(
         output["adjuntos"] = [dict(a) for a in attachments]
     if message.client_message_id:
         output["client_message_id"] = message.client_message_id
+    if message.delivery is not None:
+        output["entrega"] = message.delivery.value
     if message.tool_calls:
         output["tool_calls"] = message.tool_calls
     if message.tool_call_id:
@@ -72,6 +76,25 @@ def message_json(
     if message.tool_ok is not None:
         output["tool_ok"] = message.tool_ok
     return output
+
+
+async def announce_taken(
+    hub: EventHub, user_id: str, session_id: str, messages: Sequence[Message]
+) -> None:
+    """``messages.taken`` durable: el agente acaba de leer estos mensajes que esperaban."""
+    async with hub.session_lock(session_id):
+        await hub.publish(
+            user_id,
+            "messages.taken",
+            {
+                "session_id": session_id,
+                "ids": [m.row_id for m in messages],
+                "client_message_ids": [
+                    m.client_message_id for m in messages if m.client_message_id
+                ],
+            },
+            True,
+        )
 
 
 async def find_recent_id(

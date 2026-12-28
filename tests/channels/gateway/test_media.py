@@ -378,33 +378,78 @@ async def test_photo_with_caption_requests_only_analysis_and_keeps_it_at_end(
     )
 
 
-async def test_photo_with_busy_scope_is_persisted_and_analysis_goes_as_delta(
-    env: Env,
-) -> None:
+async def _post_photo_while_busy(env: Env) -> tuple[str, dict[str, Any]]:
     sid = await env.create_session()
     assert await env.registry.try_mark_busy(("dev", "gateway", sid))
     env.events.clear()
-
-    r = await env.post(sid, files=[("files", ("gato.jpg", JPEG, "image/jpeg"))])
-    await env.wait_for()
-
+    r = await env.post(
+        sid,
+        data={"client_message_id": "c-photo"},
+        files=[("files", ("gato.jpg", JPEG, "image/jpeg"))],
+    )
     assert r.status_code == 202
     assert r.json()["estado"] == "encolado"
-    row = await env.file(r.json()["adjuntos"][0]["file_id"])
+    return sid, r.json()
+
+
+async def test_photo_with_busy_scope_waits_in_the_queue_with_its_analysis(env: Env) -> None:
+    sid, sent = await _post_photo_while_busy(env)
+    await env.wait_for()
+
+    row = await env.file(sent["adjuntos"][0]["file_id"])
     # El análisis corre igual (el turno vivo lo necesita), pero sin tomar el slot propio.
     assert len(env.photo.calls) == 1
     assert not env.app.state.turns.working("dev", sid)
     assert env.run_agent.calls == []
-    user = [c for r_, c in await env.rows(sid) if r_ is Role.USER]
-    # El placeholder queda como está (el turno vivo ya lo drena) y el análisis es una fila nueva
-    # que REFERENCIA la foto: nunca se repite el bloque completo.
-    assert user == [
-        f"@photo gato.jpg (image/jpeg) at {row.path}",
-        f"@analysis (for {row.path}): Se ve un gato en una ventana.",
+    # Nadie la leyó todavía: el análisis completa la misma fila.
+    assert await env.rows(sid) == [
+        (
+            Role.USER,
+            f"@photo gato.jpg (image/jpeg) at {row.path}\n@analysis: Se ve un gato en una ventana.",
+        )
     ]
     assert env.kinds() == ["message.created", "session.updated", "inflight.ack"]
     # El scope sigue siendo del turno que ya lo tenía.
     assert not await env.registry.try_mark_busy(("dev", "gateway", sid))
+
+
+async def test_photo_read_before_its_analysis_gets_it_as_a_new_row(env: Env) -> None:
+    process = env.photo.execute
+
+    async def read_first(**kw: Any) -> SimpleNamespace:
+        await env.history.load_user_messages_since("dev", 0, "gateway", kw["chat_id"])
+        return await process(**kw)
+
+    env.photo.execute = read_first  # type: ignore[method-assign]
+    sid, sent = await _post_photo_while_busy(env)
+    await env.wait_for()
+
+    row = await env.file(sent["adjuntos"][0]["file_id"])
+    # La fila nueva REFERENCIA la foto: nunca se repite el bloque completo.
+    assert await env.rows(sid) == [
+        (Role.USER, f"@photo gato.jpg (image/jpeg) at {row.path}"),
+        (Role.USER, f"@analysis (for {row.path}): Se ve un gato en una ventana."),
+    ]
+
+
+async def test_photo_withdrawn_during_its_analysis_leaves_nothing_behind(env: Env) -> None:
+    process = env.photo.execute
+
+    async def withdraw_first(**kw: Any) -> SimpleNamespace:
+        r = await env.http.post(
+            f"/v1/sessions/{kw['chat_id']}/messages/withdraw",
+            json={"client_message_ids": ["c-photo"]},
+            headers=env.headers,
+        )
+        assert r.status_code == 200
+        return await process(**kw)
+
+    env.photo.execute = withdraw_first  # type: ignore[method-assign]
+    sid, sent = await _post_photo_while_busy(env)
+    await env.wait_for()
+
+    assert await env.rows(sid) == []
+    assert await env.app.state.files.get(sent["adjuntos"][0]["file_id"]) is None
 
 
 async def test_photo_without_process_photo_persists_plain_block_and_runs_turn(

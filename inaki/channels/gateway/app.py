@@ -37,6 +37,7 @@ from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.commands import Reloader, SlashCommands
 from inaki.channels.gateway.media import MediaService
 from inaki.channels.gateway.rewind import RewindService
+from inaki.channels.gateway.withdraw import WithdrawService
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.rate_limit import IpLimiter
 from inaki.channels.gateway.device_routes import register_device_routes
@@ -58,7 +59,7 @@ from inaki.shared.errors import (
 
 logger = logging.getLogger(__name__)
 
-CAPABILITIES = ("client_message_id",)
+CAPABILITIES = ("client_message_id", "message_queue")
 """Lo que este servidor acepta y uno anterior rechaza: la app lo mira antes de usarlo."""
 PAIR_LIMIT_PER_MINUTE = 10
 PAIR_FAILURES_PER_IP = 5
@@ -335,6 +336,7 @@ def create_app(
         rewind=RewindService(
             sessions=sessions, files=file_store.files, hub=hub, turns=turns, agents=agents
         ),
+        withdraw=WithdrawService(sessions=sessions, files=file_store.files, hub=hub, agents=agents),
         deletion=DeletionService(
             sessions=sessions,
             files=file_store.files,

@@ -8,13 +8,14 @@ historial los decide ``ProactiveDelivery``.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from inaki.channels.gateway.delivery import ProactiveDelivery
 from inaki.kernel.domain.outbound_kind import OutboundKind
 from inaki.kernel.ports.channel_port import IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
+from inaki.shared.message import Message
 
 
 class GatewayChannelOutbound(IChannelOutbound):
@@ -74,6 +75,14 @@ class GatewayChannelOutbound(IChannelOutbound):
             sources=sources,
             caption=caption,
         )
+
+    async def messages_taken(self, *, chat_id: str, messages: Sequence[Message]) -> None:
+        """Un turno de fondo (scheduler, ``bg-N``) también puede leer lo que estaba en cola."""
+        delivery = self._get_delivery()
+        if delivery is not None:
+            await delivery.announce_taken(
+                agent_id=self._agent_id, history=self._history, chat_id=chat_id, messages=messages
+            )
 
     async def history_chat_id(self, chat_id: str) -> str:
         """La sesión donde cae una entrega a ``chat_id`` (la decide ``ProactiveDelivery``)."""

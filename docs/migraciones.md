@@ -74,6 +74,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`cola-de-mensajes` (agrega `delivery` a `history`),
 `resultado-de-tools` (agrega `tool_ok` a `history`),
 `client-message-id` (agrega `client_message_id` a `history`),
 `biblioteca-de-medios` (agrega `origen` a `ficheros` de `gateway.db` y lo rellena desde el historial),
@@ -173,7 +174,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -198,6 +199,34 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `cola-de-mensajes`
+
+*2026-12-28.* Un mensaje enviado mientras el agente trabajaba no decía si el agente ya lo había
+leído: la app lo mostraba como "en cola" para siempre, y no se podía corregir. Además, uno que
+llegaba entre el último drenaje y `mark_idle` quedaba sin respuesta hasta que la persona
+volviera a escribir.
+
+**Cambio.** `history` sumó la columna nullable `delivery` (`encolado`, `depositado`, NULL =
+leído). El drenaje lee y marca en una sola transacción, y encuentra lo encolado aunque su fila
+sea anterior al cursor. El sink ganó `messages_taken`: el kernel avisa qué mensajes en espera
+acaba de leer, y el gateway lo publica como `messages.taken`. `POST .../messages/withdraw`
+retira lo que sigue encolado, para que la app lo edite y lo vuelva a enviar. Al terminar un
+turno, si quedó algo encolado corre otro (`execute(take_queued=True)`).
+
+El análisis de una foto que espera en la cola pasó a completar su misma fila; solo si el agente
+ya la leyó va como fila nueva (`format_analysis_delta`).
+
+**Migración.** Automática: la columna se agrega la primera vez que se abre `history.db`. Las
+filas anteriores quedaron en NULL, o sea leídas. Telegram no la usa y no cambió. Una versión
+anterior sigue abriendo la base ya migrada.
+
+**Observable.** Un mensaje enviado justo al final de un turno recibe su propia respuesta, y
+también los que esperaban cuando el turno falló o se canceló.
+
+**Invariante.** NUNCA leer un mensaje `encolado` sin marcarlo en la misma transacción: leer y
+retirar compiten por la fila y gana uno solo. Y NUNCA pausar la cola desde el servidor: un
+teléfono apagado no puede trabar a un agente.
 
 ### `diagnostico-cli`
 

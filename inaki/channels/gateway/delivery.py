@@ -12,7 +12,7 @@ Bandeja con una nota que dice por qué.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +20,7 @@ from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.files import FileStore, File, attachment_type
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.messages import (
+    announce_taken,
     find_recent_id,
     message_json,
     references_of,
@@ -173,6 +174,13 @@ class ProactiveDelivery:
         await self._hub.publish(
             user_id, "secret.notice", {"session_id": session.session_id, "text": text}, False
         )
+
+    async def announce_taken(
+        self, *, agent_id: str, history: IHistoryStore, chat_id: str, messages: Sequence[Message]
+    ) -> None:
+        """``messages.taken`` en la sesión de ``chat_id``: el turno que entrega ahí los leyó."""
+        user_id, _requested, session, _deleted = await self._destination(agent_id, history, chat_id)
+        await announce_taken(self._hub, user_id, session.session_id, messages)
 
     async def _copy(
         self, agent_id: str, user_id: str, session: Session, sources: list[Path]

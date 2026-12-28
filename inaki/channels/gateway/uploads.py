@@ -29,7 +29,7 @@ MAX_FILES = 10
 JSON_MAX = 256 * 1024
 """Bytes máximos de un cuerpo JSON: es solo texto."""
 _FILE_FIELDS = ("files", "files[]")
-_CLIENT_MESSAGE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+CLIENT_MESSAGE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 """Un UUID entra de sobra; acotado porque se guarda con el mensaje y vuelve en cada evento."""
 DATA_MAX = 4 * 1024 * 1024
 """Bytes máximos de la parte ``datos`` (el historial del turno efímero). El tope con motivo
@@ -106,7 +106,7 @@ def _validate_rewind(value: object) -> int | None:
 def _validate_client_message_id(value: object) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str) or not _CLIENT_MESSAGE_ID.fullmatch(value):
+    if not isinstance(value, str) or not CLIENT_MESSAGE_ID.fullmatch(value):
         raise _invalid("client_message_id: de 1 a 64 letras, números, guiones o guiones bajos")
     return value
 

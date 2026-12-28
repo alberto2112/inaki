@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, overload
+from weakref import WeakValueDictionary
 
 from inaki.channels.gateway.sessions import SqliteSessions
 
@@ -27,7 +28,9 @@ logger = logging.getLogger(__name__)
 DURABLE_TYPES = frozenset(
     {
         "message.created",
+        "messages.taken",
         "messages.truncated",
+        "messages.withdrawn",
         "session.created",
         "session.updated",
         "session.deleted",
@@ -118,6 +121,20 @@ class EventHub:
         self._closed = False
         # Persistir + repartir en orden: dos durables concurrentes llegan en orden de ``seq``.
         self._order = asyncio.Lock()
+        # sesión -> su candado; vive mientras alguien lo tenga en la mano.
+        self._session_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def session_lock(self, session_id: str) -> asyncio.Lock:
+        """Ordena los eventos de los mensajes en cola de UNA sesión.
+
+        Guardar un mensaje y anunciarlo son dos pasos: con este candado, que el agente lo haya
+        leído (``messages.taken``) o que se haya retirado (``messages.withdrawn``) no se
+        publica antes que su ``message.created``.
+        """
+        lock = self._session_locks.get(session_id)
+        if lock is None:
+            lock = self._session_locks[session_id] = asyncio.Lock()
+        return lock
 
     # --- publicar -----------------------------------------------------------------
 

@@ -125,6 +125,77 @@ def test_channels_are_one_generic_list(home: Path, daemon: list[str]) -> None:
     ]
 
 
+def _live(*channels: dict[str, object], code: int = 200):
+    """Patches a daemon whose ``/admin/status`` answers ``channels``."""
+
+    def _get(url: str, **_: object) -> httpx.Response:
+        body = {"channels": list(channels)} if url.endswith("/admin/status") else {}
+        status = code if url.endswith("/admin/status") else 200
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+
+    return patch("inaki.cli.client.httpx.get", side_effect=_get)
+
+
+def test_channels_show_what_the_daemon_reports(home: Path) -> None:
+    with _live(
+        {"channel": "gateway", "agents": ["dev", "general"], "state": "ok", "detail": "h:1"},
+        {"channel": "telegram", "agents": ["general"], "state": "retrying", "detail": "sin red"},
+    ):
+        data = json.loads(_status("--json").stdout)
+        text = _status().stdout
+
+    assert data["canales_en_vivo"] is True
+    assert [(c["canal"], c["estado"], c["detalle"]) for c in data["canales"]] == [
+        ("gateway", "ok", "h:1"),
+        ("telegram", "retrying", "sin red"),
+    ]
+    assert "en marcha" in text and "reintentando" in text and "sin red" in text
+
+
+def test_a_channel_the_daemon_lacks_is_still_listed(home: Path) -> None:
+    """Enabled in the config after the last reload, or a bot that could not be built."""
+    with _live({"channel": "gateway", "agents": ["general"], "state": "ok", "detail": None}):
+        data = json.loads(_status("--json").stdout)
+
+    assert [(c["canal"], c["agentes"], c["estado"]) for c in data["canales"]] == [
+        ("gateway", ["general"], "ok"),
+        ("gateway", ["dev"], None),
+        ("telegram", ["general"], None),
+    ]
+    assert "inaki reload" in data["canales"][1]["detalle"]
+
+
+def test_a_channel_that_does_not_report_keeps_its_configured_agents(home: Path) -> None:
+    with _live(
+        {"channel": "gateway", "agents": [], "state": "unknown", "detail": None},
+        {"channel": "telegram", "agents": ["general"], "state": "ok", "detail": None},
+    ):
+        data = json.loads(_status("--json").stdout)
+
+    assert [(c["canal"], c["agentes"]) for c in data["canales"]] == [
+        ("gateway", ["dev", "general"]),
+        ("telegram", ["general"]),
+    ]
+
+
+def test_an_old_daemon_falls_back_to_the_config(home: Path, daemon: list[str]) -> None:
+    result = _status()
+
+    assert result.exit_code == 0
+    assert "según la config" in result.stdout
+    assert json.loads(_status("--json").stdout)["canales_en_vivo"] is False
+
+
+def test_a_rejected_key_is_reported(home: Path) -> None:
+    with _live(code=403):
+        result = _status("--json")
+
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["canales_en_vivo"] is False
+    assert any("canales" in e for e in data["errores"])
+
+
 def test_daemon_down_exits_1_and_still_reports(home: Path, no_daemon: None) -> None:
     result = _status("--json")
 

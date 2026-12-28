@@ -49,6 +49,8 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from typing import Protocol
@@ -57,6 +59,26 @@ from inaki.kernel.domain.dispatch_result import DispatchResult
 from inaki.kernel.domain.outbound_kind import OutboundKind
 
 logger = logging.getLogger(__name__)
+
+
+class ChannelState(str, Enum):
+    OK = "ok"
+    RETRYING = "retrying"  # sin conexión, pero el canal la recupera solo
+    ERROR = "error"  # no vuelve sin intervención
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True)
+class ChannelStatus:
+    """Cómo está un canal AHORA, contado por él mismo (``IChannel.status``)."""
+
+    name: str
+    agents: tuple[str, ...]
+    """Los agentes que atiende esta instancia del canal."""
+    state: ChannelState
+    detail: str | None = None
+    """Para el operador. NUNCA el texto de una excepción (``str(exc)``): puede llevar el
+    token. Alcanza con su tipo."""
 
 
 class IChannel(ABC):
@@ -84,6 +106,10 @@ class IChannel(ABC):
 
     @abstractmethod
     async def stop(self) -> None: ...
+
+    async def status(self) -> ChannelStatus | None:
+        """El estado real, no el del arranque. Por defecto ``None``: el canal no informa."""
+        return None
 
 
 class IChannelOutbound(ABC):

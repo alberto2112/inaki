@@ -30,7 +30,7 @@ import logging
 
 from telegram.error import BadRequest, NetworkError
 
-from inaki.kernel.ports.channel_port import IChannel
+from inaki.kernel.ports.channel_port import ChannelState, ChannelStatus, IChannel
 from inaki.channels.telegram.bot import TelegramBot
 from inaki.channels.telegram.broadcast.tcp import TcpBroadcastAdapter
 from inaki.observability import startup_event
@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 _RETRY_INITIAL_SECONDS = 5.0
 _RETRY_MAX_SECONDS = 60.0
+_STATUS_TIMEOUT_SECONDS = 5.0
 
 
 async def _wait_before_retry(seconds: float) -> None:
@@ -48,6 +49,10 @@ async def _wait_before_retry(seconds: float) -> None:
 def _is_network_failure(exc: Exception) -> bool:
     """``BadRequest`` hereda de ``NetworkError`` pero es un request malformado, no la red."""
     return isinstance(exc, NetworkError) and not isinstance(exc, BadRequest)
+
+
+def _without_network(kind: str | None) -> str:
+    return "sin red con Telegram" + (f" ({kind})" if kind else "")
 
 
 class TelegramChannel(IChannel):
@@ -67,6 +72,8 @@ class TelegramChannel(IChannel):
         self._bot_started = False
         self._trigger_subscribed = False
         self._retry_task: asyncio.Task[None] | None = None
+        # Tipo del último fallo al conectar (nunca su texto: puede llevar el token).
+        self._failure: str | None = None
 
     @property
     def bot(self) -> TelegramBot:
@@ -115,6 +122,14 @@ class TelegramChannel(IChannel):
 
     async def _connect(self) -> None:
         """Lleva el bot hasta el polling. Reentrante: retoma donde un intento previo falló."""
+        try:
+            await self._open_polling()
+        except Exception as exc:
+            self._failure = type(exc).__name__
+            raise
+        self._failure = None
+
+    async def _open_polling(self) -> None:
         app = self._bot.application
         await app.initialize()
         if not self._bot_started:
@@ -157,6 +172,30 @@ class TelegramChannel(IChannel):
                     delay,
                     exc,
                 )
+
+    async def status(self) -> ChannelStatus:
+        state, detail = await self._probe()
+        return ChannelStatus(self.name, (self._agent_id,), state, detail)
+
+    async def _probe(self) -> tuple[ChannelState, str | None]:
+        if self._retry_task is not None and not self._retry_task.done():
+            return ChannelState.RETRYING, _without_network(self._failure)
+        if self._failure is not None:
+            return ChannelState.ERROR, f"no arrancó ({self._failure})"
+        if not self._bot_started:
+            return ChannelState.STOPPED, None
+        app = self._bot.application
+        if app.updater is None or not app.updater.running:
+            return ChannelState.ERROR, "dejó de pedir mensajes"
+        # Haber arrancado no prueba que siga conectado: PTB reintenta el polling en silencio.
+        try:
+            await asyncio.wait_for(app.bot.get_me(), _STATUS_TIMEOUT_SECONDS)
+        except Exception as exc:  # noqa: BLE001 — el fallo ES la respuesta
+            kind = type(exc).__name__
+            if isinstance(exc, asyncio.TimeoutError) or _is_network_failure(exc):
+                return ChannelState.RETRYING, _without_network(kind)
+            return ChannelState.ERROR, f"Telegram rechaza al bot ({kind})"
+        return ChannelState.OK, None
 
     async def stop(self) -> None:
         """Detiene el bot cumpliendo el contrato de drenaje de ``IChannel.stop``.

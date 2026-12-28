@@ -13,13 +13,14 @@ los hace covariantes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from inaki.kernel.conversation_history import ConversationHistory
     from inaki.kernel.domain.channel_outbound_registry import ChannelOutboundRegistry
+    from inaki.kernel.ports.channel_port import IChannel
     from inaki.kernel.ports.scope_registry_port import IScopeRegistry
     from inaki.kernel.ports.tool_port import IToolExecutor
     from inaki.kernel.run_agent import RunAgentUseCase
@@ -57,6 +58,9 @@ class AdminHarness(Protocol):
     """Lo que ``create_admin_app`` recibe — el resto se accede vía ``app.state`` (Any)."""
 
     agents: Mapping[str, AdminAgentRuntime]
+
+    @property
+    def channels(self) -> Sequence[IChannel]: ...
 
 
 class AdminBackup(Protocol):

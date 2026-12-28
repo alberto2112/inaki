@@ -210,11 +210,20 @@ valor. Se agregaron `inaki logs` (envuelve journalctl, sin paginador) e `inaki c
 usa cuando algo anda mal, así que ninguna sección tapa a las demás: una config rota se informa
 y no lo aborta, a diferencia del resto del CLI.
 
+Que un canal hubiera arrancado bien no probaba que siguiera conectado, y desde fuera del
+proceso no había cómo saberlo. `IChannel` ganó `status()` (optativo: por defecto el canal "no
+informa") y el daemon, `GET /admin/status`, que recorre los canales sin conocer ninguno.
+
 `inaki history` (`search`, `last`, `export`) estrenó un lector propio, con la base abierta en
 `mode=ro`: `SQLiteHistoryStore` pasa por `_ensure_schema` en cada lectura, que escribe. Como
 cada agente puede tener su fichero, une por fecha y no por id.
 
-Sin cambios de schema ni acción del operador.
+Sin cambios de schema ni acción del operador. `inaki status` contra un daemon todavía no
+reiniciado muestra los canales según la config.
+
+**Invariante**: el estado de un canal lo cuenta el canal (`IChannel.status`); `inaki status` y
+`/admin/status` **NUNCA** preguntan por uno en particular. Y el detalle **NUNCA** lleva
+`str(exc)`: puede traer el token.
 
 ### `sessions-cli`
 

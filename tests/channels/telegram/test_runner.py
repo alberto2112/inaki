@@ -17,6 +17,7 @@ from telegram.error import BadRequest, InvalidToken, NetworkError
 
 from inaki.channels.telegram import channel as channel_module
 from inaki.channels.telegram.channel import TelegramChannel
+from inaki.kernel.ports.channel_port import ChannelState
 
 
 def _make_mock_bot() -> tuple[MagicMock, MagicMock, list[str]]:
@@ -232,3 +233,114 @@ async def test_invalid_token_found_while_retrying_stops_and_is_logged(retry_dela
 
     assert "rechazado" in error_reasons()[1]
     assert bot.application.initialize.await_count == 2
+
+
+# ---------------------------------------------------------------------------
+# status(): what the bot is doing now, never the exception text (it can carry the token)
+# ---------------------------------------------------------------------------
+
+
+async def test_status_before_start_is_stopped() -> None:
+    bot, _updater, _order = _make_mock_bot()
+
+    status = await TelegramChannel("a", bot).status()
+
+    assert (status.name, status.agents, status.state) == ("telegram", ("a",), ChannelState.STOPPED)
+
+
+async def test_status_ok_asks_telegram() -> None:
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.bot.get_me = AsyncMock()
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+
+    assert (await channel.status()).state is ChannelState.OK
+    bot.application.bot.get_me.assert_awaited_once()
+
+
+async def test_status_without_network_while_polling() -> None:
+    """Having started well does not prove it is still connected."""
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.bot.get_me = AsyncMock(side_effect=NetworkError("bot123:SECRET unreachable"))
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+
+    status = await channel.status()
+
+    assert status.state is ChannelState.RETRYING
+    assert status.detail == "sin red con Telegram (NetworkError)"
+
+
+async def test_status_does_not_wait_forever(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(channel_module, "_STATUS_TIMEOUT_SECONDS", 0.01)
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.bot.get_me = AsyncMock(side_effect=asyncio.Event().wait)
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+
+    assert (await channel.status()).state is ChannelState.RETRYING
+
+
+async def test_status_with_a_rejected_token() -> None:
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.bot.get_me = AsyncMock(side_effect=InvalidToken("SECRET rejected"))
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+
+    status = await channel.status()
+
+    assert status.state is ChannelState.ERROR
+    assert "SECRET" not in (status.detail or "")
+
+
+async def test_status_while_the_start_is_being_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        channel_module, "_wait_before_retry", AsyncMock(side_effect=asyncio.Event().wait)
+    )
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(side_effect=NetworkError("SECRET"))
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+
+    status = await channel.status()
+    await channel.stop()
+
+    assert (status.state, status.detail) == (
+        ChannelState.RETRYING,
+        "sin red con Telegram (NetworkError)",
+    )
+
+
+async def test_status_after_a_failed_start() -> None:
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(side_effect=InvalidToken("SECRET"))
+    channel = TelegramChannel("a", bot)
+    with pytest.raises(InvalidToken):
+        await channel.start()
+
+    status = await channel.status()
+
+    assert (status.state, status.detail) == (ChannelState.ERROR, "no arrancó (InvalidToken)")
+
+
+async def test_status_after_a_retry_that_gave_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(channel_module, "_wait_before_retry", AsyncMock())
+    bot, _updater, _order = _make_mock_bot()
+    bot.application.initialize = AsyncMock(side_effect=[NetworkError("x"), InvalidToken("SECRET")])
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+    assert channel._retry_task is not None
+    await channel._retry_task
+
+    status = await channel.status()
+
+    assert (status.state, status.detail) == (ChannelState.ERROR, "no arrancó (InvalidToken)")
+
+
+async def test_status_after_stop_is_stopped() -> None:
+    bot, _updater, _order = _make_mock_bot()
+    channel = TelegramChannel("a", bot)
+    await channel.start()
+    await channel.stop()
+
+    assert (await channel.status()).state is ChannelState.STOPPED

@@ -12,6 +12,7 @@ import pytest
 
 from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.config import GatewayListenerConfig
+from inaki.kernel.ports.channel_port import ChannelState
 from tests.channels.gateway.conftest import fake_agent
 from tests.conftest import FakeIdentityGate
 
@@ -361,3 +362,35 @@ async def test_in_interface_publishes_uvicorn_does_not_read_headers_proxy() -> N
         assert channel._server.config.proxy_headers is False  # noqa: SLF001
     finally:
         await channel.stop()
+
+
+async def test_status_follows_the_server() -> None:
+    port = _free_port()
+    channel = _channel(port)
+    assert (await channel.status()).state is ChannelState.STOPPED
+
+    await channel.start()
+    status = await channel.status()
+    assert (status.name, status.agents, status.state) == ("gateway", ("dev",), ChannelState.OK)
+    assert status.detail == f"127.0.0.1:{port}"
+
+    assert channel._server is not None and channel._task is not None
+    channel._server.should_exit = True  # the server dies on its own
+    await channel._task
+    assert (await channel.status()).state is ChannelState.ERROR
+
+    await channel.stop()
+    assert (await channel.status()).state is ChannelState.STOPPED
+
+
+async def test_status_after_a_failed_start() -> None:
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        channel = _channel(int(busy.getsockname()[1]))
+        with pytest.raises(OSError):
+            await channel.start()
+
+    status = await channel.status()
+
+    assert (status.state, status.detail) == (ChannelState.ERROR, "no arrancó (OSError)")

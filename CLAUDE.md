@@ -378,6 +378,8 @@ Cada una salió de un fallo en producción. El caso completo está en
   disco puede arreglarlo (overrides en memoria). → `config-rota-no-reinicia`
 - **NUNCA** volver al rol implícito por presencia de campo en la config de broadcast, ni
   duplicar `auth` por rol. → `broadcast-topology-config`
+- **NUNCA** exponer el estado de un canal con `str(exc)` (puede llevar el token) ni con código por
+  canal fuera de su paquete: cada uno lo cuenta en `IChannel.status()`. → `diagnostico-cli`
 - **NUNCA** dejar el `bind()` de un puerto dentro de una tarea de fondo mientras el caller
   loguea éxito: un arranque que no puede fallar es un arranque que no se puede
   diagnosticar. → `broadcast-arranque-observable`

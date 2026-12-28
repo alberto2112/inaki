@@ -20,8 +20,9 @@ Memoria   2.1 GB libres de 3.8 GB (44% en uso)
 Home      /home/pi/.inaki
 
 Canales
-  gateway   agentes: dev, general  3 sesiones no leídas
-  telegram  agentes: general
+  gateway    en marcha     agentes: dev, general  0.0.0.0:6510  3 sesiones no leídas
+  telegram   en marcha     agentes: general
+  telegram   reintentando  agentes: dev  sin red con Telegram (NetworkError)
 
 Próximas tareas
   2026-12-29 04:00  [1] consolidate_memory
@@ -30,8 +31,13 @@ Próximas tareas
 - Sale con 0 si el daemon responde y con 1 si no: sirve en un script.
 - Cada sección falla por separado. Una config rota no lo aborta: el error va al final por
   stderr (`errores` en el JSON) y el resto se muestra igual.
-- **Canales** lista los que están encendidos en la config, con sus agentes. Las sesiones no
-  leídas son del gateway y van en su línea.
+- **Canales** muestra lo que cada canal cuenta de sí mismo al daemon
+  ([`GET /admin/status`](admin-api.md#get-adminstatus)): `en marcha`, `reintentando` (sin
+  conexión, la recupera solo), `con error` (no vuelve sin intervención), `detenido` o
+  `sin datos`. Las sesiones no leídas son del gateway y van en su línea.
+- Un canal encendido en la config que el daemon no tiene aparece igual y lo dice: falta un
+  `inaki reload`, o no se pudo construir. Con el daemon caído, o anterior a este endpoint, la
+  sección muestra solo lo configurado y lo aclara en el título.
 - Las horas de las tareas van en `user.timezone`.
 - No crea ni migra nada en el home. Sin systemd, `Servicio` dice `no disponible`; sin `/proc`
   (macOS), también `Memoria`.

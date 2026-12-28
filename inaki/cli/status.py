@@ -39,6 +39,14 @@ _UNIT_FIELDS = (
     "MemoryCurrent",
 )
 
+_STATE_TEXT = {
+    "ok": "en marcha",
+    "retrying": "reintentando",
+    "error": "con error",
+    "stopped": "detenido",
+    "unknown": "sin datos",
+}
+
 _T = TypeVar("_T")
 
 
@@ -101,15 +109,20 @@ def _collect() -> dict[str, Any]:
         else None
     )
     client = _client(global_cfg) if global_cfg else None
+    daemon = _daemon(global_cfg, client) if global_cfg and client else None
+    live = _live_channels(client, probe) if client and daemon and daemon["responde"] else None
     db_errors = (sqlite3.Error, OSError, ValueError)
     return {
         "home": str(home),
         "servicio": probe.run("servicio", _service, OSError, subprocess.SubprocessError),
-        "daemon": _daemon(global_cfg, client) if global_cfg and client else None,
+        "daemon": daemon,
         "red": {"hostname": socket.gethostname(), "ip": _local_ip()},
         "canales": (
-            _channels(global_cfg, agents, probe) if global_cfg and agents is not None else None
+            _channels(global_cfg, agents or [], live, probe)
+            if global_cfg and (agents is not None or live is not None)
+            else None
         ),
+        "canales_en_vivo": live is not None,
         "tareas": (
             probe.run("tareas", lambda: _next_tasks(global_cfg), *db_errors) if global_cfg else None
         ),
@@ -172,23 +185,68 @@ def _local_ip() -> str | None:
             return None
 
 
+def _live_channels(client: "DaemonClient", probe: _Probe) -> list[dict[str, Any]] | None:
+    """Lo que informa cada canal, o ``None`` si el daemon no lo puede decir."""
+    import httpx
+
+    from inaki.shared.errors import DaemonClientError, DaemonNotRunningError, DaemonTimeoutError
+
+    try:
+        answer = client.daemon_status()
+    except DaemonClientError as exc:
+        if exc.status_code != 404:  # 404: un daemon anterior a este endpoint
+            probe.errors.append(f"canales: {exc}")
+        return None
+    except (DaemonNotRunningError, DaemonTimeoutError, httpx.HTTPError) as exc:
+        probe.errors.append(f"canales: {exc}")
+        return None
+    return [
+        {
+            "canal": c["channel"],
+            "agentes": sorted(c["agents"]),
+            "estado": c["state"],
+            "detalle": c["detail"],
+        }
+        for c in answer["channels"]
+    ]
+
+
 def _channels(
-    global_cfg: "GlobalConfig", agents: "list[AgentConfig]", probe: _Probe
+    global_cfg: "GlobalConfig",
+    agents: "list[AgentConfig]",
+    live: list[dict[str, Any]] | None,
+    probe: _Probe,
 ) -> list[dict[str, Any]]:
-    """Los canales encendidos en la config, sin nombrar ninguno."""
+    """Los canales, sin nombrar ninguno: lo que informa el daemon más lo encendido en la
+    config que el daemon no tiene. Sin daemon, solo lo configurado."""
     from inaki.config.channels import registered_channels
 
-    channels: list[dict[str, Any]] = []
+    entries = list(live or [])
     for name in registered_channels():
-        ids = sorted(cfg.id for cfg in agents if cfg.is_channel_active(name))
-        if ids:
-            channels.append({"canal": name, "agentes": ids})
-    for entry in channels:
+        configured = {cfg.id for cfg in agents if cfg.is_channel_active(name)}
+        same = [e for e in entries if e["canal"] == name]
+        silent = [e for e in same if not e["agentes"]]
+        if silent:  # no dijo a quién atiende: lo dice la config
+            silent[0]["agentes"] = sorted(configured)
+        missing = sorted(configured.difference(*(e["agentes"] for e in same)))
+        if missing:
+            detail = "el daemon no lo tiene: probá `inaki reload` o mirá `inaki logs`"
+            entries.append(
+                {
+                    "canal": name,
+                    "agentes": missing,
+                    "estado": None,
+                    "detalle": detail if live is not None else None,
+                }
+            )
+    entries.sort(key=lambda e: e["canal"])  # estable: lo que falta queda tras lo vivo
+    for entry in entries:
         if entry["canal"] == "gateway":  # las sesiones con no leídos son suyas
             entry["sesiones_no_leidas"] = probe.run(
                 "sesiones", lambda: _unread_sessions(global_cfg), sqlite3.Error, OSError, ValueError
             )
-    return channels
+            break
+    return entries
 
 
 def _unread_sessions(global_cfg: "GlobalConfig") -> int:
@@ -262,7 +320,8 @@ def _render(data: dict[str, Any]) -> None:
     for label, text in rows:
         typer.echo(f"{label.ljust(10)}{text}")
 
-    typer.echo("\nCanales")
+    source = "" if data["canales_en_vivo"] else " (según la config: sin datos del daemon)"
+    typer.echo(f"\nCanales{source}")
     _echo_items(data["canales"], _channel_text, "ninguno encendido")
     typer.echo("\nPróximas tareas")
     _echo_items(data["tareas"], _task_text, "ninguna")
@@ -307,11 +366,16 @@ def _daemon_text(daemon: dict[str, Any] | None) -> str:
 
 
 def _channel_text(channel: dict[str, Any]) -> str:
-    text = f"{channel['canal'].ljust(10)}agentes: {', '.join(channel['agentes'])}"
+    parts = [channel["canal"].ljust(9)]
+    if channel["estado"] is not None:
+        parts.append(_STATE_TEXT.get(channel["estado"], channel["estado"]).ljust(12))
+    parts.append(f"agentes: {', '.join(channel['agentes']) or '?'}")
+    if channel["detalle"]:
+        parts.append(channel["detalle"])
     unread = channel.get("sesiones_no_leidas")
     if unread:
-        text += f"  {unread} " + ("sesión no leída" if unread == 1 else "sesiones no leídas")
-    return text
+        parts.append(f"{unread} " + ("sesión no leída" if unread == 1 else "sesiones no leídas"))
+    return "  ".join(parts)
 
 
 def _task_text(task: dict[str, Any]) -> str:

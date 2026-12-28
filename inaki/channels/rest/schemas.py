@@ -11,6 +11,19 @@ class HealthResponse(BaseModel):
     status: str = "ok"
 
 
+class ChannelStatusItem(BaseModel):
+    channel: str
+    agents: list[str]
+    state: str = Field(..., description="ok | retrying | error | stopped | unknown")
+    detail: str | None = None
+
+
+class DaemonStatusResponse(BaseModel):
+    """Respuesta de GET /admin/status."""
+
+    channels: list[ChannelStatusItem]
+
+
 class SchedulerReloadResponse(BaseModel):
     reloaded: bool = True
 

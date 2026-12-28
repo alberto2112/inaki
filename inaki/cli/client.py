@@ -57,6 +57,16 @@ class DaemonClient:
         except httpx.HTTPError:
             return False
 
+    def daemon_status(self) -> dict[str, Any]:
+        """El estado de los canales en vivo (GET /admin/status).
+
+        Un daemon anterior a este endpoint responde 404: ``DaemonClientError``."""
+        return self._get(
+            "/admin/status",
+            timeout=_DEFAULT_TIMEOUT,
+            error_map={401: DaemonAuthError, 403: DaemonAuthError},
+        )
+
     # ------------------------------------------------------------------
     # scheduler_reload — silencioso ante fallos de conexión
     # ------------------------------------------------------------------

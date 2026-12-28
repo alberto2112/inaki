@@ -237,7 +237,8 @@ Un canal es UN paquete bajo `inaki/channels/<nombre>/`. Telegram es el modelo; R
 son los mínimos. Paso a paso, con lo que el kernel y el composition root esperan de él:
 
 1. **El contrato del kernel** (`inaki/kernel/ports/channel_port.py`). Implementá
-   `IChannel` (`name`, `start()`, `stop()`: el ciclo de vida que el runner arranca y para) e
+   `IChannel` (`name`, `start()`, `stop()`: el ciclo de vida que el runner arranca y para; y
+   `status()`, optativo: cómo está el canal ahora, sin `str(exc)`, para `inaki status`) e
    `IChannelOutbound` (`channel_name`, `capabilities()`, `send()`, `history_chat_id()`, `shows_thinking`): el BORDE del
    transporte, por donde sale TODO lo que no es una respuesta conversacional (scheduler,
    tools, resultados `bg-N`, intermedios). El formateo y el troceo viven ahí, no en los

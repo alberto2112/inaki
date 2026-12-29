@@ -1157,7 +1157,7 @@ async def test_create_channel_send_target_explicit_respects() -> None:
         name="Aviso Grupo",
         task_kind="one_shot",
         trigger_type="channel_send",
-        trigger_payload={"text": "test", "target": "telegram:-1001582404077"},
+        trigger_payload={"text": "test", "target": "telegram:-1001234567890"},
         schedule="2099-06-01T10:00:00Z",
     )
 
@@ -1165,7 +1165,7 @@ async def test_create_channel_send_target_explicit_respects() -> None:
     call_arg: ScheduledTask = uc.create_task.call_args[0][0]
     assert isinstance(call_arg.trigger_payload, ChannelSendPayload)
     # el target del LLM gana sobre el de la conversación
-    assert call_arg.trigger_payload.target == "telegram:-1001582404077"
+    assert call_arg.trigger_payload.target == "telegram:-1001234567890"
 
 
 @pytest.mark.asyncio
@@ -1181,14 +1181,14 @@ async def test_create_channel_send_target_explicit_no_requires_context() -> None
         name="Aviso Grupo",
         task_kind="one_shot",
         trigger_type="channel_send",
-        trigger_payload={"text": "test", "target": "telegram:-1001582404077"},
+        trigger_payload={"text": "test", "target": "telegram:-1001234567890"},
         schedule="2099-06-01T10:00:00Z",
     )
 
     assert result.success is True
     call_arg: ScheduledTask = uc.create_task.call_args[0][0]
     assert isinstance(call_arg.trigger_payload, ChannelSendPayload)
-    assert call_arg.trigger_payload.target == "telegram:-1001582404077"
+    assert call_arg.trigger_payload.target == "telegram:-1001234567890"
 
 
 @pytest.mark.asyncio
@@ -1202,7 +1202,7 @@ async def test_create_channel_send_target_malformed_gives_error() -> None:
         name="Target Malo",
         task_kind="one_shot",
         trigger_type="channel_send",
-        trigger_payload={"text": "test", "target": "-1001582404077"},  # falta 'telegram:'
+        trigger_payload={"text": "test", "target": "-1001234567890"},  # falta 'telegram:'
         schedule="2099-06-01T10:00:00Z",
     )
 
@@ -1296,12 +1296,12 @@ async def test_update_channel_send_target_explicit_respects() -> None:
     result = await tool.execute(
         operation="update",
         task_id=203,
-        trigger_payload={"text": "hola", "target": "telegram:-1001582404077"},
+        trigger_payload={"text": "hola", "target": "telegram:-1001234567890"},
     )
 
     assert result.success is True
     payload = uc.update_task.call_args[1]["trigger_payload"]
-    assert payload.target == "telegram:-1001582404077"
+    assert payload.target == "telegram:-1001234567890"
 
 
 @pytest.mark.asyncio

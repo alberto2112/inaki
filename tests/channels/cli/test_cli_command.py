@@ -233,7 +233,7 @@ def test_task_with_channel_and_chat_id_invokes_task_turn_with_scope() -> None:
                 "--task",
                 "saludo del miércoles",
                 "--channel=telegram",
-                "--chat-id=-1001582404077",
+                "--chat-id=-1001234567890",
             ],
         )
 
@@ -241,7 +241,7 @@ def test_task_with_channel_and_chat_id_invokes_task_turn_with_scope() -> None:
     args, kwargs = mock_client.task_turn.call_args
     all_items = {**dict(zip(("agent_id", "mensaje"), args)), **kwargs}
     assert all_items["channel"] == "telegram"
-    assert all_items["chat_id"] == "-1001582404077"
+    assert all_items["chat_id"] == "-1001234567890"
 
 
 def test_task_chat_id_negative_with_shape_anyway_not_interpreted_as_flag() -> None:
@@ -258,7 +258,7 @@ def test_task_chat_id_negative_with_shape_anyway_not_interpreted_as_flag() -> No
     ):
         result = runner.invoke(
             app,
-            ["--task", "x", "--channel=telegram", "--chat-id=-1001582404077"],
+            ["--task", "x", "--channel=telegram", "--chat-id=-1001234567890"],
         )
 
     # No exit code de error de parsing (Click tira 2 cuando confunde con flag desconocida)

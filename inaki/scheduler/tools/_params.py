@@ -144,7 +144,7 @@ def resolver_trigger_payload(
                     return error(
                         "No hay contexto de canal disponible. channel_send necesita una "
                         "conversación interactiva o un 'target' explícito "
-                        "(ej. 'telegram:-1001582404077')."
+                        "(ej. 'telegram:-1001234567890')."
                     )
                 target = context.routing_key
         payload_raw["target"] = target
@@ -162,7 +162,7 @@ def resolver_trigger_payload(
             if not (sep and prefix and resolved_target):
                 return error(
                     f"Invalid 'output_channel': '{candidate}'. Use the form 'channel:id' "
-                    f"(e.g. 'telegram:-1001582404077'). Omit it to keep the task's current "
+                    f"(e.g. 'telegram:-1001234567890'). Omit it to keep the task's current "
                     f"output channel (or the current conversation)."
                 )
             payload_raw["output_channel"] = candidate
@@ -201,7 +201,7 @@ def _resolver_target_channel_send(
         if not (sep and prefix and dest):
             return None, error(
                 f"Invalid 'target': '{candidate}'. Use the form 'channel:id' "
-                f"(e.g. 'telegram:-1001582404077'). Omit 'target' to send to the "
+                f"(e.g. 'telegram:-1001234567890'). Omit 'target' to send to the "
                 f"current conversation."
             )
         # El target explícito gana sobre user_id (destino completo y sin ambigüedad).
@@ -213,7 +213,7 @@ def _resolver_target_channel_send(
         if context is None:
             return None, error(
                 "No hay contexto de canal para resolver 'user_id'. Usá un 'target' "
-                "explícito (ej. 'telegram:-1001582404077')."
+                "explícito (ej. 'telegram:-1001234567890')."
             )
         payload_raw["user_id"] = str(llm_user_id)
         return f"{context.channel_type}:{llm_user_id}", None

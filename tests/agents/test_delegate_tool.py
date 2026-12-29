@@ -920,7 +920,7 @@ async def test_async_relaunched_from_turn_bg_keep_conversation() -> None:
     tool, queue, _ = _make_async_tool(caller_container=turn_context)
 
     token_ctx = set_current_channel_context(None)
-    token_scope = set_current_turn_scope(TurnScope("telegram", "-5391232271"))
+    token_scope = set_current_turn_scope(TurnScope("telegram", "-1234567890"))
     try:
         await tool.execute(agent_id="researcher", task="x")
     finally:
@@ -929,7 +929,7 @@ async def test_async_relaunched_from_turn_bg_keep_conversation() -> None:
 
     kwargs = queue.enqueue.await_args.kwargs
     assert kwargs["channel"] == "telegram"
-    assert kwargs["chat_id"] == "-5391232271"
+    assert kwargs["chat_id"] == "-1234567890"
 
 
 async def test_async_fallback_channel_empty_without_turn() -> None:

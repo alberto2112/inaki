@@ -19,7 +19,7 @@ from inaki.memory.adapters.sqlite_history_store import HistoryStoreSettings, SQL
 from inaki.shared.message import Message, MessageOrigin, Role
 
 START = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
-GROUP = "-1001582404077"
+GROUP = "-1001234567890"
 
 
 def _write_agent(home: Path, name: str, config: str = "") -> None:

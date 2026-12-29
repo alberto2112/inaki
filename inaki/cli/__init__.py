@@ -136,7 +136,7 @@ def _root(
         metavar="CHAT_ID",
         help=(
             "ID del chat dentro del canal (ej. id de grupo de Telegram). "
-            "Para IDs negativos usar la forma `--chat-id=-1001582404077` (con '='), "
+            "Para IDs negativos usar la forma `--chat-id=-1001234567890` (con '='), "
             "porque Click confunde el '-' inicial con una flag corta."
         ),
     ),

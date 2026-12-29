@@ -208,12 +208,12 @@ def test_task_turn_serializes_full_scope(client: DaemonClient) -> None:
         mock_resp = MagicMock(status_code=200)
         mock_resp.json.return_value = {"reply": "ok", "agent_id": "dev"}
         mock_post.return_value = mock_resp
-        client.task_turn("dev", "tarea", channel="telegram", chat_id="-1001582404077")
+        client.task_turn("dev", "tarea", channel="telegram", chat_id="-1001234567890")
 
     _, kwargs = mock_post.call_args
     body = kwargs["json"]
     assert body["channel"] == "telegram"
-    assert body["chat_id"] == "-1001582404077"
+    assert body["chat_id"] == "-1001234567890"
 
 
 def test_task_turn_correct_url(client: DaemonClient) -> None:

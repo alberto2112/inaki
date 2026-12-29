@@ -83,10 +83,8 @@ def test_extract_sender_name_username_first_and_name_in_parentheses():
 
 
 def test_extract_sender_name_includes_last_name():
-    msg = _message(
-        from_user=_user(username="theblackwindow17", first_name="Juan", last_name="Pérez")
-    )
-    assert extract_sender_name(msg) == "@theblackwindow17 (Juan Pérez)"
+    msg = _message(from_user=_user(username="juan_demo", first_name="Juan", last_name="Pérez"))
+    assert extract_sender_name(msg) == "@juan_demo (Juan Pérez)"
 
 
 def test_extract_sender_name_without_username_with_last_name():

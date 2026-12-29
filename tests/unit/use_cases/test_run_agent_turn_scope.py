@@ -43,9 +43,9 @@ async def _scope_seen_by_tool_loop(uc: RunAgentUseCase, **kwargs) -> TurnScope |
 
 async def test_turn_without_ctx_publishes_explicit_scope(uc):
     """El caso del bug: el turno de un ``[bg-N]`` llega sin ctx y con scope."""
-    scope = await _scope_seen_by_tool_loop(uc, ctx=None, channel="telegram", chat_id="-5391232271")
+    scope = await _scope_seen_by_tool_loop(uc, ctx=None, channel="telegram", chat_id="-1234567890")
 
-    assert scope == TurnScope("telegram", "-5391232271")
+    assert scope == TurnScope("telegram", "-1234567890")
 
 
 async def test_turn_with_ctx_publishes_derived_scope(uc):

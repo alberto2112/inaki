@@ -19,12 +19,25 @@ from inaki.channels.gateway.sessions import (
 )
 
 
+MAX_TITLE_CHARS = 200
+
+
 class SessionNotFoundError(Exception):
     """La sesión no existe o es de otro usuario (indistinguibles a propósito)."""
 
 
 class InboxNotRenamableError(Exception):
     """La Bandeja tiene título fijo."""
+
+
+def clean_title(title: str) -> str:
+    """El título sin espacios alrededor; ``ValueError`` si queda vacío o es demasiado largo."""
+    title = title.strip()
+    if not title:
+        raise ValueError("el título no puede estar vacío")
+    if len(title) > MAX_TITLE_CHARS:
+        raise ValueError(f"el título admite hasta {MAX_TITLE_CHARS} caracteres")
+    return title
 
 
 def session_to_json(session: Session, unread_items: int = 0) -> dict[str, Any]:
@@ -80,9 +93,13 @@ class SessionService:
             )
         return session
 
-    async def create(self, user_id: str, agent_id: str) -> Session:
+    async def create(self, user_id: str, agent_id: str, title: str | None = None) -> Session:
+        """Sesión persistente nueva; sin título, el primer turno le pone uno automático.
+
+        El llamador ya validó el título y que el usuario tenga permitido el agente.
+        """
         session = await self._sessions.create(
-            user_id, agent_id, PERSISTENT_TYPE, None, self._clock()
+            user_id, agent_id, PERSISTENT_TYPE, title, self._clock()
         )
         await self._hub.publish(
             user_id, "session.created", {"session": session_to_json(session)}, True

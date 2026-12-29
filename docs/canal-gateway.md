@@ -92,6 +92,7 @@ corta un dispositivo.
 Para el operador de la máquina, sobre las sesiones de todos los usuarios y sin daemon:
 
 ```bash
+inaki sessions create [--user X] [--agent X] [--title T]
 inaki sessions find <texto> [--user X] [--limit N]
 inaki sessions list [--unread] [--user X] [--limit N]
 inaki sessions mark <read|unread> <id|prefijo> [<id|prefijo> ...]
@@ -99,6 +100,10 @@ inaki sessions show <id|prefijo> [--limit N]
 inaki sessions instructions <id|prefijo|canal:chat_id> [--agent X] [--set T | --file F | --clear]
 ```
 
+- `create` crea una sesión vacía e imprime su id. `--agent` vale `app.default_agent` por defecto y
+  `--user`, el `channels.cli.user` de ese agente. El usuario tiene que existir, no estar revocado y
+  tener permitido el agente, y el agente, el gateway encendido. Sin `--title` (1..200), el primer
+  turno le pone uno. Necesita que el daemon ya haya creado `gateway.db`.
 - Un prefijo vale si es único. `mark` resuelve todos los ids antes de escribir: si uno no
   existe o es ambiguo, no cambia ninguna sesión.
 - `find` busca en títulos y mensajes sin distinguir mayúsculas ni acentos. Solo alcanza lo que
@@ -108,14 +113,15 @@ inaki sessions instructions <id|prefijo|canal:chat_id> [--agent X] [--set T | --
   (`-` lee la entrada estándar) y `--clear` las cambian desde el turno siguiente, con o sin
   daemon. También alcanza a otros canales: `telegram:-100123`. Si con ese chat habla más de un
   agente, o ninguno todavía, hace falta `--agent`.
-- `--json` en los cinco. `mark` devuelve
+- `--json` en todos. `mark` devuelve
   `[{"session_id", "titulo", "accion": "read"|"unread", "cambiado": true|false}]`; `instructions`,
   `{"agent_id", "channel", "chat_id", "instrucciones"}`; los demás,
   la sesión de la API más `usuario_id` (y `fragmento` en `find`, `mensajes` en `show`; `null` en
   `mensajes` es que no se pudo leer el historial).
-- `mark` guarda el evento `unread.changed`, pero corre en otro proceso y no puede repartirlo.
-  Una app que se reconecta lo recupera con `Last-Event-ID`; una conectada en ese momento no
-  refresca el contador hasta volver a consultar las sesiones.
+- `create` y `mark` guardan su evento (`session.created`, `unread.changed`), pero corren en otro
+  proceso y no pueden repartirlo. Una app desconectada lo recupera con `Last-Event-ID` al volver;
+  una conectada en ese momento no ve el cambio hasta volver a consultar las sesiones, y si antes
+  recibe un evento posterior, reconectar tampoco se lo trae.
 
 ## API `/v1`
 

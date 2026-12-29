@@ -159,6 +159,15 @@ def test_rename_with_empty_title_is_422(client: TestClient, h_marta: dict[str, s
     assert r.status_code == 422
 
 
+def test_rename_title_limit(client: TestClient, h_marta: dict[str, str]) -> None:
+    created = _create(client, h_marta)
+    assert created["titulo"] is None
+    url = f"/v1/sessions/{created['session_id']}"
+
+    assert client.patch(url, json={"titulo": "x" * 200}, headers=h_marta).status_code == 200
+    assert client.patch(url, json={"titulo": "x" * 201}, headers=h_marta).status_code == 422
+
+
 def test_inbox_is_not_renamed(client: TestClient, h_marta: dict[str, str]) -> None:
     inbox = next(
         s

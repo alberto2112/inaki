@@ -92,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`sessions-create`](#sessions-create) | Comando nuevo `inaki sessions create`: crea una sesión del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`instrucciones-por-conversacion`](#instrucciones-por-conversacion) | Cualquier conversación, también un chat o grupo de Telegram, puede tener instrucciones propias; se editan con `inaki sessions instructions` (ver [`contexto-por-entidad.md`](contexto-por-entidad.md#instrucciones-de-una-conversación)) |
 | [`informe-al-agotar-iteraciones`](#informe-al-agotar-iteraciones) | Un sub-agente que agota sus iteraciones entrega lo que tenga, marcado `INCOMPLETE`, en vez de un error sin contenido. Cuesta una llamada más al LLM |
 | [`proveedor-saturado`](#proveedor-saturado) | Ante un 429/503/529 del proveedor LLM el turno espera y reintenta (hasta 2 minutos) en vez de fallar. Un `[bg-N]` que no se pudo entregar queda UNA vez en el historial y la persona recibe un aviso en el chat |
@@ -203,6 +204,17 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `sessions-create`
+
+*2026-12-29.* Una sesión del gateway solo se podía crear desde la app. Se agregó
+`inaki sessions create`, que reutilizó `SessionService.create` sobre `gateway.db`, sin daemon, y
+exigió lo mismo que `POST /v1/sessions` (agente en el gateway y permitido al usuario).
+
+Se descartaron dos ampliaciones por ser un comando de uso ocasional. Pasar `gateway.db` a WAL no
+hacía falta: eran escrituras cortas y SQLite ya esperaba 5 s ante un lock. Avisar en caliente a una
+app conectada habría pedido un endpoint admin o un sondeo del daemon: la sesión aparecía cuando la
+app volvía a consultar la lista. Sin cambios de schema ni acción del operador.
 
 ### `instrucciones-por-conversacion`
 

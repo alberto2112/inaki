@@ -2,9 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Inaki es un asistente multi-agente con arquitectura hexagonal estricta, memoria RAG,
-scheduler y delegación entre agentes. Corre en una **Raspberry Pi 5** (ARM64, 4GB) vía
-systemd (la unidad la genera `inaki service install`).
+Inaki es un asistente multi-agente con arquitectura de puertos y adaptadores, memoria RAG,
+scheduler y delegación entre agentes. El proyecto corre en una **Raspberry Pi 5** (ARM64, 4GB) vía systemd (la unidad la genera `inaki service install`).
 
 > Este documento contiene **lo esencial de cada turno**. El detalle vive en `docs/` —
 > ver [Referencias](#referencias) al final. Antes de tocar una zona que tenga documento
@@ -19,7 +18,7 @@ inaki init                       # primer arranque: provider, agente, Telegram, 
 inaki service install            # unidad systemd generada desde el paquete (sin root, dicta los sudo)
 inaki config show --secrets      # qué credenciales están puestas y cuáles faltan
 inaki users add <id> --operator  # alta de usuario (identity.db, sin daemon); imprime el token. Ver `inaki users --help`
-inaki sessions list --unread     # sesiones del gateway sin daemon: `find`, `list`, `mark read|unread`, `show` (ids por prefijo)
+inaki sessions list --unread     # sesiones del gateway sin daemon: `create`, `find`, `list`, `mark read|unread`, `show` (ids por prefijo)
 inaki config get llm.model       # un valor efectivo suelto (`--agent`, `--json`)
 inaki status                     # servicio, daemon, canales, próximas tareas, disco y memoria (exit 1 si el daemon no responde)
 inaki logs --since "1 hour ago"  # journalctl del servicio, sin paginador (`--lines`, `--follow`)

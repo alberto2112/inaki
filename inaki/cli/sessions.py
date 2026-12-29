@@ -2,8 +2,8 @@
 
 ``instructions`` alcanza además a las conversaciones de los otros canales (``telegram:<chat>``).
 
-Los mensajes salen del ``history.db`` de cada agente. Marcar deja guardado el evento
-``unread.changed``, pero este proceso no puede repartirlo: una app conectada no se entera al
+Los mensajes salen del ``history.db`` de cada agente. Crear y marcar dejan guardado su
+evento, pero este proceso no puede repartirlo: una app conectada no se entera al
 instante (ver ``docs/canal-gateway.md``).
 """
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from inaki.channels.gateway.session_admin import SessionAdmin, SessionPage, SessionRow
 
 sessions_app = typer.Typer(
-    help="Sesiones del gateway: buscar, listar, mostrar, marcar e instrucciones."
+    help="Sesiones del gateway: crear, buscar, listar, mostrar, marcar e instrucciones."
 )
 
 _T = TypeVar("_T")
@@ -86,13 +86,14 @@ def _admin(*, with_history: bool = False, for_writing: bool = False) -> "Session
 def _run(coro: Awaitable[_T]) -> _T:
     """Corre la corrutina y convierte los errores esperables en una línea + exit 1."""
     from inaki.channels.gateway.session_admin import AmbiguousSessionError, UnknownSessionError
+    from inaki.shared.errors import IdentityError
 
     try:
         return asyncio.run(coro)  # type: ignore[arg-type]
     except AmbiguousSessionError as exc:
         lines = [f"  {s.session_id}  {_title(s.title)}" for s in exc.candidates]
         fail("\n".join([str(exc), *lines]))
-    except (UnknownSessionError, ValueError) as exc:
+    except (UnknownSessionError, IdentityError, ValueError) as exc:
         fail(str(exc))
     except (sqlite3.Error, OSError) as exc:
         fail(f"no pude usar la base de datos: {exc}")
@@ -119,6 +120,72 @@ def _to_json(row: "SessionRow") -> dict[str, Any]:
 def _notice_limit(page: "SessionPage") -> None:
     if len(page.rows) < page.total:
         notice(f"se muestran {len(page.rows)} de {page.total} sesiones (ver --limit).")
+
+
+@sessions_app.command("create")
+def create(
+    user: Optional[str] = typer.Option(
+        None, "--user", metavar="ID", help="Dueño de la sesión (default: channels.cli.user)."
+    ),
+    agent: Optional[str] = typer.Option(
+        None, "--agent", "-a", metavar="ID", help="Agente (default: app.default_agent)."
+    ),
+    title: Optional[str] = typer.Option(
+        None, "--title", metavar="TEXTO", help="Título (default: automático en el primer turno)."
+    ),
+    as_json: bool = _JSON,
+) -> None:
+    """Crea una sesión vacía. Una app abierta la ve cuando vuelve a pedir la lista."""
+    admin = _admin()
+    if admin is None:
+        fail("todavía no hay gateway.db: la crea el daemon al arrancar con el canal gateway.")
+    user_id, agent_id = _owner_and_agent(user, agent)
+    row = _run(admin.create(user_id, agent_id, title))
+    if as_json:
+        echo_json(_to_json(row))
+        return
+    s = row.session
+    typer.echo(f"Sesión creada: {s.session_id}  {s.user_id}  {s.agent_id}  {_title(s.title)}")
+
+
+def _owner_and_agent(user: str | None, agent: str | None) -> tuple[str, str]:
+    """El usuario y el agente de una sesión nueva, con los defaults de la config.
+
+    Exige lo mismo que la API: una sesión de un agente que el gateway no atiende, o que el
+    usuario no tiene permitido, nunca se vería en la app.
+    """
+    from inaki.channels.cli.config import CliChannelConfig
+    from inaki.cli._common import resolve_dirs
+    from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.boundary import config_boundary
+    from inaki.config.home import get_inaki_home
+    from inaki.identity.wiring import build_identity_cli
+
+    config_dir, agents_dir = resolve_dirs()
+    with config_boundary(str(get_inaki_home())):
+        global_cfg, global_raw = load_global_config(config_dir)
+        agents = {cfg.id: cfg for cfg in AgentRegistry(agents_dir, global_raw).list_regular()}
+
+    agent_id = agent or global_cfg.app.default_agent
+    if agent_id not in agents:
+        fail(f"no existe el agente '{agent_id}'.")
+    cfg = agents[agent_id]
+    if not cfg.is_channel_active("gateway"):
+        fail(
+            f"el agente '{agent_id}' no atiende el gateway (falta channels.gateway.enabled: true)."
+        )
+
+    if user is None:
+        cli = cfg.channel("cli", CliChannelConfig)
+        user = cli.user if cli else None
+    if not user:
+        fail("falta el usuario: pasá --user o configurá channels.cli.user.")
+    owner = _run(build_identity_cli(global_cfg.identity).show(user))
+    if owner.revoked_at is not None:
+        fail(f"el usuario '{owner.id}' está revocado.")
+    if owner.agents is not None and agent_id not in owner.agents:
+        fail(f"el usuario '{owner.id}' no tiene permitido el agente '{agent_id}'.")
+    return owner.id, agent_id
 
 
 @sessions_app.command("find")

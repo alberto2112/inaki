@@ -21,9 +21,11 @@ from inaki.channels.gateway.rewind import RewindService
 from inaki.channels.gateway.messages import message_json, references_of
 from inaki.channels.gateway.ports import PaginableHistory, ReachableAgent
 from inaki.channels.gateway.service import (
+    MAX_TITLE_CHARS,
     InboxNotRenamableError,
-    SessionService,
     SessionNotFoundError,
+    SessionService,
+    clean_title,
     session_to_json,
 )
 from inaki.channels.gateway.sessions import Session
@@ -50,15 +52,12 @@ class CreateSessionRequest(BaseModel):
 class RenameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    titulo: str = Field(max_length=200)
+    titulo: str = Field(max_length=MAX_TITLE_CHARS)
 
     @field_validator("titulo")
     @classmethod
-    def _non_empty(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("el título no puede estar vacío")
-        return value
+    def _clean(cls, value: str) -> str:
+        return clean_title(value)
 
 
 class InstructionsRequest(BaseModel):

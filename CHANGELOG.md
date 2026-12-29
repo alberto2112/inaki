@@ -8,6 +8,13 @@ summary: versions were not bumped regularly, so 3.0.0 gathers more than seven mo
 Breaking changes and the steps they need are explained in
 [`docs/migraciones.md`](docs/migraciones.md) (Spanish).
 
+## [3.2.0] - 2026-12-29
+
+### Added
+
+- `inaki sessions create` creates a gateway session from the terminal, without the daemon. An app
+  that is already connected shows it the next time it loads the session list.
+
 ## [3.1.0] - 2026-12-28
 
 ### Added

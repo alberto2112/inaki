@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from inaki import __version__
 from inaki.app.settings import build_run_agent_settings
 from inaki.kernel.run_agent import RunAgentUseCase
 from inaki.shared.message import Role
@@ -421,3 +422,9 @@ async def test_a_message_with_files_sent_again_is_kept_once(
     }
     uploads = sum(1 for part in files)
     assert env.query(env.db_gateway, "SELECT COUNT(*) FROM ficheros") == [(uploads,)]
+
+
+async def test_me_announces_the_server_version(env) -> None:
+    r = await env.http.get("/v1/me", headers=env.headers)
+    assert r.json()["version"] == __version__
+

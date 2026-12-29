@@ -8,6 +8,12 @@ summary: versions were not bumped regularly, so 3.0.0 gathers more than seven mo
 Breaking changes and the steps they need are explained in
 [`docs/migraciones.md`](docs/migraciones.md) (Spanish).
 
+## [Unreleased]
+
+### Added
+
+- `GET /v1/me` sends the server `version`, so the app can show which one each server runs.
+
 ## [3.2.2] - 2026-12-29
 
 ### Fixed

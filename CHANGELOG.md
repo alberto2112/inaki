@@ -8,6 +8,15 @@ summary: versions were not bumped regularly, so 3.0.0 gathers more than seven mo
 Breaking changes and the steps they need are explained in
 [`docs/migraciones.md`](docs/migraciones.md) (Spanish).
 
+## [3.2.2] - 2026-12-29
+
+### Fixed
+
+- Editing a one-shot task that already ran no longer runs it again, from `inaki scheduler edit` or
+  from the agent's `scheduler` tool. Only a new date, or making it recurring, schedules it again.
+- `inaki scheduler edit` saves only what changed: renaming a failed or missed task no longer
+  re-arms it.
+
 ## [3.2.1] - 2026-12-29
 
 ### Changed

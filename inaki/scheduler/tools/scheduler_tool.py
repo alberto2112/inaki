@@ -22,7 +22,8 @@ comparten (schedule contra el kind efectivo, destino de ``channel_send``, alias
 El status runtime (pending/running/...) NO es mutable desde el LLM: es estado
 interno del loop. La intención "quiero/no quiero que corra" se expresa con
 enable/disable; re-armar una task se logra editando schedule/trigger_payload
-(el use case resetea el runtime automáticamente en edits invalidantes).
+(el use case resetea el runtime automáticamente en edits invalidantes;
+una one_shot completada solo se re-arma con un schedule nuevo).
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ class SchedulerTool(ITool):
         "trigger_payload, and changing task_kind requires schedule. "
         "Use 'delete' to remove a non-builtin task permanently. "
         "Use 'enable' to turn a task on (also re-arms a failed/missed task). "
+        "Updating a completed one_shot does not run it again unless 'schedule' changes. "
         "Use 'disable' to pause a task without deleting it. "
         "Use 'run' to fire a task RIGHT NOW, off-schedule, as a one-off — use it when the "
         "user asks to run/execute an existing task immediately (e.g. 'run task 107 now'). "

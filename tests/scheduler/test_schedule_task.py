@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from inaki.scheduler.domain.task import (
+    ChannelSendPayload,
     ConsolidateMemoryPayload,
     ScheduledTask,
     TaskKind,
@@ -349,3 +350,62 @@ async def test_update_task_invokes_on_mutation(
     await uc.update_task(150, name="nuevo nombre")
 
     on_mutation.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# update_task — una oneshot completada no se repite sola
+# ---------------------------------------------------------------------------
+
+
+def _completed_oneshot() -> ScheduledTask:
+    return ScheduledTask(
+        id=150,
+        name="recordatorio",
+        task_kind=TaskKind.ONESHOT,
+        trigger_type=TriggerType.CHANNEL_SEND,
+        trigger_payload=ChannelSendPayload(target="telegram:1234567", text="hola"),
+        schedule="2025-01-01T03:00:00+00:00",
+        status=TaskStatus.COMPLETED,
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"trigger_payload": ChannelSendPayload(target="telegram:1234567", text="otro texto")},
+        {"schedule": "2025-01-01T03:00:00+00:00"},
+        {"schedule": "2025-01-01T04:00:00+01:00"},  # el mismo instante en otra zona
+        {"task_kind": TaskKind.ONESHOT},
+        {"executions_remaining": 3},  # solo significa algo en una recurrente
+    ],
+)
+async def test_editing_completed_oneshot_without_new_date_does_not_rearm(
+    uc: ScheduleTaskUseCase, mock_repo: AsyncMock, changes: dict
+) -> None:
+    mock_repo.get_task.return_value = _completed_oneshot()
+    mock_repo.save_task.side_effect = lambda t: t
+
+    saved = await uc.update_task(150, **changes)
+
+    assert saved.status == TaskStatus.COMPLETED
+    for field, value in changes.items():
+        assert getattr(saved, field) == value
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"schedule": "2099-01-01T03:00:00+00:00"},
+        {"task_kind": TaskKind.RECURRENT, "schedule": "0 8 * * *"},
+    ],
+)
+async def test_completed_oneshot_with_new_schedule_is_rearmed(
+    uc: ScheduleTaskUseCase, mock_repo: AsyncMock, changes: dict
+) -> None:
+    mock_repo.get_task.return_value = _completed_oneshot()
+    mock_repo.save_task.side_effect = lambda t: t
+
+    saved = await uc.update_task(150, **changes)
+
+    assert saved.status == TaskStatus.PENDING
+    assert saved.next_run is None

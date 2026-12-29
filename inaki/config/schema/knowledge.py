@@ -61,10 +61,10 @@ class KnowledgeConfig(_ConfigBaseModel):
     """Si True, la memoria SQLite del agente se registra como fuente automáticamente."""
 
     top_k_per_source: int = 3
-    """top_k global por fuente cuando no se override por fuente individual."""
+    """top_k global por fuente cuando la fuente no define el suyo."""
 
     min_score: float = 0.5
-    """min_score global cuando no se override por fuente individual."""
+    """min_score global cuando la fuente no define el suyo."""
 
     max_total_chunks: int = 10
     """Límite duro de chunks totales tras el fan-out (ordenados por score desc)."""

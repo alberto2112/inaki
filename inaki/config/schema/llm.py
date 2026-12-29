@@ -88,7 +88,7 @@ class LLMConfig(_ConfigBaseModel):
     responder.
 
     Un valor no parseable o ``<= 0`` es un error de config, no algo que
-    sanitizar: hasta la Fase 4 del refactor esto caía al fallback de 60s en
+    sanitizar: antes esto caía al fallback de 60s en
     silencio, así que ``timeout_seconds: "sesenta"`` corría con 60 y el
     operador creía haber configurado otra cosa.
     """

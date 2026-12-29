@@ -1,11 +1,12 @@
 # `workspace` — contención de paths para las file tools
 
 Cada agente puede declarar un `workspace` que controla a qué paths pueden
-acceder las tools de fichero. Se configura en `agents/main/<id>/config.yaml`:
+acceder las tools de fichero. Se configura en `agents/main/<id>/config.yaml`
+(o en `config/global.yaml`, como base para todos):
 
 ```yaml
 workspace:
-  path: "/Users/alberto/tmp/mi_workspace"  # Directorio raíz permitido
+  path: "/srv/inaki/workspaces/mi-agente"  # Directorio raíz permitido
   containment: "strict"                    # strict | warn | off
 ```
 
@@ -27,13 +28,17 @@ workspace:
 | `edit_file` | ✅ sí |
 | `send_file`, `send_to_telegram` | ✅ sí — el fichero que envían pasa por el mismo guard |
 | `send_artifact` | ✅ sí — siempre `strict`, sea cual sea `workspace.containment` |
+| `delegate` (`input_files`) | ✅ sí — siempre `strict` |
+| `knowledge_admin` (`ingest`) | ❌ no — copia el fichero indicado al índice sin comprobar el workspace |
 | `shell_exec` | ❌ no — ejecuta comandos sin restricción de paths |
-| `delegate`, `scheduler`, resto de builtins | ❌ no aplica |
+| `scheduler`, resto de builtins | ❌ no aplica |
 
-> ⚠ `shell_exec` es una extensión de `ext/` y no tiene contención de ningún tipo.
-> Si el LLM puede llamar a `shell_exec`, puede operar sobre cualquier path del
-> sistema.
+> ⚠ `shell_exec` no es una tool builtin, sino una extensión (`ext/`), y no tiene
+> contención de ningún tipo. Si el LLM puede llamar a `shell_exec`, puede operar
+> sobre cualquier path al que llegue el proceso.
 
-Si `workspace.path` no está definido en la config del agente, el default es
+Si `workspace.path` no está definido en ninguna capa, el default es
 `~/inaki-workspace`. Para evitar ambigüedades en producción (systemd),
 especificá siempre un path absoluto.
+
+`workspace.containment` no se puede cambiar en runtime con la tool `config`.

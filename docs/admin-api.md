@@ -4,9 +4,23 @@ Referencia de los endpoints que expone el admin server en
 `http://{admin.host}:{admin.port}/`. Los campos de config (`admin.host`,
 `admin.port`, `admin.auth_key`) están en [`config-reference.md`](config-reference.md).
 
-Todos los endpoints salvo `/health` y las dos páginas HTML (`/admin/config/ui`,
-`/admin/backup/ui`; las llamadas que hacen sí la llevan) exigen la cabecera `X-Admin-Key`. Todo `/admin`
-vive en este servidor — el ruteo es por `agent_id`, no hay un servidor REST por agente.
+Por defecto escucha en `127.0.0.1:6497` y habla HTTP sin cifrar: si se expone a la red, la
+key y los cuerpos viajan en claro.
+
+Los endpoints exigen la cabecera `X-Admin-Key`: `401` si falta o no coincide, `403` si
+`admin.auth_key` no está configurada (el default). Quedan abiertos, sin key:
+
+- `/health`;
+- las páginas HTML `/admin/config/ui` y `/admin/backup/ui` (las llamadas que hacen sí la llevan);
+- la documentación automática de FastAPI (`/docs`, `/redoc`, `/openapi.json`): describe la
+  API, no contiene datos de la instancia.
+
+`inaki config web` es otro servidor, que monta solo `/admin/config/*`; escuchando en
+loopback (el default) no pide key.
+
+Un cuerpo o parámetro que no valida responde `422`, salvo donde se indique otra cosa.
+
+Todo `/admin` vive en este servidor — el ruteo es por `agent_id`, no hay un servidor REST por agente.
 El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admin`
 (ver [`canal-gateway.md`](canal-gateway.md)).
 
@@ -16,7 +30,7 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 |--------|------|-------------|
 | GET | `/health` | Ping de salud (sin auth) |
 | POST | `/inspect` | Inspecciona el pipeline de prompt de un agente |
-| POST | `/consolidate` | Consolida memoria — body `{"agent_id": "X"}` para uno, vacío para todos |
+| POST | `/consolidate` | Consolida memoria — body `{"agent_id": "X"}` para uno (`404` si no existe, `503` si tiene `memories.consolidation.enabled: false`), vacío para todos los que la tienen encendida |
 | POST | `/scheduler/reload` | Recarga el scheduler |
 | POST | `/scheduler/run` | Dispara una tarea ahora — body `{"task_id": N}`. Corrida de prueba no destructiva: dispara el trigger una vez sin tocar `status`/`next_run`/`executions_remaining`. `404` si la tarea no existe. Cliente: `inaki scheduler run <ID>` |
 | POST | `/admin/reload` | Hot-reload del daemon (cierra canales, recarga config, reinicia). Es el reload MANUAL: descarta los cambios de runtime de `config` (`operation: set`) y los lista en `overrides_descartados` |
@@ -33,8 +47,8 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | GET | `/admin/config/agents` | Ids de agentes y sub-agentes, y si la UI corre en el daemon |
 | GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados; `solo_global` marca lo que un agente no puede pisar |
 | PUT | `/admin/config/layer` | Edita una capa — body `{"layer": "global\|agent\|sub_agent", "agent_id", "cambios": {path: valor}, "heredar": [path]}`. Valida con el loader del arranque; `422` con el mensaje del loader y la capa intacta si no carga |
-| POST | `/admin/config/agents` | Crea un agente (`{agent_id, name, description, system_prompt, sub_agent}`); `409` si existe, `422` si el loader rechaza (no queda carpeta). Escribe `SOUL.md` (prompt, `name`, `description`) y `config.yaml` en `agents/main/<id>/` o `agents/sub/<id>/` |
-| DELETE | `/admin/config/agents/{id}` | Borra la carpeta del agente (`?sub_agent=true` para un sub-agente); `422` si es el `app.default_agent`, si el loader rechaza (carpeta restaurada) o si la carpeta tiene algo más que `SOUL.md` y `config.yaml` — `ext/`, `people/`, `groups/`, `channels/`, `avatar.webp`… — (`en_uso`: se mueve o borra a mano antes). Sus datos no se tocan |
+| POST | `/admin/config/agents` | Crea un agente (`{agent_id, name, description, system_prompt, sub_agent}`); `201` al crearlo, `409` si existe, `422` si el loader rechaza (no queda carpeta). Escribe `SOUL.md` (prompt, `name`, `description`) y `config.yaml` en `agents/main/<id>/` o `agents/sub/<id>/` |
+| DELETE | `/admin/config/agents/{id}` | Borra la carpeta del agente (`?sub_agent=true` para un sub-agente); `404` si no existe; `422` si es el `app.default_agent`, si el loader rechaza (carpeta restaurada) o si la carpeta tiene algo más que `SOUL.md` y `config.yaml` — `ext/`, `people/`, `groups/`, `channels/`, `avatar.webp`… — (`en_uso`: se mueve o borra a mano antes). Sus datos no se tocan |
 | GET | `/admin/config/providers` | El registry `providers:` sin credenciales (solo si la `api_key` está puesta) |
 | PUT | `/admin/config/providers/{key}` | Crea o edita un provider (`{type, base_url, api_key}`; `api_key` vacía no toca la existente) |
 | DELETE | `/admin/config/providers/{key}` | Borra el provider con su credencial; `422` si `llm`, `embedding`, `transcription` o `memories.llm` lo referencian en global o en algún agente |
@@ -84,8 +98,9 @@ equipo. Es editable en la página.
 Lo que la tool `backup` no puede llevar: la contraseña y el ZIP. Catálogo, estado y
 cancelación son la tool, por `POST /admin/tool/invoke` (`{"agent_id": "<regular>",
 "tool_name": "backup", "args": {"operation": "status"}}`). Detalle en
-[`backup.md`](backup.md#desde-el-daemon-la-tool-backup-y-adminbackup). Sin daemon
-(`inaki config web`), `503`.
+[`backup.md`](backup.md#desde-el-daemon-la-tool-backup-y-adminbackup). Estos endpoints son
+del daemon: `inaki config web` no los monta (`404`). Exigen `X-Admin-Key` (salvo la página
+`/admin/backup/ui`), y la contraseña viaja en el cuerpo sin cifrado de transporte.
 
 **POST `/admin/backup/exports`** — cuerpo: los campos de la selección de la tool (`agents`,
 `sub_agents`, `databases`, `extensions`, `config`, `workspace`, `include_caches`) y,
@@ -99,11 +114,11 @@ copia completa sin credenciales.
 | Código | Cuándo |
 |---|---|
 | `202` | Job creado, en `queued`: `{"id": "bk-…", "state": "queued", "selection": {…}, …}` |
-| `400` | Cuerpo que no es un objeto JSON, campo desconocido o mal tipado, nombre que no existe en la instancia, contraseña corta |
-| `409` | Ya hay una exportación o importación en curso, del daemon o del CLI |
+| `400` | Cuerpo que no es un objeto JSON, campo desconocido o mal tipado, nombre que no existe en la instancia, contraseña corta, o el daemon deteniéndose |
+| `409` | Ya hay una exportación en curso, del daemon o del CLI |
 
 El cuerpo se lee a mano, sin modelo de pydantic, para que ningún error devuelva la
-contraseña: el mensaje nunca cita lo que llegó.
+contraseña: los errores pueden citar nombres de campos o de agentes, nunca la contraseña.
 
 **GET `/admin/backup/exports/{id}/download`** — el ZIP como adjunto (`application/zip`,
 `nosniff`, `Content-Security-Policy: sandbox`). `404` igual para un id inexistente, un job
@@ -113,6 +128,40 @@ Al apagar el daemon, uvicorn espera como mucho 5 s a las peticiones en curso
 (`timeout_graceful_shutdown`): una descarga lenta no retiene el proceso hasta que systemd lo
 mata a los 30 s. En un reload no hay tope: un turno de `inaki chat` que pidió el reload
 (`config set`) termina su respuesta.
+
+## Agentes, scheduler e inspección
+
+| Endpoint | Cuerpo o query | Respuesta `200` |
+|---|---|---|
+| `GET /health` | — | `{"status": "ok"}` |
+| `GET /admin/agents` | — | `{"agents": ["dev"]}` |
+| `GET /admin/agent/info` | `?agent_id=X` | `{id, name, description}`; `404` si el agente no existe |
+| `POST /scheduler/reload` | — | `{"reloaded": true}` |
+| `POST /scheduler/run` | `{"task_id": N}` | `{task_id, success, output, error}`; un trigger que falla es `200` con `success: false` |
+| `POST /inspect` | `{"agent_id", "mensaje"}` | El resultado del pipeline sin llamar al LLM: digest, skills y tools seleccionadas con sus puntuaciones y `system_prompt`; `404` si el agente no existe |
+| `POST /consolidate` | `{"agent_id"}` o vacío | `{"resultado": "…"}` |
+
+## Tools y envío
+
+Los tres responden `404` si el agente no existe.
+
+**GET `/admin/tool/list?agent_id=X`** — `{"tools": [{name, description, parameters_schema}]}`.
+
+**POST `/admin/tool/invoke`** — cuerpo `{"agent_id", "tool_name", "args": {}}`; respuesta
+`{tool_name, output, success, error}`. Una tool que no existe o que falla es `200` con
+`success: false`.
+
+**POST `/admin/send`** — cuerpo `{"agent_id", "channel", "chat_id", "kind"}` más `text`
+(para `kind: "text"`) o `sources` y, opcional, `caption` (para `photo`, `audio`, `video`,
+`file` y `album`). `sources` son rutas de ficheros en la máquina del daemon; todos los
+`kind` salvo `album` admiten exactamente una. Responde `{sent, channel, chat_id, kind}`.
+
+| Código | `error_code` |
+|---|---|
+| `404` | `agent_not_found`, `channel_not_registered`, `source_not_found` |
+| `422` | `unsupported_kind`, `validation_error`, o cuerpo inválido |
+| `503` | `channel_unavailable` |
+| `500` | `internal_error` |
 
 ## POST `/admin/reload`
 
@@ -188,8 +237,17 @@ sobre el scope real de historial `(agent_id, channel, chat_id)` — útil para
 simular un turno como si viniera de otro canal. Cuando se omiten, se usa
 `channel_type="cli"` y el scope compartido legacy `("", "")`.
 
-Errores posibles: `401` (falta X-Admin-Key), `404` (agent_id no registrado),
+El turno cuenta como del operador: pasa las tools `requires_operator`.
+
+Errores posibles: `401` / `403` (autenticación), `404` (agent_id no registrado),
 `422` (body inválido), `500` (error interno del agente).
+
+## POST `/admin/chat/task`
+
+Cuerpo `{"agent_id", "message"}` más, opcionales y juntos, `channel` y `chat_id`. Carga el
+historial de ese scope como contexto y no persiste el turno; también cuenta como del
+operador. Responde `{reply, agent_id, intermediates}`, con los mismos errores que
+`/admin/chat/turn`.
 
 ## POST `/consolidate`
 
@@ -198,6 +256,8 @@ existe, `503` si tiene `memories.consolidation.enabled=false`). Con body vacío
 (o sin `agent_id`) consolida todos.
 
 ## GET `/admin/chat/history?agent_id=dev`
+
+El historial activo del agente, sin las filas de rol `tool`. `404` si el agente no existe.
 
 ```json
 // Response 200
@@ -212,5 +272,5 @@ existe, `503` si tiene `memories.consolidation.enabled=false`). Con body vacío
 
 ## DELETE `/admin/chat/history?agent_id=dev`
 
-Devuelve `204 No Content`. Borra el historial activo del agente (afecta a todos
-los canales — CLI, Telegram, etc.).
+Devuelve `204 No Content` (`404` si el agente no existe). Borra el historial del agente y
+su estado de conversación (afecta a todos los canales: CLI, Telegram, etc.).

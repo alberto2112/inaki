@@ -30,7 +30,7 @@ Código: `inaki/channels/gateway/` (el docstring de cada módulo resume su pieza
   tienen permitido). El outbound de cada agente se registra en la pasada 3.
 - `enabled: true` en `global.yaml` ofrece todos los agentes principales; cada uno se sale con
   `enabled: false`. Un agente con el canal apagado no existe para la app; un usuario solo ve los agentes que
-  `ResolvedUser.permite`.
+  `ResolvedUser.allows`.
 
 ## Seguridad
 
@@ -138,8 +138,8 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/sessions` | | 200 `{sesiones: [...]}` (cada una con `trabajando`) | |
 | `POST /v1/sessions` | `{agent_id}` | 201 `{sesion}` | 404 `agente_no_disponible` |
 | `PATCH /v1/sessions/{id}` | `{titulo}` (1..200, no vacío) | 200 `{sesion}` | 404 `sesion_no_encontrada`, 409 `bandeja_no_renombrable` |
-| `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` / `agente_no_disponible` / `mensaje_no_encontrado` (`around`), 422 |
-| `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?, client_message_id?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`, `client_message_id?`) | 202 `{estado, adjuntos?, aviso?, mensaje_id?, client_message_id?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no vale), 503 `servidor_reiniciando` |
+| `GET /v1/sessions/{id}/messages` | `?before=<id>` \| `?around=<id>` \| `?after=<id>` (excluyentes) `&limit=` (default 50, tope 100) | 200 `{mensajes, siguiente, recientes}` | 404 `sesion_no_encontrada` (también si el agente dejó de estar disponible) / `mensaje_no_encontrado` (`around`), 422 |
+| `POST /v1/sessions/{id}/messages` | JSON `{texto, rebobinar_desde?, client_message_id?}` o multipart (`texto`, `files[]`, `voz`, `rebobinar_desde?`, `client_message_id?`) | 202 `{estado, adjuntos?, aviso?, mensaje_id?, client_message_id?}` | 404, 409 `sesion_borrandose`, 409 `turno_en_curso` (rebobinado), 413 `adjunto_demasiado_grande`, 422 (`rebobinado_invalido` si el id no es un mensaje del usuario de la sesión), 503 `servidor_reiniciando` |
 | `POST /v1/sessions/{id}/messages/withdraw` | `{client_message_ids: [...]}` (1..100; el primero es el que se edita) | 200 `{retirados: [...]}` | 404, 409 `mensaje_entregado`, 422 |
 | `POST /v1/sessions/{id}/cancel` | | 200 `{cancelado}` | 404 |
 | `POST /v1/sessions/{id}/read` | `{seq}` (también quita la marca manual) | 200 `{session_id, no_leidos}` | 404 |
@@ -181,6 +181,9 @@ Notas de forma:
   `inaki agents avatar rm <agent_id>`; no hace falta recargar el daemon, el `GET` lee el
   fichero en cada petición.
 
+- Una sesión es `{session_id, agent_id, tipo, titulo, creada, actualizada, no_leidos}`, con
+  `tipo` `persistente` | `bandeja` y `titulo` `null` mientras no lo tenga. `trabajando` solo
+  sale en `GET /v1/sessions`.
 - Un mensaje `tool` lleva `tool_ok` (`true`/`false`: si la tool terminó bien). Falta en los
   guardados antes de `resultado-de-tools`: no se sabe.
 - `GET .../messages` pagina hacia atrás por id de fila; `siguiente` es el cursor (`null` = no
@@ -191,7 +194,8 @@ Notas de forma:
   `siguiente` igual sigue siendo válido.
 - `POST .../messages` responde 202 en cuanto el mensaje está guardado en `history.db`: el
   turno corre en una tarea que posee el canal, no la petición. `estado` dice qué pasó con el
-  mensaje (turno lanzado, en vuelo, depositado sin turno, `comando`, `duplicado`). Con voz
+  mensaje: `iniciado` (turno lanzado), `encolado` (hay un turno en vuelo), `depositado`
+  (guardado sin turno), `comando` o `duplicado`. Con voz
   sin transcripción hay `aviso`. Si no se pudo guardar, la petición falla y no hay turno.
 - **`client_message_id`** (opcional, 1..64 caracteres `[A-Za-z0-9_-]`, p. ej. un UUID): el id
   que la app le pone a su mensaje ANTES de enviarlo. No reemplaza a `id`, que lo pone el
@@ -215,6 +219,13 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `secret.notice`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
 | `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
+- **`data`**: los eventos de una sesión llevan `session_id`, y además `message.created`,
+  `message`; `messages.taken` y `messages.withdrawn`, `ids` y `client_message_ids`;
+  `messages.truncated`, `desde_id`; `turn.failed`, `error_clase`; `turn.intermediate` y
+  `secret.notice`, `text`; `tool.started`, `name`; `tool.finished`, `name` y `ok`;
+  `unread.changed`, `no_leidos`. `session.created` y `session.updated` llevan `{session}` (la
+  sesión, en vez de `session_id`); `resync` y `server.restarting`, `{}`. La forma de
+  `device.tool_call` está en [Tools de dispositivo](#tools-de-dispositivo).
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
   inválido, cayó fuera de lo retenido (`event_retention_hours`, default 72) o es mayor que el
   último asignado (el servidor se restauró de un backup), envía `resync`:
@@ -266,7 +277,8 @@ Cada `session.updated` lleva la fecha y los no leídos tras ese mensaje (la list
 - **Cancelar**: `POST .../cancel` cancela el turno vivo de esa sesión.
 - **`trabajando`** lo suelta solo la tarea que lo puso: una tarea vieja que termina no libera
   la marca de la nueva.
-- **Fallo**: `turn.failed` lleva `error_clase` (clasificada, nunca el texto de la excepción).
+- **Fallo**: `turn.failed` lleva `error_clase` (`cancelado`, `timeout`, `max_iterations` o
+  `exception`; nunca el texto de la excepción).
 - **Reinicio**: durante `stop()` un mensaje nuevo recibe 503 `servidor_reiniciando`; el
   drenaje espera los turnos en vuelo y su entrega.
 
@@ -356,16 +368,16 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   `files[]` (hasta 10) y `voz` (0..1). El tope `max_upload_mb` (default 50, por debajo de
   los 100 MB de Cloudflare) se hace cumplir dos veces: con `Content-Length` antes de leer y
   mientras se lee (un cliente puede mentir o mandar `chunked`). Pasado el tope, 413.
-  Texto: máximo 20 000 caracteres.
-- **Almacén**: `<workspace>/gateway/<sha256>.<ext>`; un fichero en disco, una fila por
-  (usuario, sesión) con un `file_id` aleatorio, que es lo único que sale al cliente. El
-  nombre declarado es solo una etiqueta: nunca decide la ruta.
+  Texto: máximo 20 000 caracteres. `voz` no se combina con ficheros (422).
+- **Almacén**: `<workspace>/gateway/<sha256>.<ext>`; un fichero en disco por contenido y una
+  fila por adjunto de cada (usuario, sesión), con un `file_id` aleatorio, que es lo único que
+  sale al cliente. El nombre declarado es solo una etiqueta: nunca decide la ruta.
 - **Referencias `file:<file_id>`**: la ruta del servidor NUNCA sale hacia la app. Todo texto
   que le llega (`message.created` y su replay, `GET .../messages`, `turn.intermediate`, la
   respuesta del asistente) trae cada ruta de un fichero que guardó el canal como
   `file:<file_id>`, el mismo id que sirve `GET /v1/files/{file_id}` (p. ej.
   `@photo gato.jpg (image/jpeg) at file:Xy3...`; `@analysis (for file:Xy3...): ...`). Una sola
-  función (`mensajes.rewrite_paths`) hace la reescritura en el borde; `history.db`
+  función (`messages.rewrite_paths`) hace la reescritura en el borde; `history.db`
   conserva la ruta real porque la necesita el agente.
 - **Forma de cada adjunto** (`adjuntos`, en el historial REST, en el SSE `message.created` y
   en la respuesta del `POST`): `{file_id, nombre, mime, tamano}` y, solo para imágenes cuyas
@@ -424,10 +436,12 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
   permitida. Telegram lo recibe como un documento `<slug>.iart`.
 - **Voz**: se transcribe con `TranscribeAudioUseCase` si el agente tiene `transcription` activo
   (`transcription.enabled`). El bloque `@audio`
-  de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`).
+  de la gramática queda siempre; sin transcripción no hay turno (se deposita con `aviso`:
+  `voz_deshabilitada`, `audio_demasiado_grande` o `transcripcion_fallida`).
 - **Foto**: con `process_photo` y el slot de turno ya tomado antes del análisis, como en
-  Telegram. **Varios ficheros**: un `@album` sin análisis. **Un fichero**: con caption corre
-  el turno; sin caption se deposita sin turno.
+  Telegram; sin `process_photo`, la foto va como bloque plano y corre el turno. **Varios
+  ficheros**: un `@album` sin análisis, que corre el turno. **Un fichero que no es foto**: con
+  caption corre el turno; sin caption se deposita sin turno.
 - **Descarga**: `GET /v1/files/{file_id}`. Audio, vídeo e imagen salen `inline`; el resto,
   `attachment`. **Un SVG nunca sale inline** (puede llevar script) y todas las respuestas
   llevan `X-Content-Type-Options: nosniff` y `Content-Security-Policy: sandbox; default-src 'none'`.
@@ -483,23 +497,29 @@ guarda nada de él.
   `execute_injected` (comparte `_execute_turn` con el turno persistente) y cuenta el turno
   por el stream de la PROPIA petición: `turn.started · [turn.thinking · tool.* ·
   turn.intermediate]* · final` (o `turn.failed`), sin `id:` y sin pasar por el hub.
+  Los intermedios llevan `eph_id` en lugar de `session_id`; `final` y `turn.failed` no llevan ninguno de los dos.
 - **Nada persiste**: ni `history.db`, ni la respuesta, ni logs con contenido. La memoria es de
   solo lectura. El tracer es una lista de permitidos (`ContentlessTracer`): nombres de
   tool, contadores y banderas, nunca texto.
+- **Adjuntos y voz**: `eph_id` son de 8 a 64 caracteres `[A-Za-z0-9_-]`. A diferencia del
+  turno persistente, una voz que no se puede transcribir rechaza la petición con 422
+  (`voz_deshabilitada`, `audio_demasiado_grande` o `transcripcion_fallida`).
 - **Validación del historial** (422 explícito, el servidor no recorta en silencio):
   `historial_demasiado_grande` (más de 500 mensajes o `datos` sobre 2 MB) o
   `solicitud_invalida` (forma, rol `system`, campos `thinking`/`provider_content`, texto
   sobre 20 000). Los roles admitidos son `user`, `assistant`, `tool` y `tool_result`.
 - **Lo que deja rastro se rechaza al ejecutar** (`without_trace`): `memory` create/update/delete,
-  `scheduler` create/update/delete/enable/disable/run y `delegate` en TODOS sus modos (un hijo
-  correría con las tools del padre sin la restricción). Sigue libre, por decisión: `background_tasks(cancel)`,
+  `scheduler` create/update/delete/enable/disable/run, `backup` export/cancel/send y `delegate`
+  en TODOS sus modos (un hijo correría con las tools del padre sin la restricción). Sigue libre,
+  por decisión: `background_tasks(cancel)`,
   `write_file` y los envíos a otros canales.
 - **Mensajes en vuelo**: lo que llega a tiempo se incorpora en el mismo turno (checkpoints del
   kernel) y recibe `inflight.ack`. Lo que llega cuando el turno ya cierra se une con `\n` y
   corre otro turno en el MISMO stream antes del `final` (hasta 3 encadenados). El resto vuelve
   en el `final` como `no_incorporados` (**cadena**, no lista). Si el turno falla o se cancela,
   `turn.failed` devuelve ese texto igual: un mensaje con `inflight.ack` nunca se pierde.
-- **`final`**: `{respuesta, mensajes_nuevos, estado, no_incorporados?, titulo?}`.
+- **`final`**: `{respuesta, mensajes_nuevos, estado, no_incorporados?, titulo?}` (`titulo`, solo
+  en el primer turno).
 - **Rutas en un efímero**: tampoco salen (`final`, `mensajes_nuevos`, `no_incorporados`,
   `turn.failed`, `turn.intermediate`). Un adjunto efímero no tiene `file_id` ni se descarga:
   su ruta sale como `file:<nombre en disco>` (`<hex>-<nombre>.<ext>`, único por subida).
@@ -514,11 +534,12 @@ guarda nada de él.
 
 1. La sesión se marca "borrándose": un mensaje que llegue durante el borrado recibe 409
    `sesion_borrandose`, y uno que llegue después, 404.
-2. Se cancela el turno vivo de ESA sesión y se espera (409 `turno_en_curso` si no termina).
-3. Sin `consolidar` y con datos sin consolidar: **409 `sin_consolidar`** con `pendientes: N`
-   y no se borra nada (la app pregunta). `consolidar=si` consolida solo esa conversación y
-   borra; `consolidar=no` borra sin aprender. Si consolidar falla: 502
-   `consolidacion_fallida` y no se borra.
+2. Sin `consolidar` y con datos sin consolidar: **409 `sin_consolidar`** con `pendientes: N`,
+   sin cancelar el turno vivo ni borrar nada (la app pregunta).
+3. Se cancela el turno vivo de ESA sesión y se espera (409 `turno_en_curso` si no termina).
+   Sin `consolidar`, si había turno se vuelve a medir lo pendiente (409 `sin_consolidar`).
+   `consolidar=si` consolida solo esa conversación antes de borrar; `consolidar=no` borra sin
+   aprender. Si consolidar falla: 502 `consolidacion_fallida` y no se borra.
 4. Se borran `history.db` (el scope y sus instrucciones), las filas de ficheros (el fichero en disco solo si
    ninguna otra fila lo usa: el almacén es por sha256), los eventos durables, el cursor de
    leído y la fila de la sesión, y se emite `session.deleted`.
@@ -617,7 +638,7 @@ activo esperan ahí hasta que lo tenga.
 
 ## Para extender el canal
 
-- Los errores se levantan como `ErrorApi(status, error, detalle, **extra)`; la app decide por
+- Los errores se levantan como `ErrorApi(status, error, detail, extra)`; la app decide por
   `error`. Una clase nueva es parte del contrato con la app.
 - Todo evento nuevo declara si es durable o transitorio en `hub.py` (`publish` lo valida).
 - Un fichero que sale al cliente pasa por `GET /v1/files`: no sirvas rutas del disco.

@@ -12,11 +12,11 @@ Telegram photo
      │
      ▼
 handle_photo (inaki/channels/telegram/media.py)
-     │  album branch (media_group_id → debounce + @album turn, no face/scene)
      │  identity gate (self._gate.admit)
+     │  album branch (media_group_id → debounce + @album turn, no face/scene)
      │
      ▼
-extract_photo_payload → bytes JPEG (highest resolution)
+extract_photo_payload → JPEG bytes (highest resolution)
      │  saved to <workspace>/telegram/<file_unique_id>.jpg
      │
      ▼
@@ -132,30 +132,31 @@ The first analysis takes ~5-10 seconds on Pi 5. Subsequent ones are instantaneou
 
 ## Embedding Dimension Validation
 
-On startup, `SqliteFaceRegistryAdapter` verifies that `schema_meta.embedding_dim` matches the actual model dimension. If they don't match, it raises `EmbeddingDimensionMismatchError` with a descriptive message.
+On each operation, `SqliteFaceRegistryAdapter` checks that `schema_meta.embedding_dim` matches the dimension it was built with (fixed at 512). If they don't match, it raises `EmbeddingDimensionMismatchError` with a descriptive message.
 
-**If you change `faces.model`**: the dimension may change. Procedure:
+**If you change `faces.model`**: the stored embeddings belong to the previous model and are no longer comparable. The dimension check does not detect this, so delete the database yourself:
 
 ```bash
+sudo systemctl stop inaki
 rm ~/.inaki/data/faces.db
-# restart the daemon — it is recreated automatically
+sudo systemctl start inaki   # faces.db is recreated on first use
 # re-enroll all persons via register_face / add_photo_to_person
 ```
 
 ## Person Categories
 
-The `categoria VARCHAR` field in `persons` is extensible without migrations:
+The `categoria` column (`TEXT`) in `persons` is extensible without migrations:
 
 | Value | Meaning |
 |-------|---------|
 | `NULL` | Normal person — appears in matching |
-| `'ignorada'` | Registered via `skip_face` — silently filtered out in process_photo |
+| `'ignorada'` | Registered via `skip_face` — silently filtered out by `ProcessPhotoUseCase` |
 
-Future values are possible with a simple `ALTER TABLE` (or just by writing the new value).
+A new value needs no schema change: it only has to be written and handled by the code.
 
 ## Available Face Tools
 
-All tools are registered on the agent when `photos.enabled=true`.
+All tools are registered on the agent when `photos.enabled=true` and the `faces` extra is installed.
 
 | Tool | Description |
 |------|-------------|
@@ -197,10 +198,10 @@ RAM, one shared `faces.db`), `dedup` and `enabled` belong to the harness, and de
 them in an agent aborts the load naming the field.
 
 ```yaml
-# ~/.inaki/agents/main/federico/config.yaml
+# ~/.inaki/agents/main/cronista/config.yaml
 photos:
   scene:
-    prompt_template: "Describí la foto con el tono de Federico…"
+    prompt_template: "Describí la foto con tono de crónica…"
 ```
 
 See the full configuration reference in [`config-reference.md`](config-reference.md).
@@ -209,13 +210,16 @@ See the full configuration reference in [`config-reference.md`](config-reference
 
 ```bash
 # 1. Stop the daemon
-systemctl --user stop inaki
+sudo systemctl stop inaki
 
-# 2. Add the photos: block in global.yaml (api_key included)
-# 3. Restart — faces.db is created automatically on first use
-systemctl --user start inaki
+# 2. Install the optional `faces` extra (insightface), e.g. from the repo venv:
+.venv/bin/pip install -e ".[faces]"
 
-# 4. Send a photo via Telegram
-# 5. The agent will detect the face and offer to register it (in private chat)
-# 6. Reply with the name to enroll: register_face
+# 3. Add the photos: block in global.yaml (api_key included)
+# 4. Restart — faces.db is created automatically on first use
+sudo systemctl start inaki
+
+# 5. Send a photo via Telegram
+# 6. The agent will detect the face and offer to register it (in private chat)
+# 7. Reply with the name to enroll: register_face
 ```

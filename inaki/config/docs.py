@@ -306,12 +306,12 @@ _EXAMPLE_HEADER = """\
 # Inaki — Configuración Global de Referencia
 # =============================================================================
 #
-# GENERADO desde el schema Pydantic (`infrastructure/config_schema.py`) con
+# GENERADO desde el schema Pydantic (`inaki/config/schema/`) con
 # `inaki gen-docs`. NO editar a mano: los cambios se pierden al regenerar, y el
-# test `test_config_docs_drift.py` falla si queda desincronizado.
+# test `tests/config/test_config_docs_drift.py` falla si queda desincronizado.
 #
 # Para documentar un parámetro, escribí su docstring en el schema: de ahí salen
-# los comentarios de este fichero, la columna Description de
+# los comentarios de este fichero, las descripciones de
 # `docs/config-reference.md` y la ayuda de cualquier UI de configuración.
 #
 # Este fichero NO se lee en runtime — es la referencia canónica de qué se puede

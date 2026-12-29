@@ -2,7 +2,7 @@
 
 Documentation of the **semantic routing** pipeline for dynamic skill and tool selection.
 
-> **Note**: this mechanism is NOT RAG. It selects available capabilities (skills/tools) by semantic similarity with the query. The actual RAG — retrieval of external knowledge (documents, databases) to inject into the prompt — lives in `knowledge:` and is documented separately.
+> **Note**: this mechanism is NOT RAG. It selects available capabilities (skills/tools) by semantic similarity with the query. The actual RAG — retrieval of external knowledge (documents, databases) to inject into the prompt — lives in `knowledge:` and is documented in [`knowledge.md`](knowledge.md).
 
 ---
 
@@ -22,8 +22,9 @@ User writes query
         ▼
 RunAgentUseCase.execute()
         │
-        ├── list_all_skills()     → more than semantic_routing_min_skills? → skills_routing_active
-        ├── get_all_schemas()     → more than semantic_routing_min_tools?  → tools_routing_active
+        ├── skills.list_all()     → more than semantic_routing_min_skills? → skills_routing_active
+        ├── tools.get_schemas()   → more than semantic_routing_min_tools?  → tools_routing_active
+        │                           (never with a `tools_override`)
         │
         ├── skip_routing (input is a result, not user intent: `[bg-N]` delivery) OR
         │   short input (< semantic_routing.min_words_threshold) AND previous sticky exists?
@@ -139,7 +140,7 @@ missing from the registry are silently ignored (typical: a sub-agent without
 
 The axis for pinning is **orchestration vs domain**, not builtin vs extension:
 `delegate` shapes *how* the agent works and must always be reasonable-about;
-face tools or `download_from_telegram` are builtin but domain-specific — ideal
+face tools or `download_from_telegram` ship with Inaki but are domain-specific — ideal
 candidates FOR routing. Pinning all builtins would defeat the routing entirely
 (~25 schemas per turn) and degrade tool-choice quality on small models.
 
@@ -250,10 +251,10 @@ put(hash, provider, dim, embedding)
 | Field | Default | Description |
 |-------|---------|-------------|
 | `provider` | `"e5_onnx"` | Embedding provider |
-| `model_dirname` | `"models/e5-small"` | ONNX model directory (relative to `~/.inaki/`, e5_onnx only) |
+| `model_dirname` | `"models/e5-small"` | ONNX model directory (relative to the instance home, `~/.inaki/` by default; e5_onnx only) |
 | `model` | `"text-embedding-3-small"` | Model name (openai only) |
 | `dimension` | `384` | Embedding vector dimension |
-| `cache_filename` | `"data/embedding_cache.db"` | SQLite cache file (relative to `~/.inaki/`) |
+| `cache_filename` | `"data/embedding_cache.db"` | SQLite cache file (relative to the instance home) |
 
 ### `SkillsConfig`
 
@@ -273,7 +274,7 @@ put(hash, provider, dim, embedding)
 | `semantic_routing_min_score` | `0.0` | Minimum cosine similarity score (0.0-1.0). Tools below this are discarded BEFORE applying top_k. 0.0 = no filter |
 | `pinned` | `["delegate"]` | Tools ALWAYS visible to the LLM, unioned to the routing result without counting against `top_k`. See "Pinned tools & page-in" below |
 | `tool_call_max_iterations` | `5` | Maximum tool loop iterations |
-| `circuit_breaker_threshold` | `2` | Consecutive failures before cutting off |
+| `circuit_breaker_threshold` | `2` | Non-retryable failures of one tool within a turn before it is blocked (a success resets the count) |
 | `sticky_ttl` | `3` | Turns a selected tool stays alive without being picked again. `0` disables it |
 | `allowed` | `null` | Allow-list of tool names; `null` = no restriction. A sub-agent uses it to cut its visible subset |
 
@@ -291,7 +292,7 @@ put(hash, provider, dim, embedding)
 
 Differences from the short-input bypass:
 
-- It does not need a previous sticky: with none, the turn sees only the pinned tools (not the whole catalog); anything else is reached through tool page-in.
+- It does not need a previous sticky: with none, and tool routing active, the turn sees only the pinned tools (not the whole catalog); anything else is reached through tool page-in.
 - In-flight drain re-routing (`_reroute_tools_for_drain`) is unchanged: drained messages are real user messages.
 - `inspect()` has no such parameter; it always reflects a normal user turn.
 
@@ -331,7 +332,7 @@ If `is_short` is `False`, the original pipeline runs without changes.
 
 **Intent.** Policy of the routing caller, not of the embedder. `EmbeddingConfig` describes "how an embedding is computed"; `SemanticRoutingConfig` describes "when to activate the routing pipeline". That's why it doesn't live inside `EmbeddingConfig`.
 
-**Visibility.** `inspect()` applies the same gate as `execute()` — if the input is short and there's a previous sticky, it shows the inherited selection (not what would result from re-running routing). This way the debug reflects what the LLM would actually see.
+**Visibility.** `inspect()` applies the same gate as `execute()` — if the input is short and there's a previous sticky, it shows the inherited selection (not what would result from re-running routing). This way the debug output reflects the inherited selection the turn would start from. It does not add pinned tools or drop unavailable ones, so its tool list can differ from what the LLM sees.
 
 ---
 
@@ -354,7 +355,7 @@ Each skill is rendered as a markdown block with a `###` heading, description as 
 ## Skills disponibles:
 
 ### Web Search
-Searches for information on the internet using DuckDuckGo
+Searches for information on the internet
 
 When the user asks about current events or needs information...
 
@@ -372,16 +373,17 @@ Only skills retrieved by routing (or all if routing is inactive) appear in the p
 
 | Layer | File | Role |
 |-------|------|------|
-| **Core — Port** | `inaki/kernel/ports/embedding_cache_port.py` | `IEmbeddingCache` interface |
-| **Core — Port** | `inaki/kernel/ports/embedding_port.py` | `IEmbeddingProvider` interface |
-| **Core — Port** | `inaki/kernel/ports/skill_port.py` | `ISkillRepository` interface |
+| **Kernel — Port** | `inaki/kernel/ports/embedding_cache_port.py` | `IEmbeddingCache` interface |
+| **Kernel — Port** | `inaki/kernel/ports/embedding_port.py` | `IEmbeddingProvider` interface |
+| **Kernel — Port** | `inaki/kernel/ports/skill_port.py` | `ISkillRepository` interface |
 | **Embedding** | `inaki/embedding/similarity.py` | `cosine_similarity` function |
-| **Core — Value Object** | `inaki/kernel/domain/agent_context.py` | System prompt construction |
-| **Core — Use Case** | `inaki/kernel/run_agent.py` | Routing pipeline orchestration |
+| **Kernel — Value Object** | `inaki/kernel/domain/agent_context.py` | System prompt construction |
+| **Kernel — Use Case** | `inaki/kernel/run_agent.py` | Turn orchestration |
+| **Kernel — Turn phases** | `inaki/kernel/_turn_pipeline.py` | Routing pipeline (`run_semantic_routing`) |
 | **Adapter** | `inaki/embedding/cache.py` | SQLite cache implementation |
 | **Adapter** | `inaki/skills/yaml_skill_repo.py` | Skill loading + routing |
 | **Adapter** | `inaki/tools/registry.py` | Tool registration + routing |
 | **Composition root** | `inaki/app/assembly.py` | Calls each module's `wiring.py` and connects everything |
 | **Config** | `inaki/config/schema/` | `EmbeddingConfig`, `SkillsConfig`, `ToolsConfig`, `SemanticRoutingConfig` |
 
-The hexagonal rule is respected: the core doesn't know about SQLite or YAML. It only depends on the interfaces (`IEmbeddingCache`, `IEmbeddingProvider`, `ISkillRepository`).
+The hexagonal rule is respected: the kernel doesn't know about SQLite or YAML. It only depends on the interfaces (`IEmbeddingCache`, `IEmbeddingProvider`, `ISkillRepository`).

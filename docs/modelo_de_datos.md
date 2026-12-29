@@ -1,7 +1,7 @@
-# Data Model — Inaki v2
+# Data Model — Inaki
 
 Domain entities are **Pydantic BaseModel**. Most live in `inaki/kernel/domain/`; the exceptions
-are `Message`/`Role`/`MessageOrigin` (`inaki/shared/message.py`, shared with the channels),
+are `Message`/`Role`/`MessageOrigin`/`MessageDelivery` (`inaki/shared/message.py`, shared with the channels),
 `ScheduledTask` and its payloads (`inaki/scheduler/domain/task.py`, owned by the scheduler
 module) and `ToolResult` (`inaki/kernel/ports/tool_port.py`, next to the port that returns it).
 The kernel never imports a feature module of `inaki/`, the composition root, or infrastructure libraries.
@@ -26,6 +26,10 @@ class MessageOrigin(str, Enum):
     SCHEDULER  = "scheduler"    # prompt of an `agent_send` scheduled task
     BACKGROUND = "background"   # `[bg-N]` result of a background delegation
 
+class MessageDelivery(str, Enum):   # a stored `user` message the agent has not read yet
+    QUEUED    = "encolado"      # waits for the live turn to drain it; can be withdrawn
+    DEPOSITED = "depositado"    # stored without a turn; the next turn reads it
+
 class Message(BaseModel):
     role: Role
     content: str
@@ -42,6 +46,8 @@ class Message(BaseModel):
     origin: MessageOrigin | None = None      # None = the person wrote it
     client_message_id: str | None = None     # id the client gave it before sending (gateway)
     tool_ok: bool | None = None              # whether the tool succeeded (`tool` rows); None = unknown
+    delivery: MessageDelivery | None = None  # None = already read
+    row_id: int | None = None                # only on what the drain / take_waiting return
 ```
 
 > **Critical rule:** the history persisted in SQLite holds `USER`, `ASSISTANT` and `TOOL`
@@ -53,31 +59,9 @@ class Message(BaseModel):
 > decides what to show, while the LLM still sees them as context.
 > `timestamp` is mutated in `append()` if `None`, assigning `datetime.now(UTC)`. It flows through to `MemoryEntry.created_at` during consolidation.
 
----
+#### History SQLite schema
 
-### `MemoryEntry` — `inaki/kernel/domain/memory.py`
-
-Long-term memory entry extracted by `ConsolidateMemoryUseCase`.
-
-```python
-class MemoryEntry(BaseModel):
-    id: str               # Auto-generated UUID
-    content: str          # Memory text ("Likes Python")
-    embedding: list[float] # 384d vector generated with embed_passage()
-    relevance: float      # 0.0–1.0, estimated by the LLM extractor
-    tags: list[str]       # Semantic tags ["tech", "preferences"]
-    created_at: datetime  # UTC — comes from the original message timestamp, not from when consolidation ran
-    agent_id: str | None = None   # Scoped per agent
-    channel: str | None = None    # Scope: channel of origin (e.g. "telegram", "cli")
-    chat_id: str | None = None    # Scope: chat_id of origin; NULL = pre-migration global
-    deleted: bool = False         # Soft-delete (reversible); stored as INTEGER 0/1
-    reconciled: bool = False      # Already went through reconciliation; stored as INTEGER 0/1
-```
-
-> Memory is **scoped** by `(agent_id, channel, chat_id)`. `get_recent()` and `search_with_scores()` take those three as optional filters (`None` = no filter on that field); the similarity search applies them before the `top_k` cut. Entries with `channel=NULL, chat_id=NULL` are globals: a read without identity (scheduler, `[bg-N]`) sees them along with the rest of the agent. `get_recent()` and `search_with_scores()` always filter `deleted=0`. `reconciled=false` (column `0`) marks entries pending reconciliation; entries created by a `merge` action are born with `reconciled=1` to prevent re-processing until new neighbors appear.
-> `created_at` reflects when the fact occurred in conversation — the LLM extractor includes it in the JSON as a `timestamp` field.
-
-**History SQLite schema** (`data/history.db`, `inaki/memory/adapters/sqlite_history_store.py`):
+`data/history.db`, `inaki/memory/adapters/sqlite_history_store.py`:
 ```sql
 CREATE TABLE history (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,7 +78,8 @@ CREATE TABLE history (
     full_content TEXT,
     origin       TEXT,                         -- MessageOrigin; NULL = written by the person
     client_message_id TEXT,                    -- id given by the client; NULL = none sent
-    tool_ok      INTEGER                       -- 0/1 on `tool` rows; NULL = unknown (older rows)
+    tool_ok      INTEGER,                      -- 0/1 on `tool` rows; NULL = unknown (older rows)
+    delivery     TEXT                          -- "encolado" | "depositado"; NULL = already read
 );
 CREATE INDEX idx_history_agent_channel ON history(agent_id, channel, chat_id, id);
 CREATE INDEX idx_history_uninfused     ON history(agent_id, infused);
@@ -109,11 +94,35 @@ conversational state), `conversation_identity` (identity of a conversation, stor
 conversation, not per row) and `conversation_instructions` (instructions a person set for that
 conversation). `clear()` keeps the last two.
 
-History is **scoped by `(agent_id, channel, chat_id)`** — Telegram groups, private chats and CLI are completely isolated. `clear()` performs a hard-delete for the scope. `trim()` (post-consolidation) keeps the last N CONVERSATIONAL messages per scope (the tool-call trace does not spend the budget). `infused` gates re-extraction in consolidation. Separate database from `data/inaki.db` to avoid interfering with the `sqlite-vec` extension.
+History is **scoped by `(agent_id, channel, chat_id)`** — Telegram groups, private chats and CLI are completely isolated. `clear()` performs a hard-delete for the scope. `trim()` (post-consolidation) keeps the last N CONVERSATIONAL messages per scope (the tool-call trace does not spend the budget). `infused` gates re-extraction in consolidation. `load()` skips rows still queued (`delivery = 'encolado'`). Separate database from `data/inaki.db` to avoid interfering with the `sqlite-vec` extension.
 
 ---
 
-**Memory SQLite schema** (`data/inaki.db`, `inaki/memory/adapters/sqlite_memory_repo.py`):
+### `MemoryEntry` — `inaki/kernel/domain/memory.py`
+
+Long-term memory entry extracted by `ConsolidateMemoryUseCase`.
+
+```python
+class MemoryEntry(BaseModel):
+    id: str               # Auto-generated UUID
+    content: str          # Memory text ("Likes Python")
+    embedding: list[float] # 384d vector generated with embed_passage()
+    relevance: float      # 0.0–1.0, estimated by the LLM extractor
+    tags: list[str] = []  # Semantic tags ["tech", "preferences"]
+    created_at: datetime  # UTC — comes from the original message timestamp, not from when consolidation ran
+    agent_id: str | None = None   # Scoped per agent
+    channel: str | None = None    # Scope: channel of origin (e.g. "telegram", "cli")
+    chat_id: str | None = None    # Scope: chat_id of origin; NULL = pre-migration global
+    deleted: bool = False         # Soft-delete (reversible); stored as INTEGER 0/1
+    reconciled: bool = False      # Already went through reconciliation; stored as INTEGER 0/1
+```
+
+> Memory is **scoped** by `(agent_id, channel, chat_id)`. `get_recent()` and `search_with_scores()` take those three as optional filters (`None` = no filter on that field); the similarity search applies them before the `top_k` cut. Entries with `channel=NULL, chat_id=NULL` are globals: a read without identity (scheduler, `[bg-N]`) sees them along with the rest of the agent. `get_recent()` and `search_with_scores()` always filter `deleted=0`. `reconciled=false` (column `0`) marks entries pending reconciliation; entries created by a `merge` action are born with `reconciled=1` to prevent re-processing until new neighbors appear.
+> `created_at` reflects when the fact occurred in conversation — the LLM extractor includes it in the JSON as a `timestamp` field.
+
+#### Memory SQLite schema
+
+`data/inaki.db`, `inaki/memory/adapters/sqlite_memory_repo.py`:
 ```sql
 CREATE TABLE memories (
     id         TEXT PRIMARY KEY,
@@ -181,29 +190,41 @@ tags:
 
 ### `BackgroundTask` — `inaki/kernel/domain/background_task.py`
 
-Una delegación `delegate(wait=false)`. Id `bg-{rowid}` desde `bg-1000` (`bg-m{N}` = no
-persistida: el store estaba caído y solo vive en el proceso). Estados (9): vivos `queued`,
-`running`, `delivering`; terminales `delivered`, `cancelled`, `dismissed`; `delivery_failed` (viva: resultado guardado,
-cancelable), `interrupted` (cortada por un restart; sigue visible hasta que se avisa) y
-`awaiting_input` (el hijo PAUSÓ con una pregunta `needs_input`: no es terminal, sobrevive al
-reinicio y se reanuda con `delegate(resume="bg-N")` sobre la misma fila). `BackgroundTask.question`
-es la pregunta pendiente y vive solo en memoria (se recupera del último mensaje del transcript al
-rehidratar; no es columna). `BackgroundTaskView` suma `question_preview` (≤ 120 chars, solo en
-`awaiting_input`) y `resumable`. `ResumeOutcome` (lo que devuelve `IBackgroundDelegationQueue.resume`)
-lleva un `outcome` de `ResumeOutcomeKind` — `resumed`, `not_found`, `not_awaiting`,
-`already_resuming`, `transcript_incomplete`, `no_iterations_left`, `target_mismatch`,
-`target_not_allowed`, `unknown_target`, `unavailable` — más `task_id`, `status`, `target_agent_id`,
-`iterations_left` y `detail`. `DelegationResult` (el JSON que cierra el hijo) suma `question: str | None`
-y su `status` admite `needs_input` además de `success`/`failed`.
-Guarda `result`, `result_status`, `result_parse_error`, `failure` (`DelegationFailure`:
-`timeout` / `max_iterations` / `exception` / `unknown_target` / `interrupted`, con el último paso y las tool calls
-sin par), `iterations_used`, `notified`, `transcript_incomplete`, `workdir` (ruta absoluta o
-`None`) e `input_files` (basenames). Apoyan el modelo: `TranscriptEntry` (un paso del hijo),
-`TaskInspection` (lo que devuelve `inspect`, con `persisted`), `EnqueuedTask` (lo que devuelve
-`enqueue`: id + `workdir` + `workdir_unavailable` + `input_files`), `WorkdirState` /
-`WorkdirEntry` (listado acotado a 20 entradas) e `InputFilesRejected` (10 motivos). La vista
-al prompt es `BackgroundTaskView`. Persistencia: `background_tasks.db` (tablas `bg_tasks`,
-`bg_task_messages`), tier harness-global. Ver `bg-delegation-transcript` en `docs/migraciones.md`.
+A `delegate(wait=false)` delegation. Its id is `bg-{rowid}`, starting at `bg-1000`; `bg-m{N}`
+marks one that was not persisted (the store was down) and lives only in the process.
+
+It has nine statuses:
+
+- **Live:** `queued`, `running`, `delivering`, `delivery_failed` (the result is kept and the task
+  can be cancelled) and `awaiting_input` (the child **paused** with a `needs_input` question; it
+  survives a restart and is resumed on the same row with `delegate(resume="bg-N")`).
+- **Finished:** `delivered`, `cancelled`, `dismissed` and `interrupted` (cut off by a restart;
+  still shown until the agent has been told).
+
+The entity keeps `result`, `result_status`, `result_parse_error`, `failure` (`DelegationFailure`,
+whose kind is `timeout` / `max_iterations` / `exception` / `unknown_target` / `interrupted`, with
+the last step and the unpaired tool call), `iterations_used`, `notified`, `transcript_incomplete`,
+`workdir` (absolute path or `None`) and `input_files` (basenames). `question` is the pending
+question; it lives only in memory (not a column) and is recovered from the last transcript message
+on rehydration.
+
+Supporting models:
+
+| Model | Role |
+|-------|------|
+| `BackgroundTaskView` | What goes into the prompt; adds `question_preview` (≤ 120 chars) and `resumable`, both only for `awaiting_input` |
+| `EnqueuedTask` | Returned by `enqueue`: `task_id`, `workdir`, `workdir_unavailable`, `input_files` |
+| `CancelOutcome` | Returned by `cancel` |
+| `ResumeOutcome` | Returned by `IBackgroundDelegationQueue.resume`: an `outcome` (`resumed`, `not_found`, `not_awaiting`, `already_resuming`, `transcript_incomplete`, `no_iterations_left`, `target_mismatch`, `target_not_allowed`, `unknown_target`, `unavailable`) plus `task_id`, `status`, `target_agent_id`, `iterations_left` and `detail` |
+| `TaskInspection` | Returned by `inspect`, including `persisted` |
+| `TranscriptEntry` | One step of the child |
+| `WorkdirState` / `WorkdirEntry` | Shallow listing of the workdir, capped at 20 entries |
+| `InputFilesRejected` | Exception raised when `enqueue` rejects `input_files` (10 reasons) |
+
+`DelegationResult` (`delegation_result.py`, the JSON block that closes the child) has
+`question: str | None`, and its `status` accepts `needs_input` besides `success`/`failed`.
+Persistence is `background_tasks.db` (tables `bg_tasks`, `bg_task_messages`), harness-global tier.
+See `bg-delegation-transcript` in [`migraciones.md`](migraciones.md).
 
 ### `ScheduledTask` — `inaki/scheduler/domain/task.py`
 
@@ -325,7 +346,8 @@ This is the map of families, not an inventory: `inaki/shared/errors.py` is the s
 
 ## Ports (`inaki/kernel/ports/`)
 
-Ports are contracts (ABC) that the core defines and adapters implement.
+Ports are contracts that the kernel defines and adapters implement: abstract base classes, or
+structural `Protocol`s for `IEmbeddingProvider` and `IMemoryRepository`.
 
 > **The authoritative list is the directory itself** — `inaki/kernel/ports/` (one file per port:
 > `llm_port`, `memory_port`, `embedding_port`, `embedding_cache_port`, `tool_port`, `skill_port`,
@@ -336,17 +358,17 @@ Ports are contracts (ABC) that the core defines and adapters implement.
 > The table below is an orientation map of the ones you meet first, not an inventory: a
 > hand-maintained copy of every signature rots, and this one did.
 
-### Outbound (what the core needs from the outside)
+### Outbound (what the application needs from the outside)
 
 | Port | File | Main Methods |
 |------|------|--------------|
-| `ILLMProvider` | `llm_port.py` | `complete(messages, system_prompt, tools?)` |
-| `IMemoryRepository` | `memory_port.py` | `store`, `search_with_scores`, `get_recent`, `delete`, `update`, `load_unreconciled`, `mark_reconciled` |
+| `ILLMProvider` | `llm_port.py` | `complete(messages, system_prompt, tools?)`, `stream(messages, system_prompt)` |
+| `IMemoryRepository` | `memory_port.py` | `store`, `search_with_scores`, `get_recent`, `delete`, `update`, `load_unreconciled`, `mark_reconciled`, `get_by_id`, `list_scopes`, `relabel_scope` |
 | `IEmbeddingProvider` | `embedding_port.py` | `embed_query(text)`, `embed_passage(text)` |
 | `ITool` / `IToolExecutor` | `tool_port.py` | `ITool.execute(**kwargs) -> ToolResult`; `IToolExecutor.execute(tool_name, args, *, operator) -> ToolResult` (the executor enforces `requires_operator`), `get_schemas_relevant(...)`, `unavailable_names()` |
 | `ISkillRepository` | `skill_port.py` | `list_all`, `retrieve`, `retrieve_with_scores` |
-| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused_by_identity`, `count_uninfused`, `mark_infused_ids`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`) and `find_client_message` (row of a message the client already sent) |
-| `IScopeRegistry` | `scope_registry_port.py` | `try_mark_busy`, `mark_idle`, `request_cancel`, `is_cancel_requested` |
+| `IHistoryStore` | `history_port.py` | Scoped by `(agent_id, channel, chat_id)`: `append`, `load`, `load_full`, `clear`, `trim`, `search`, `update_content`, `retention_horizon`, `load_uninfused_by_identity`, `count_uninfused`, `mark_infused_ids`, `load_state`, `save_state` — plus the in-flight drainage pair `last_row_id` / `load_user_messages_since`, and `get_tool_output` (full output of a truncated tool result, archived via `append(..., full_output=ToolOutputArchive)`), `find_client_message` (row of a message the client already sent) and the delivery queue (`take_waiting`, `withdraw_queued`, `enrich_queued`, `last_queued_id`) |
+| `IScopeRegistry` | `scope_registry_port.py` | `try_mark_busy`, `mark_idle`, `request_cancel`, `is_cancel_requested`, `wait_cancel` |
 | `IVisionPort` | `inaki/perception/ports/vision.py` | `detect_and_embed(image_bytes) -> list[FaceDetection]` |
 
 `Scope = tuple[str, str, str]` — `(agent_id, channel, chat_id)`. `IScopeRegistry` is
@@ -391,12 +413,12 @@ AgentConfig ──────────────────► AgentRunti
     ├── EmbeddingConfig ─────────► IEmbeddingProvider
     ├── MemoriesConfig ──────────► IMemoryRepository
     ├── ChatHistoryConfig ───────► IHistoryStore
-    └── channels: dict ─────────► IChannel, only if `enabled` (is_channel_active)
-                                 Tools: IToolExecutor
-                                 Skills: ISkillRepository
+    ├── ToolsConfig ─────────────► IToolExecutor
+    ├── SkillsConfig ────────────► ISkillRepository
+    └── channels: dict ──────────► IChannel, only if `enabled` (is_channel_active)
 
 AgentRuntime
-    ├── history: ConversationHistory (record/get/clear sin correr un turno)
+    ├── history: ConversationHistory (record/get/clear without running a turn)
     ├── run_agent: RunAgentUseCase
     │       └── produce AgentContext (ephemeral, per-turn)
     │               └── build_system_prompt(base) → str

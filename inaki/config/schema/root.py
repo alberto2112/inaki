@@ -48,8 +48,9 @@ class AgentConfig(_ConfigBaseModel):
     menciona se hereda. Este modelo es lo que queda después de ese merge, y es lo
     único que ve el ensamblador al construir el agente.
 
-    Solo ``id``, ``name`` y ``description`` son obligatorios y exclusivos del
-    agente: no tienen contraparte global de la que heredar.
+    ``id``, ``name`` y ``description`` son exclusivos del agente: no tienen contraparte
+    global de la que heredar. En los ficheros, ``id`` es el nombre de la carpeta, ``name``
+    es opcional (por defecto, el id) y ``description`` solo es obligatoria en un sub-agente.
 
     Acá viven únicamente los recursos del tier PER-AGENTE (``llm``, ``embedding``,
     ``memories``, ``chat_history``, ``channels``). Los harness-global

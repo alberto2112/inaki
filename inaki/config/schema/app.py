@@ -26,7 +26,7 @@ class AppConfig(_ConfigBaseModel):
 
     Bloque SOLO global (``global.yaml`` → ``app:``). No admite override
     per-agente: lo consumen el composition root (``inaki/app/bootstrap.py``) y el
-    el ensamblador antes de que exista ningún agente.
+    ensamblador antes de que exista ningún agente.
     """
 
     model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
@@ -74,9 +74,8 @@ class AppConfig(_ConfigBaseModel):
     bases harness-global sin clave propia: ``background_tasks.db`` (delegaciones en
     segundo plano), ``faces.db`` (caras enroladas) y ``telegram_files.db`` (índice de
     ficheros de Telegram). Relativo al home de instancia; un path absoluto se usa tal
-    cual. Cambiarlo NO mueve ficheros: muévelos a mano con el daemon parado. Si esas
-    tres bases quedan en la carpeta del historial de un agente y no acá, el arranque
-    aborta nombrando las dos rutas en vez de crearlas vacías."""
+    cual. Cambiarlo NO mueve ficheros: muévelos a mano con el daemon parado, o el
+    arranque creará bases vacías en la ruta nueva."""
 
     ext_dirs: list[RuntimePath] = ["ext"]
     """Directorios donde se auto-descubren las extensiones de usuario, en orden.

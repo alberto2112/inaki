@@ -40,7 +40,7 @@ class ChannelFallbackConfig(_ConfigBaseModel):
       1. Sink nativo registrado para el prefix del target.
       2. Entry en ``overrides`` para el ``channel_type`` del target.
       3. ``default`` global (si está configurado).
-      4. Fallback hardcoded: ``file://~/.inaki/data/scheduler-fallback.log``.
+      4. Fallback final: el fichero de ``scheduler.fallback_log_filename``.
     """
 
     default: str | None = None

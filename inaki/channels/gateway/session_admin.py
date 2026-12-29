@@ -1,9 +1,9 @@
-"""Vista de operador de TODAS las sesiones del gateway: listar, buscar, mostrar y marcar.
+"""Vista de operador de TODAS las sesiones del gateway: crear, listar, buscar, mostrar y marcar.
 
 A diferencia de ``SessionService`` (la API de UN usuario autenticado), acá no hay dueño que
-filtrar: la usa el CLI ``inaki sessions``, que corre en la máquina y sin daemon. Marcar pasa
-igual por ``SessionService.set_unread``, así el evento durable ``unread.changed`` queda
-guardado y una app lo recupera al reconectar.
+filtrar: la usa el CLI ``inaki sessions``, que corre en la máquina y sin daemon. Crear y marcar
+pasan igual por ``SessionService``, así el evento durable queda guardado; repartirlo a una app
+conectada solo puede hacerlo el daemon.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from inaki.channels.gateway.auth import CHANNEL
 from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.ports import PaginableHistory
-from inaki.channels.gateway.service import SessionNotFoundError, SessionService
+from inaki.channels.gateway.service import SessionNotFoundError, SessionService, clean_title
 from inaki.channels.gateway.sessions import Session, SqliteSessions
 from inaki.shared.message import Message, Role
 from inaki.shared.text import excerpt_of, fold
@@ -96,6 +96,12 @@ class SessionAdmin:
         self._service = service
         self._histories = histories
         self._instructions = SessionInstructions(sessions, histories)
+
+    async def create(self, user_id: str, agent_id: str, title: str | None = None) -> SessionRow:
+        """Sesión nueva. El llamador ya validó el usuario, el agente y su permiso."""
+        if title is not None:
+            title = clean_title(title)
+        return SessionRow(await self._service.create(user_id, agent_id, title), unread=0)
 
     async def list_items(
         self, *, user_id: str | None = None, unread_only: bool = False, limit: int

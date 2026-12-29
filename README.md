@@ -246,7 +246,7 @@ inaki status                     # Service, daemon, channels, next tasks, disk a
 inaki logs --since "1 hour ago"  # Service log
 inaki history search "text"      # Stored conversations, read-only; also: last, export
 inaki memory list --user marta   # What the agents remember; also: search, show, delete
-inaki sessions list --unread     # Gateway sessions; also: find, show, mark
+inaki sessions list --unread     # Gateway sessions; also: create, find, show, mark
 inaki sessions instructions telegram:<chat_id> --set "Answer in English"  # Instructions for one conversation
 inaki backup inspect             # What can be exported: sizes, rows per agent, dependencies
 inaki backup export              # The whole instance to a ZIP (or --agent X…); see docs/backup.md

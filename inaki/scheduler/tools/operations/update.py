@@ -76,9 +76,11 @@ class Update(Operation):
             coerced = coerce_to_dict(params["trigger_payload"])
             if not isinstance(coerced, dict):
                 logger.error(
-                    "scheduler.update: trigger_payload inválido — type=%s, repr=%r",
+                    "scheduler.update: trigger_payload inválido — type=%s",
                     type(params["trigger_payload"]).__name__,
-                    params["trigger_payload"],
+                )
+                logger.debug(
+                    "scheduler.update: trigger_payload recibido: %r", params["trigger_payload"]
                 )
                 return error("'trigger_payload' must be an object.")
             payload_raw = coerced

@@ -92,6 +92,8 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`knowledge-escritura-del-operador`](#knowledge-escritura-del-operador) | La tool `knowledge_admin` solo agrega, reindexa o borra documentos a pedido del operador, en privado. Un usuario normal, un grupo, un sub-agente o una tarea programada reciben un rechazo; `list`, `stats` y `sources` siguen libres. Para automatizarlo: `inaki knowledge ingest` |
+| [`logs-sin-contenido-resto`](#logs-sin-contenido-resto) | Las transcripciones de voz, los mensajes de broadcast y otros textos de usuarios o del modelo dejan de salir en los logs normales. Para verlos: `inaki --debug daemon` |
 | [`secciones-del-turno`](#secciones-del-turno) | Un agente con Telegram conserva en el prompt la descripción de sus sub-agentes (qué hace cada uno y con qué tools), en todos sus canales; antes la perdía con el primer turno de Telegram. Puede cambiar cuándo y a quién delega |
 | [`edicion-no-repite-tarea`](#edicion-no-repite-tarea) | Editar una tarea única ya ejecutada no la vuelve a ejecutar, salvo que cambie la fecha o pase a recurrente. Para reactivar una fallida o perdida sin cambiarla: `inaki scheduler enable <id>` |
 | [`cli-ayuda-veraz`](#cli-ayuda-veraz) | Los comandos que trabajan sobre la instancia local (`scheduler`, `users`, `knowledge`, `backup`, `config`, `agents`, `gateway`, `service`, `init`) dan error con `--remote` o `INAKI_REMOTE` en vez de ignorarlos. `scheduler` y `knowledge` pasan a español: un script que lea sus mensajes en inglés deja de reconocerlos |
@@ -201,12 +203,50 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
-  `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
+  `logs-sin-contenido-resto`, `knowledge-escritura-del-operador`, `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
 - **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `knowledge-escritura-del-operador`
+
+*2026-12-29.* La tool `knowledge_admin` no declaraba privilegio: cualquier usuario del agente podía
+pedirle que indexara un fichero, y `ingest` aceptaba toda ruta legible por el proceso, sin pasar por
+`workspace.containment`. Lo indexado quedaba a la vista de todos los agentes por `knowledge_search`.
+También podía borrar documentos, incluido el fichero físico.
+
+**Cambio.** `ingest`, `reindex` y `delete` pasaron a exigir al operador; `list`, `stats` y `sources`
+quedaron libres. `ingest` siguió sin contención: el operador puede indexar ficheros de fuera del
+workspace.
+
+**Acción del operador.** Una tarea programada que indexara por medio del agente se reemplaza por
+`inaki knowledge ingest <id> <ruta>` o `inaki knowledge index <id>`.
+
+**Invariante.** La de `privilegio-por-operacion`: se protege la operación que escribe, no la tool
+entera.
+
+### `logs-sin-contenido-resto`
+
+*2026-12-29.* `logs-sin-contenido` había limpiado el tool loop y los providers LLM, pero otros puntos
+seguían escribiendo contenido a INFO o más: los primeros 200 caracteres de cada transcripción de voz
+y de cada mensaje de broadcast, las líneas de broadcast mal formadas, la consulta de una
+`knowledge_search` fallida, el payload inválido de una tarea, las respuestas del modelo que no se
+pudieron parsear, la línea entera de un `@include` sucio, y el texto de los errores de consolidación,
+de reconciliación, de transcripción y de descripción de fotos.
+
+**Cambio.** Ese texto pasó a DEBUG. Arriba quedaron el evento, los tamaños y la clase del error.
+`ConsolidationError` dejó de citar la respuesta del modelo y el recuerdo: `/new`, el borrado de
+sesiones y REST la logueaban con su traceback.
+
+**Límite conocido.** El error HTTP de un provider LLM conservó los primeros 500 caracteres de su
+respuesta y siguió saliendo en los logs: explica cuotas y rechazos. Un provider que repita la
+entrada en su mensaje de error la dejaría ahí.
+
+**Acción del operador.** Ninguna. Los logs ya escritos en `journalctl` no se modificaron.
+
+**Invariante.** La de `logs-sin-contenido`. La cubre `tests/app/test_info_logs_without_content.py`.
 
 ### `secciones-del-turno`
 

@@ -1,5 +1,6 @@
 """Tests unitarios para ConsolidateMemoryUseCase — transaccionalidad crítica."""
 
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -205,6 +206,22 @@ async def test_consolidation_strips_markdown_json(
     )
     await use_case.execute()
     mock_memory.store.assert_called_once()
+
+
+async def test_store_failure_does_not_quote_the_memory(
+    use_case, mock_llm, mock_memory, mock_history, messages_in_history
+):
+    """El error se loguea con su traceback: ni él ni su causa citan el recuerdo."""
+    mock_llm.complete.return_value = LLMResponse.of_text(
+        '[{"content": "MARCA-9137", "relevance": 0.9, "tags": []}]'
+    )
+    mock_memory.store.side_effect = ValueError("input: MARCA-9137")
+
+    with pytest.raises(ConsolidationError) as error:
+        await use_case.execute()
+
+    assert "MARCA-9137" not in "".join(traceback.format_exception(error.value))
+    assert "ValueError" in str(error.value)
 
 
 async def test_consolidation_raises_on_invalid_json(

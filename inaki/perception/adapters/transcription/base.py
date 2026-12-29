@@ -83,7 +83,7 @@ class BaseTranscriptionProvider(ITranscriptionProvider):
 
     @staticmethod
     def _format_response_log(provider: str, text: str) -> str:
-        """Log INFO unificado por cada respuesta de transcripción."""
+        """Log DEBUG de cada transcripción: lleva lo que dijo la persona, NUNCA a INFO."""
         preview = text[:200]
         return f"{provider} transcription: len={len(text)} preview={preview!r}"
 
@@ -148,5 +148,6 @@ class BaseTranscriptionProvider(ITranscriptionProvider):
         if not text or not text.strip():
             raise TranscriptionError(f"{self._PROVIDER_LABEL} devolvió una transcripción vacía")
 
-        logger.info("%s", self._format_response_log(self._PROVIDER_LABEL, text))
+        logger.info("%s transcription: len=%d", self._PROVIDER_LABEL, len(text))
+        logger.debug("%s", self._format_response_log(self._PROVIDER_LABEL, text))
         return text

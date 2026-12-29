@@ -415,15 +415,23 @@ class ConsolidateMemoryUseCase:
                 await self._memory.store(entry)
                 stored += 1
             except Exception as exc:
+                # `from None`: una ValidationError o el embedder citan el recuerdo.
+                logger.debug("Recuerdo que no se pudo persistir: %r", fact, exc_info=exc)
                 raise ConsolidationError(
-                    f"Error persistiendo recuerdo '{fact.get('content', '')}' "
-                    f"(channel={channel!r}, chat_id={chat_id!r}): {exc}"
-                ) from exc
+                    f"Error persistiendo un recuerdo "
+                    f"(channel={channel!r}, chat_id={chat_id!r}): {type(exc).__name__}"
+                ) from None
 
         # Regenerar el digest del scope (best-effort, no aborta).
         await self._digest.write(channel, chat_id)
 
         return stored
+
+    @staticmethod
+    def _invalid_json(raw: str) -> ConsolidationError:
+        """El error no cita la respuesta: quien lo captura lo loguea con su traceback."""
+        logger.debug("Extractor — respuesta sin JSON válido: %s", raw[:300])
+        return ConsolidationError(f"El LLM no devolvió JSON válido ({len(raw)} caracteres)")
 
     def _parse_facts(self, raw: str) -> list[dict]:
         """Extrae y valida el JSON de recuerdos del LLM."""
@@ -442,13 +450,11 @@ class ConsolidateMemoryUseCase:
             # Extraemos el primer array balanceado y parseamos SOLO eso.
             candidate = extract_json_array(raw)
             if candidate is None:
-                raise ConsolidationError(f"El LLM no devolvió JSON válido. Respuesta: {raw[:300]}")
+                raise self._invalid_json(raw)
             try:
                 data = json.loads(candidate)
             except json.JSONDecodeError as exc2:
-                raise ConsolidationError(
-                    f"El LLM no devolvió JSON válido. Respuesta: {raw[:300]}"
-                ) from exc2
+                raise self._invalid_json(raw) from exc2
 
         if not isinstance(data, list):
             raise ConsolidationError(f"Se esperaba una lista JSON, recibido: {type(data).__name__}")

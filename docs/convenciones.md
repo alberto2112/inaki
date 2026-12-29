@@ -52,7 +52,7 @@ Ver también `docs/semantic-routing.md`.
 
 Ver también `docs/knowledge.md`.
 
-- **Knowledge — read-only vs indexable** — `IKnowledgeSource` (search) es read-only por Liskov. Las fuentes gestionables (solo `DocumentKnowledgeSource`) implementan `IIndexableKnowledgeSource` (index/ingest_file/list_files/delete_file/get_stats). La gestión (ingest/reindex/list/stats/delete) vive en `ManageKnowledgeUseCase` (recibe la **lista viva** de fuentes del orchestrator → ve las de extensiones), expuesta al LLM por la tool `knowledge_admin` y al operador por `inaki knowledge ...`. Ingest = modelo inbox: copia el archivo a la carpeta de la fuente e indexa **ignorando el glob**. Telegram NO tiene código de knowledge (ver "regla del canal THIN"). NUNCA agregar `index()` a `IKnowledgeSource`: rompería las fuentes read-only (memoria, sqlite).
+- **Knowledge — read-only vs indexable** — `IKnowledgeSource` (search) es read-only por Liskov. Las fuentes gestionables (solo `DocumentKnowledgeSource`) implementan `IIndexableKnowledgeSource` (index/ingest_file/list_files/delete_file/get_stats). La gestión (ingest/reindex/list/stats/delete) vive en `ManageKnowledgeUseCase` (recibe la **lista viva** de fuentes del orchestrator → ve las de extensiones), expuesta al LLM por la tool `knowledge_admin` (`list`/`stats`/`sources` libres; `ingest`/`reindex`/`delete` solo del operador) y por el CLI `inaki knowledge ...`. Ingest = modelo inbox: copia el archivo a la carpeta de la fuente e indexa **ignorando el glob**. Telegram NO tiene código de knowledge (ver "regla del canal THIN"). NUNCA agregar `index()` a `IKnowledgeSource`: rompería las fuentes read-only (memoria, sqlite).
 
 ## Scheduler
 

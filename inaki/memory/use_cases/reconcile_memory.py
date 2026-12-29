@@ -236,10 +236,11 @@ class ReconcileMemoryUseCase:
                 decisions = await self._reconcile_cluster(seed, cluster)
             except Exception as exc:  # noqa: BLE001 — best-effort por cluster
                 logger.warning(
-                    "ReconcileMemoryUseCase: error en cluster seed=%r: %s — se saltea",
+                    "ReconcileMemoryUseCase: error en cluster seed=%r (%s) — se saltea",
                     seed.id,
-                    exc,
+                    type(exc).__name__,
                 )
+                logger.debug("Reconciliador seed=%r — error del cluster: %s", seed.id, exc)
                 # Marcar seed reconciliado para evitar re-proceso indefinido
                 await self._memory.mark_reconciled([seed.id])
                 processed.add(seed.id)
@@ -347,10 +348,11 @@ class ReconcileMemoryUseCase:
 
         if data is None:
             logger.warning(
-                "ReconcileMemoryUseCase: seed=%r — el LLM no devolvió JSON válido: %s",
+                "ReconcileMemoryUseCase: seed=%r — el LLM no devolvió JSON válido (%d caracteres)",
                 seed_id,
-                raw[:300],
+                len(raw),
             )
+            logger.debug("Reconciliador seed=%r — respuesta sin JSON: %s", seed_id, raw[:300])
             return []
 
         if not isinstance(data, list):
@@ -369,10 +371,9 @@ class ReconcileMemoryUseCase:
                 continue
             if item.get("action") not in valid_actions:
                 logger.warning(
-                    "ReconcileMemoryUseCase: seed=%r — acción desconocida ignorada: %r",
-                    seed_id,
-                    item.get("action"),
+                    "ReconcileMemoryUseCase: seed=%r — acción desconocida ignorada", seed_id
                 )
+                logger.debug("Reconciliador — acción desconocida: %r", item.get("action"))
                 continue
             validated.append(item)
 
@@ -452,9 +453,10 @@ class ReconcileMemoryUseCase:
 
             except Exception as exc:  # noqa: BLE001 — best-effort por acción
                 logger.warning(
-                    "ReconcileMemoryUseCase: error aplicando acción %r: %s — se continúa",
+                    "ReconcileMemoryUseCase: error aplicando acción %r (%s) — se continúa",
                     kind,
-                    exc,
+                    type(exc).__name__,
                 )
+                logger.debug("Reconciliador — error aplicando acción %r: %s", kind, exc)
 
         return merges, supersedes, downweights, deleted_ids

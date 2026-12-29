@@ -78,7 +78,10 @@ class ConsolidateAllAgentsUseCase:
                 logger.info("Agente '%s' consolidado: %s", agent_id, msg)
             except ConsolidationError as exc:
                 result.failed[agent_id] = str(exc)
-                logger.error("Agente '%s' falló en consolidación: %s", agent_id, exc)
+                # El texto puede citar recuerdos o la respuesta del modelo.
+                cause = type(exc.__cause__ or exc).__name__
+                logger.error("Agente '%s' falló en consolidación (%s)", agent_id, cause)
+                logger.debug("Agente '%s' — detalle del fallo: %s", agent_id, exc)
             except Exception as exc:  # noqa: BLE001 — no reventar al scheduler por un agente
                 result.failed[agent_id] = f"error inesperado: {exc}"
                 logger.exception("Agente '%s' falló con excepción no manejada", agent_id)

@@ -103,7 +103,11 @@ def parse_delegation_result(text: str) -> DelegationResult:
     try:
         return DelegationResult.model_validate(data)
     except ValidationError as exc:
-        logger.warning("El bloque JSON no cumple el esquema DelegationResult: %s", exc)
+        # El texto de la ValidationError cita los valores recibidos: es salida del modelo.
+        logger.warning(
+            "El bloque JSON no cumple el esquema DelegationResult (%d errores)", exc.error_count()
+        )
+        logger.debug("Detalle del esquema DelegationResult: %s", exc)
         return DelegationResult(
             status="failed",
             summary="El bloque ```json``` no cumple el esquema requerido.",

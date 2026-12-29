@@ -106,9 +106,11 @@ def expand_includes(text: str, base_dir: str) -> str:
             except OSError as exc:
                 logger.warning("@include no resuelto (%s), se suprime la línea: %s", exc, raw_path)
             continue
-        if _INCLUDE_TOKEN_RE.search(line):
+        dirty = _INCLUDE_TOKEN_RE.search(line)
+        if dirty:
+            # Solo el token: la línea puede ser de la memoria caliente de una persona.
             logger.warning(
-                "@include sucio (no aislado en su línea), token eliminado: %s", line.strip()
+                "@include sucio (no aislado en su línea), token eliminado: %s", dirty.group(0)
             )
             out.append(_INCLUDE_TOKEN_RE.sub("", line))
             continue

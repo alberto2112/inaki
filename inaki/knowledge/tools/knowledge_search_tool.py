@@ -90,7 +90,9 @@ class KnowledgeSearchTool(ITool):
                 min_score=_DEFAULT_MIN_SCORE,
             )
         except Exception as exc:
-            logger.exception("KnowledgeSearchTool: error buscando '%s'", query)
+            logger.error("KnowledgeSearchTool: error buscando (%s)", type(exc).__name__)
+            # El provider de embeddings puede citar la consulta en su error.
+            logger.debug("KnowledgeSearchTool: consulta que falló: %r", query, exc_info=exc)
             return ToolResult(
                 tool_name=self.name,
                 output=f"Error searching knowledge sources: {exc}",

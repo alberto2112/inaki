@@ -145,21 +145,26 @@ tool with `operation=ingest`, which copies the file into a `document` source fol
 and indexes it on the spot — regardless of that source's `glob` (a `.txt` is
 accepted even if the glob is `**/*.md`).
 
-> Requirement: at least one `type: document` source must be configured. If there
-> is exactly one, the agent uses it implicitly; with several, name the source.
+> Requirements: the operator has to ask for it, in a private chat, and at least one
+> `type: document` source must be configured. If there is exactly one, the agent uses it
+> implicitly; with several, name the source.
 
 ### Managing Knowledge from Chat (the `knowledge_admin` tool)
 
 The LLM can manage the index conversationally. One tool, several operations:
 
-| Operation | What it does | Natural request |
-|-----------|--------------|-----------------|
-| `ingest`  | Add+index a file | "save this document" |
-| `list`    | Show indexed files | "what documents do you have?" |
-| `stats`   | Index statistics | "how big is the knowledge base?" |
-| `delete`  | Remove a file from the index | "delete that document" |
-| `reindex` | Re-scan a source | "re-index the docs" |
-| `sources` | List manageable sources | "which knowledge sources can you manage?" |
+| Operation | What it does | Natural request | Who |
+|-----------|--------------|-----------------|-----|
+| `ingest`  | Add+index a file | "save this document" | operator |
+| `list`    | Show indexed files | "what documents do you have?" | anyone |
+| `stats`   | Index statistics | "how big is the knowledge base?" | anyone |
+| `delete`  | Remove a file from the index | "delete that document" | operator |
+| `reindex` | Re-scan a source | "re-index the docs" | operator |
+| `sources` | List manageable sources | "which knowledge sources can you manage?" | anyone |
+
+`ingest` can read any path the process can reach and the index is shared by every agent, so
+the operations that write are reserved for the operator. Groups, delegated sub-agents and
+scheduled tasks never have that privilege.
 
 Only `document` sources are manageable (they implement `IIndexableKnowledgeSource`).
 Memory and external SQLite sources are read-only and are never touched by these

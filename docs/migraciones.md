@@ -92,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`edicion-no-repite-tarea`](#edicion-no-repite-tarea) | Editar una tarea única ya ejecutada no la vuelve a ejecutar, salvo que cambie la fecha o pase a recurrente. Para reactivar una fallida o perdida sin cambiarla: `inaki scheduler enable <id>` |
 | [`cli-ayuda-veraz`](#cli-ayuda-veraz) | Los comandos que trabajan sobre la instancia local (`scheduler`, `users`, `knowledge`, `backup`, `config`, `agents`, `gateway`, `service`, `init`) dan error con `--remote` o `INAKI_REMOTE` en vez de ignorarlos. `scheduler` y `knowledge` pasan a español: un script que lea sus mensajes en inglés deja de reconocerlos |
 | [`sessions-create`](#sessions-create) | Comando nuevo `inaki sessions create`: crea una sesión del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`instrucciones-por-conversacion`](#instrucciones-por-conversacion) | Cualquier conversación, también un chat o grupo de Telegram, puede tener instrucciones propias; se editan con `inaki sessions instructions` (ver [`contexto-por-entidad.md`](contexto-por-entidad.md#instrucciones-de-una-conversación)) |
@@ -191,7 +192,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   *(superseded)*, `per-user-context-files` *(superseded)*
 - **Memoria**: `busqueda-de-memoria-por-scope`, `identidad-de-usuario`, `digest-por-agente`, `memory-management-tools`, `memory-scoped-by-channel-chat`,
   `agent-state-scoped-by-channel-chat`, `memory-tool-unificada`
-- **Scheduler**: `reconcile-task-por-agente`, `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
+- **Scheduler**: `edicion-no-repite-tarea`, `reconcile-task-por-agente`, `ficheros-desde-tareas`, `scope-de-historial-por-canal`, `modulos-scheduler-y-agents`, `scheduler-trigger-type-mutable`, `channel-send-history-persist`
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `diagnostico-cli`, `sessions-cli`, `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `config-web-rediseno`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
@@ -205,6 +206,17 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `edicion-no-repite-tarea`
+
+*2026-12-29.* Editar una tarea única ya completada la volvía a ejecutar: un recordatorio se mandaba
+dos veces por corregirle el texto. `ScheduleTaskUseCase.update_task` re-armaba la tarea según los
+campos que llegaban, no según los que cambiaban, e `inaki scheduler edit` los mandaba todos. La
+fecha, ya pasada, la disparaba en el acto.
+
+**Cambio.** `update_task` dejó de re-armar una única completada sin una fecha distinta (comparada
+como instante, no como texto) o el paso a recurrente. `scheduler edit` pasó a mandar solo lo que
+cambió, con lo que renombrar una tarea fallida o perdida tampoco la re-armó. Sin cambios de schema.
 
 ### `cli-ayuda-veraz`
 

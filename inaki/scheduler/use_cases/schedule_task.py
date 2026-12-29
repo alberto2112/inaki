@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
 
 from inaki.scheduler.domain.task import USER_TASK_ID_START, ScheduledTask, TaskKind, TaskStatus
@@ -27,6 +28,30 @@ logger = logging.getLogger(__name__)
 _INVALIDATING_FIELDS = frozenset(
     {"schedule", "trigger_payload", "task_kind", "trigger_type", "executions_remaining"}
 )
+
+
+def _same_moment(a: str, b: str) -> bool:
+    """True si dos schedules de oneshot son la misma fecha, aunque cambie la zona o el formato."""
+    if a == b:
+        return True
+    try:
+        return datetime.fromisoformat(a) == datetime.fromisoformat(b)
+    except ValueError:
+        return False
+
+
+def _stays_completed(task: ScheduledTask, changes: dict[str, Any]) -> bool:
+    """True si ``changes`` no reprograma una oneshot que ya se ejecutó.
+
+    Su fecha está en el pasado: volverla a ``pending`` la dispararía otra vez en
+    el acto. Solo una fecha nueva, o pasarla a recurrente, pide otra ejecución.
+    """
+    return (
+        task.task_kind == TaskKind.ONESHOT
+        and task.status == TaskStatus.COMPLETED
+        and changes.get("task_kind", task.task_kind) == TaskKind.ONESHOT
+        and _same_moment(changes.get("schedule", task.schedule), task.schedule)
+    )
 
 
 class ScheduleTaskUseCase(ISchedulerUseCase):
@@ -67,7 +92,7 @@ class ScheduleTaskUseCase(ISchedulerUseCase):
         también la reseteamos a PENDING y limpiamos retry_count/next_run para que
         el scheduler la vuelva a tomar. Una task COMPLETED (oneshot ya ejecutada)
         NO se auto-reinicia: sería re-ejecución implícita y el usuario debería
-        editarla explícitamente via update_task si quiere re-armarla.
+        darle una fecha nueva via update_task si quiere re-armarla.
         """
         task = await self.get_task(task_id)
         if task.status in {TaskStatus.FAILED, TaskStatus.MISSED}:
@@ -115,7 +140,8 @@ class ScheduleTaskUseCase(ISchedulerUseCase):
         #   - next_run → None (el repo lo recomputa vía _resolve_next_run con
         #                      el schedule nuevo)
         # setdefault preserva overrides explícitos del caller.
-        if _INVALIDATING_FIELDS.intersection(kwargs):
+        # Excepción: una oneshot completada no se re-arma sin una fecha nueva.
+        if _INVALIDATING_FIELDS.intersection(kwargs) and not _stays_completed(task, kwargs):
             if task.enabled:
                 kwargs.setdefault("status", TaskStatus.PENDING)
             kwargs.setdefault("retry_count", 0)

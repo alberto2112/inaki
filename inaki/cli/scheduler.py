@@ -32,7 +32,7 @@ from rich.console import Console
 from rich.table import Table
 
 from inaki.cli._common import reject_remote
-from inaki.scheduler.domain.task import ScheduledTask
+from inaki.scheduler.domain.task import ScheduledTask, TaskKind, TaskStatus
 from inaki.shared.errors import BuiltinTaskProtectedError, TaskNotFoundError
 
 if TYPE_CHECKING:
@@ -187,8 +187,8 @@ def _edit_yaml_loop(
 ) -> Optional[dict[str, Any]]:
     """
     Write initial_yaml to a tempfile, open $EDITOR in a loop (max 3 attempts),
-    parse + validate, and return a dict of edited fields (only keys that were
-    present in the YAML).
+    parse + validate, and return a dict with only the fields whose value changed:
+    sending an untouched one would make ``update_task`` re-arm the task.
 
     Returns None if the file was unchanged.
     Raises typer.Exit on abort, empty file, or exhausted attempts.
@@ -262,18 +262,14 @@ def _edit_yaml_loop(
                 typer.echo("Error: 3 intentos fallidos, no se aplicó nada.", err=True)
                 raise typer.Exit(code=2)
 
-            # Build dict of only the keys that were explicitly present in parsed YAML
-            edited_fields: dict[str, Any] = {
-                k: getattr(validated, k) for k in _EDITABLE_FIELDS if k in parsed
-            }
-
-            # Check for actual differences
             original = existing_task.model_dump(mode="json", include=_EDITABLE_FIELDS)
-            new_values = validated.model_dump(mode="json", include=set(edited_fields.keys()))
-            if not any(original.get(k) != new_values.get(k) for k in edited_fields):
-                return None
-
-            return edited_fields
+            new_values = validated.model_dump(mode="json", include=_EDITABLE_FIELDS)
+            edited_fields: dict[str, Any] = {
+                k: getattr(validated, k)
+                for k in _EDITABLE_FIELDS
+                if k in parsed and original[k] != new_values[k]
+            }
+            return edited_fields or None
 
         # Should not be reachable (loop exhausts via Exit), but be explicit
         typer.echo("Error: 3 intentos fallidos, no se aplicó nada.", err=True)
@@ -399,7 +395,7 @@ def edit_cmd(
         raise typer.Exit(code=0)
 
     try:
-        _run_async(uc.update_task(task_id, **edited_fields))
+        updated = _run_async(uc.update_task(task_id, **edited_fields))
     except BuiltinTaskProtectedError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -412,6 +408,8 @@ def edit_cmd(
 
     _notify_after_mutation(global_config)
     typer.echo(f"Tarea {task_id} actualizada.")
+    if updated.task_kind == TaskKind.ONESHOT and updated.status == TaskStatus.COMPLETED:
+        typer.echo("Ya se ejecutó y no se repetirá. Para volver a programarla, cambiá la fecha.")
 
 
 @scheduler_app.command("enable")

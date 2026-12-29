@@ -174,3 +174,82 @@ def test_run_cmd_requires_live_daemon(tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     mock_client.scheduler_run.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# comando `edit` — contra una base SQLite real, con un editor que reemplaza texto
+# ---------------------------------------------------------------------------
+
+
+def _edit(tmp_path: Path, status: str, old: str, new: str):
+    """Guarda una oneshot vencida en ``status``, la edita y devuelve (resultado, tarea)."""
+    import asyncio
+
+    from typer.testing import CliRunner
+
+    from inaki.cli.scheduler import scheduler_app
+    from inaki.scheduler.adapters.sqlite_repo import SQLiteSchedulerRepo
+    from inaki.scheduler.domain.task import (
+        ChannelSendPayload,
+        ScheduledTask,
+        TaskKind,
+        TaskStatus,
+        TriggerType,
+    )
+    from inaki.scheduler.use_cases.schedule_task import ScheduleTaskUseCase
+
+    repo = SQLiteSchedulerRepo(str(tmp_path / "scheduler.db"))
+    uc = ScheduleTaskUseCase(repo=repo, on_mutation=lambda: None)
+    task = asyncio.run(
+        repo.save_task(
+            ScheduledTask(
+                name="recordatorio",
+                task_kind=TaskKind.ONESHOT,
+                trigger_type=TriggerType.CHANNEL_SEND,
+                trigger_payload=ChannelSendPayload(target="telegram:1234567", text="hola"),
+                schedule="2025-01-01T03:00:00+00:00",
+                status=TaskStatus(status),
+            )
+        )
+    )
+
+    def editor(argv: list[str]) -> int:
+        path = Path(argv[1])
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        return 0
+
+    with (
+        patch("inaki.cli.scheduler._bootstrap_uc", return_value=(uc, MagicMock())),
+        patch("inaki.cli.scheduler._notify_after_mutation"),
+        patch("inaki.cli.scheduler.subprocess.call", side_effect=editor),
+    ):
+        result = CliRunner().invoke(scheduler_app, ["edit", str(task.id)])
+    return result, asyncio.run(uc.get_task(task.id))
+
+
+def test_edit_text_of_completed_oneshot_does_not_run_it_again(tmp_path: Path) -> None:
+    result, task = _edit(tmp_path, "completed", "text: hola", "text: chau")
+
+    assert result.exit_code == 0, result.output
+    assert task.trigger_payload.text == "chau"
+    assert task.status.value == "completed"
+    assert "no se repetirá" in result.output
+
+
+def test_edit_date_of_completed_oneshot_schedules_it_again(tmp_path: Path) -> None:
+    result, task = _edit(tmp_path, "completed", "2025-01-01T03", "2099-01-01T03")
+
+    assert result.exit_code == 0, result.output
+    assert task.status.value == "pending"
+    assert task.next_run is not None and task.next_run.year == 2099
+    assert "no se repetirá" not in result.output
+
+
+def test_rename_of_missed_oneshot_does_not_run_it(tmp_path: Path) -> None:
+    result, task = _edit(tmp_path, "missed", "name: recordatorio", "name: otro")
+
+    assert result.exit_code == 0, result.output
+    assert task.name == "otro"
+    assert task.status.value == "missed"

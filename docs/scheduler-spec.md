@@ -418,8 +418,12 @@ inaki scheduler edit <ID>
 - Opens the editor with **editable fields** in YAML
 - Validates the Pydantic schema on save; up to 3 attempts
 - Prints `"Tarea <ID> actualizada."` on confirmation, or `"Sin cambios."` if nothing changed
-- Saving any change re-arms the task: `status` → `PENDING` (if enabled), `retry_count` → 0 and
-  `next_run` is recomputed. This includes a `COMPLETED` one-shot, whose past date makes it fire again
+- Only the fields whose value changed are saved. Changing `schedule`, `trigger_payload`, `task_kind`,
+  `trigger_type` or `executions_remaining` re-arms the task: `status` → `PENDING` (if enabled),
+  `retry_count` → 0 and `next_run` is recomputed. Changing any other field leaves the state alone
+- A `COMPLETED` one-shot is re-armed only by a new date or by turning it into a recurring task, so
+  editing its text does not run it again. The command says so. The same rule applies to the
+  `update` operation of the `scheduler` tool
 - Builtin tasks are rejected when saving
 
 **Editable fields**:

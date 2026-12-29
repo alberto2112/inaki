@@ -104,7 +104,7 @@ The prompt is built by concatenating sections. Only sections with content are in
 <extra_sections>                            ← see below
 ```
 
-`extra_sections`, in order: the sections the channel or the assembler set (broadcast context, the `__SKIP__` rule of autonomous groups, agent discovery), the pending background delegations, `## In-flight user clarifications`, `## Incoming attachments` and, last, `## Instructions for this conversation`.
+`extra_sections`, in order: the agent's fixed sections, set once by the assembler (agent discovery for delegation), the ones the channel passes for this turn with `execute(extra_sections=...)` (broadcast context, the `__SKIP__` rule of autonomous groups), the pending background delegations, `## In-flight user clarifications`, `## Incoming attachments` and, last, `## Instructions for this conversation`.
 
 ### Example of a generated final prompt
 

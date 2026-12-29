@@ -29,7 +29,6 @@ def mock_container() -> MagicMock:
     container = MagicMock()
     container.history.record_user_message = AsyncMock()
     container.run_agent.execute = AsyncMock(return_value="respuesta del llm")
-    container.run_agent.set_extra_system_sections = MagicMock()
     return container
 
 

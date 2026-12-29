@@ -16,6 +16,11 @@ Breaking changes and the steps they need are explained in
   from the agent's `scheduler` tool. Only a new date, or making it recurring, schedules it again.
 - `inaki scheduler edit` saves only what changed: renaming a failed or missed task no longer
   re-arms it.
+- An agent with Telegram no longer loses the description of its sub-agents (what each one does and
+  its tools). The first Telegram turn removed it from the prompt on every channel until the next
+  restart or reload, and the model only saw their ids.
+- The broadcast context of a Telegram group can no longer end up in the prompt of another turn that
+  the same agent runs at the same time.
 
 ## [3.2.1] - 2026-12-29
 

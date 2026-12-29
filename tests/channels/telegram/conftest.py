@@ -60,7 +60,6 @@ def make_bot(fake_identity_gate) -> Callable[..., tuple[TelegramBot, MagicMock]]
         ports = MagicMock()
         ports.identity_gate = fake_identity_gate
         ports.run_agent.execute = AsyncMock(return_value="ok")
-        ports.run_agent.set_extra_system_sections = MagicMock()
         ports.run_agent.get_agent_info.return_value.id = "inaki"
         ports.history.record_user_message = AsyncMock(return_value=None)
         ports.scope_registry.try_mark_busy = AsyncMock(return_value=True)

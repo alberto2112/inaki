@@ -66,7 +66,6 @@ def _container(response: str) -> MagicMock:
     c = MagicMock()
     c.history.record_user_message = AsyncMock()
     c.run_agent.execute = AsyncMock(return_value=response)
-    c.run_agent.set_extra_system_sections = MagicMock()
     return c
 
 

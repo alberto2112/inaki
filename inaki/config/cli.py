@@ -149,7 +149,6 @@ def _as_text(value: Any) -> str:
 
 @config_app.command("get")
 def get(
-    ctx: typer.Context,
     path: str = typer.Argument(..., metavar="RUTA", help="Ruta punteada. Ej: llm.model."),
     agent: Optional[str] = typer.Option(
         None, "--agent", "-a", help="Agente cuya config efectiva se lee."
@@ -163,11 +162,6 @@ def get(
     """
     from inaki.config.use_cases.runtime_config import suggest_paths
 
-    if ctx.obj and ctx.obj.get("remote_url"):
-        typer.echo(
-            "Error: `inaki config get` lee la instancia local: no admite --remote.", err=True
-        )
-        raise typer.Exit(1)
     view = _validated_view(agent)
     fields = [c for c in view.fields if c.path == path or c.path.startswith(f"{path}.")]
     if not fields:

@@ -38,7 +38,7 @@ class MemoryLLMConfig(_ConfigBaseModel):
     NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y
     se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` —
     cada job tiene su propio sub-agente especializado (extractor vs reconciler),
-    con prompts distintos. El sub-agente, vía el merge de 4 capas, sobreescribe
+    con prompts distintos. El sub-agente, vía el merge de 2 capas, sobreescribe
     esta config LLM base de forma individual en su propio fichero.
     """
 

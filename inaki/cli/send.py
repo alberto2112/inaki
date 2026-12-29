@@ -16,7 +16,7 @@ def send(
     destination: str = typer.Argument(
         ...,
         metavar="CHANNEL:CHAT_ID",
-        help="Destino en formato 'canal:chat_id' (ej. telegram:4879536 o telegram:-1001234567890).",
+        help="Destino en formato 'canal:chat_id' (ej. telegram:1234567 o telegram:-1001234567890).",
     ),
     text: Optional[str] = typer.Option(
         None,
@@ -66,7 +66,7 @@ def send(
     if ":" not in destination:
         print(
             f"Error: destino malformado '{destination}'. "
-            "Formato esperado: CANAL:CHAT_ID (ej. telegram:4879536).",
+            "Formato esperado: CANAL:CHAT_ID (ej. telegram:1234567).",
             file=sys.stderr,
         )
         raise typer.Exit(code=2)
@@ -75,7 +75,7 @@ def send(
     if not channel or not chat_id:
         print(
             f"Error: destino malformado '{destination}'. "
-            "Tanto el canal como el chat_id deben ser no vacíos (ej. telegram:4879536).",
+            "Tanto el canal como el chat_id deben ser no vacíos (ej. telegram:1234567).",
             file=sys.stderr,
         )
         raise typer.Exit(code=2)

@@ -7,7 +7,7 @@ Para relocalizar campos sueltos, ver [`config-reference.md`](config-reference.md
 
 Por defecto todo cuelga de **`~/.inaki/`**. Un solo knob relocaliza la instancia
 *entera* — config, agentes (con su memoria caliente), datos (DBs), `secret.key`,
-`tool_config.yaml` y el índice de knowledge:
+`tool_config.yaml`, extensiones, modelos, copias de seguridad y el índice de knowledge:
 
 ```bash
 inaki --home /srv/inaki-deptB daemon      # flag
@@ -20,13 +20,18 @@ Orden de resolución (`inaki/config/home.py`): flag `--home` → env `INAKI_HOME
 `/foo/secret.key`, `/foo/config/tool_config.yaml`.
 
 **Este es el límite de aislamiento de los recursos harness-global.** `knowledge`,
-`scheduler` y `faces`/`photos` son singletons por proceso (ver "Tiers de recursos"
+`scheduler`, `identity` y `faces`/`photos` son singletons por proceso (ver "Tiers de recursos"
 en [`arquitectura.md`](arquitectura.md)) — para aislar uno, corré un **segundo
 proceso del arnés con su propio `--home`**.
 
 **Los puertos NO se derivan del home.** Una segunda instancia tiene que fijar su
-propio `admin.port` y `broadcast.server.port` (si lo usa) en su YAML para no
+propio `admin.port`, `listeners.gateway.port` (si algún agente enciende el gateway)
+y `channels.telegram.broadcast.server.port` (si usa broadcast) en su YAML para no
 colisionar con la primera.
+
+**El workspace de las file tools tampoco cuelga del home**: su default es
+`~/inaki-workspace`, así que dos instancias del mismo usuario lo comparten salvo que
+cada una fije su `workspace.path` (ver [`workspace-containment.md`](workspace-containment.md)).
 
 Compatibilidad: el default `~/.inaki` no cambió, así que las instalaciones de una
 sola instancia no necesitan migración. El viejo flag `--config DIR` fue
@@ -73,6 +78,9 @@ Layout por defecto:
 ├── data/              # app.data_dir: inaki.db, history.db, scheduler.db, identity.db, gateway.db,
 │                      #   background_tasks.db, faces.db, telegram_files.db (+ embedding_cache.db)
 ├── models/            # Modelos ONNX (p. ej. e5-small/)
+├── knowledge/         # Índices de las fuentes de conocimiento (knowledge.db_dirname)
+├── backups/           # Copias de seguridad (aparece con la primera exportación)
+├── secret.key         # Clave de cifrado de tool_config.yaml (aparece al guardar el primer secreto)
 └── ext/               # Extensiones de usuario
 ```
 

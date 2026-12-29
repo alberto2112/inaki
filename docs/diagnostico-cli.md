@@ -1,8 +1,9 @@
 # Diagnóstico desde la terminal
 
 Comandos para mirar una instancia sin recordar `systemctl`, `journalctl` ni `sqlite3`.
-Trabajan sobre la máquina donde corren: ninguno admite `--remote`. Los errores van en una
-línea por stderr con exit 1; una config que el arranque rechazaría sale con exit 78.
+Trabajan sobre la máquina donde corren: ninguno admite `--remote`. Los errores van por
+stderr con exit 1; una config que el arranque rechazaría sale con exit 78 (salvo en
+`inaki status`, que la reporta y sigue).
 
 ## `inaki status`
 
@@ -14,7 +15,7 @@ inaki status --json
 ```
 Servicio  active (running)  desde Mon 2026-12-28 08:00:00 CET  usa 300 MB
 Daemon    responde  admin en 127.0.0.1:6497
-Red       raspi  192.168.1.40
+Red       raspi  192.0.2.40
 Disco     41.2 GB libres de 58.0 GB (28% en uso)
 Memoria   2.1 GB libres de 3.8 GB (44% en uso)
 Home      /home/pi/.inaki
@@ -60,7 +61,7 @@ code de journalctl. Necesita systemd.
 inaki history search "avión" --role user --limit 50
 inaki history last --chat-id 7331
 inaki history export 7331 --agent general > chat.md
-inaki history export -1001582404077 --format json --desde 2026-12-01 --hasta 2026-12-15
+inaki history export -1001234567890 --format json --desde 2026-12-01 --hasta 2026-12-15
 ```
 
 Lee la base de cada agente (`chat_history.db_filename`) en **solo lectura**, con o sin el
@@ -90,8 +91,8 @@ sin el daemon corriendo.
 
 - `--user` filtra por la persona registrada (`inaki users list`), no por un chat con ese id.
 - `search` busca por **significado**, igual que la tool `memory`: carga el modelo de embeddings,
-  así que tarda más que `list`, y siempre devuelve lo más parecido aunque se parezca poco (mirá
-  `similitud`). Con un proveedor de embeddings externo, el texto buscado se le envía.
+  así que tarda más que `list`, y siempre devuelve lo más parecido aunque se parezca poco (conviene
+  mirar `similitud`). Con un proveedor de embeddings externo, el texto buscado se le envía.
 - `delete` pide confirmación salvo `--yes`. Es un borrado lógico: la fila queda marcada en la
   base y `show` la muestra como `borrado`. Además regenera el resumen (digest) que el agente
   lee en cada turno; si eso falla sale con exit 1, y repetir el comando lo reintenta.

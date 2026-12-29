@@ -41,7 +41,7 @@ def inspect(
 def reload(
     ctx: typer.Context,
 ) -> None:
-    """Reinicia el daemon: cierra todos los channels, recarga config y vuelve a levantar."""
+    """Reinicia el daemon: cierra todos los canales, recarga config y vuelve a levantar."""
     remote_url: Optional[str] = ctx.obj.get("remote_url") if ctx.obj else None
     remote_key: Optional[str] = ctx.obj.get("remote_key") if ctx.obj else None
     config_dir, _ = _common.resolve_dirs()
@@ -94,10 +94,11 @@ def consolidate(
         None,
         "--agent",
         metavar="AGENT_ID",
-        help="Consolida solo el agente indicado (ignora memory.enabled). Sin flag → itera todos.",
+        help="Consolida solo ese agente; falla si tiene memories.consolidation.enabled en false. "
+        "Default: todos los que la tienen encendida.",
     ),
 ) -> None:
-    """Consolida la memoria y sale."""
+    """Consolida la memoria ahora, vía el daemon."""
     remote_url: Optional[str] = ctx.obj.get("remote_url") if ctx.obj else None
     remote_key: Optional[str] = ctx.obj.get("remote_key") if ctx.obj else None
     config_dir, _ = _common.resolve_dirs()

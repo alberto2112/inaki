@@ -29,12 +29,12 @@ def test_a_linked_user_lives_under_people(tmp_path: Path) -> None:
 
 
 def test_any_other_identity_lives_under_groups_by_channel(tmp_path: Path) -> None:
-    scope = IdentityScope("telegram", "-1001582404077")
+    scope = IdentityScope("telegram", "-1001234567890")
 
-    assert entity_dir(tmp_path, scope) == tmp_path / "groups" / "telegram" / "-1001582404077"
+    assert entity_dir(tmp_path, scope) == tmp_path / "groups" / "telegram" / "-1001234567890"
     assert (
         hot_file_path(tmp_path, scope)
-        == tmp_path / "groups" / "telegram" / "-1001582404077" / "hot.md"
+        == tmp_path / "groups" / "telegram" / "-1001234567890" / "hot.md"
     )
 
 

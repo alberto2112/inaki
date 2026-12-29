@@ -42,7 +42,7 @@ existe este documento— y la contradicción no queda flotando.
 | [`transcription-enabled`](#transcription-enabled) | **Puede apagar la transcripción**: si un agente transcribía sin `voice_enabled` escrito en su YAML, agregar `transcription: {enabled: true}` (el default pasó a `false`). Los valores escritos se migran solos |
 | [`agente-como-carpeta`](#agente-como-carpeta) | **Impide el arranque hasta convertir los agentes**: cada `agents/<id>.yaml` pasa a la carpeta `agents/main/<id>/` (`system_prompt` → cuerpo de `SOUL.md`, `name`/`description` → frontmatter, el resto → `config.yaml`) y cada `agents/sub-agents/<id>.yaml` a `agents/sub/<id>/`. Antes, arrancar una vez con la versión anterior |
 | [`canal-android`](#canal-android) | Para usar la app: **reinstalar el paquete** en cada máquina (dependencia nueva `python-multipart`), declarar `channels.android` en algún agente y apuntar cloudflared a `127.0.0.1:6510`. Sin esa declaración no cambia nada |
-| [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operador` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
+| [`identidad-de-usuario`](#identidad-de-usuario) | **El bot deja de responder por privado hasta que alguien se vincule**: `inaki users add <id> --operator` y mandar el token al bot (o `/start <token>`). El arranque quita `allowed_user_ids`/`operator_user_ids` del YAML y loguea sus valores en INFO: anotarlos antes de reiniciar. Respaldar `data/` y `mem/` |
 | [`service-install-bajo-sudo`](#service-install-bajo-sudo) | Si instalaste la unidad con `sudo inaki service install`, mirá `systemctl cat inaki`: si dice `/root/.inaki`, re-correr `inaki service install` (con o sin sudo) con esta versión — la unidad vieja no arranca (`200/CHDIR`) |
 | [`config-rota-no-reinicia`](#config-rota-no-reinicia) | Re-correr `inaki service install` en cada máquina para que la unidad tenga `RestartPreventExitStatus=78` (sin eso, una config rota sigue en loop de reinicios) |
 | [`openai-habla-responses`](#openai-habla-responses) | **Puede impedir el arranque**: cambiar `provider: openai_responses` por `provider: openai` en `llm`/`memories.llm` y borrar la entrada `providers.openai_responses` (su `api_key` ya está en `providers.openai`). Con modelos de razonamiento, subir `llm.timeout_seconds` (el adapter pasó a respetarlo; antes usaba 120 fijos) |
@@ -92,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`cli-ayuda-veraz`](#cli-ayuda-veraz) | Los comandos que trabajan sobre la instancia local (`scheduler`, `users`, `knowledge`, `backup`, `config`, `agents`, `gateway`, `service`, `init`) dan error con `--remote` o `INAKI_REMOTE` en vez de ignorarlos. `scheduler` y `knowledge` pasan a español: un script que lea sus mensajes en inglés deja de reconocerlos |
 | [`sessions-create`](#sessions-create) | Comando nuevo `inaki sessions create`: crea una sesión del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
 | [`instrucciones-por-conversacion`](#instrucciones-por-conversacion) | Cualquier conversación, también un chat o grupo de Telegram, puede tener instrucciones propias; se editan con `inaki sessions instructions` (ver [`contexto-por-entidad.md`](contexto-por-entidad.md#instrucciones-de-una-conversación)) |
 | [`informe-al-agotar-iteraciones`](#informe-al-agotar-iteraciones) | Un sub-agente que agota sus iteraciones entrega lo que tenga, marcado `INCOMPLETE`, en vez de un error sin contenido. Cuesta una llamada más al LLM |
@@ -204,6 +205,19 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `cli-ayuda-veraz`
+
+*2026-12-29.* Una revisión de la ayuda del CLI contra el código encontró promesas falsas.
+`chat --agent list` abría un chat con un agente llamado «list» (el listado se había perdido al
+separar el CLI por comandos) y `consolidate --agent` decía ignorar `memory.enabled`, una clave que
+ya no existía y que, con su nombre nuevo, sí se respetaba. Lo más serio: nueve comandos ignoraban
+`--remote` en silencio, así que `inaki --remote <pi> scheduler rm 105` borraba la tarea local.
+
+**Cambio.** Cada grupo local rechazó `--remote` con `reject_remote` en su callback, como ya hacían
+`sessions`, `memory` e `history`. `--agent list` pasó a listar los agentes del daemon y
+`scheduler list --json` sin tareas, a imprimir `[]`. `scheduler` y `knowledge` se tradujeron.
+**Acción del operador**: con `INAKI_REMOTE` exportada, quitarla para usar los comandos locales.
 
 ### `sessions-create`
 
@@ -1198,7 +1212,7 @@ referencias de `tokens` y `vinculos` quedaron intactas porque apuntan por nombre
 
 *Llegó a `main` el 2026-12-11; el arreglo se escribió en septiembre y quedó en una rama.*
 
-**Contexto (2026-09-27).** La tool de extensión `metavida_admin` se reescribió con
+**Contexto (2026-09-27).** La tool de extensión `mi_extension` se reescribió con
 operaciones tipadas (`update_issue`, entre otras) y se copió a la Pi. Después de un
 `/reload`, el agente dijo que la tool "no exponía la operación documentada
 `update_issue`": veía la operación en la skill, pero no en el enum del schema.
@@ -1208,7 +1222,7 @@ Después de reiniciar la Pi, la usó sin problemas.
 volvía a llamar al bootstrap dentro del mismo intérprete. `descubrir_extensiones`
 re-ejecutaba cada `manifest.py` desde disco (`spec_from_file_location`), así que la
 skill YAML salía nueva. Pero el import interno del manifest
-(`from ext.metavida_admin.tools.metavida_admin import MetavidaAdminTool`) se
+(`from ext.mi_extension.tools.mi_extension import MiExtensionTool`) se
 resolvía contra `sys.modules`, y la clase que se registraba era la del primer
 arranque del proceso. El resultado era una extensión mitad nueva y mitad vieja,
 y solo un reinicio real del proceso la refrescaba.
@@ -1386,7 +1400,7 @@ ficheros, un chat efímero cuyo contexto vive solo en el dispositivo y entrega p
 Ningún canal anterior tenía un listener propio con SSE, ni una sección de config global.
 
 **Cambio**: nace `inaki/channels/android/` (referencia completa en
-[`canal-android.md`](canal-android.md)). Es un canal GLOBAL: un listener `/v1` por proceso
+`canal-android.md`). Es un canal GLOBAL: un listener `/v1` por proceso
 (default `127.0.0.1:6510`, nunca `/admin`) más un bloque por agente.
 
 - **Config**: `GlobalConfig.listeners` es una sección nueva y `registrar_canal(...,
@@ -1602,7 +1616,7 @@ incluya al agente cuando el almacén de origen es compartido.
 
 ### `photos-scene-por-agente`
 
-**El caso (2026-10-31)**: un agente (`federico`) declaraba `photos.scene` en su YAML para
+**El caso (2026-10-31)**: un agente declaraba `photos.scene` en su YAML para
 describir las fotos con su propia voz, y el daemon no arrancaba: `'photos' es config de
 nivel GLOBAL (harness)`. El error era fiel al schema: `photos` no tenía campo en
 `AgentConfig`, y antes de `config-falla-ruidoso` ese bloque se ignoraba en silencio, así
@@ -2100,7 +2114,7 @@ salió ningún `sendMessage`, ningún error y ningún aviso en el log. Cuando el
 usuario preguntó, Iñaki creía que las dos seguían trabajando, y `background_tasks`
 devolvía una lista vacía porque la cola las había purgado como entregadas.
 
-`history.db` lo dejó claro: `[bg-1]` estaba en `telegram / -5391232271`, pero
+`history.db` lo dejó claro: `[bg-1]` estaba en `telegram / -1001234567890`, pero
 `[bg-2]` y `[bg-3]` estaban en el scope `("", "")`. `delegate` sacaba el scope de la
 conversación del `ChannelContext` del turno, y el turno que procesa un `[bg-N]`
 se despacha con `channel`/`chat_id` pero sin ctx: no tiene remitente. Con
@@ -2626,7 +2640,7 @@ de coalescer: el coalescido conserva un solo valor por bloque.
 ### `rotulo-del-emisor-en-grupos`
 
 **La decisión (2026-10-04)**: en grupos, cada mensaje humano se persistía en
-`history.db` con el username pelado (`theblackwindow17 said: ...`). El LLM no
+`history.db` con el username pelado (`usuario_ejemplo said: ...`). El LLM no
 sabía que esa persona se llamaba Juan, así que cuando otro participante decía
 "Juan" no podía (o le costaba) saber a quién se referían. Los bots tenían el
 mismo problema por el broadcast: su `assistant_response` se persistía como
@@ -2636,8 +2650,8 @@ rol en el grupo.
 **El cambio**: un solo rótulo para todo emisor de grupo,
 `format_sender()` en `inaki/channels/telegram/message_mapper.py`:
 
-- username + nombre → `@theblackwindow17 (Juan Pérez) said: ...`
-- solo username → `@theblackwindow17 said: ...`
+- username + nombre → `@usuario_ejemplo (Juan Pérez) said: ...`
+- solo username → `@usuario_ejemplo said: ...`
 - solo nombre (el username es opcional en Telegram) → `Juan Pérez said: ...`
 
 El handle va primero porque es el ancla única y no se puede falsificar, y
@@ -2710,15 +2724,15 @@ nombre del todo miente dos veces.
 
 **El bug (2026-09-28)**: al arrancar en la Pi, el daemon logueó tres WARNING con
 traceback de `AgentNotFoundError` desde la tool `config` ("No existe
-agents/french_legal_advisor.yaml ni agents/sub-agents/french_legal_advisor.yaml"),
+agents/experto_b.yaml ni agents/sub-agents/experto_b.yaml"),
 y aun así arrancó. Los tres sub-agentes existían, pero con un `id:` distinto del
 nombre de su fichero:
 
 | Fichero | `id:` declarado |
 |---|---|
-| `sub-agents/consultant_proprete.yaml` | `french_cleaning_operations_consultant` |
-| `sub-agents/juriste_france_expert.yaml` | `french_legal_advisor` |
-| `sub-agents/expert_proprete_droit_social.yaml` | `cleaning_labor_law_expert` |
+| `sub-agents/fichero_a.yaml` | `consultor_a` |
+| `sub-agents/fichero_b.yaml` | `experto_b` |
+| `sub-agents/fichero_c.yaml` | `experto_c` |
 
 El `AgentRegistry` indexaba por el nombre del fichero (`_agents`,
 `_sub_agent_ids`, `_sub_agent_raw`), y el resto del arranque identificaba al
@@ -2726,8 +2740,8 @@ agente por `cfg.id`. El WARNING de la tool `config` era solo el síntoma visible
 Lo grave estaba por detrás:
 
 - **La delegación a esos sub-agentes estaba rota.** La tool `delegate` anunciaba
-  `french_legal_advisor` como target (sale de `cfg.id`), pero
-  `get_sub_agent_raw("french_legal_advisor")` devolvía `None`. La delegación
+  `experto_b` como target (sale de `cfg.id`), pero
+  `get_sub_agent_raw("experto_b")` devolvía `None`. La delegación
   fallaba recién cuando el modelo la intentaba.
 - **Se cableaban como agentes regulares.** Los borradores de `assembly.py` se
   indexaban por `cfg.id`, así que `registry.is_sub_agent(cfg.id)` daba `False`.
@@ -2744,7 +2758,7 @@ arreglarlo. Es el mismo criterio que `config-falla-ruidoso`: el daemon arrancaba
 Lo más simple es renombrar el fichero, como en la instalación del bug:
 
 ```bash
-cd ~/.inaki/agents/sub-agents && mv consultant_proprete.yaml french_cleaning_operations_consultant.yaml && mv juriste_france_expert.yaml french_legal_advisor.yaml && mv expert_proprete_droit_social.yaml cleaning_labor_law_expert.yaml
+cd ~/.inaki/agents/sub-agents && mv fichero_a.yaml consultor_a.yaml && mv fichero_b.yaml experto_b.yaml && mv fichero_c.yaml experto_c.yaml
 ```
 
 La otra opción es cambiar el `id:`. Conviene cambiarlo si algún
@@ -4621,8 +4635,8 @@ multiplica capas, decisiones de escritura y superficie de UI, y no cifra nada.
 ### `formato-en-el-borde-del-transporte`
 
 **Inaki mandaba markdown crudo por Telegram y el usuario veía los asteriscos.**
-Caso real (2026-08-24): una investigación larga terminaba con `**POLKA
-corresponde al ensayo NCT05898399**` — con los asteriscos a la vista, sin
+Caso real (2026-08-24): una investigación larga terminaba con `**El resultado
+corresponde al ensayo X**` — con los asteriscos a la vista, sin
 negrita. Parecía un problema de prompt ("pedile al LLM que formatee distinto"),
 y no lo era: **el renderer existía y funcionaba, pero no lo llamaba nadie en ese
 camino**.
@@ -4772,7 +4786,7 @@ Cadena causal:
 
 1. La consolidación llama `IHistoryStore.trim()`, que **BORRA filas** (`DELETE`,
    no un `LIMIT`). El historial NO es un registro completo del pasado.
-2. Medido en producción: el scope `telegram:4879536` tenía **59 filas desde esa
+2. Medido en producción: el scope `telegram:111111111` tenía **59 filas desde esa
    misma mañana** — 0.3 días de memoria. Los scopes sin filas de tool retenían
    40-60 días con las mismas ~64 filas (ver `trim-cuenta-conversacion`).
 3. El usuario pregunta por unas tareas que pidió anotar ANTES de ese horizonte.
@@ -4823,9 +4837,9 @@ Medido en la `history.db` de producción (2026-07-31), con ~64 filas por scope:
 
 | scope | filas | user | tool | memoria retenida |
 |---|---|---|---|---|
-| `telegram:4879536` (el chat más usado) | 59 | **10** | **19** | **0.3 días** |
-| `telegram:1355413334` | 64 | 30 | 0 | 47.7 días |
-| `telegram:39836839` | 56 | 29 | 0 | 60.0 días |
+| `telegram:111111111` (el chat más usado) | 59 | **10** | **19** | **0.3 días** |
+| `telegram:222222222` | 64 | 30 | 0 | 47.7 días |
+| `telegram:333333333` | 56 | 29 | 0 | 60.0 días |
 
 La correlación es exacta: **el agente con el que más se hablaba era el que menos
 recordaba.** Y `outbound-send-single-owner` puso `persist_tool_calls` en `true`
@@ -5124,7 +5138,7 @@ generaliza a documentos/videos enviados juntos (Telegram también les pone
 attachment ya persistido:
 
 ```
-@analysis (for /abs/path.jpg): se ve a Alberto en una terraza...
+@analysis (for /abs/path.jpg): se ve a una persona en una terraza...
 ```
 
 Motivo: en el camino in-flight de foto (llegó una foto con un turno ya corriendo

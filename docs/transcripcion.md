@@ -56,15 +56,17 @@ transcription:
 ```
 
 Sin `enabled: true` (o sin bloque en ninguno de los dos niveles) el agente no
-transcribe: ni transcripción ni turno; el file_id y un bloque de attachment `@audio`
-se persisten igual (persistencia simétrica).
+transcribe: ni transcripción ni turno. El audio deja rastro igual (persistencia
+simétrica): en Telegram se persisten el file_id y un bloque de attachment; en el
+gateway se guarda la nota de voz y la app recibe el aviso `voz_deshabilitada`.
 
 ## Flujo del handler de voz
 
-También aplica a documentos con mime `audio/*` — un mp3 adjuntado "como fichero"
-entra por acá.
+Los pasos siguientes son los de Telegram. También aplican a documentos con mime
+`audio/*` — un mp3 adjuntado "como fichero" entra por acá. En grupos, las reacciones
+y respuestas de error solo se envían si el mensaje dispara turno.
 
-1. Usuario vinculado (compuerta de identidad) — si no, la compuerta responde "No te conozco" y el audio no se transcribe ni se guarda.
+1. Compuerta de identidad: en privado, usuario vinculado y habilitado para el agente; en grupos, chat permitido. Si no pasa, el audio no se transcribe ni se guarda (en privado, a quien no está vinculado se le responde "No te conozco…").
 2. `file_id` persistido en `telegram_files.db` SIEMPRE (antes de cualquier chequeo de feature).
 3. El agente transcribe (`transcription.enabled: true`) — si no, se
    persiste el bloque `@audio` en historial (sin turno) y se corta.
@@ -74,16 +76,26 @@ entra por acá.
    adelante, el mismo pipeline que un mensaje de texto). Una transcripción fallida
    o vacía también deja el bloque `@audio`.
 
+Un `video_note` sigue el mismo flujo, con un bloque `@video` en lugar de `@audio`.
+
+En el gateway, la nota de voz se guarda, se transcribe y dispara un turno con el
+bloque `@audio`. Si no se puede transcribir, el bloque queda en el historial sin
+turno y la app recibe un aviso (`audio_demasiado_grande` o `transcripcion_fallida`).
+
 ## Errores de arranque comunes
 
-- Falta `providers.<provider>.api_key` para el provider referenciado por
-  `transcription.provider` → `ConfigError` al arrancar (fail-fast, antes de
-  instanciar adapters).
+Solo se comprueban en los agentes con `transcription.enabled: true`, y abortan el
+arranque con un `ConfigError` que nombra al agente:
+
+- Falta la entrada `providers.<provider>` referenciada por `transcription.provider`,
+  o su `api_key`.
+- El provider no tiene adapter de transcripción.
 
 > ⚠ **Privacidad:** el audio se manda al provider externo configurado en
 > `transcription.provider` (Groq u OpenAI). Para contenido sensible dejá
 > `transcription.enabled` en `false` (el default) en ese agente, o esperá a que haya un provider local. El
-> fichero de audio SÍ queda cacheado en disco en
-> `<workspace>/telegram/<file_unique_id>.<ext>` (para que el LLM pueda operar
-> sobre él por su path local), y el texto transcrito queda en `chat_history` y
-> puede alimentar la memoria.
+> fichero de audio SÍ queda guardado en disco, en
+> `<workspace>/telegram/<file_unique_id>.<ext>` (Telegram) o bajo
+> `<workspace>/gateway/` (gateway), para que el LLM pueda operar sobre él por su
+> path local; el texto transcrito queda en el historial (`history.db`) y puede
+> alimentar la memoria.

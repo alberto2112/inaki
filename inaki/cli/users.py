@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Optional, TypeVar
 
 import typer
 
+from inaki.cli._common import reject_remote
 from inaki.shared.errors import IdentityError
 
 if TYPE_CHECKING:
@@ -29,6 +30,11 @@ if TYPE_CHECKING:
 users_app = typer.Typer(help="Alta y administración de usuarios (identity.db, sin daemon).")
 
 _T = TypeVar("_T")
+
+
+@users_app.callback()
+def _group(ctx: typer.Context) -> None:
+    reject_remote(ctx, "users")
 
 
 def _global_config() -> "GlobalConfig":

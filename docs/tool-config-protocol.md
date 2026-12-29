@@ -5,13 +5,15 @@ fichero**, `config/tool_config.yaml`, bajo una raíz `tool_config:` con un
 namespace por tool.
 
 Este fichero es **del daemon**: el store lo lee al arrancar y lo reescribe en
-cada `configure`. Se mantiene **separado de `global.yaml`** — ese es tuyo,
-escrito a mano (`providers.*`, tokens), y el daemon no lo toca nunca. **No
-participa del merge de 2 capas.**
+cada `configure`. Se mantiene **separado de `global.yaml`** — ese es del operador
+(`providers.*`, tokens), y este protocolo no lo toca nunca. **No participa del
+merge de 2 capas.**
 
 **El usuario puede configurar tools desde cualquier canal hablándole al agente**
 — la tool expone `operation=configure` y persiste acá vía el protocolo
-(`IToolConfigStore`); editar el YAML a mano también funciona.
+(`IToolConfigStore`). Editar el YAML a mano también funciona, pero el store lo lee
+solo al arrancar y cada `configure` reescribe el bloque desde memoria: después de
+editarlo, reiniciá el daemon (`inaki reload`) antes de volver a configurar.
 
 ```yaml
 tool_config:
@@ -19,11 +21,10 @@ tool_config:
     api_key: "enc:gAAAA..."     # cifrada en reposo (Fernet, clave en ~/.inaki/secret.key)
     search_depth: basic         # los campos no sensibles quedan en plano
     max_results: 5
-  exchange:
-    username: "dominio\\alberto"
+  mi_tool:
+    username: usuario
     password: "enc:gAAAA..."
-    mail: alberto@empresa.com
-    ews_url: https://mail.empresa.com/EWS/Exchange.asmx
+    base_url: https://api.example.com
     timezone: Europe/Madrid
 ```
 
@@ -34,7 +35,8 @@ instanciarla (`instantiate_tool`, llamado desde `inaki/app/extensions.py`). Las 
 reinicio) y sobreviven reinicios.
 
 Los campos sensibles se cifran en reposo con la clave autogenerada en
-`~/.inaki/secret.key` (0600) y `show_config` los muestra enmascarados.
+`<home>/secret.key` (por defecto `~/.inaki/secret.key`, 0600) y `show_config` los
+muestra enmascarados.
 
 > **Honestidad sobre el modelo de amenaza:** clave y datos comparten disco. El
 > cifrado protege contra una divulgación accidental del YAML, no contra un

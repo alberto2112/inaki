@@ -66,7 +66,7 @@ class ChatHistoryConfig(_ConfigBaseModel):
     herramientas, que es lo que producía el patrón "afirmo haber hecho algo que
     no recuerdo haber hecho". Solo afecta al agente principal; los subagentes
     one-shot quedan afuera por diseño. Ver las notas de migración
-    ``persist-tool-calls`` y ``outbound-send-single-owner`` en ``CLAUDE.md``."""
+    ``persist-tool-calls`` y ``outbound-send-single-owner`` en ``docs/migraciones.md``."""
 
     persist_tool_result_max_chars: int = 2000
     """Truncación (en chars) de cada tool result al persistirlo con

@@ -190,18 +190,18 @@ async def consolidate_endpoint(
     """Consolida la memoria de un agente o de todos.
 
     Con ``agent_id`` en el body consolida SOLO ese agente (404 si no existe,
-    503 si tiene ``memory.enabled=false``). Sin body o sin ``agent_id``,
+    503 si tiene ``memories.consolidation.enabled: false``). Sin body o sin ``agent_id``,
     consolida todos los agentes (comportamiento original).
     """
     if body is not None and body.agent_id is not None:
         agent_container = resolve_agent(request, body.agent_id)
         if agent_container.consolidate_memory is None:
-            # memory.enabled=false es una config esperada, no un error interno
+            # Consolidación apagada es una config esperada, no un error interno
             # → 503 (Service Unavailable), igual que la superficie per-agente.
             raise HTTPException(
                 status_code=503,
                 detail=(
-                    f"El agente '{body.agent_id}' no tiene 'memory.enabled=true' "
+                    f"El agente '{body.agent_id}' no tiene 'memories.consolidation.enabled: true' "
                     "en su config — consolidate no está disponible."
                 ),
             )

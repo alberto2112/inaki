@@ -121,10 +121,10 @@ async def test_send_message_respects_chat_id_in_each_fragment(agent_cfg) -> None
     bot, mock_app = _build_bot(agent_cfg)
     long_text = "\n".join(f"linea {i} de la investigación" for i in range(400))
 
-    await bot.send_message(-1001582404077, long_text)
+    await bot.send_message(-1001234567890, long_text)
 
     targets = {c.kwargs["chat_id"] for c in mock_app.bot.send_message.await_args_list}
-    assert targets == {-1001582404077}
+    assert targets == {-1001234567890}
 
 
 # ---------------------------------------------------------------------------

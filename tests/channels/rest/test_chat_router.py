@@ -442,19 +442,19 @@ async def test_post_task_happy_path_without_scope(chat_app, mock_run_agent) -> N
 
 async def test_post_task_with_full_scope(chat_app, mock_run_agent) -> None:
     """POST /task con channel + chat_id → execute() los recibe propagados."""
-    body = {**TASK_BODY, "channel": "telegram", "chat_id": "-1001582404077"}
+    body = {**TASK_BODY, "channel": "telegram", "chat_id": "-1001234567890"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/task", json=body, headers=VALID_KEY)
     assert resp.status_code == 200
     call_kwargs = mock_run_agent.execute.call_args.kwargs
     assert call_kwargs["channel"] == "telegram"
-    assert call_kwargs["chat_id"] == "-1001582404077"
+    assert call_kwargs["chat_id"] == "-1001234567890"
     assert call_kwargs["ephemeral"] is True
 
 
 async def test_post_task_chat_id_without_channel_fails_422(chat_app, mock_run_agent) -> None:
     """POST /task con chat_id pero sin channel → 422 (Pydantic validator). NO invoca execute."""
-    body = {**TASK_BODY, "chat_id": "-1001582404077"}
+    body = {**TASK_BODY, "chat_id": "-1001234567890"}
     async with AsyncClient(transport=ASGITransport(app=chat_app), base_url="http://test") as ac:
         resp = await ac.post("/admin/chat/task", json=body, headers=VALID_KEY)
     assert resp.status_code == 422

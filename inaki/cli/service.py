@@ -21,10 +21,17 @@ from pathlib import Path
 
 import typer
 
+from inaki.cli._common import reject_remote
 from inaki.config.boundary import EXIT_CONFIG
 from inaki.config.home import get_inaki_home, home_is_default
 
 service_app = typer.Typer(help="Instalar o quitar la unidad systemd del daemon.")
+
+
+@service_app.callback()
+def _group(ctx: typer.Context) -> None:
+    reject_remote(ctx, "service")
+
 
 UNIT_NAME = "inaki.service"
 UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME

@@ -30,7 +30,7 @@ inaki/
                     consumes. Three flat levels: domain/ (entities, VOs, services), ports/,
                     and the turn itself at the package root. Never imports a feature module.
   observability/  ← Logging, debug mode, turn traces (ITurnTracer), startup events
-  config/         ← Schema (one section per area), 2-layer YAML loader + migrations, merge
+  config/         ← Schema (one section per area), 2-layer YAML loader, merge
                     engine, instance home, effective-config use cases, `config` tool, web UI
                     backend (wiring.py), error boundary
   llm/            ← LLM providers (PROVIDER_NAME discovery) + wiring.py
@@ -57,10 +57,12 @@ inaki/
     cli/          ← Interactive chat runner (an HTTP client of the daemon)
   app/            ← Composition root: assembly.py (five explicit passes → immutable
                     AgentRuntime/HarnessRuntime), settings.py (config → Settings VOs),
-                    bootstrap, runner, reloader, extensions registration
+                    bootstrap, runner, reloader, first run, extensions registration,
+                    backup catalog/plan/service
   cli/            ← Entry points, one module per command (init, service, chat, daemon,
                     admin, tool, send, scheduler, knowledge, users, agents, gateway,
-                    backup, config_web) + `_common` and `client` (the daemon HTTP client)
+                    sessions, history, memory, status, logs, backup, config_web)
+                    + `_common` and `client` (the daemon HTTP client)
 ```
 
 **Dependency direction**: `composition root (inaki/app, inaki/cli) → modules → kernel`. Never reversed.
@@ -71,11 +73,13 @@ The law between packages is `[tool.importlinter]` in `pyproject.toml`, verified 
 - `kernel` knows only `shared` (plus the third-party allowlist `pydantic`, `croniter`, `numpy`,
   guarded as a ratchet by `tests/kernel/test_kernel_third_parties.py` — `KERNEL_THIRD_PARTY_DEBT` stays empty).
 - `shared` and `extensions` know nobody in the project.
-- Every feature module knows the kernel and `shared`; `memory`, `knowledge`, `skills` and `tools`
+- Feature modules know the kernel and `shared`; `memory`, `knowledge`, `skills` and `tools`
   may also know `embedding`. `memory`/`knowledge`/`skills` are independent of each other.
+  `backup` is stricter: its core knows only `shared`.
 - A module's `wiring.py` is the ONLY file in that module allowed to import `inaki.config`
   (declared as `ignore_imports` in its contract) and to call another module's `wiring.py`.
-- A channel never imports `inaki.app` or `inaki.cli`; channels are independent of each other.
+- A channel never imports `inaki.app`, `inaki.cli`, `inaki.identity` or `inaki.backup`; channels are
+  independent of each other.
 - `inaki/app` and `inaki/cli` may import everything — assembling is their job.
 
 Never fix a violation with `ignore_imports`: use a Settings VO, a structural Protocol, or move
@@ -100,7 +104,7 @@ the wiring to the composition root.
 ## Configuration System
 
 Config lives in `~/.inaki/` (the instance home; `--home DIR` / `INAKI_HOME` relocates it whole).
-`inaki init` writes it; the first run of any command bootstraps `global.yaml` from the schema
+`inaki init` writes it; commands that load the config create `global.yaml` from the schema
 defaults if it is missing.
 
 **2-layer merge** (each layer completes or overrides only what it declares):
@@ -113,7 +117,7 @@ defaults if it is missing.
 Credentials live in those same files (mode `600`, gitignored). A field is secret by its mark in
 the schema (`secret: True`), not by the file it is written in. `config/tool_config.yaml` is
 daemon-owned and does not take part in the merge. Unknown keys abort startup: never remove or
-rename a schema field without a loader migration.
+rename a schema field without a migration.
 
 Inspect and edit: `inaki config show --origin` (effective config with the layer each value comes
 from) and `inaki config web` (same view, editable per layer, validated with the startup loader;
@@ -138,10 +142,13 @@ Add a provider by dropping a module in the right package with `PROVIDER_NAME = "
 
 ## Memory & History
 
-SQLite databases under `app.data_dir` (`~/.inaki/data/` by default; paths are `RuntimePath`, anchored to the instance home):
+SQLite databases, by default in `~/.inaki/data/`. A relative `db_filename` hangs from `app.data_dir`
+(`DataPath`); the embedding cache path (`embedding.cache_filename`) is anchored to the instance home
+instead.
 
 - `inaki.db` — long-term memory with `sqlite-vec` embeddings
-- `history.db` — chat history + `agent_state` + face metadata side-table
+- `history.db` — chat history, `agent_state`, conversation identity and instructions, and the face
+  metadata side-table
 - `scheduler.db` — scheduled tasks and run logs
 - `faces.db` — face embeddings FLOAT[512] (created on first use)
 - `embedding_cache.db` — embedding cache
@@ -161,8 +168,8 @@ tool) in pass 3, once ALL agents exist. Each delegation builds an **ephemeral on
 resolved against the CALLER** (`inaki.agents.wiring.build_ephemeral_child`): the child inherits the
 caller's `llm` by default and operates with the caller's tools/resources, narrowing the visible
 subset via `tools.allowed`. `delegate` is async by default (`wait=false`): it queues and returns
-`bg-N` immediately. Recursion prevention is structural: `delegate` is filtered from sub-agent
-schemas.
+`bg-N` immediately. Only sub-agents (`agents/sub/`) can be delegation targets. Recursion
+prevention is structural: `delegate` (and `background_tasks`) are filtered from sub-agent schemas.
 
 ## Extensions
 
@@ -192,14 +199,12 @@ fields are in English (LLM comprehension); `routing_keywords` are multilingual e
 Tool results are always `ToolResult` objects. Message roles use the `Role` enum.
 Config parameters are documented ONLY in their schema docstring (the docs are generated from it).
 
-## Change Workflow (SDD)
+## Git Workflow
 
-Substantial changes go through the `sdd-*` skills: explore → proposal → spec → design →
-tasks → apply → verify → archive.
-
-Artifacts are stored in **engram** by default (no files created). The file-based
-`openspec/` store is opt-in and **not currently present in this repo** — do not assume
-`openspec/changes/` exists.
+- Never create a branch without asking for the name first.
+- Never commit without showing the commit message for approval.
+- Always ask before running `git merge` or `git push`.
+- Preferred branch prefixes: `feature/`, `fix/`, `refactor/`, `experiment/`.
 
 ## Production Target
 

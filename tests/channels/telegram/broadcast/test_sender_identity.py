@@ -45,11 +45,11 @@ def _msg(event_type: str = "assistant_response", sender: str = "") -> BroadcastM
 
 async def test_assistant_response_travels_with_bot_identity():
     egress, emit = _egress()
-    egress.set_identity("@xk_bot_17 (Anacleto)")
+    egress.set_identity("@demo_bot (Anacleto)")
 
     await egress.emit(event_type="assistant_response", chat_id="-100123", content="hola")
 
-    assert emit.await_args.args[0].sender == "@xk_bot_17 (Anacleto)"
+    assert emit.await_args.args[0].sender == "@demo_bot (Anacleto)"
 
 
 async def test_assistant_response_without_identity_travels_empty():
@@ -63,7 +63,7 @@ async def test_assistant_response_without_identity_travels_empty():
 async def test_user_input_keeps_human_sender():
     """La identidad del bot NO pisa al humano que habló."""
     egress, emit = _egress()
-    egress.set_identity("@xk_bot_17 (Anacleto)")
+    egress.set_identity("@demo_bot (Anacleto)")
 
     await egress.emit(
         event_type="user_input_voice", chat_id="-100123", content="hola", sender="@juan (Juan)"
@@ -78,8 +78,8 @@ async def test_user_input_keeps_human_sender():
 
 
 def test_ingress_persists_assistant_response_with_bot_label():
-    msg = _msg(sender="@xk_bot_17 (Anacleto)")
-    assert _format_history_prefix(msg) == "@xk_bot_17 (Anacleto) said: hola"
+    msg = _msg(sender="@demo_bot (Anacleto)")
+    assert _format_history_prefix(msg) == "@demo_bot (Anacleto) said: hola"
 
 
 def test_ingress_old_emitter_without_sender_falls_back_to_agent_id():
@@ -87,8 +87,8 @@ def test_ingress_old_emitter_without_sender_falls_back_to_agent_id():
 
 
 def test_buffer_uses_bot_label_and_falls_back_to_agent_id():
-    assert _format_line(_msg(sender="@xk_bot_17 (Anacleto)"), "10:00:00") == (
-        "- [10:00:00] @xk_bot_17 (Anacleto): hola"
+    assert _format_line(_msg(sender="@demo_bot (Anacleto)"), "10:00:00") == (
+        "- [10:00:00] @demo_bot (Anacleto): hola"
     )
     assert _format_line(_msg(), "10:00:00") == "- [10:00:00] anacleto: hola"
 
@@ -113,12 +113,12 @@ def _group_flow(bot_username: str | None) -> GroupFlow:
 
 
 async def test_resolve_bot_username_returns_bot_user():
-    me = SimpleNamespace(username="xk_bot_17", first_name="Anacleto", last_name=None)
+    me = SimpleNamespace(username="demo_bot", first_name="Anacleto", last_name=None)
     bot = MagicMock()
     bot.get_me = AsyncMock(return_value=me)
 
     assert await _group_flow(None).resolve_bot_username(bot) is me
-    assert await _group_flow("xk_bot_17").resolve_bot_username(bot) is me
+    assert await _group_flow("demo_bot").resolve_bot_username(bot) is me
     assert await _group_flow("otro_nombre").resolve_bot_username(bot) is me
 
 

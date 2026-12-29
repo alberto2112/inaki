@@ -16,7 +16,7 @@ Pydantic y vive en [`config-reference.md`](config-reference.md).
 | Qué significa un campo, su tipo y su default | [`config-reference.md`](config-reference.md) — **autogenerado** |
 | Relocalizar la instancia, o cómo resuelve un path | [`instance-home.md`](instance-home.md) |
 | Dónde viven las bases de datos (`app.data_dir`) | [`instance-home.md`](instance-home.md#appdata_dir--la-raíz-de-las-bases-de-datos) |
-| Configurar una tool (API keys de `web_search`, `exchange`…) | [`tool-config-protocol.md`](tool-config-protocol.md) |
+| Configurar una tool (API keys de `web_search`, `ideogram`…) | [`tool-config-protocol.md`](tool-config-protocol.md) |
 | Memoria caliente e instrucciones por canal (`agents/main/<id>/people/`, `groups/`, `channels/`) | [`contexto-por-entidad.md`](contexto-por-entidad.md) |
 | Acotar a qué paths llegan las file tools | [`workspace-containment.md`](workspace-containment.md) |
 | Encender Telegram o la app en un agente | [Activar un canal](#activar-un-canal) |
@@ -56,8 +56,8 @@ pregunta.
 **Los secretos siempre salen redactados.** Los campos marcados como credencial en
 el schema se emiten como `********`, nunca en claro: la salida está pensada para
 pegarse en un issue. `--secrets` la acota a las credenciales, marcando las que
-siguen `(sin configurar)` — pero solo de las secciones que ya declaraste, así no
-se llena de campos pendientes de features que no usás.
+siguen `(sin configurar)` — pero solo de las secciones presentes en la config
+efectiva, así no se llena de campos pendientes de features que no usás.
 
 ## Editar desde el navegador
 
@@ -95,8 +95,8 @@ resuelve en el turno. `photos.scene.prompt_template` no resuelve variables, así
 no se ofrecen.
 
 Desde la misma página se crean y borran **agentes** (regulares o sub-agentes) y
-**providers**. Borrar un agente borra su YAML, credenciales incluidas, y nada más:
-historial y memoria quedan. Un agente cuya carpeta tiene algo más que `SOUL.md` y
+**providers**. Borrar un agente borra su `SOUL.md` y su `config.yaml`, credenciales
+incluidas, y nada más: historial y memoria quedan. Un agente cuya carpeta tiene algo más que `SOUL.md` y
 `config.yaml` (su `ext/`, su memoria caliente en `people/` o `groups/`, sus
 `channels/`) no se borra desde acá: el error lo dice. Dos guards que el loader no aplica: no se
 borra el `app.default_agent`, ni un provider al que apunte `llm`, `embedding`,
@@ -115,10 +115,10 @@ Endpoints: [`admin-api.md`](admin-api.md). Notas de diseño: `config-web` y
 | `agents/main/<id>/ext/` | — | Opcional. Extensiones privadas de ese agente (ver [`tools_y_skills.md`](tools_y_skills.md)) |
 | `agents/sub/<id>/` | ❌ no | Un sub-agente: mismo `SOUL.md` (con `description` obligatoria) y `config.yaml` opcional. Sin `ext/` |
 | `config/tool_config.yaml` | ❌ no | Store del Tool Config Protocol (del daemon, con secretos `enc:`). **No participa del merge** |
-| `config/global.example.yaml` | ✅ sí | Referencia canónica autogenerada, sin valores reales |
+| `config/global.example.yaml` (en el repo, no en `~/.inaki/`) | ✅ sí | Referencia canónica autogenerada, sin valores reales |
 
-Solo el `*.example.yaml` es commiteable. `global.yaml` y los `config.yaml` de cada agente
-llevan credenciales vivas — **nunca los commitees**.
+Entre los YAML, solo el `*.example.yaml` es commiteable. `global.yaml` y los `config.yaml`
+de cada agente llevan credenciales vivas — **nunca los commitees**.
 
 ## Las 2 capas
 
@@ -235,10 +235,10 @@ y de qué capa sale; el log de arranque deja un `[startup] telegram` (o `gateway
    Sin `enabled: true` el canal queda apagado: ver [Activar un canal](#activar-un-canal).
 
 4. Opcional: `ext/` con extensiones privadas de ese agente.
-5. Reiniciá el daemon: `systemctl restart inaki`.
+5. Reiniciá el daemon: `inaki reload` (o `sudo systemctl restart inaki`).
 
 El `AgentRegistry` escanea `agents/main/*/` y `agents/sub/*/` al arrancar. No hace
 falta registro manual ni tocar código. Para un sub-agente, la carpeta va en
 `agents/sub/<id>/` y `description` es obligatoria en el frontmatter. Un mismo `id` en
-`main/` y en `sub/`, o un `agents/*.yaml` / `agents/sub-agents/` que haya quedado del
-layout viejo, aborta el arranque. → `agente-como-carpeta` en [`migraciones.md`](migraciones.md).
+`main/` y en `sub/` aborta el arranque. Los `agents/*.yaml` y `agents/sub-agents/` del
+layout viejo ya no se leen. → `agente-como-carpeta` en [`migraciones.md`](migraciones.md).

@@ -40,8 +40,8 @@ inaki knowledge index mis-docs
 
 Expected output:
 ```
-Indexing source 'mis-docs' from /home/pi/docs ...
-Done. Files processed: 12, skipped (unchanged): 0, new chunks: 48
+Indexando la fuente 'mis-docs' desde /home/pi/documentos/proyecto ...
+Listo. Ficheros procesados: 12, sin cambios: 0, fragmentos nuevos: 48
 ```
 
 **Step 3 — Verify:**
@@ -69,6 +69,8 @@ Indexing is **incremental**: it only re-processes files whose `mtime` changed si
 1. Copy or modify the file in the configured folder
 2. Run `inaki knowledge index <id>` again
 
+Deleting a file from the folder does **not** remove it from the index; use `inaki knowledge delete <id> <file>` for that.
+
 The index is stored in `~/.inaki/knowledge/<id>.db` — not in the project.
 
 ---
@@ -86,32 +88,26 @@ knowledge:
 ```
 
 Inaki **does not write** to this DB — it only queries it. The DB must have the
-schema Inaki expects:
+schema Inaki expects for external sources:
 
 ```sql
 CREATE TABLE chunks (
-    id          TEXT PRIMARY KEY,
-    file_path   TEXT NOT NULL,
-    file_mtime  REAL NOT NULL,
-    chunk_idx   INTEGER NOT NULL,
-    content     TEXT NOT NULL,
-    created_at  TEXT NOT NULL
+    id            INTEGER PRIMARY KEY,
+    source_path   TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    metadata_json TEXT              -- optional JSON object; may be NULL
 );
 CREATE VIRTUAL TABLE chunk_embeddings USING vec0(
-    id        TEXT PRIMARY KEY,
     embedding FLOAT[384]
-);
-CREATE TABLE files_indexed (
-    file_path   TEXT PRIMARY KEY,
-    mtime       REAL NOT NULL,
-    chunk_count INTEGER NOT NULL
 );
 ```
 
-This is the same schema Inaki writes for its own managed indexes at
-`~/.inaki/knowledge/{id}.db`.
+Each row of `chunk_embeddings` is linked to its chunk by `rowid = chunks.id`.
 
-**Critical requirement**: embeddings must be 384 dimensions (e5-small ONNX or equivalent). If the DB uses a different dimension, the source fails on startup with a clear error in the logs.
+This is **not** the schema of the indexes Inaki builds for `document` sources, so
+one of those `<home>/knowledge/{id}.db` files cannot be connected as a `sqlite` source.
+
+**Critical requirement**: embeddings must be 384 dimensions (e5-small ONNX or equivalent), and scores assume L2-normalized vectors. The schema is checked on the first query, not at startup: if a table is missing or the dimension differs, the log shows a WARNING with the reason and the source returns no results.
 
 ---
 
@@ -123,7 +119,7 @@ If neither of the two previous types works (for example, you want to query an ex
 # ~/.inaki/ext/mi_extension/manifest.py
 
 def _build_mi_fuente(agent_config, global_config, embedder):
-    from mi_extension.fuente import MiFuente
+    from ext.mi_extension.fuente import MiFuente
     return MiFuente(embedder=embedder)
 
 KNOWLEDGE_SOURCES = [_build_mi_fuente]
@@ -179,13 +175,15 @@ inaki knowledge ingest <id> <path>      # add a single file and index it
 inaki knowledge docs <id>               # list indexed files
 inaki knowledge delete <id> <file>      # remove a file from the index
 inaki knowledge delete <id> <file> --remove-file   # ...and delete the physical file
-inaki knowledge index <id>              # re-index the whole source
+inaki knowledge index <id>              # re-index the files that changed
 inaki knowledge stats <id>              # index statistics
 
 # Against a running (possibly remote) daemon, via the generic admin tool endpoint:
 inaki tool knowledge_admin --arg operation=list
 inaki --remote http://raspi.local:6497 tool knowledge_admin --arg operation=stats
 ```
+
+`inaki knowledge` always acts on the local instance and rejects `--remote`.
 
 There is **no dedicated knowledge REST endpoint** on purpose: `POST /admin/tool/invoke`
 already invokes any tool, including `knowledge_admin`. Capability lives once (use

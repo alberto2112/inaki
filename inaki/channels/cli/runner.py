@@ -166,34 +166,3 @@ def print_inspect(result) -> None:
     print(f'  RAG Inspect: "{result.get("user_input", "?")}"')
     print(f"{'━' * W}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
-
-
-def list_agents_from_registry(registry) -> None:
-    """Imprime tabla de agentes desde un registry liviano."""
-    agents = registry.list_all()
-    print(f"\n{'ID':<12} {'Nombre':<16} Descripción")
-    print("-" * 60)
-    for a in agents:
-        print(f"{a.id:<12} {a.name:<16} {a.description}")
-    print()
-
-
-def run(global_config, registry, client: IDaemonClient, agent_id: str) -> None:
-    """Entry point síncrono para el CLI — nueva firma sin ensamblar el proceso."""
-    if agent_id == "list":
-        list_agents_from_registry(registry)
-        return
-
-    run_cli(client, agent_id)
-
-
-def run_inspect(
-    global_config,
-    registry,
-    client: IDaemonClient,
-    agent_id: str,
-    query: str,
-) -> None:
-    """One-shot inspect desde el CLI (`inaki inspect`)."""
-    result = client.inspect(agent_id, query)
-    print(json.dumps(result, indent=2, ensure_ascii=False))

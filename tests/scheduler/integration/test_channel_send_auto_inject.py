@@ -149,7 +149,7 @@ async def test_channel_send_target_explicit_respects(
         task_kind="one_shot",
         trigger_type="channel_send",
         schedule="+1h",
-        trigger_payload={"text": "Prueba", "target": "telegram:-1001582404077"},
+        trigger_payload={"text": "Prueba", "target": "telegram:-1001234567890"},
     )
 
     assert result.success, f"La tool falló: {result.error}"
@@ -160,4 +160,4 @@ async def test_channel_send_target_explicit_respects(
     assert task is not None
     assert isinstance(task.trigger_payload, ChannelSendPayload)
     # El target explícito del LLM gana sobre el de la conversación
-    assert task.trigger_payload.target == "telegram:-1001582404077"
+    assert task.trigger_payload.target == "telegram:-1001234567890"

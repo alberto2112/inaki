@@ -26,10 +26,10 @@ The scheduler is a background task execution engine that runs continuously withi
 - **Shell command execution** with timeout and environment control
 - **HTTP webhooks** against external URLs, with configurable method, headers, body and success codes
 - **Memory consolidation** for all enabled agents periodically
-- **Memory reconciliation** — per-agent nightly task that resolves contradictions and redundancies in long-term memory
+- **Memory reconciliation** — per-agent periodic task (weekly by default) that resolves contradictions and redundancies in long-term memory
 - **Flexible scheduling**: cron expressions for recurring tasks, ISO datetime for one-shot tasks
 - **Execution tracking**: logs with status, output, errors, and retry counter
-- **Task lifecycle**: `PENDING → RUNNING → [COMPLETED | FAILED | MISSED]`
+- **Task lifecycle**: `PENDING → RUNNING → COMPLETED | FAILED` (recurring tasks go back to `PENDING`; a one-shot whose time passed while the daemon was stopped goes from `PENDING` to `MISSED`)
 
 ### Architecture
 
@@ -54,15 +54,21 @@ The scheduler is a background task execution engine that runs continuously withi
 │  └──────────────────────────────────────────────────┘   │
 │                                                         │
 │  SchedulerDispatchPorts:                                │
-│    ChannelRouter → IChannelOutbound del agente dueño    │
+│    ChannelRouter → owner agent's IChannelOutbound       │
 │    LLMDispatcherAdapter  →  AgentRuntime.run_agent      │
-│    ConsolidationDispatchAdapter → ConsolidateAllAgentsUC  │
+│    ConsolidationDispatchAdapter → ConsolidateAllAgentsUC│
 └─────────────────────────────────────────────────────────┘
 ```
+
+The CLI is drawn inside the box for brevity: it runs as a separate process that works on the same
+database and then notifies the daemon (see §4).
 
 ---
 
 ## 2. Use cases
+
+The YAML blocks below show task fields; they are not configuration files. Tasks are created with
+the `scheduler` tool (see §4).
 
 ### 2.1 Daily memory consolidation
 
@@ -192,16 +198,17 @@ for attempt in range(0, max_retries + 1):
         task.retry_count = attempt + 1
         if log_enabled:
             save TaskLog(status="failed", error=str(e))
-        sleep(retry_backoff_seconds * (attempt + 1))   # backoff lineal entre intentos
+        if attempt < max_retries:
+            sleep(retry_backoff_seconds * (attempt + 1))   # linear backoff between attempts
 
 else:
     # all retries exhausted
     if ONESHOT:
         task.status → FAILED                            # terminal
     else:  # RECURRENT
-        # El fallo de UNA ocurrencia no mata la recurrencia: avanza al
-        # próximo slot del cron y vuelve a PENDING. Los intentos fallidos
-        # quedan en task_logs.
+        # The failure of ONE occurrence does not kill the recurrence: advance
+        # to the next cron slot and go back to PENDING. The failed attempts
+        # stay in task_logs.
         next_run = next_cron_occurrence(schedule, user_tz)
         repo.update_after_execution(next_run=next_run, retry_count=0, last_run=None)
 ```
@@ -210,9 +217,9 @@ else:
 
 | Trigger | Action |
 |---------|--------|
-| `channel_send` | `channel_router.send_message(target, text)` → `DispatchResult(original_target, resolved_target)` — the router applies a fallback cascade (native → override → default → hardcoded `~/.inaki/data/scheduler-fallback.log`). See [`flujo_ejecucion.md`](flujo_ejecucion.md). The `{original_target, resolved_target}` pair is persisted in `task_logs.metadata` (JSON) for traceability. **Si el `resolved_target` es un canal conversacional vivo** (su prefijo está entre los sinks nativos — hoy `telegram`) **y hay un agente dueño**, el texto enviado también se persiste como mensaje `Role.ASSISTANT` en el historial (`history.db`) de ese agente, en el scope `(channel, chat_id)` parseado del `resolved_target`. El dueño se resuelve `payload.agent_id or task.created_by` — por default quien agendó (`created_by`), o un agente explícito vía `agent_id` para publicar **en su nombre** (p. ej. un cronista que manda como `anacleto` para que el agente conversacional conserve el contexto). Así el agente conserva en su conversación lo que envió (paridad con `agent_send`). Si el mensaje cayó al fallback de archivo, o no hay agente dueño (origen CLI sin `agent_id`), o es una corrida manual (`run_task_now`/ephemeral) → **no** se persiste en historial. |
-| `agent_send` | `llm_dispatcher.dispatch(agent_id, prompt, tools)` → str result; if `output_channel` is defined, sends result to the channel. The turn is persisted in the history scope the destination channel reports (`IChannelSender.history_scope` → `IChannelOutbound.history_chat_id`): for most channels the target's own `chat_id`; for `gateway` (`"<user>/<session>"`, `"<user>"` or a bare session id) the session the delivery lands in. So the final send (`record_history=False`) finds the turn's row |
-| `shell_exec` | `ShellExecAdapter` (port `IShellExecutor`): subprocess with command/working_dir/env_vars/timeout → stdout; RuntimeError if exit code != 0. On timeout the process is **killed** (no orphans). |
+| `channel_send` | `channel_router.send_message(target, text)` → `DispatchResult(original_target, resolved_target)` — the router applies a fallback cascade (the channel of the target → `channel_fallback.overrides` → `channel_fallback.default` → the `scheduler.fallback_log_filename` file, by default `<home>/data/scheduler-fallback.log`). See [`flujo_ejecucion.md`](flujo_ejecucion.md). The `{original_target, resolved_target}` pair is persisted in `task_logs.metadata` (JSON) for traceability. **If the `resolved_target` is a live conversational channel** (`telegram`, `gateway`; not `file` or `null`) **and there is an owner agent**, the sent text is also persisted as a `Role.ASSISTANT` message in that agent's history (`history.db`), in the conversation of the destination. The owner is `payload.agent_id or task.created_by`: by default whoever scheduled the task (`created_by`), or an explicit agent via `agent_id` to publish **on its behalf** (e.g. a chronicler that sends as `assistant` so that the conversational agent keeps the context). This way the agent keeps in its conversation what it sent (parity with `agent_send`). Nothing is persisted in history if the message fell back to the file, if there is no owner agent (empty `created_by` and no `agent_id`), or on a manual run (`run_task_now`). |
+| `agent_send` | `llm_dispatcher.dispatch(agent_id, prompt, tools)` → str result; if `output_channel` is defined, sends the result to the channel. The agent can answer with the `__SKIP__` marker to stay silent: nothing is sent and the log metadata records `"skipped": true`. The turn is persisted in the history scope the destination channel reports (`IChannelSender.history_scope` → `IChannelOutbound.history_chat_id`): for most channels the target's own `chat_id`; for `gateway` (`"<user>/<session>"`, `"<user>"` or a bare session id) the session the delivery lands in. So the final send (`record_history=False`) finds the turn's row |
+| `shell_exec` | `ShellExecAdapter` (port `IShellExecutor`): subprocess with command/working_dir/env_vars/timeout → stdout with stderr merged into it; `RuntimeError` if exit code != 0 (the error records only the exit code, not the output). On timeout the process is **killed** (no orphans). |
 | `consolidate_memory` | `consolidator.consolidate_all()` → str result |
 | `reconcile_memory` | `reconciler.reconcile(agent_id)` → str result. Runs `ReconcileMemoryUseCase` for the specified agent. |
 | `webhook` | `http_caller.call(payload)` (port `IHttpCaller`, adapter `HttpCallerAdapter`): HTTP request with `method`/`url`/`headers`/`body`/`timeout` → response body as text. `RuntimeError` on timeout, connection failure, or a status not in `success_codes`. |
@@ -237,21 +244,22 @@ else:  # RECURRENT
     if remaining == 0:
         task.status → COMPLETED
     else:
-        next_run = next_cron_occurrence(schedule, user_tz)   # SIEMPRE en tz del usuario
+        next_run = next_cron_occurrence(schedule, user_tz)   # ALWAYS in the user's tz
         repo.update_after_execution(
             next_run=next_run,
             executions_remaining=remaining,
             retry_count=0,         ← reset
-            last_run=now           ← solo se escribe cuando hubo ejecución real
+            last_run=now           ← only written when something actually ran
         )
         task.status remains PENDING
 ```
 
-> **Timezone**: toda evaluación de cron (repo, service, reconciliadores de
-> builtins) pasa por `inaki/scheduler/domain/cron.py::next_cron_occurrence()`, que
-> interpreta la expresión en la timezone del usuario (`user.timezone`) y
-> devuelve UTC. Evaluar cron en más de un lugar con tz distintas causó el bug
-> histórico de doble ejecución separada por el offset DST (6:00 local + 6:00 UTC).
+> **Timezone**: every cron evaluation (repo, service, builtin reconcilers) goes
+> through `inaki/scheduler/domain/cron.py::next_cron_occurrence()`, which
+> interprets the expression in the user's timezone (`user.timezone`) and
+> returns UTC. Evaluating cron in more than one place with different timezones
+> caused a historical double-execution bug, the two runs separated by the DST
+> offset (6:00 local + 6:00 UTC).
 
 ### 3.5 Startup recovery (`_recover_on_startup()`)
 
@@ -261,7 +269,8 @@ On service startup, two situations are repaired:
 
 ```
 for task in repo.list_running():
-    save TaskLog(status="failed", error="Daemon restarted while task was running")
+    if log_enabled:
+        save TaskLog(status="failed", error="Daemon restarted while task was running")
     if ONESHOT:
         task.status → FAILED
     else:  # RECURRENT
@@ -295,11 +304,15 @@ Missed recurring tasks **are not re-executed**; they advance to the next cron sl
 
 ## 4. CLI commands
 
-All commands are under the `inaki scheduler` subcommand.
+All commands are under the `inaki scheduler` subcommand. They act on the local instance and
+reject `--remote`; to reach another machine use `inaki --remote <url> tool scheduler`. After
+`edit`, `enable`, `disable` or `rm` the CLI calls `POST /scheduler/reload` so a running daemon
+re-reads the schedule at once. There is no CLI command to create tasks or read their logs: use the
+`scheduler` tool. On Telegram, operators also have `/scheduler list|show|enable|disable|run`.
 
 ### `inaki scheduler list`
 
-Lists all tasks in a formatted table.
+Lists all tasks in a formatted table (`No hay tareas programadas.` when there are none).
 
 ```
 inaki scheduler list [--json] [--enabled-only]
@@ -307,10 +320,10 @@ inaki scheduler list [--json] [--enabled-only]
 
 | Option | Description |
 |--------|-------------|
-| `--json` | JSON output with all fields |
+| `--json` | JSON output with all fields (`[]` when there are no tasks) |
 | `--enabled-only` | Filters only enabled tasks (`enabled = true`) |
 
-**Columns**: ID, Name, Kind, Trigger, Enabled, Next execution
+**Columns** (in Spanish): ID, Nombre, Tipo, Trigger, Activa, Próxima
 
 ---
 
@@ -326,7 +339,7 @@ inaki scheduler show <ID> [--json]
 |--------|-------------|
 | `--json` | Full JSON output (model dump) |
 
-Without `--json` it shows YAML with all fields: id, name, description, task_kind, trigger_type, trigger_payload, schedule, enabled, status, created_by, retry_count, executions_remaining, log_enabled, created_at, last_run, next_run.
+Without `--json` it shows YAML with all fields: id, name, description, task_kind, trigger_type, trigger_payload, schedule, enabled, executions_remaining, status, created_by, retry_count, log_enabled, created_at, last_run, next_run.
 
 ---
 
@@ -378,13 +391,14 @@ manual path. The remaining trigger types (`shell_exec`, `consolidate_memory`,
 | Result | Behavior |
 |--------|----------|
 | Task not found | Exits non-zero (`404` from the daemon) |
-| Trigger ran OK | Prints the trigger output (if any) + `"Task <ID> ran manually — schedule unchanged."` |
+| Trigger ran OK | Prints the trigger output (if any) + `"Tarea <ID> ejecutada; su agenda no cambió."` |
 | Trigger ran but failed | Prints the error to stderr and exits non-zero (the schedule is still left untouched) |
 
-**Same capability, three surfaces.** The non-destructive manual run lives once in
+**Same capability, four surfaces.** The non-destructive manual run lives once in
 `SchedulerService.run_task_now` (exposed via the `IManualTaskRunner` inbound port) and is
-reached from three places: the CLI (`inaki scheduler run <ID>`), the admin endpoint
-(`POST /scheduler/run`), and the **LLM tool** (`scheduler` op `run`, requires `task_id`).
+reached from four places: the CLI (`inaki scheduler run <ID>`), the admin endpoint
+(`POST /scheduler/run`), the Telegram command `/scheduler run <id>`, and the **LLM tool**
+(`scheduler` op `run`, requires `task_id`).
 The tool path lets the user ask in natural language — e.g. *"run task 107 now"* — and the
 agent fires it on demand. A failed trigger is returned to the LLM as **data**
 (`trigger_success: false` + `error` in the result, with the tool call itself reported as
@@ -403,7 +417,10 @@ inaki scheduler edit <ID>
 
 - Opens the editor with **editable fields** in YAML
 - Validates the Pydantic schema on save; up to 3 attempts
-- Prints `"Task <ID> updated."` on confirmation
+- Prints `"Tarea <ID> actualizada."` on confirmation, or `"Sin cambios."` if nothing changed
+- Saving any change re-arms the task: `status` → `PENDING` (if enabled), `retry_count` → 0 and
+  `next_run` is recomputed. This includes a `COMPLETED` one-shot, whose past date makes it fire again
+- Builtin tasks are rejected when saving
 
 **Editable fields**:
 ```
@@ -413,7 +430,7 @@ schedule, enabled, executions_remaining, log_enabled
 
 **Non-editable fields** (managed by the runtime):
 ```
-id, status, next_run, last_run, created_at, retry_count
+id, status, next_run, last_run, created_at, created_by, retry_count
 ```
 
 > **Important**: when changing `trigger_type`, also replace `trigger_payload` with one of the
@@ -426,7 +443,8 @@ id, status, next_run, last_run, created_at, retry_count
 ### `inaki scheduler enable <ID>`
 
 Sets `enabled = true`. If the task was `FAILED`/`MISSED`, it is also re-armed
-(status → `PENDING`, retry_count → 0, next_run recomputed).
+(status → `PENDING`, retry_count → 0, next_run recomputed). A re-armed one-shot keeps its original
+date, so if that date has passed it fires right away. A `COMPLETED` task is not re-armed.
 
 ```
 inaki scheduler enable <ID>
@@ -452,7 +470,7 @@ Deletes a task from the database.
 inaki scheduler rm <ID>
 ```
 
-> **Protection**: tasks with `id < 100` are builtin and cannot be deleted. Raises `BuiltinTaskProtectedError`.
+> **Protection**: tasks with `id < 100` are builtin and can be neither deleted nor edited (`enable` and `disable` do work on them). Raises `BuiltinTaskProtectedError`.
 
 ### The `scheduler` LLM tool
 
@@ -467,7 +485,7 @@ The same capabilities reach the LLM through one tool with an `operation` discrim
 | `delete` | Delete a task (builtins are protected) |
 | `enable`, `disable` | Toggle a task |
 | `run` | Fire a task now without touching its schedule (see above) |
-| `logs`, `log_get` | List execution logs / full output of one |
+| `logs`, `log_get` | List execution logs (newest first; 10 by default, 50 at most; output and error cut to 1000 characters) / one log in full |
 
 - `task_kind` is `one_shot` / `recurring` in the tool schema; the domain values are
   `oneshot` / `recurrent`.
@@ -493,21 +511,21 @@ Sends a text message to a channel.
 ```python
 class ChannelSendPayload(BaseModel):
     type: Literal["channel_send"] = "channel_send"
-    target: str                  # format: "channel:destination", e.g. "telegram:-1001582404077"
+    target: str                  # format: "channel:destination", e.g. "telegram:-1001234567890"
     text: str                    # message text
-    user_id: str | None = None   # optional: builds target as "{channel_type}:{user_id}" from the active context
+    user_id: str | None = None   # set by the tool when it builds target from a user_id; ignored at dispatch
     agent_id: str | None = None  # optional: agent whose history owns the message; None → task.created_by
 ```
 
-`agent_id` controla **en el historial de qué agente** se persiste el envío (ver
-la fila `channel_send` de la tabla de dispatch, §3.3). Si se omite, cae a
-`task.created_by` (el agente que agendó la tarea). Un `agent_id`
-explícito permite que un agente publique **en nombre de otro** — caso de uso: un
-agente "cronista" dedicado (sin canales) que pregenera y agenda mensajes para que
-caigan en el historial del agente conversacional, que así conserva el contexto al
-responder. No altera `created_by` (bookkeeping de quién agendó, hard-injected).
+`agent_id` controls **in which agent's history** the message is persisted (see the
+`channel_send` row of the dispatch table, §3.3). If omitted, it falls back to
+`task.created_by` (the agent that scheduled the task). An explicit `agent_id` lets an
+agent publish **on behalf of another**: for instance, a dedicated "chronicler" agent
+(with no channels) that pre-generates and schedules messages so that they land in the
+history of the conversational agent, which then keeps the context when replying. It does
+not change `created_by` (bookkeeping of who scheduled it, always injected by the system).
 
-**Example** (envío simple a la conversación actual):
+**Example** (plain send to a conversation):
 ```json
 {
   "type": "channel_send",
@@ -516,13 +534,13 @@ responder. No altera `created_by` (bookkeeping de quién agendó, hard-injected)
 }
 ```
 
-**Example** (cronista publicando en nombre de `anacleto`):
+**Example** (a chronicler publishing on behalf of the `assistant` agent):
 ```json
 {
   "type": "channel_send",
-  "target": "telegram:-1001582404077",
-  "text": "Esta mañana Federico tenía la camisa al revés...",
-  "agent_id": "anacleto"
+  "target": "telegram:-1001234567890",
+  "text": "Crónica de la semana: ...",
+  "agent_id": "assistant"
 }
 ```
 
@@ -537,7 +555,7 @@ class AgentSendPayload(BaseModel):
     type: Literal["agent_send"] = "agent_send"
     agent_id: str                           # ID of the agent to dispatch
     task: str                               # Message/task to send to the agent
-    tools_override: list[dict] | None = None  # Available tools; None = all
+    tools_override: list[dict] | None = None  # Tool schemas to force; None = normal per-turn tool selection
     output_channel: str | None = None       # If defined, sends result to the channel
 ```
 
@@ -555,7 +573,7 @@ class AgentSendPayload(BaseModel):
 
 ### `shell_exec`
 
-Executes a shell command. Captures stdout. Fails if exit code != 0.
+Executes a shell command. Captures stdout and stderr together. Fails if exit code != 0.
 
 ```python
 class ShellExecPayload(BaseModel):
@@ -563,7 +581,7 @@ class ShellExecPayload(BaseModel):
     command: str                     # Command to execute
     working_dir: str | None = None   # Working directory; None = current cwd
     env_vars: dict[str, str] = {}    # Additional environment variables
-    timeout: int | None = None       # Timeout in seconds; None = use config (default 300)
+    timeout: int | None = None       # Timeout in seconds; None = 300
 ```
 
 **Example**:
@@ -729,7 +747,7 @@ class TaskStatus(str, Enum):
 
 ### `TaskLog`
 
-Record of each execution. File: [inaki/scheduler/domain/task_log.py](../inaki/scheduler/domain/task_log.py)
+One record per execution attempt (and per missed occurrence). File: [inaki/scheduler/domain/task_log.py](../inaki/scheduler/domain/task_log.py)
 
 ```python
 class TaskLog(BaseModel):
@@ -738,7 +756,7 @@ class TaskLog(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     status: str                      # "success" | "failed" | "missed"
-    output: str | None = None        # captured stdout (truncated to output_truncation_size)
+    output: str | None = None        # trigger output (truncated to output_truncation_size)
     error: str | None = None         # Exception message if failed
     metadata: dict | None = None     # JSON in the DB; e.g. {original_target, resolved_target} for channel_send
 ```
@@ -765,15 +783,15 @@ scheduler:
     overrides: {}                  # channel_type → target, evaluated before `default`
 ```
 
-Cron expressions are evaluated in `user.timezone` (empty → UTC fallback).
+Cron expressions are evaluated in `user.timezone` (empty or invalid → the host timezone, or UTC if it cannot be detected).
 
-### `memory` block (affects builtin task)
+### `memories` block (affects builtin task)
 
 ```yaml
 memories:
   consolidation:
     schedule: "0 3 * * *"  # Cron for the builtin consolidate_memory task
-    delay_seconds: 2        # Pause between agents during consolidation
+    delay_seconds: 2        # Pause between agents (and between an agent's LLM calls) during consolidation
 ```
 
 If `memories.consolidation.schedule` changes, the scheduler detects the change on startup and automatically updates the builtin task (ID 1).
@@ -782,7 +800,8 @@ If `memories.consolidation.schedule` changes, the scheduler detects the change o
 
 ## 9. Builtin tasks
 
-Builtin tasks have `id < 100` and are **protected**: they cannot be deleted or overwritten via normal CRUD.
+Builtin tasks have `id < 100` and are **protected**: they cannot be deleted or overwritten via normal CRUD
+(they can be enabled and disabled). They are only seeded and reconciled when `scheduler.enabled` is true.
 
 ### ID 1 — `consolidate_memory`
 
@@ -807,7 +826,8 @@ executions_remaining: null (infinite)
 
 ### ID 2 — `face_dedup_nightly`
 
-Seeded only when photos dedup is configured (`photos.dedup.enabled`). IDs 3-9 are reserved.
+Seeded when `photos.enabled` and `photos.dedup.enabled` are true (both are by default) and some agent
+processes photos. Disabling either later does not delete the row. IDs 3-9 are reserved.
 
 ```
 id:           2
@@ -819,7 +839,8 @@ schedule:     configurable via photos.dedup.schedule (default: "0 3 * * *")
 executions_remaining: null (infinite)
 ```
 
-The task asks the agent to run `find_duplicate_persons` and report the pairs it finds.
+The task asks the agent to run `find_duplicate_persons` and report the pairs it finds. It has no
+`output_channel`, so the report is only stored in the task log.
 Reconciled on startup by the same `reconcile_builtins`, with the same pattern as ID 1.
 
 ### IDs 10+ — `reconcile_memory_{agent_id}`
@@ -874,7 +895,7 @@ File: [inaki/shared/errors.py](../inaki/shared/errors.py)
 
 - Configurable: `scheduler.max_retries` (default: 3) with linear backoff
   between attempts (`scheduler.retry_backoff_seconds`, default 10s → 10/20/30s)
-- The retry_count resets to 0 on each successful execution
+- For recurring tasks, `retry_count` resets to 0 after each execution
 - ONESHOT with retries exhausted → status `FAILED`; reactivate with
   `inaki scheduler enable <ID>` (re-arms and recomputes next_run)
 - RECURRENT with retries exhausted → advances to the next cron slot and stays
@@ -921,7 +942,7 @@ CREATE TABLE IF NOT EXISTS task_logs (
     started_at  TEXT NOT NULL,     -- ISO string UTC
     finished_at TEXT,              -- ISO string UTC or NULL
     status      TEXT NOT NULL,     -- "success" | "failed" | "missed"
-    output      TEXT,              -- captured stdout (truncated)
+    output      TEXT,              -- trigger output (truncated)
     error       TEXT,              -- exception message if failed
     metadata    TEXT               -- JSON (e.g. original_target/resolved_target) or NULL
 );
@@ -939,24 +960,24 @@ CREATE TABLE IF NOT EXISTS task_logs (
 |-----------|------|----------------|
 | CLI | [inaki/cli/scheduler.py](../inaki/cli/scheduler.py) | `scheduler_app` (Typer), commands: `list_cmd`, `show_cmd`, `edit_cmd`, `enable_cmd`, `disable_cmd`, `rm_cmd`, `run_cmd` |
 | Use Case | [inaki/scheduler/use_cases/schedule_task.py](../inaki/scheduler/use_cases/schedule_task.py) | `ScheduleTaskUseCase` |
-| Service | [inaki/scheduler/service.py](../inaki/scheduler/service.py) | `SchedulerService` (también `IManualTaskRunner`) |
-| Reconciler | [inaki/scheduler/reconciler.py](../inaki/scheduler/reconciler.py) | `SchedulerReconciler` (builtins contra la config) |
+| Service | [inaki/scheduler/service.py](../inaki/scheduler/service.py) | `SchedulerService` (also `IManualTaskRunner`) |
+| Reconciler | [inaki/scheduler/reconciler.py](../inaki/scheduler/reconciler.py) | `SchedulerReconciler` (builtins against the config) |
 | Entities | [inaki/scheduler/domain/task.py](../inaki/scheduler/domain/task.py) | `ScheduledTask`, `TaskKind`, `TriggerType`, `TaskStatus`, payloads |
 | Task logs | [inaki/scheduler/domain/task_log.py](../inaki/scheduler/domain/task_log.py) | `TaskLog` |
-| Cron y fechas | [inaki/scheduler/domain/cron.py](../inaki/scheduler/domain/cron.py), [time_parser.py](../inaki/scheduler/domain/time_parser.py) | `next_cron_occurrence()`, `parse_schedule()` |
+| Cron and dates | [inaki/scheduler/domain/cron.py](../inaki/scheduler/domain/cron.py), [time_parser.py](../inaki/scheduler/domain/time_parser.py) | `next_cron_occurrence()`, `parse_schedule()` |
 | Use case port | [inaki/scheduler/ports/use_case.py](../inaki/scheduler/ports/use_case.py) | `ISchedulerUseCase`, `IManualTaskRunner` |
 | Repository port | [inaki/scheduler/ports/repository.py](../inaki/scheduler/ports/repository.py) | `ISchedulerRepository` (Protocol) |
 | Dispatch ports | [inaki/scheduler/ports/dispatch.py](../inaki/scheduler/ports/dispatch.py) | `SchedulerDispatchPorts`, `IConsolidator`, `IReconciler`, `IHttpCaller`, `IShellExecutor` (`IChannelSender` es del kernel: `inaki/kernel/ports/channel_port.py`) |
 | Repository | [inaki/scheduler/adapters/sqlite_repo.py](../inaki/scheduler/adapters/sqlite_repo.py) | `SQLiteSchedulerRepo` |
 | Dispatch adapters | [inaki/scheduler/adapters/dispatch.py](../inaki/scheduler/adapters/dispatch.py) | `ConsolidationDispatchAdapter`, `ReconcileDispatchAdapter`, `HttpCallerAdapter`, `ShellExecAdapter` (`LLMDispatcherAdapter` vive en `inaki/agents/dispatcher.py`) |
-| LLM tool | [inaki/scheduler/tools/scheduler_tool.py](../inaki/scheduler/tools/scheduler_tool.py) | `SchedulerTool` (fachada); una clase por operación en `tools/operations/`, helpers compartidos en `tools/_params.py` |
-| Egress | [inaki/kernel/domain/channel_router.py](../inaki/kernel/domain/channel_router.py) | `ChannelRouter`, `FileOutbound`, `NullOutbound` sobre el port único `inaki/kernel/ports/channel_port.py::IChannelOutbound` (el de Telegram vive con su canal: `inaki/channels/telegram/outbound.py`) |
+| LLM tool | [inaki/scheduler/tools/scheduler_tool.py](../inaki/scheduler/tools/scheduler_tool.py) | `SchedulerTool` (facade); one class per operation in `tools/operations/`, shared helpers in `tools/_params.py` |
+| Egress | [inaki/kernel/domain/channel_router.py](../inaki/kernel/domain/channel_router.py) | `ChannelRouter`, `FileOutbound`, `NullOutbound` on the single port `inaki/kernel/ports/channel_port.py::IChannelOutbound` (each channel's outbound lives with its channel, e.g. `inaki/channels/telegram/outbound.py`) |
 | Value objects | [inaki/kernel/domain/dispatch_result.py](../inaki/kernel/domain/dispatch_result.py) | `DispatchResult(original_target, resolved_target)` |
 | Builtin tasks | [inaki/scheduler/adapters/builtin_tasks.py](../inaki/scheduler/adapters/builtin_tasks.py) | `build_consolidate_memory_task()`, `build_reconcile_memory_task()`, `build_face_dedup_task()`, `CONSOLIDATE_MEMORY_TASK_ID`, `FACE_DEDUP_TASK_ID` |
-| Config | [inaki/config/schema/scheduler.py](../inaki/config/schema/scheduler.py) | `SchedulerConfig`, `GlobalConfig` |
+| Config | [inaki/config/schema/scheduler.py](../inaki/config/schema/scheduler.py) | `SchedulerConfig` |
 | Wiring | [inaki/scheduler/wiring.py](../inaki/scheduler/wiring.py) | `build_scheduler`, `build_dispatch_ports`, `build_scheduler_tool`, `reconcile_builtins` |
 | Assembly | [inaki/app/assembly.py](../inaki/app/assembly.py) | `assemble` (pass 2 builds the bundle; `HarnessRuntime.startup` seeds builtins and starts the loop) |
-| Errors | [inaki/shared/errors.py](../inaki/shared/errors.py) | `SchedulerError`, `BuiltinTaskProtectedError`, `InvalidTriggerTypeError`, `TaskNotFoundError` |
+| Errors | [inaki/shared/errors.py](../inaki/shared/errors.py) | `SchedulerError`, `BuiltinTaskProtectedError`, `InvalidTriggerTypeError`, `InvalidScheduleError`, `TaskNotFoundError`, `TooManyActiveTasksError` |
 
 ### Dependency flow
 
@@ -969,10 +990,13 @@ CLI ──► ScheduleTaskUseCase ──► ISchedulerRepository
                 │
                 ▼
         SchedulerDispatchPorts
-         ├── ChannelRouter          → IChannelOutbound (Telegram, file, null)
+         ├── ChannelRouter          → IChannelOutbound (Telegram, gateway, file, null)
          ├── LLMDispatcherAdapter   → AgentRuntime.run_agent
          └── ConsolidationDispatchAdapter → ConsolidateAllAgentsUseCase
 ```
+
+In the daemon, `on_mutation` is `SchedulerService.invalidate`; the CLI process has no service and
+calls `POST /scheduler/reload` instead.
 
 ### Wiring (`inaki/scheduler/wiring.py`)
 

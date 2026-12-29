@@ -100,7 +100,7 @@ class SchedulerService(IManualTaskRunner):
 
         Si ``log_enabled``, deja rastro en ``task_logs`` con
         ``metadata={"trigger": "manual"}`` para que la corrida manual sea
-        distinguible de las programadas en ``inaki scheduler logs``.
+        distinguible de las programadas en la operación ``logs`` de la tool ``scheduler``.
 
         Raises:
             TaskNotFoundError: si ``task_id`` no existe.

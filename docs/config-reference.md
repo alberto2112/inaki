@@ -128,7 +128,7 @@ No se cambia en runtime con ``config set``: acá viven el puerto y las credencia
 
 Arranque del proceso: identidad, logging, agente por defecto y extensiones.
 
-Bloque SOLO global (``global.yaml`` → ``app:``). No admite override per-agente: lo consumen el composition root (``inaki/app/bootstrap.py``) y el el ensamblador antes de que exista ningún agente.
+Bloque SOLO global (``global.yaml`` → ``app:``). No admite override per-agente: lo consumen el composition root (``inaki/app/bootstrap.py``) y el ensamblador antes de que exista ningún agente.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -158,7 +158,7 @@ Activo: el nivel de log sube a ``DEBUG`` (ignora ``log_level``) y cada turno dej
 
 **`data_dir`** — Directorio raíz de las bases de datos de la instancia.
 
-Un ``db_filename`` relativo (``memories``, ``chat_history``, ``identity``, ``scheduler``, ``listeners.gateway``) cuelga de acá, y aquí viven también las bases harness-global sin clave propia: ``background_tasks.db`` (delegaciones en segundo plano), ``faces.db`` (caras enroladas) y ``telegram_files.db`` (índice de ficheros de Telegram). Relativo al home de instancia; un path absoluto se usa tal cual. Cambiarlo NO mueve ficheros: muévelos a mano con el daemon parado. Si esas tres bases quedan en la carpeta del historial de un agente y no acá, el arranque aborta nombrando las dos rutas en vez de crearlas vacías.
+Un ``db_filename`` relativo (``memories``, ``chat_history``, ``identity``, ``scheduler``, ``listeners.gateway``) cuelga de acá, y aquí viven también las bases harness-global sin clave propia: ``background_tasks.db`` (delegaciones en segundo plano), ``faces.db`` (caras enroladas) y ``telegram_files.db`` (índice de ficheros de Telegram). Relativo al home de instancia; un path absoluto se usa tal cual. Cambiarlo NO mueve ficheros: muévelos a mano con el daemon parado, o el arranque creará bases vacías en la ruta nueva.
 
 **`ext_dirs`** — Directorios donde se auto-descubren las extensiones de usuario, en orden.
 
@@ -214,7 +214,7 @@ Ojo con ``anthropic``: en Sonnet 5, Opus 5 y Opus 5.5 el modelo razona igual aun
 
 Default ``60``. Recomendado subirlo (180-300) cuando se usa thinking mode sobre queries complejas, donde el modelo puede tardar mucho más en responder.
 
-Un valor no parseable o ``<= 0`` es un error de config, no algo que sanitizar: hasta la Fase 4 del refactor esto caía al fallback de 60s en silencio, así que ``timeout_seconds: "sesenta"`` corría con 60 y el operador creía haber configurado otra cosa.
+Un valor no parseable o ``<= 0`` es un error de config, no algo que sanitizar: antes esto caía al fallback de 60s en silencio, así que ``timeout_seconds: "sesenta"`` corría con 60 y el operador creía haber configurado otra cosa.
 
 **`request_delay_seconds`** — Espera mínima (segundos) ANTES de cada llamada al provider dentro del loop agéntico, EXCEPTO la primera del turno.
 
@@ -314,7 +314,7 @@ Semántica ``null`` vs ausente (relevante para distinguir override de herencia):
 
 Las credenciales NO viven acá — si el override cambia ``provider``, las creds se resuelven automáticamente desde el registry ``providers`` del nivel superior. Ver ``inaki.memory.wiring.resolve_memories_llm``.
 
-NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` — cada job tiene su propio sub-agente especializado (extractor vs reconciler), con prompts distintos. El sub-agente, vía el merge de 4 capas, sobreescribe esta config LLM base de forma individual en su propio fichero.
+NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` — cada job tiene su propio sub-agente especializado (extractor vs reconciler), con prompts distintos. El sub-agente, vía el merge de 2 capas, sobreescribe esta config LLM base de forma individual en su propio fichero.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -452,7 +452,7 @@ Con ``False`` (default) el agente solo ve los mensajes de la conversación actua
 
 **`persist_tool_calls`** — Persistir el par assistant+tool_calls ↔ tool_results en el historial.
 
-Default ``True``: el agente principal tiene memoria episódica de sus propias acciones entre turnos (no olvida en qué path escribió con ``write_file``, ni qué ficheros ya mandó). Con ``False`` el rastro vive solo en el tool loop del turno y se descarta — el agente queda amnésico de su actividad con herramientas, que es lo que producía el patrón "afirmo haber hecho algo que no recuerdo haber hecho". Solo afecta al agente principal; los subagentes one-shot quedan afuera por diseño. Ver las notas de migración ``persist-tool-calls`` y ``outbound-send-single-owner`` en ``CLAUDE.md``.
+Default ``True``: el agente principal tiene memoria episódica de sus propias acciones entre turnos (no olvida en qué path escribió con ``write_file``, ni qué ficheros ya mandó). Con ``False`` el rastro vive solo en el tool loop del turno y se descarta — el agente queda amnésico de su actividad con herramientas, que es lo que producía el patrón "afirmo haber hecho algo que no recuerdo haber hecho". Solo afecta al agente principal; los subagentes one-shot quedan afuera por diseño. Ver las notas de migración ``persist-tool-calls`` y ``outbound-send-single-owner`` en ``docs/migraciones.md``.
 
 **`persist_tool_result_max_chars`** — Truncación (en chars) de cada tool result al persistirlo con ``persist_tool_calls``. Acota el costo de contexto cuando una tool devuelve un volcado grande (web_search, RAG). ``0`` = sin truncar. El turno en curso siempre ve el result completo; solo la copia que entra al contexto de los turnos siguientes se recorta: se conserva el 40 % de la cabeza y el 60 % de la cola (donde suelen estar el exit code o el JSON de estado), con un marcador en el medio que dice cuánto se omitió. El output COMPLETO queda en la misma fila de ``history.db`` y el agente lo recupera con la tool ``tool_output``; se borra junto con la fila (consolidación o ``/clear``), sin purga aparte.
 
@@ -586,7 +586,7 @@ Pensado para los "dale", "sí", "y eso?": si el input tiene MENOS palabras que e
 
 Motor de tareas programadas: cron, one-shots, reintentos y routing de la salida.
 
-Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y el El ensamblador construye una única instancia compartida por todos los agentes — no hay ni puede haber un scheduler per-agente. Para aislar agendas hay que levantar otra instancia del arnés con su propio ``--home`` / ``INAKI_HOME``.
+Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y el ensamblador construye una única instancia compartida por todos los agentes — no hay ni puede haber un scheduler per-agente. Para aislar agendas hay que levantar otra instancia del arnés con su propio ``--home`` / ``INAKI_HOME``.
 
 Solo corre bajo ``inaki daemon``: en la CLI interactiva no hay proceso vivo que dispare nada. Los límites de acá (``max_retries``, ``max_tasks_per_agent``, ``output_truncation_size``) son las barandas contra un agente que programa de más o contra una tarea que falla en loop.
 
@@ -640,7 +640,7 @@ Cuando una task dispara un envío a un canal que no tiene sink nativo (p. ej. ``
   1. Sink nativo registrado para el prefix del target.
   2. Entry en ``overrides`` para el ``channel_type`` del target.
   3. ``default`` global (si está configurado).
-  4. Fallback hardcoded: ``file://~/.inaki/data/scheduler-fallback.log``.
+  4. Fallback final: el fichero de ``scheduler.fallback_log_filename``.
 
 | Field | Type | Default | Secret |
 |---|---|---|---|
@@ -835,9 +835,9 @@ Configuración global del pipeline de knowledge pre-fetch.
 
 **`include_memory`** — Si True, la memoria SQLite del agente se registra como fuente automáticamente.
 
-**`top_k_per_source`** — top_k global por fuente cuando no se override por fuente individual.
+**`top_k_per_source`** — top_k global por fuente cuando la fuente no define el suyo.
 
-**`min_score`** — min_score global cuando no se override por fuente individual.
+**`min_score`** — min_score global cuando la fuente no define el suyo.
 
 **`max_total_chunks`** — Límite duro de chunks totales tras el fan-out (ordenados por score desc).
 
@@ -1002,7 +1002,7 @@ Config completa y RESUELTA de un agente — el resultado del merge, no un ficher
 
 Lo que el operador escribe en ``agents/main/<id>/config.yaml`` es un DELTA: cada bloque que declara pisa campo a campo al homónimo de ``global.yaml``, y lo que no menciona se hereda. Este modelo es lo que queda después de ese merge, y es lo único que ve el ensamblador al construir el agente.
 
-Solo ``id``, ``name`` y ``description`` son obligatorios y exclusivos del agente: no tienen contraparte global de la que heredar.
+``id``, ``name`` y ``description`` son exclusivos del agente: no tienen contraparte global de la que heredar. En los ficheros, ``id`` es el nombre de la carpeta, ``name`` es opcional (por defecto, el id) y ``description`` solo es obligatoria en un sub-agente.
 
 Acá viven únicamente los recursos del tier PER-AGENTE (``llm``, ``embedding``, ``memories``, ``chat_history``, ``channels``). Los harness-global (``scheduler``, ``knowledge``) no tienen campo en este modelo a propósito: declararlos en el YAML de un agente es un error de clave, no un override silencioso. ``photos`` es mixto: su campo acá es una VISTA parcial (``AgentPhotosConfig``, solo ``scene``) y lo demás del bloque es del arnés.
 

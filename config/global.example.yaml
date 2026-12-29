@@ -2,12 +2,12 @@
 # Inaki — Configuración Global de Referencia
 # =============================================================================
 #
-# GENERADO desde el schema Pydantic (`infrastructure/config_schema.py`) con
+# GENERADO desde el schema Pydantic (`inaki/config/schema/`) con
 # `inaki gen-docs`. NO editar a mano: los cambios se pierden al regenerar, y el
-# test `test_config_docs_drift.py` falla si queda desincronizado.
+# test `tests/config/test_config_docs_drift.py` falla si queda desincronizado.
 #
 # Para documentar un parámetro, escribí su docstring en el schema: de ahí salen
-# los comentarios de este fichero, la columna Description de
+# los comentarios de este fichero, las descripciones de
 # `docs/config-reference.md` y la ayuda de cualquier UI de configuración.
 #
 # Este fichero NO se lee en runtime — es la referencia canónica de qué se puede
@@ -32,7 +32,7 @@
 #
 # Bloque SOLO global (``global.yaml`` → ``app:``). No admite override
 # per-agente: lo consumen el composition root (``inaki/app/bootstrap.py``) y el
-# el ensamblador antes de que exista ningún agente.
+# ensamblador antes de que exista ningún agente.
 
 app:
   name: Inaki   # Nombre de la instancia del asistente.
@@ -330,7 +330,7 @@ semantic_routing:
 # Motor de tareas programadas: cron, one-shots, reintentos y routing de la salida.
 #
 # Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y el
-# El ensamblador construye una única instancia compartida por todos los
+# ensamblador construye una única instancia compartida por todos los
 # agentes — no hay ni puede haber un scheduler per-agente. Para aislar
 # agendas hay que levantar otra instancia del arnés con su propio
 # ``--home`` / ``INAKI_HOME``.
@@ -510,10 +510,8 @@ knowledge:
   db_dirname: knowledge
   # Si True, la memoria SQLite del agente se registra como fuente automáticamente.
   include_memory: true
-  # top_k global por fuente cuando no se override por fuente individual.
-  top_k_per_source: 3
-  # min_score global cuando no se override por fuente individual.
-  min_score: 0.5
+  top_k_per_source: 3   # top_k global por fuente cuando la fuente no define el suyo.
+  min_score: 0.5   # min_score global cuando la fuente no define el suyo.
   # Límite duro de chunks totales tras el fan-out (ordenados por score desc).
   max_total_chunks: 10
   # Lista de fuentes de conocimiento externas configuradas.

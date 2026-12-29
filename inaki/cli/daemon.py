@@ -12,7 +12,11 @@ from inaki.cli import _common
 def daemon(
     ctx: typer.Context,
 ) -> None:
-    """Arranca como servicio systemd (levanta todos los canales de todos los agentes)."""
+    """Arranca el daemon en primer plano, con los canales de todos los agentes.
+
+    Es lo que ejecuta el servicio systemd (ver `inaki service install`). Sin agentes sirve la
+    configuración inicial por navegador.
+    """
     config_dir, agents_dir = _common.resolve_dirs()
     if needs_first_run(config_dir, agents_dir):
         # Sin agentes no hay nada que arrancar: en vez de salir, se sirve el primer

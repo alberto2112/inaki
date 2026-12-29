@@ -80,7 +80,7 @@ inaki sessions instructions telegram:-1001234567890 --agent ana --clear
 | Telegram (privado, usuario vinculado) | `people/<slug>/` (un privado no vinculado no tiene turno) |
 | Gateway (usuario vinculado)           | `people/<slug>/` |
 | Telegram (grupo)                      | `groups/telegram/<chat_id>/`, `chat_id` del grupo (negativo, p. ej. `-1001234567890`) |
-| CLI / REST `/chat/turn`               | `people/<slug>/` con `channels.cli.user: <slug>`; sin él, ninguna |
+| CLI / REST `/admin/chat/turn`         | `people/<slug>/` con `channels.cli.user: <slug>`; sin él, ninguna |
 | REST con `channel` + `chat_id`        | la identidad guardada de esa conversación |
 
 `channels.cli.user` tiene que ser el slug de un usuario registrado: si no lo es, el
@@ -92,7 +92,8 @@ arranque lo avisa con un ERROR.
 - **Anti path traversal**: un componente vacío, `.`, `..` o con `/` o `\` no
   produce ruta → contexto vacío.
 - **Escritura**: el agente escribe `hot.md` con las tools de ficheros (`write_file`
-  crea las carpetas). Con `workspace.containment: strict` esas tools solo alcanzan
+  crea las carpetas con `create_dirs=true`). Con `workspace.containment: strict` esas
+  tools solo alcanzan
   el workspace, así que la carpeta del agente queda fuera; con `warn` u `off`, no.
 - **Borrar un agente** desde el editor de config falla si su carpeta tiene algo más
   que `SOUL.md` y `config.yaml` (por ejemplo `people/`): sus datos no se pierden
@@ -101,8 +102,10 @@ arranque lo avisa con un ERROR.
   identidad del usuario. La memoria caliente no se mueve: un privado no vinculado
   no tiene turno, así que el agente nunca escribió notas para esa puerta.
 
-> El `chat_id` de un grupo se obtiene con `/chatid` dentro del grupo. Para ver el
-> prompt final ya resuelto (con `{{MEMORY.HOT_FILE}}`), `inaki inspect`.
+> El `chat_id` de un grupo se obtiene con `/chatid` dentro del grupo. `inaki inspect`
+> muestra el system prompt ensamblado, pero sin canal ni chat, así que
+> `{{MEMORY.HOT_FILE}}` sale literal. Para ver el de un turno real, `inaki --debug daemon`
+> deja trazas en `<home>/debug/turns/` (con los textos largos recortados).
 
 ## Migración
 

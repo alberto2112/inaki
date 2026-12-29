@@ -17,6 +17,7 @@ import typer
 from inaki import __version__
 from inaki.channels import register_installed_channels
 from inaki.cli import admin, chat, config_web, daemon, init, logs, send, status, tool
+from inaki.cli._common import reject_remote
 from inaki.cli.chat import invoke_default_chat, invoke_task
 from inaki.cli.agents import agents_app
 from inaki.cli.backup import backup_app
@@ -46,8 +47,14 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-app.add_typer(scheduler_app, name="scheduler", help="Manage scheduled tasks")
-app.add_typer(knowledge_app, name="knowledge", help="Manage document knowledge sources")
+@config_app.callback()
+def _config_group(ctx: typer.Context) -> None:
+    # Acá y no en inaki/config/cli.py: el módulo config no puede importar inaki.cli.
+    reject_remote(ctx, "config")
+
+
+app.add_typer(scheduler_app, name="scheduler", help="Tareas programadas")
+app.add_typer(knowledge_app, name="knowledge", help="Fuentes de conocimiento (sin daemon)")
 # `config web` monta un canal: es del composition root, no de inaki/config.
 config_app.command("web")(config_web.web)
 app.add_typer(config_app, name="config", help="Inspeccionar y editar la configuración efectiva")
@@ -90,7 +97,7 @@ def _root(
         metavar="DIR",
         envvar="INAKI_HOME",
         help="Raíz del home de la instancia (default: ~/.inaki). Reancla config, data, "
-        "secret.key, tool_config y users. Una 2ª instancia aislada usa otro --home/INAKI_HOME.",
+        "secret.key y tool_config. Una 2ª instancia aislada usa otro --home/INAKI_HOME.",
     ),
     remote: Optional[str] = typer.Option(
         None,
@@ -98,7 +105,8 @@ def _root(
         metavar="URL",
         envvar="INAKI_REMOTE",
         help="URL del admin server de un daemon remoto (ej: http://raspi.local:6497). "
-        "Si se omite, usa el daemon local configurado en admin.host/port.",
+        "Si se omite, usa el daemon local configurado en admin.host/port. Solo lo admiten chat, "
+        "--task, inspect, reload, consolidate, tool y send.",
     ),
     remote_key: Optional[str] = typer.Option(
         None,
@@ -128,7 +136,7 @@ def _root(
         metavar="CHAT_ID",
         help=(
             "ID del chat dentro del canal (ej. id de grupo de Telegram). "
-            "Para IDs negativos usar la forma `--chat-id=-1001582404077` (con '='), "
+            "Para IDs negativos usar la forma `--chat-id=-1001234567890` (con '='), "
             "porque Click confunde el '-' inicial con una flag corta."
         ),
     ),

@@ -22,12 +22,19 @@ from typing import TYPE_CHECKING, Optional, cast
 
 import typer
 
+from inaki.cli._common import reject_remote
+
 if TYPE_CHECKING:
     from inaki.app.backup_catalog import CatalogItem
     from inaki.backup.selection import WorkspaceMode
     from inaki.config import AgentRegistry, GlobalConfig
 
 backup_app = typer.Typer(help="Copias de seguridad de la instancia (sin daemon).")
+
+
+@backup_app.callback()
+def _group(ctx: typer.Context) -> None:
+    reject_remote(ctx, "backup")
 
 
 def _human(size: int) -> str:

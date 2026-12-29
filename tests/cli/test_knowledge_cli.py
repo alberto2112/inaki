@@ -118,7 +118,7 @@ class TestKnowledgeIndex:
             result = runner.invoke(app, ["knowledge", "index", "test-docs"])
 
         assert result.exit_code == 0, result.output
-        assert "Done" in result.output
+        assert "Listo" in result.output
 
     def test_index_source_unknown_exits_1(self, runner, docs_dir: Path) -> None:
         """index con source-id desconocido debe salir con código 1."""
@@ -131,7 +131,7 @@ class TestKnowledgeIndex:
             result = runner.invoke(app, ["knowledge", "index", "fuente-inexistente"])
 
         assert result.exit_code == 1
-        assert "unknown source" in result.output
+        assert "no existe la fuente" in result.output
 
     def test_index_stats_shown_in_output(self, runner, docs_dir: Path) -> None:
         """index debe mostrar las estadísticas de la indexación."""
@@ -193,7 +193,7 @@ class TestKnowledgeList:
             result = runner.invoke(app, ["knowledge", "list"])
 
         assert result.exit_code == 0
-        assert "No knowledge sources" in result.output
+        assert "No hay fuentes" in result.output
 
 
 class TestKnowledgeStats:
@@ -264,7 +264,7 @@ class TestKnowledgeIngest:
             result = runner.invoke(app, ["knowledge", "ingest", "test-docs", str(file_path)])
 
         assert result.exit_code == 0, result.output
-        assert "Done" in result.output
+        assert "Listo" in result.output
         assert "4" in result.output
 
     def test_ingest_nonexistent_path_exits_2(self, runner, docs_dir: Path) -> None:
@@ -327,7 +327,7 @@ class TestKnowledgeDelete:
             result = runner.invoke(app, ["knowledge", "delete", "test-docs", "fantasma.md"])
 
         assert result.exit_code == 1
-        assert "not found" in result.output
+        assert "no está en el índice" in result.output
 
     def test_delete_remove_file_flag(self, runner, docs_dir: Path) -> None:
         """--remove-file propaga remove_physical=True al source."""

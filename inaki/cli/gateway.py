@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import typer
 
+from inaki.cli._common import reject_remote
+
 gateway_app = typer.Typer(help="Canal gateway: certificado y emparejamiento (sin daemon).")
 
 
 @gateway_app.callback()
-def _group() -> None:
-    """Agrupa los subcomandos (sin esto typer colapsa un único comando en la raíz)."""
+def _group(ctx: typer.Context) -> None:
+    reject_remote(ctx, "gateway")
 
 
 @gateway_app.command("fingerprint")

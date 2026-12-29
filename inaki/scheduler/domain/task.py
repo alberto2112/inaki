@@ -79,7 +79,7 @@ class ConsolidateMemoryPayload(BaseModel):
     Triggers the global memory consolidation across all enabled agents.
 
     No fields — the consolidator reads the agent registry at runtime and
-    iterates every agent whose `memory.enabled` flag is true.
+    iterates every agent whose `memories.consolidation.enabled` flag is true.
     """
 
     type: Literal["consolidate_memory"] = "consolidate_memory"

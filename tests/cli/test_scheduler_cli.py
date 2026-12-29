@@ -119,7 +119,7 @@ def test_run_cmd_success_prints_output(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "resultado del trigger" in result.stdout
-    assert "schedule unchanged" in result.stdout
+    assert "su agenda no cambió" in result.stdout
     mock_client.scheduler_run.assert_called_once_with(100)
 
 
@@ -157,7 +157,7 @@ def test_run_cmd_task_not_found_exit_1(tmp_path: Path) -> None:
         result = CliRunner().invoke(scheduler_app, ["run", "999"], obj={"config_dir": tmp_path})
 
     assert result.exit_code == 1
-    assert "not found" in result.output
+    assert "no existe la tarea" in result.output
 
 
 def test_run_cmd_requires_live_daemon(tmp_path: Path) -> None:

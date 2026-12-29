@@ -33,11 +33,13 @@ def _step(numero: int, title: str) -> None:
 
 
 def init(
+    ctx: typer.Context,
     no_model: bool = typer.Option(
         False, "--no-model", help="No ofrecer la descarga del modelo local de embeddings."
     ),
 ) -> None:
     """Configura una instalación nueva: provider, primer agente, Telegram y modelo de embeddings."""
+    _common.reject_remote(ctx, "init")
     from inaki.config import AgentRegistry, load_global_config
     from inaki.config.boundary import config_boundary
     from inaki.config.ports import LayerName
@@ -102,7 +104,7 @@ def init(
         name = typer.prompt("Nombre", default="Inaki")
         description = typer.prompt("Descripción", default="Asistente personal")
         system_prompt = typer.prompt(
-            "System prompt (una línea; después lo editás en el YAML)",
+            "System prompt (una línea; después lo editás en SOUL.md)",
             default=f"Sos {name}, un asistente personal.",
         )
 

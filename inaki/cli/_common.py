@@ -127,7 +127,9 @@ def notice(message: str) -> None:
 def reject_remote(ctx: typer.Context, command: str) -> None:
     """Corta un comando que solo sabe leer la máquina donde corre."""
     if ctx.obj and ctx.obj.get("remote_url"):
-        fail(f"`inaki {command}` trabaja sobre la instancia local: no admite --remote.")
+        fail(
+            f"`inaki {command}` trabaja sobre la instancia local: no admite --remote ni INAKI_REMOTE."
+        )
 
 
 def echo_json(data: object) -> None:

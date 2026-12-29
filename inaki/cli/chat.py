@@ -117,6 +117,10 @@ def chat(
 
     client, global_config = _common.build_daemon_client(config_dir, remote_url, remote_key)
     _common.require_daemon(client)
+    if agent == "list":
+        for name in _common.handle_daemon_errors(client.list_agents):
+            typer.echo(name)
+        return
     agent_id = agent or global_config.app.default_agent
 
     if task:

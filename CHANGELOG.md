@@ -8,6 +8,24 @@ summary: versions were not bumped regularly, so 3.0.0 gathers more than seven mo
 Breaking changes and the steps they need are explained in
 [`docs/migraciones.md`](docs/migraciones.md) (Spanish).
 
+## [3.2.1] - 2026-12-29
+
+### Changed
+
+- `inaki scheduler` and `inaki knowledge` print their help and messages in Spanish, like the rest
+  of the CLI.
+
+### Fixed
+
+- Commands that only work on the local instance (`scheduler`, `users`, `knowledge`, `backup`,
+  `config`, `agents`, `gateway`, `service`, `init`) reject `--remote` and `INAKI_REMOTE`. Before,
+  they ignored it and changed the local instance.
+- `inaki chat --agent list` lists the agents instead of opening a chat with an agent named "list".
+- `inaki scheduler list --json` prints `[]` when there are no tasks.
+- Outdated CLI help (`consolidate --agent`, `daemon`, `--home`, `--remote`).
+- Documentation reviewed against the code: outdated statements, broken links and examples that no
+  longer worked.
+
 ## [3.2.0] - 2026-12-29
 
 ### Added
@@ -41,7 +59,8 @@ Breaking changes and the steps they need are explained in
 
 ## [3.0.0] - 2026-12-28
 
-Everything since 2.2.1. The major number acknowledges the breaking changes accumulated since then.
+Everything since 2.1.1 (2.2.1 was an intermediate version bump made minutes before this one, with no
+changes of its own). The major number acknowledges the breaking changes accumulated since then.
 
 ### Breaking
 
@@ -71,7 +90,7 @@ Everything since 2.2.1. The major number acknowledges the breaking changes accum
 - The code is organized as a kernel, feature modules and a composition root, with the
   dependencies between them checked by `lint-imports`.
 
-## [2.2.1] - 2026-05-03
+## [2.1.1] - 2026-05-03
 
 ### Added
 

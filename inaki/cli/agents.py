@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
+from inaki.cli._common import reject_remote
 from inaki.shared.errors import AgentNotFoundError, AvatarError, AvatarTooLargeError
 
 if TYPE_CHECKING:
@@ -20,6 +21,11 @@ if TYPE_CHECKING:
 agents_app = typer.Typer(help="Agentes: avatar (sin daemon).")
 avatar_app = typer.Typer(help="Foto del agente, guardada en su carpeta.")
 agents_app.add_typer(avatar_app, name="avatar")
+
+
+@agents_app.callback()
+def _group(ctx: typer.Context) -> None:
+    reject_remote(ctx, "agents")
 
 
 def _avatars() -> "IAgentAvatars":

@@ -2,13 +2,13 @@
 ConsolidateAllAgentsUseCase — consolida la memoria de todos los agentes habilitados.
 
 Iterador global que recorre el mapa de agentes habilitados (aquellos cuyo
-`memory.enabled` es true en su config resuelta), invoca el use case de
+`memories.consolidation.enabled` es true en su config resuelta), invoca el use case de
 consolidación per-agente secuencialmente y duerme `delay_seconds` entre
 agente y agente para respetar rate limits del proveedor LLM.
 
 Disparado por:
   - el scheduler nocturno (payload ConsolidateMemoryPayload)
-  - el flag CLI `inaki --consolidate` sin --agent
+  - el comando `inaki consolidate` sin --agent
 
 Nunca lanza excepciones al caller — recolecta los fallos por agente y los
 devuelve en el mensaje final.

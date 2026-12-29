@@ -244,7 +244,7 @@ async def test_consolidate_unknown_agent_id_404(admin_app) -> None:
 
 
 async def test_consolidate_memory_disabled_503(admin_app, mock_app_container) -> None:
-    """agent_id con memory.enabled=false (consolidate_memory=None) → 503."""
+    """agent_id con la consolidación apagada (consolidate_memory=None) → 503."""
     mock_app_container.agents["general"].consolidate_memory = None
     async with AsyncClient(transport=ASGITransport(app=admin_app), base_url="http://test") as ac:
         resp = await ac.post(

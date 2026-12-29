@@ -23,6 +23,8 @@ Breaking changes and the steps they need are explained in
   the same agent runs at the same time.
 - Voice transcriptions, broadcast messages, search queries and memory extraction replies no longer
   appear in the normal logs, only with `inaki --debug daemon`.
+- Only the operator can add, re-index or delete documents with the agent's `knowledge_admin` tool.
+  Before, any user could index any file the daemon could read. Listing stays open to everyone.
 
 ## [3.2.1] - 2026-12-29
 

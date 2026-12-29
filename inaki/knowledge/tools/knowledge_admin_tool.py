@@ -5,6 +5,9 @@ sobre ``ManageKnowledgeUseCase``. Es el camino por el que cualquier canal aporta
 documentos al RAG: Telegram ya entrega el path del archivo descargado al LLM, el
 LLM llama ``operation=ingest`` y el documento queda indexado — sin código de
 knowledge en el adapter del canal.
+
+Lo que escribe (``ingest``, ``reindex``, ``delete``) es del operador: ``ingest`` lee
+cualquier ruta que alcance el proceso y el índice lo comparten todos los agentes.
 """
 
 from __future__ import annotations
@@ -36,8 +39,12 @@ class KnowledgeAdminTool(ITool):
         "there is only one). For 'ingest', pass the local 'path' of the file — when "
         "a user sends a document through a channel, that path is already provided to you. "
         "For 'delete', pass 'file_path' (filename or full path as shown by 'list'); "
-        "set 'remove_file' to also delete the physical file."
+        "set 'remove_file' to also delete the physical file. "
+        "'ingest', 'reindex' and 'delete' run only when the operator asks for them."
     )
+    requires_operator = True
+    operation_param = "operation"
+    unlocked_operations = frozenset({"list", "stats", "sources"})
     # Disparadores multilingües SOLO para el embedding del semantic routing
     # (no van al schema del LLM). Cómo un humano pide gestionar el knowledge.
     routing_keywords = (
@@ -102,7 +109,7 @@ class KnowledgeAdminTool(ITool):
         )
 
     async def execute(self, **kwargs) -> ToolResult:
-        operation = str(kwargs.get("operation") or "").strip().lower()
+        operation = self.operation_of(kwargs)
         source = kwargs.get("source") or None
 
         if not operation:

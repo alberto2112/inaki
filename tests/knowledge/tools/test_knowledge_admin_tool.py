@@ -10,8 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from inaki.knowledge.tools.knowledge_admin_tool import KnowledgeAdminTool
 from inaki.shared.errors import KnowledgeError
+from inaki.tools.registry import ToolRegistry
 
 
 def _make_uc() -> MagicMock:
@@ -129,3 +132,38 @@ class TestErrors:
         res = await tool.execute(operation="ingest", path="/tmp/x.md")
         assert not res.success
         assert "File not found" in res.output
+
+
+class TestPrivilege:
+    """Escribir en el índice es del operador; consultarlo es libre."""
+
+    @staticmethod
+    def _registry(uc: MagicMock) -> ToolRegistry:
+        registry = ToolRegistry(AsyncMock())
+        registry.register(KnowledgeAdminTool(manage_knowledge=uc))
+        return registry
+
+    @pytest.mark.parametrize("operation", ["ingest", "reindex", "delete", " INGEST ", "", "otra"])
+    async def test_writing_is_rejected_without_operator(self, operation: str) -> None:
+        uc = _make_uc()
+        args = {"operation": operation, "path": "/etc/passwd", "file_path": "a.md"}
+
+        res = await self._registry(uc).execute("knowledge_admin", args, operator=False)
+
+        assert not res.success
+        uc.ingest.assert_not_awaited()
+        uc.reindex.assert_not_awaited()
+        uc.delete_document.assert_not_awaited()
+
+    @pytest.mark.parametrize("operation", ["ingest", "reindex", "delete"])
+    async def test_operator_can_write(self, operation: str) -> None:
+        args = {"operation": operation, "path": "/tmp/x.md", "file_path": "a.md"}
+        res = await self._registry(_make_uc()).execute("knowledge_admin", args, operator=True)
+        assert res.success
+
+    @pytest.mark.parametrize("operation", ["list", "stats", "sources"])
+    async def test_reading_is_free(self, operation: str) -> None:
+        res = await self._registry(_make_uc()).execute(
+            "knowledge_admin", {"operation": operation}, operator=False
+        )
+        assert res.success

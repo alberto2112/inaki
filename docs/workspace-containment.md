@@ -29,7 +29,7 @@ workspace:
 | `send_file`, `send_to_telegram` | ✅ sí — el fichero que envían pasa por el mismo guard |
 | `send_artifact` | ✅ sí — siempre `strict`, sea cual sea `workspace.containment` |
 | `delegate` (`input_files`) | ✅ sí — siempre `strict` |
-| `knowledge_admin` (`ingest`) | ❌ no — copia el fichero indicado al índice sin comprobar el workspace |
+| `knowledge_admin` (`ingest`) | ❌ no — copia el fichero indicado al índice sin comprobar el workspace; solo lo puede pedir el operador |
 | `shell_exec` | ❌ no — ejecuta comandos sin restricción de paths |
 | `scheduler`, resto de builtins | ❌ no aplica |
 

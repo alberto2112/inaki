@@ -245,7 +245,8 @@ class ProcessPhotoUseCase:
         try:
             return await self._scene_describer.describe_image(image_bytes, prompt=prompt)
         except Exception as exc:  # noqa: BLE001 — degrade graceful intencional
-            logger.warning("Falló la descripción de escena: %s", exc)
+            logger.warning("Falló la descripción de escena (%s)", type(exc).__name__)
+            logger.debug("Falló la descripción de escena: %s", exc)
             return None
 
     def _build_context(

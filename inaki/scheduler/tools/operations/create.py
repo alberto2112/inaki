@@ -47,11 +47,11 @@ class Create(Operation):
         payload_raw = coerce_to_dict(payload_original)
         if not isinstance(payload_raw, dict):
             logger.error(
-                "scheduler.create: trigger_payload inválido — type=%s, repr=%r, keys_recibidas=%s",
+                "scheduler.create: trigger_payload inválido — type=%s, keys_recibidas=%s",
                 type(payload_original).__name__,
-                payload_original,
                 list(params.keys()),
             )
+            logger.debug("scheduler.create: trigger_payload recibido: %r", payload_original)
             example = PAYLOAD_EXAMPLE_BY_TRIGGER.get(trigger_type, '{"text": "..."}')
             return error(
                 f"'trigger_payload' is REQUIRED for create and must be a JSON object. "

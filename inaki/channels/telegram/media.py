@@ -957,7 +957,9 @@ class MediaHandlers:
                 await self._reactions.react(update, "👎")
             return
         except TranscriptionError as exc:
-            logger.warning("Transcripción fallida para agente '%s': %s", self._settings.id, exc)
+            cause = type(exc.__cause__ or exc).__name__
+            logger.warning("Transcripción fallida para agente '%s' (%s)", self._settings.id, cause)
+            logger.debug("Transcripción fallida para agente '%s': %s", self._settings.id, exc)
             await _persist_marker(local_path)
             if triggers:
                 await message.reply_text(f"No pude transcribir el audio: {exc}")

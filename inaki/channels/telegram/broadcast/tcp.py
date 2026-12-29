@@ -551,8 +551,9 @@ class TcpBroadcastAdapter:
         except json.JSONDecodeError:
             logger.warning(
                 "broadcast.message.dropped.malformed",
-                extra={"agent_id": self._agent_id, "linea": line[:120]},
+                extra={"agent_id": self._agent_id, "largo": len(line)},
             )
+            logger.debug("broadcast.message.dropped.malformed: %r", line[:120])
             return None
 
         # Verificar campos obligatorios

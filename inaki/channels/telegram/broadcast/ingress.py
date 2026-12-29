@@ -98,14 +98,14 @@ class BroadcastIngress:
                 )
                 return
 
-            preview = msg.content[:200].replace("\n", " ")
             logger.info(
-                "broadcast.trigger.eval agent=%s from=%s chat_id=%s preview=%r",
+                "broadcast.trigger.eval agent=%s from=%s chat_id=%s len=%d",
                 self._agent_id,
                 msg.agent_id,
                 msg.chat_id,
-                preview,
+                len(msg.content),
             )
+            logger.debug("broadcast.trigger.eval preview=%r", msg.content[:200])
 
             await self._history.record_user_message(
                 _format_history_prefix(msg), channel="telegram", chat_id=msg.chat_id

@@ -52,7 +52,6 @@ def _make_container(llm_response: str = "Respuesta del LLM") -> MagicMock:
     container = MagicMock()
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value=llm_response)
-    container.run_agent.set_extra_system_sections = MagicMock()
     return container
 
 

@@ -93,8 +93,7 @@ class TurnRunner:
                 ``role=user`` del historial (modo history-derived). Usado por el handler
                 de fotos cuando el placeholder ya fue enriquecido vía ``update_message_content``.
             chat_type: Tipo de chat (``"private"``, ``"group"``, ``"supergroup"``, ``"channel"``).
-            extra_sections: Secciones adicionales del system prompt. Se pasan via
-                ``set_extra_system_sections`` ANTES de invocar ``execute``.
+            extra_sections: Secciones adicionales del system prompt, solo para este turno.
         """
         chat = update.effective_chat
         user = update.effective_user
@@ -114,9 +113,6 @@ class TurnRunner:
             rendered = self._receiver.render(str(chat_id))
             if rendered:
                 sections.insert(0, rendered)
-
-        # Inyectar secciones adicionales en el use case ANTES de execute().
-        self._ports.run_agent.set_extra_system_sections([s for s in sections if s])
 
         # Identidad del remitente — hay UN único humano emisor que disparó este
         # ``execute()`` (privado; los grupos van por el buffer), así que
@@ -176,6 +172,7 @@ class TurnRunner:
                 skip_marker=skip_marker_value,
                 is_operator=is_operator,
                 identity=admission.identity,
+                extra_sections=[s for s in sections if s],
             )
 
         try:
@@ -238,11 +235,6 @@ class TurnRunner:
             logger.exception("Error procesando mensaje Telegram para '%s'", self._agent_id)
             await message.reply_text(f"Error: {exc}")
             await self._reactions.react(update, "👎")
-        finally:
-            # El slot del scope registry lo libera dispatch_inbound_turn en su
-            # propio finally — acá solo queda la limpieza de extra_sections
-            # para no contaminar el turno siguiente.
-            self._ports.run_agent.set_extra_system_sections([])
 
     async def run_group(
         self,
@@ -280,7 +272,6 @@ class TurnRunner:
         if self._behavior == "autonomous":
             sections.append(_AUTONOMOUS_SECTION)
 
-        self._ports.run_agent.set_extra_system_sections([s for s in sections if s])
         turn_ctx = ChannelContext(
             channel_type="telegram",
             user_id=self._agent_id,
@@ -296,6 +287,7 @@ class TurnRunner:
                 ctx=turn_ctx,
                 skip_marker=SKIP_MARKER if self._behavior == "autonomous" else None,
                 query=query,
+                extra_sections=sections,
             )
 
             if not response:
@@ -345,5 +337,3 @@ class TurnRunner:
             except Exception:
                 pass
             return False
-        finally:
-            self._ports.run_agent.set_extra_system_sections([])

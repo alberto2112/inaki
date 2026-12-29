@@ -77,7 +77,6 @@ def mock_container(mock_process_photo) -> MagicMock:
     container.history.record_user_message = AsyncMock()
     container.history.record_assistant_message = AsyncMock()
     container.history.update_message_content = AsyncMock(return_value=True)
-    container.run_agent.set_extra_system_sections = MagicMock()
     agent_info = MagicMock()
     agent_info.id = "dev"
     container.run_agent.get_agent_info = MagicMock(return_value=agent_info)
@@ -207,7 +206,6 @@ async def test_feature_disabled_process_photo_none(agent_cfg) -> None:
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="")
     container.history.record_photo_message = AsyncMock(return_value=0)
-    container.run_agent.set_extra_system_sections = MagicMock()
     container.process_photo = None  # feature disabled
 
     bot = _build_bot(agent_cfg, container)
@@ -805,7 +803,6 @@ async def test_handle_photo_bang_mode_emits_user_input_photo_without_assistant_r
     container.history.record_photo_message = AsyncMock(return_value=42)
     container.history.record_assistant_message = AsyncMock()
     container.history.update_message_content = AsyncMock()
-    container.run_agent.set_extra_system_sections = MagicMock()
     container.telegram_file_repo = None
     container.telegram_file_downloader = None
 

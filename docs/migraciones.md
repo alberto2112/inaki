@@ -92,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`secciones-del-turno`](#secciones-del-turno) | Un agente con Telegram conserva en el prompt la descripción de sus sub-agentes (qué hace cada uno y con qué tools), en todos sus canales; antes la perdía con el primer turno de Telegram. Puede cambiar cuándo y a quién delega |
 | [`edicion-no-repite-tarea`](#edicion-no-repite-tarea) | Editar una tarea única ya ejecutada no la vuelve a ejecutar, salvo que cambie la fecha o pase a recurrente. Para reactivar una fallida o perdida sin cambiarla: `inaki scheduler enable <id>` |
 | [`cli-ayuda-veraz`](#cli-ayuda-veraz) | Los comandos que trabajan sobre la instancia local (`scheduler`, `users`, `knowledge`, `backup`, `config`, `agents`, `gateway`, `service`, `init`) dan error con `--remote` o `INAKI_REMOTE` en vez de ignorarlos. `scheduler` y `knowledge` pasan a español: un script que lea sus mensajes en inglés deja de reconocerlos |
 | [`sessions-create`](#sessions-create) | Comando nuevo `inaki sessions create`: crea una sesión del gateway desde la terminal, sin daemon (ver [`canal-gateway.md`](canal-gateway.md#sesiones-desde-la-terminal-inaki-sessions)) |
@@ -203,9 +204,24 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `secciones-del-turno`
+
+*2026-12-29.* El ensamblador fijaba en `RunAgentUseCase` la sección que describe a los sub-agentes,
+y Telegram usaba el mismo setter (`set_extra_system_sections`) para el contexto de cada turno: lo
+reemplazaba antes de `execute()` y lo vaciaba al terminar. El use case era uno por agente, así que el
+primer turno de Telegram dejaba sin esa sección a todos los canales hasta el siguiente reinicio o
+reload. La tool `delegate` seguía listando los ids, pero el modelo no veía qué hacía cada uno. Por la misma
+vía, el contexto de broadcast de un grupo podía entrar en el prompt de otro turno simultáneo.
+
+**Cambio.** Las secciones de un turno pasaron a entrar por `execute(extra_sections=...)`, detrás de
+las fijas del agente. El setter quedó solo para el ensamblador.
+
+**Invariante.** La de `kernel-limpio`: un canal no deja estado en el use case «para el próximo
+turno»; lo que un turno necesita entra por `execute()`.
 
 ### `edicion-no-repite-tarea`
 

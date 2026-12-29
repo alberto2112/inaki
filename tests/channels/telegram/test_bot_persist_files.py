@@ -42,7 +42,6 @@ def _make_bot(
     container.identity_gate = OpenGate(unlinked=unlinked)
     container.run_agent = MagicMock()
     container.run_agent.execute = AsyncMock(return_value="ok")
-    container.run_agent.set_extra_system_sections = MagicMock()
     container.history.record_photo_message = AsyncMock(return_value=42)
     container.history.record_user_message = AsyncMock()
     container.process_photo = None  # Para que photo handler haga early return

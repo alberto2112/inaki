@@ -431,8 +431,8 @@ class RunAgentUseCase:
         self._scope_registry = scope_registry
         # ITurnTracer — trazas del modo debug. Null por default: costo cero.
         self._tracer: ITurnTracer = tracer or NullTurnTracer()
-        # Extra sections injected by wire_delegation (task 6.1).
-        # Empty by default — non-breaking when delegation is disabled.
+        # Secciones fijas del agente, puestas UNA vez por el ensamblador (discovery de
+        # delegación). Las de un turno entran por ``execute(extra_sections=...)``.
         self._extra_system_sections: list[str] = []
 
     def set_background_queue(self, queue: IBackgroundDelegationQueue | None) -> None:
@@ -455,10 +455,11 @@ class RunAgentUseCase:
 
     def set_extra_system_sections(self, sections: list[str]) -> None:
         """
-        Set additional system-prompt sections (e.g. agent-discovery).
+        Fija las secciones del system prompt que valen para TODOS los turnos del agente.
 
-        Called by the assembler (_wire_delegation) after constructing the
-        discovery section. Safe to call multiple times — replaces the list.
+        Solo la llama el ensamblador (``_wire_delegation``, sección de discovery). Un canal
+        NUNCA: el use case lo comparten todos los canales y turnos simultáneos del agente,
+        y reemplaza la lista. Lo propio de un turno va en ``execute(extra_sections=...)``.
         """
         self._extra_system_sections = list(sections)
 
@@ -575,6 +576,7 @@ class RunAgentUseCase:
         user_row_id: int | None = None,
         take_queued: bool = False,
         discard_input_on_failure: bool = False,
+        extra_sections: Sequence[str] = (),
     ) -> str:
         """Ejecuta un turno del agente.
 
@@ -657,6 +659,8 @@ class RunAgentUseCase:
                 historial. Para el caller que va a repetir el turno con el mismo texto: sin
                 esto cada intento deja otra copia. Exige ``skip_marker``: solo en esos turnos
                 el rastro se escribe al final, y quitar el user no deja nada huérfano.
+            extra_sections: secciones del system prompt SOLO de este turno (contexto de
+                broadcast, regla del modo autónomo). Van detrás de las fijas del agente.
         """
         # Una sola fuente de verdad: con ctx presente, el scope (channel, chat_id)
         # se deriva de él salvo override explícito del caller.
@@ -695,6 +699,7 @@ class RunAgentUseCase:
                     user_row_id=user_row_id,
                     take_queued=take_queued,
                     discard_input_on_failure=discard_input_on_failure,
+                    extra_sections=extra_sections,
                 )
             finally:
                 reset_current_turn_scope(token_scope)
@@ -797,6 +802,7 @@ class RunAgentUseCase:
         user_row_id: int | None = None,
         take_queued: bool = False,
         discard_input_on_failure: bool = False,
+        extra_sections: Sequence[str] = (),
         source: _HistorySource | None = None,
         tracer: ITurnTracer | None = None,
         without_trace: bool = False,
@@ -835,10 +841,8 @@ class RunAgentUseCase:
             is_operator=is_operator,
         )
 
-        # Snapshot antes del primer await para evitar carrera con flushes concurrentes
-        # de distintos grupos: set_extra_system_sections puede ser sobreescrito por otro
-        # flush mientras este execute() espera en la carga del historial.
-        extra_sections_snapshot = list(self._extra_system_sections)
+        # Primero las fijas del agente, después las de este turno. Copia: abajo se le agregan más.
+        extra_sections_snapshot = [*self._extra_system_sections, *extra_sections]
 
         # REQ-BGD-7: inyectar sección de delegaciones in-flight si la queue está
         # wired y hay tasks pendientes para este agente. snapshot_inflight() es

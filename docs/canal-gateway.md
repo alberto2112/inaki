@@ -131,7 +131,7 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | Método y ruta | Cuerpo / query | Éxito | Errores propios |
 |---|---|---|---|
 | `POST /v1/pair` | `{token_registro, nombre_dispositivo}` | 200 `{token_dispositivo, device_id, usuario, agentes}` | 401 `token_invalido`, 429 `canjes_agotados` |
-| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion, avatar}], capacidades: [...]}` (`avatar`: versión o `null`) | |
+| `GET /v1/me` | | 200 `{usuario: {id, nombre, rol}, agentes: [{id, nombre, descripcion, avatar}], capacidades: [...], version}` (`avatar`: versión o `null`; `version`: la del servidor) | |
 | `GET /v1/agents/{agent_id}/avatar` | cabecera opcional `If-None-Match` | 200 `image/webp` (con `ETag`), 304 si la versión coincide | 404 `agente_no_encontrado` (inexistente o no permitido), 404 `avatar_no_encontrado` |
 | `PUT /v1/agents/{agent_id}/avatar` | imagen cruda (no multipart), tope 2 MB | 200 `{avatar}` (la versión nueva) | 400 `imagen_invalida`, 403 `solo_operadores`, 404 `agente_no_encontrado`, 413 `avatar_demasiado_grande` |
 | `DELETE /v1/agents/{agent_id}/avatar` | | 204 (también si no había) | 403 `solo_operadores`, 404 `agente_no_encontrado` |

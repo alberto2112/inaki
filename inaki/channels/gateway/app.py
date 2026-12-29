@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from inaki import __version__
 from inaki.channels.gateway.auth import (
     CHANNEL,
     Authenticated,
@@ -319,6 +320,7 @@ def create_app(
             "usuario": _user_json(auth.user),
             "agentes": await _agents_json(auth.user, agents, avatars),
             "capacidades": list(CAPABILITIES),
+            "version": __version__,
         }
 
     register_session_routes(

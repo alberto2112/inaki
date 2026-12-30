@@ -27,7 +27,7 @@ Personal AI assistant designed to run as a systemd service on a **Raspberry Pi 5
 ## Companion repositories
 
 - [inaki-ext](https://github.com/alberto2112/inaki-ext) — extensions (tools and skills) for Inaki
-- [inaki-android-gw](https://github.com/alberto2112/inaki-android-gw) — Android client for the gateway API
+- [inaki-clients](https://github.com/alberto2112/inaki-clients) — clients (Android, desktop in progress) for the gateway API
 
 ---
 

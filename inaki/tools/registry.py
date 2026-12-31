@@ -26,6 +26,7 @@ class ToolRegistry(IToolExecutor):
         dimension: int = 384,
     ) -> None:
         self._tools: dict[str, ITool] = {}
+        self._aliases: dict[str, str] = {}
         self._embedder = embedder
         self._cache = cache
         self._dimension = dimension
@@ -57,8 +58,23 @@ class ToolRegistry(IToolExecutor):
                         ", ".join(sorted(unlocked)),
                     )
         self._tools[tool.name] = tool
+        self._register_aliases(tool)
         self._embeddings_ready = False  # invalidar cache si se registran más tools
         logger.debug("Tool registrada: '%s'", tool.name)
+
+    def _register_aliases(self, tool: ITool) -> None:
+        self._aliases = {a: name for a, name in self._aliases.items() if name != tool.name}
+        for alias in sorted(tool.aliases):
+            owner = self._aliases.setdefault(alias, tool.name)
+            if owner != tool.name:
+                logger.warning(
+                    "Tool '%s': el alias '%s' ya es de '%s' — se ignora", tool.name, alias, owner
+                )
+
+    def resolve_name(self, tool_name: str) -> str:
+        if tool_name in self._tools:
+            return tool_name
+        return self._aliases.get(tool_name, tool_name)
 
     def unavailable_names(self) -> frozenset[str]:
         return frozenset(name for name, tool in self._tools.items() if not tool.available())

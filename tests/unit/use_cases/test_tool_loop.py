@@ -58,6 +58,7 @@ def _make_tools(tool_name: str = "mytool", success: bool = True) -> MagicMock:
     """Tools mock que devuelve siempre un ToolResult exitoso (o fallido)."""
     tools = AsyncMock()
     tools.requires_operator = MagicMock(return_value=False)  # sin tools privilegiadas
+    tools.resolve_name = MagicMock(side_effect=lambda name: name)  # sin alias
     tools.execute = AsyncMock(
         return_value=ToolResult(
             tool_name=tool_name,

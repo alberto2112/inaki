@@ -92,6 +92,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`alias-de-tools`](#alias-de-tools) | Una llamada a `bash`, `run_command` u otro nombre inventado ejecuta `shell_exec` en vez de fallar, y el historial guarda el nombre real. Requiere también `ext/public` (repo `inaki-ext`) actualizado |
 | [`knowledge-escritura-del-operador`](#knowledge-escritura-del-operador) | La tool `knowledge_admin` solo agrega, reindexa o borra documentos a pedido del operador, en privado. Un usuario normal, un grupo, un sub-agente o una tarea programada reciben un rechazo; `list`, `stats` y `sources` siguen libres. Para automatizarlo: `inaki knowledge ingest` |
 | [`logs-sin-contenido-resto`](#logs-sin-contenido-resto) | Las transcripciones de voz, los mensajes de broadcast y otros textos de usuarios o del modelo dejan de salir en los logs normales. Para verlos: `inaki --debug daemon` |
 | [`secciones-del-turno`](#secciones-del-turno) | Un agente con Telegram conserva en el prompt la descripción de sus sub-agentes (qué hace cada uno y con qué tools), en todos sus canales; antes la perdía con el primer turno de Telegram. Puede cambiar cuándo y a quién delega |
@@ -199,7 +200,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Refactor modular 2026-09 (índice)**: `refactor-modular`, `kernel-plano`
 - **Instalación y producto**: `diagnostico-cli`, `sessions-cli`, `backup-export`, `backup-selective`, `backup-surfaces`, `backup-web`, `backup-send`, `backup-android`, `service-install-bajo-sudo`, `config-rota-no-reinicia`, `instalacion-como-producto`, `config-web`, `config-web-rediseno`, `agentes-y-providers-web`
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
-- **Tools y config**: `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
+- **Tools y config**: `alias-de-tools`, `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
   `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
@@ -209,6 +210,19 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `alias-de-tools`
+
+*2026-12-31.* Un agente llamaba a menudo a `shell_command`, que no existía, en vez de a `shell_exec`.
+Cada error gastaba una iteración del turno, y al segundo el circuit breaker le decía que no
+insistiera. La llamada fallida quedaba además en el historial con el nombre inventado.
+
+**Cambio.** Una tool declaró en `ITool.aliases` los nombres que los modelos se inventan para ella, y
+el tool loop los cambió por el real antes de persistir la llamada. `shell_exec` declaró los suyos.
+
+**Invariante.** NUNCA resolver un alias hacia una tool que el turno no tiene a su alcance (visible o
+por page-in): un subagente con `tools.allowed` recortado conseguiría la shell con solo inventarse
+`bash`. Y NUNCA resolverlo después de autorizar: el privilegio se pregunta por el nombre real.
 
 ### `knowledge-escritura-del-operador`
 

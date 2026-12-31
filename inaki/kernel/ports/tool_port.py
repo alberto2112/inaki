@@ -32,6 +32,12 @@ class ITool(ABC):
     # `description` se embebe). 100% backward-compat.
     routing_keywords: str = ""
 
+    # Otros nombres con los que un modelo suele llamar a esta tool por costumbre ("bash",
+    # "run_command"). NO se muestran al LLM: el tool loop los cambia por ``name`` antes de
+    # persistir y autorizar la llamada, así el nombre inventado no queda en el historial.
+    # Un nombre real siempre gana sobre un alias. Default vacío → sin alias.
+    aliases: frozenset[str] = frozenset()
+
     # Tool Config Protocol (ver inaki/kernel/ports/tool_config_port.py).
     # Namespace del bloque tool_config.{namespace} en config/tool_config.yaml.
     # Si una tool lo declara (no-vacío), el container la instancia con el
@@ -155,6 +161,13 @@ class IToolExecutor(ABC):
         ``run_tool_loop(sin_rastro=True)``.
         """
         return True
+
+    def resolve_name(self, tool_name: str) -> str:
+        """El nombre real si ``tool_name`` es un alias (``ITool.aliases``); si no, el mismo.
+
+        No autoriza nada: quien lo usa decide si la tool real está a su alcance.
+        """
+        return tool_name
 
     def interruptible(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
         """True si un /stop puede cortar ESTA llamada a mitad (ver ``ITool``).

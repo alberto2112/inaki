@@ -215,6 +215,28 @@ async def _execute_tool(
     return _stopped_result(tool_name, _INTERRUPTED_TOOL_RESULT), True
 
 
+def _with_real_names(
+    tool_calls: list[dict], *, tools: IToolExecutor, reachable: set[str], agent_id: str
+) -> list[dict]:
+    """Cambia los alias (``ITool.aliases``) por el nombre real, sin mutar la respuesta.
+
+    Solo hacia tools de ``reachable`` (las visibles y las del page-in): un subagente con
+    la lista de tools recortada no puede llegar por un alias a una que no se le ofreció.
+    """
+    if not reachable:
+        return tool_calls
+    renamed: list[dict] = []
+    for tc in tool_calls:
+        function = tc.get("function", {})
+        called = function.get("name", "")
+        real = called if called in reachable else tools.resolve_name(called)
+        if real != called and real in reachable:
+            logger.info("[alias] '%s' → '%s' (agent=%s)", called, real, agent_id)
+            tc = {**tc, "function": {**function, "name": real}}
+        renamed.append(tc)
+    return renamed
+
+
 def _account_inflight_drain(
     *,
     checkpoint: str,
@@ -646,10 +668,19 @@ async def run_tool_loop(
         for block in response.text_blocks:
             if block.strip():
                 await sink.emit(block)
+        # Antes de persistir: si el nombre inventado queda en el historial, el modelo se
+        # copia a sí mismo en los turnos siguientes. ``provider_content`` no se toca: es
+        # opaco, vive solo en este turno y empareja por id.
+        tool_calls = _with_real_names(
+            response.tool_calls,
+            tools=tools,
+            reachable=(visible_names | set(page_in_by_name or ())) - {""},
+            agent_id=agent_id,
+        )
         assistant_msg = Message(
             role=Role.ASSISTANT,
             content=response.text,
-            tool_calls=response.tool_calls,
+            tool_calls=tool_calls,
             thinking=response.thinking,
             provider_content=response.provider_content,
         )
@@ -659,7 +690,7 @@ async def run_tool_loop(
         if persist_message is not None:
             await persist_message(assistant_msg)
 
-        for tc in response.tool_calls:
+        for tc in tool_calls:
             tc_id = tc.get("id", "")
             tool_name = tc.get("function", {}).get("name", "")
             args_raw = tc.get("function", {}).get("arguments", "{}")

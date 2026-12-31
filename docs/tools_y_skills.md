@@ -34,6 +34,7 @@ class ITool(ABC):
     operation_param: str | None = None  # parameter that dispatches the operation (almost always "operation")
     config_namespace: str = ""  # Tool Config Protocol: `tool_config.<namespace>` block (see tool-config-protocol.md)
     trace_operations: frozenset[str] = frozenset()  # operations that leave a trace outside the conversation (an ephemeral turn rejects them)
+    aliases: frozenset[str] = frozenset()  # names models invent for this tool, never sent to the LLM (see below)
     interruptible: bool = False  # True → /stop may cut it mid-run (see below)
 
     def operation_of(self, kwargs) -> str | None: ...  # the requested operation, normalized (dispatch and authorization)
@@ -172,6 +173,22 @@ for it to finish.
   turn closes without it.
 - Work running in a thread (`asyncio.to_thread`) cannot be cut: it runs to the end.
 - The LLM is told the tool may have partially run.
+
+### Invented names (`aliases`)
+
+Some models call a tool by the name it has in other agents (`bash`, `run_command`) instead of its
+own. `aliases` lists those names, and the tool loop replaces them with `name`:
+
+- **Before persisting the call**, so the invented name does not stay in the history for the model
+  to copy in later turns. Privilege, traces and the circuit breaker only see the real name.
+- **Only towards a tool within reach of the turn** (visible or available through page-in). A
+  sub-agent without the tool in `tools.allowed` does not get it through an alias.
+- A real name always wins over an alias. If two tools declare the same alias, the first one
+  registered keeps it and the other logs a WARNING.
+- Slash commands and `/admin/tool/invoke` do not resolve aliases: they take real names.
+
+A model that knows the tool by another name may also bring other argument names. Reject the ones
+you do not know instead of swallowing them in `**kwargs`.
 
 ### Naming Conventions
 

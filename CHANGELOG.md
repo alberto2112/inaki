@@ -10,9 +10,14 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-31
+
 ### Added
 
 - `GET /v1/me` sends the server `version`, so the app can show which one each server runs.
+- A tool can declare `aliases`: names that models tend to invent for it. A call to one of them runs
+  the real tool instead of failing, and the history keeps the real name. The `shell_exec` extension
+  uses it for `bash`, `run_command` and others (update `inaki-ext` too).
 
 ## [3.2.2] - 2026-12-29
 

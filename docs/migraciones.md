@@ -34,6 +34,7 @@ existe este documento— y la contradicción no queda flotando.
 
 | Nota | Acción |
 |---|---|
+| [`tools-declaradas-por-el-cliente`](#tools-declaradas-por-el-cliente) | **Actualizar las apps (Android y escritorio) a la vez que el servidor**: una app anterior recibe `410` al anunciar sus tools de dispositivo y los agentes dejan de verlas; el chat sigue funcionando |
 | [`canales-enabled`](#canales-enabled) | **Apaga Telegram y la app hasta editar la config**: agregar `enabled: true` en `channels.telegram` y `channels.gateway` de cada agente que los use. Con el daemon parado y DESPUÉS de actualizar: la versión anterior rechaza la clave |
 | [`web-search-como-extension`](#web-search-como-extension) | **El agente pierde `web_search` si su carpeta no está en `app.ext_dirs`**: actualizar `ext/public` (repo `inaki-ext`) en cada máquina y comprobar con `inaki tool --list` (o el log de arranque) que la extensión `web_search` carga. La api_key ya guardada sigue valiendo: el namespace `web_search` de `tool_config.yaml` no cambió |
 | [`device-tools-por-agente`](#device-tools-por-agente) | **Actualizar la app Android**: una app vieja recibe `410` al anunciar sus tools de dispositivo y los agentes dejan de verlas. La nueva otorga cada tool a un agente; todo arranca apagado |
@@ -186,7 +187,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `carpetas-de-sesiones`, `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `tools-declaradas-por-el-cliente`, `carpetas-de-sesiones`, `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -211,6 +212,33 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `tools-declaradas-por-el-cliente`
+
+*2027-01-01.* El gateway llevaba escritas las tools de los dispositivos: nombre, descripción,
+parámetros y esperas. La app solo decía cuáles otorgaba. Una tool nueva, o un cliente nuevo, obligaba
+a cambiar y publicar el servidor. Además, con dos dispositivos del usuario que otorgaban la misma tool,
+la llamada iba siempre al último conectado.
+
+**Cambio.**
+- Cada dispositivo pasó a declarar las suyas con `PUT /v1/device/toolset`, junto con lo que otorga a
+  cada agente. Lo declarado se guardó en `gateway.db`. `PUT /v1/device/agent-tools` contestó
+  `410 anuncio_retirado` y borró lo otorgado, como ya hacía `PUT /v1/device/tools`.
+- Un chat de la app usó las tools del dispositivo que escribe más las de los elegidos en ese chat
+  (`/v1/sessions/{id}/devices`), en vez de las de todos los conectados. Los demás canales siguieron
+  usando todos.
+- Con la misma tool en varios dispositivos, el agente ganó un argumento `device`.
+- El kernel ganó `ITurnToolSource`: tools que existen en un solo turno. Las de dispositivo dejaron de
+  registrarse como fijas.
+- Un operador pasó a necesitar un dispositivo propio que declare la tool para usarla con `owner`.
+
+**Acción del operador.** Actualizar el servidor y las apps juntos. En el chat del ordenador, elegir el
+móvil una vez por chat para que el agente pueda usarlo.
+
+**Invariante.** La descripción de una tool de dispositivo es texto de un cliente dentro de las
+instrucciones del modelo. Por eso NUNCA se le muestra a un usuario la que escribió el dispositivo de
+otro, y NUNCA pisa el nombre ni el alias de una tool del servidor. Y elegir un dispositivo en un chat
+NUNCA otorga nada: solo el propio dispositivo otorga.
 
 ### `carpetas-de-sesiones`
 

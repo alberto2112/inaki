@@ -39,8 +39,13 @@ from inaki.channels.gateway.titles import generate_title
 from inaki.channels.gateway.hub import format_event
 from inaki.channels.gateway.messages import message_json, rewrite_paths
 from inaki.channels.gateway.ports import ReachableAgent
-from inaki.channels.gateway.uploads import Upload
+from inaki.channels.gateway.turn_devices import (
+    MAX_CHOSEN_DEVICES,
+    ChatDevices,
+    use_in_ephemeral_chat,
+)
 from inaki.channels.gateway.turns import classify_error
+from inaki.channels.gateway.uploads import Upload
 from inaki.kernel.domain.conversation_state import ConversationState
 from inaki.kernel.domain.identity import UserRole, ResolvedUser
 from inaki.kernel.domain.inflight import InflightQueue
@@ -451,6 +456,7 @@ class EphemeralManager:
         text: str | None,
         files: Sequence[Upload] = (),
         voice: Upload | None = None,
+        devices: ChatDevices = ChatDevices(),
     ) -> AsyncGenerator[str, None]:
         """Valida, y devuelve el stream SSE del turno (o el ``inflight.ack`` si ya hay uno).
 
@@ -490,7 +496,7 @@ class EphemeralManager:
         turn = _Turn(key)
         self._active[key] = turn
         task = asyncio.create_task(
-            self._run(turn, user, agent, eph_id, messages, client_state, user_input),
+            self._run(turn, user, agent, eph_id, messages, client_state, user_input, devices),
             name=f"gateway-efimero-{eph_id}",
         )
         turn.task = task
@@ -540,6 +546,7 @@ class EphemeralManager:
         history: list[Message],
         status: ConversationState | None,
         user_input: str,
+        devices: ChatDevices,
     ) -> None:
         """Corre el turno y los encadenados, y cuenta el final (o el fallo) por el stream.
 
@@ -549,6 +556,7 @@ class EphemeralManager:
         """
         uid = user.user_id
         chat_id = f"eph:{eph_id}"
+        use_in_ephemeral_chat(chat_id, devices)
         workspace = agent.agent_config.workspace.path
         turn.references = lambda: self.file_store.references(workspace, eph_id)
         base = getattr(agent, "tracer", None)
@@ -647,6 +655,20 @@ def parse_data(raw: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise _invalid("datos: debe ser un objeto JSON")
     return data
+
+
+def validate_device_ids(value: object) -> tuple[str, ...]:
+    """Los dispositivos elegidos en el chat. Uno ajeno o viejo no es un error: no está
+    conectado para este usuario y no se usa."""
+    if value is None:
+        return ()
+    if (
+        not isinstance(value, list)
+        or len(value) > MAX_CHOSEN_DEVICES
+        or not all(isinstance(v, str) and len(v) <= 100 for v in value)
+    ):
+        raise _invalid(f"device_ids: debe ser una lista de hasta {MAX_CHOSEN_DEVICES} ids")
+    return tuple(value)
 
 
 def validate_text(raw_history: object) -> str | None:

@@ -11,7 +11,7 @@ from inaki.backup.slicing import write_selection
 from inaki.channels.gateway.backup import GATEWAY_BACKUP_SPEC
 from inaki.channels.gateway.files import _SCHEMA as GATEWAY_FILES_SCHEMA
 from inaki.channels.gateway.sessions import _SCHEMA as GATEWAY_SESSIONS_SCHEMA
-from inaki.channels.gateway.store import _CREATE_DEVICES
+from inaki.channels.gateway.store import _CREATE_DEVICES, _CREATE_TOOLSETS
 from inaki.channels.telegram.files.backup import TELEGRAM_FILES_BACKUP_SPEC
 from inaki.channels.telegram.files.repo import _CREATE_TABLE as TELEGRAM_FILES_DDL
 from inaki.identity.adapters.backup import IDENTITY_BACKUP_SPEC
@@ -53,6 +53,7 @@ def _gateway(conn: sqlite3.Connection) -> None:
     for statement in (*GATEWAY_SESSIONS_SCHEMA, *GATEWAY_FILES_SCHEMA):
         conn.execute(statement)
     conn.execute(_CREATE_DEVICES)
+    conn.execute(_CREATE_TOOLSETS)
 
 
 def _scheduler(conn: sqlite3.Connection) -> None:

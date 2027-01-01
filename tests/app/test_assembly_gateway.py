@@ -83,51 +83,12 @@ async def test_outbound_resolves_channel_global_per_link_late(home, fake_edges) 
         await outbound.send(chat_id="fantasma", kind=OutboundKind.TEXT, text="hola")
 
 
-async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link(
+async def test_device_tools_come_from_the_channel_and_each_agent_gets_its_own(
     home, fake_edges
 ) -> None:
-    """Las tools de dispositivo (``notify``, ``get_location``, ``send_sms``, ``find_contact``) se registran en la pasada 3 y llegan a la
-    central de dispositivos del ``GatewayChannel`` que nace en la 5."""
-    from inaki.shared.channel_context import (
-        TurnScope,
-        reset_current_turn_scope,
-        set_current_turn_scope,
-    )
-    from inaki.shared.identity import USER_CHANNEL, IdentityScope
-    from tests.app.conftest import agent_cfg
-    from tests.app.test_assembly_generic_channels import _assemble
-
-    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels={"gateway": {"enabled": True}}))
-    channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
-    names = {
-        "notify",
-        "get_location",
-        "send_sms",
-        "listen_sms",
-        "find_contact",
-        "take_photo",
-        "take_screenshot",
-        "run_on_user_computer",
-    }
-
-    assert all(n in h.agents["a2"].tools for n in names)
-    assert not any(n in h.agents["a1"].tools for n in names)
-
-    # Llamada real a la central del canal: sin teléfono conectado → device_unavailable,
-    # y el detalle es el de la central (no el de "canal no disponible").
-    token = set_current_turn_scope(TurnScope("gateway", "s", IdentityScope(USER_CHANNEL, "marta")))
-    try:
-        result = await h.agents["a2"].tools.execute("get_location", {}, operator=False)
-    finally:
-        reset_current_turn_scope(token)
-    assert result.error == "device_unavailable"
-    assert "not running" not in result.output
-    assert channel.devices.in_flight() == 0
-
-
-async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) -> None:
-    """Cada agente registra SUS tools de dispositivo: la llamada lleva su id y nombre, que es
-    con lo que la central busca lo que el teléfono le otorgó a él."""
+    """La fuente de tools de dispositivo se registra en la pasada 3 y llega a la central del
+    ``GatewayChannel`` que nace en la 5. Cada agente ve lo que le otorgaron a ÉL, y llama con su
+    id y su nombre."""
     from inaki.channels.gateway.devices import AgentRef, DeviceResponse
     from inaki.shared.channel_context import (
         TurnScope,
@@ -137,25 +98,35 @@ async def test_device_tools_call_the_phone_as_their_own_agent(home, fake_edges) 
     from inaki.shared.identity import USER_CHANNEL, IdentityScope
     from tests.app.conftest import agent_cfg
     from tests.app.test_assembly_generic_channels import _assemble
+    from tests.channels.gateway.device_kit import Phone, announce
 
-    h = _assemble(
-        home,
-        agent_cfg("a2", channels={"gateway": {"enabled": True}}),
-        agent_cfg("a3", channels={"gateway": {"enabled": True}}),
-    )
+    on = {"gateway": {"enabled": True}}
+    h = _assemble(home, agent_cfg("a1"), agent_cfg("a2", channels=on), agent_cfg("a3", channels=on))
     channel = next(c for c in h.channels if isinstance(c, GatewayChannel))
+    await announce(channel.devices, "movil", "fridge_temperature", agents=("a1", "a2"))
+    await announce(channel.devices, "mac", "fridge_light", agents=("a3",))
+    _phones = [Phone(channel.hub, "marta", d) for d in ("movil", "mac")]
     seen: list[AgentRef] = []
 
     async def spy(user_id: str, agent: AgentRef, tool: str, args: dict, **_: object):
         seen.append(agent)
-        return DeviceResponse.failure("not_granted")
+        return DeviceResponse(True, {"celsius": 4})
 
     channel.devices.call_device = spy  # type: ignore[method-assign]
+    offered: dict[str, set[str]] = {}
     token = set_current_turn_scope(TurnScope("telegram", "1", IdentityScope(USER_CHANNEL, "marta")))
     try:
-        for agent_id in ("a2", "a3"):
-            await h.agents[agent_id].tools.execute("get_location", {}, operator=False)
+        for agent_id in ("a1", "a2", "a3"):
+            tools = h.agents[agent_id].tools
+            async with tools.open_turn():
+                names = {s["function"]["name"] for s in tools.get_schemas()}
+                offered[agent_id] = {n for n in names if n.startswith("fridge_")}
+                for name in offered[agent_id]:
+                    result = await tools.execute(name, {}, operator=False)
+                    assert result.output == '{"celsius": 4}'
+            assert "fridge_temperature" not in tools
     finally:
         reset_current_turn_scope(token)
 
+    assert offered == {"a1": set(), "a2": {"fridge_temperature"}, "a3": {"fridge_light"}}
     assert seen == [AgentRef(id=a, name=h.agents[a].agent_config.name) for a in ("a2", "a3")]

@@ -12,10 +12,12 @@ from inaki.channels.gateway.auth import Authenticated
 from inaki.channels.gateway.ephemerals import (
     EphemeralManager,
     parse_data,
+    validate_device_ids,
     validate_eph_id,
     validate_text,
 )
 from inaki.channels.gateway.errors import ErrorApi
+from inaki.channels.gateway.turn_devices import ChatDevices
 from inaki.channels.gateway.uploads import read_ephemeral_input
 
 
@@ -30,7 +32,7 @@ def register_ephemeral_routes(
     async def ephemeral_turn(
         request: Request, auth: Authenticated = Depends(authenticated)
     ) -> StreamingResponse:
-        """Un turno efímero: ``datos`` = ``{agent_id, eph_id, historial, estado, texto}``.
+        """Un turno efímero: ``datos`` = ``{agent_id, eph_id, historial, estado, texto, device_ids?}``.
 
         Multipart (``datos`` + ``files[]`` / ``voz``) o JSON puro. Responde un stream SSE.
         """
@@ -51,6 +53,7 @@ def register_ephemeral_routes(
             text=validate_text(data.get("texto")),
             files=entry.files,
             voice=entry.voice,
+            devices=ChatDevices(auth.device.device_id, validate_device_ids(data.get("device_ids"))),
         )
         return StreamingResponse(
             stream,

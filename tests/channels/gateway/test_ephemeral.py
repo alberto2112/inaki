@@ -1093,3 +1093,40 @@ async def test_ephemeral_without_attachments_exits_anyway_that_before(env: Env) 
     final = sse(r.text)[-1][1]
     assert final["respuesta"] == "mirá /tmp/algo.txt"
     assert final["mensajes_nuevos"][0]["content"] == "hola /tmp/otro.txt"
+
+
+# --- dispositivos del turno --------------------------------------------------------------
+
+
+async def test_an_ephemeral_turn_uses_the_device_that_writes_and_the_ones_in_the_body(
+    env: Env,
+) -> None:
+    from inaki.channels.gateway.turn_devices import DevicesInUse, SqliteChatDevices, TurnDevices
+    from inaki.shared.channel_context import TurnScope
+    from tests.channels.gateway.device_kit import Phone
+
+    hub = env.app.state.hub
+    _all = [Phone(hub, "marta", d) for d in ("dev-m", "movil", "otro")]
+    devices = TurnDevices(SqliteChatDevices(env.app.state.sessions), hub)
+    seen: list[DevicesInUse] = []
+    original = env.run_agent.execute_injected
+
+    async def spy(**kw: Any) -> InjectedTurn:
+        seen.append(await devices.in_use(TurnScope(kw["channel"], kw["chat_id"]), "marta"))
+        return await original(**kw)
+
+    env.run_agent.execute_injected = spy  # type: ignore[method-assign]
+
+    assert (await env.turn()).status_code == 200
+    assert (await env.turn(device_ids=["movil"])).status_code == 200
+
+    assert seen == [
+        DevicesInUse(("dev-m",), "dev-m"),
+        DevicesInUse(("dev-m", "movil"), "dev-m"),
+    ]
+
+
+@pytest.mark.parametrize("value", ["movil", [1], ["x"] * 21])
+async def test_bad_device_ids_of_an_ephemeral_turn_are_422(env: Env, value: object) -> None:
+    r = await env.turn(device_ids=value)
+    assert (r.status_code, r.json()["error"]) == (422, "solicitud_invalida")

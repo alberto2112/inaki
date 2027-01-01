@@ -28,6 +28,7 @@ from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
 from inaki.channels.gateway.tls import ensure_certificate
+from inaki.channels.gateway.turn_devices import SqliteChatDevices, TurnDevices
 from inaki.channels.gateway.turns import TurnManager
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import ChannelState, ChannelStatus, IChannel
@@ -97,8 +98,12 @@ class GatewayChannel(IChannel):
             file_store=file_store,
         )
         """Destinos proactivos: la usa el outbound de cada agente (enlace tardío)."""
-        self.devices = DeviceHub(self.hub)
-        """Tools de dispositivo: las usan las tools proxy de cada agente (enlace tardío)."""
+        self.devices = DeviceHub(self.hub, store=self._store)
+        """Lo que declaró cada dispositivo y sus llamadas: lo usan las tools de cada agente
+        (enlace tardío)."""
+        chat_devices = SqliteChatDevices(self._sessions)
+        self.turn_devices = TurnDevices(chat_devices, self.hub)
+        """Qué dispositivos usa cada turno (enlace tardío, ídem)."""
         self._app = create_app(
             store=self._store,
             identity_gate=identity_gate,
@@ -111,6 +116,7 @@ class GatewayChannel(IChannel):
             turns=self.turns,
             ephemerals=self.ephemerals,
             devices=self.devices,
+            chat_devices=chat_devices,
             sse_heartbeat_seconds=config.sse_heartbeat_seconds,
             file_store=file_store,
             max_upload_mb=config.max_upload_mb,
@@ -163,6 +169,7 @@ class GatewayChannel(IChannel):
         await self._files.ensure_schema()
         await backfill_origin(self._files, self._agents)
         await self._instructions.migrate()
+        await self.devices.load()
         self.hub.reopen()
         self.turns.reopen()
         self.ephemerals.reopen()

@@ -985,26 +985,27 @@ def _wire_telegram_tools(
 def _wire_gateway(
     b: _Draft, global_cfg: GlobalConfig, harness: _Harness, registries: _Registries
 ) -> None:
-    """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo
-    (``notify``, ``get_location``, ``send_sms``, ``listen_sms``, ``find_contact``,
-    ``take_photo``, ``take_screenshot``). El canal global se resuelve por enlace
-    tardío: existe recién en la pasada 5."""
+    """El egress del gateway del agente (destinos proactivos) y sus tools de dispositivo: las
+    declara cada dispositivo, así que salen de una fuente por turno. El canal global se
+    resuelve por enlace tardío: existe recién en la pasada 5."""
 
     def _channel() -> object | None:
         return registries.links.get("gateway")
 
     b.outbounds.register(build_gateway_outbound(_channel, history=b.history, agent_id=b.cfg.id))
-    for tool in build_gateway_device_tools(
-        _channel,
-        turn_context.get_turn_scope,
-        directory=harness.identity.store,
-        agent_id=b.cfg.id,
-        agent_name=b.cfg.name,
-        workspace=str(b.workspace),
-        # ``_wire_photos`` corre antes: sin fotos, la captura se entrega sin descripción.
-        describe=b.process_photo.describe_scene if b.process_photo else None,
-    ):
-        b.tools.register(tool)
+    b.tools.add_turn_source(
+        build_gateway_device_tools(
+            _channel,
+            turn_context.get_turn_scope,
+            directory=harness.identity.store,
+            agent_id=b.cfg.id,
+            agent_name=b.cfg.name,
+            workspace=str(b.workspace),
+            # ``_wire_photos`` corre antes: sin fotos, la imagen se entrega sin descripción.
+            describe=b.process_photo.describe_scene if b.process_photo else None,
+            reserved=b.tools.reserves,
+        )
+    )
 
 
 _SEND_FILE_CHANNELS = ("gateway", "telegram")

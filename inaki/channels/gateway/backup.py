@@ -7,6 +7,8 @@ Always (sensitive tier off or on):
 - ``eventos`` / ``meta`` / ``leidos``: the SSE replay buffer (short retention), its
   sequence counter and the read marks that point into it. Never travel: after a move the
   buffer is meaningless and a stale ``ultimo_seq`` would hide new messages.
+- ``herramientas_dispositivo`` / ``dispositivos_sesion``: what each device announced and the
+  devices of each chat. Useless without the devices, which announce again when they connect.
 
 When cutting, sessions belong to their agent and everything else follows the kept
 sessions. Sessions, session instructions, unread marks, folders and the file index travel;
@@ -45,6 +47,16 @@ GATEWAY_BACKUP_SPEC = DatabaseSpec(
             keep="0",
             sensitive=_ALL,
             sensitive_label="{n} fila(s) de dispositivos",
+        ),
+        # What a device announced and which ones a chat uses: both name devices that do not
+        # travel. The apps announce again when they connect.
+        TableRule(
+            "herramientas_dispositivo",
+            never=_ALL,
+            never_label="{n} fila(s) de herramientas_dispositivo",
+        ),
+        TableRule(
+            "dispositivos_sesion", never=_ALL, never_label="{n} fila(s) de dispositivos_sesion"
         ),
         TableRule("eventos", never=_ALL, never_label="{n} fila(s) de eventos"),
         TableRule("meta", never=_ALL, never_label="{n} fila(s) de meta"),

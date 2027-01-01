@@ -1,26 +1,23 @@
-"""Central de tools de dispositivo: qué otorga cada teléfono a cada agente y las llamadas
-en vuelo.
+"""Central de tools de dispositivo: qué declaró y otorgó cada uno, y las llamadas en vuelo.
 
-La app otorga cada tool a UN agente (``PUT /v1/device/agent-tools``): manda su conjunto
-COMPLETO por agente y el servidor lo guarda por ``(device_id, agent_id)``, pisando todo lo
-anterior de ese dispositivo. Cuando un agente llama una tool de dispositivo, la central
-elige el destino (el dispositivo del usuario que otorgó esa tool A ESE AGENTE, con flujo
-SSE abierto, conectado más recientemente), le manda un ``device.tool_call`` SOLO a él y
-espera su respuesta (``POST /v1/device/tool-calls/{id}``) hasta el timeout de la tool. Sin
-destino, la llamada no sale: ``not_granted`` si algún dispositivo del usuario está
-conectado pero ninguno la otorgó a ese agente, ``device_unavailable`` si no hay ninguno.
+La app manda una foto COMPLETA (``PUT /v1/device/toolset``): la definición de sus tools y a qué
+agente otorga cada una. La central la guarda por dispositivo, pisando la anterior, en memoria y
+en ``gateway.db``. Cuando un agente llama una tool, ``device_tools`` ya eligió el dispositivo
+entre los del turno (``turn_devices``); la central vuelve a comprobar que esté conectado y que
+se la otorgue A ESE AGENTE, le manda un ``device.tool_call`` SOLO a él y espera su respuesta
+(``POST /v1/device/tool-calls/{id}``) hasta el plazo que declaró la tool. Si no puede salir:
+``not_granted`` o ``device_unavailable``.
 
 Un dispositivo puede COMPARTIR con los operadores las tools que otorgó a un agente
-(``shared_with_operators`` de ese agente en el anuncio). Una llamada pedida por otro
-usuario (``solicitante``) solo llega a un dispositivo que la otorgó a ese agente Y la
-comparte, y el evento lleva ``requested_by`` para que el teléfono muestre quién la pidió.
-Quién puede pedirla (solo operadores) lo decide la tool, no la central.
+(``shared_with_operators`` de ese agente). Una llamada pedida por otro usuario (``requester``)
+solo llega a un dispositivo que la otorgó a ese agente, la comparte y la declaró ``shareable``,
+y el evento lleva ``requested_by`` para que el dispositivo muestre quién la pidió. Quién puede
+pedirla (solo operadores) lo decide la tool, no la central.
 
-Lo anunciado vive en memoria: la app lo reenvía en cada (re)conexión del SSE, y sin flujo
-abierto un dispositivo nunca es destino. Las políticas (solo contactos, confirmación) las
-aplica el teléfono al ejecutar; el servidor no las replica.
+Las políticas (solo contactos, confirmación) las aplica el dispositivo al ejecutar; el servidor
+no las replica. Lo mismo los argumentos: viajan como los mandó el modelo.
 
-Una llamada de ``CANCELLABLE_TOOLS`` que se corta sin respuesta (un /stop, el timeout) manda
+Una llamada de una tool ``interruptible`` que se corta sin respuesta (un /stop, el plazo) manda
 ``device.tool_cancel`` al dispositivo, para que no siga con lo que ya nadie espera. Si en ese
 momento no tiene flujo abierto, el aviso se pierde y vale el límite que aplica él.
 """
@@ -28,46 +25,19 @@ momento no tiene flujo abierto, el aviso se pierde y vale el límite que aplica 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import secrets
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.toolsets import ToolDeclaration, Toolset
 
 logger = logging.getLogger(__name__)
-
-COMPUTER_CONFIRM_SECONDS = 120.0
-"""Lo que tiene la persona para contestar si un comando se ejecuta en su ordenador."""
-
-COMPUTER_MARGIN_SECONDS = 10.0
-"""Lo que se espera de más a un comando, para arrancarlo, cortarlo y que llegue la respuesta."""
-
-TIMEOUTS_SECONDS: dict[str, float] = {
-    "notify": 30.0,
-    "get_location": 30.0,
-    "send_sms": 120.0,
-    "listen_sms": 120.0,
-    "find_contact": 30.0,
-    "take_photo": 120.0,
-    "take_screenshot": 120.0,
-    "run_on_user_computer": COMPUTER_CONFIRM_SECONDS + COMPUTER_MARGIN_SECONDS,
-}
-"""Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``,
-``listen_sms`` y las capturas esperan más porque pueden pedir confirmación humana en el teléfono.
-A ``run_on_user_computer`` la tool le suma lo que dure el comando (``wait`` de ``call_device``)."""
-
-CAPTURE_TOOLS = frozenset({"take_photo", "take_screenshot"})
-"""Las tools cuya respuesta es una imagen: las únicas que la admiten."""
-
-COMPUTER_TOOLS = frozenset({"run_on_user_computer"})
-"""Las que ofrece un ordenador y no un teléfono: los errores lo nombran así."""
-
-CANCELLABLE_TOOLS = frozenset({"run_on_user_computer"})
-"""Las que el dispositivo puede cortar a mitad. Las demás no: un ``send_sms`` a medias es peor."""
 
 CALL_EVENT = "device.tool_call"
 CANCEL_EVENT = "device.tool_cancel"
@@ -80,7 +50,7 @@ ERROR_NOT_GRANTED = "not_granted"
 
 @dataclass(frozen=True)
 class AgentRef:
-    """El agente que pide la llamada: viaja en el evento para que el teléfono aplique los
+    """El agente que pide la llamada: viaja en el evento para que el dispositivo aplique los
     permisos de ESE agente y muestre quién la pide."""
 
     id: str
@@ -88,26 +58,28 @@ class AgentRef:
 
 
 @dataclass(frozen=True)
-class AgentGrant:
-    """Lo que un dispositivo otorga a un agente: las tools y si las comparte con los
-    operadores."""
+class AnnouncedDevice:
+    """Un dispositivo y lo último que anunció."""
 
-    tools: frozenset[str]
-    shared: bool = False
+    device_id: str
+    user_id: str
+    name: str
+    toolset: Toolset
 
 
-@dataclass(frozen=True)
-class Announcement:
-    """Lo que quedó de un anuncio: lo aceptado por agente (sin los agentes que se quedaron
-    sin ninguna tool) y las tools desconocidas que se ignoraron, por agente."""
+class ToolsetStore(Protocol):
+    """Donde sobrevive lo anunciado a un reinicio (``SqliteDevices``)."""
 
-    accepted: dict[str, AgentGrant]
-    ignored_tools: dict[str, list[str]]
+    async def save_toolset(self, device_id: str, user_id: str, name: str, toolset: str) -> None: ...
+
+    async def delete_toolset(self, device_id: str) -> None: ...
+
+    async def load_toolsets(self) -> list[tuple[str, str, str, str]]: ...
 
 
 @dataclass(frozen=True)
 class Requester:
-    """El usuario que pide una llamada al teléfono de OTRO usuario."""
+    """El usuario que pide una llamada al dispositivo de OTRO usuario."""
 
     id: str
     name: str
@@ -127,9 +99,9 @@ class CallResolvedError(Exception):
 
 @dataclass(frozen=True)
 class DeviceResponse:
-    """Lo que devuelve una llamada: el resultado del teléfono o un error con clase estable.
+    """Lo que devuelve una llamada: el resultado del dispositivo o un error con clase estable.
 
-    Los errores del teléfono (``tool_disabled``, ``permission_denied``…) y los del servidor
+    Los errores del dispositivo (``tool_disabled``, ``permission_denied``…) y los del servidor
     (``device_unavailable``, ``device_timeout``) comparten la misma forma.
     """
 
@@ -147,7 +119,7 @@ class DeviceResponse:
 @dataclass
 class _Call:
     device_id: str
-    tool: str
+    tool: ToolDeclaration
     future: asyncio.Future[DeviceResponse]
     expires: datetime
 
@@ -162,82 +134,106 @@ class DeviceHub:
         hub: EventHub,
         *,
         clock: Callable[[], datetime] | None = None,
-        timeouts: dict[str, float] | None = None,
+        store: ToolsetStore | None = None,
     ) -> None:
         self._hub = hub
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        self._timeouts = dict(timeouts or TIMEOUTS_SECONDS)
-        self._grants: dict[str, dict[str, AgentGrant]] = {}
+        self._store = store
+        self._announced: dict[str, AnnouncedDevice] = {}
         self._calls: dict[str, _Call] = {}
+        self._writing = asyncio.Lock()
+        """Dos anuncios del mismo dispositivo: lo guardado y lo de memoria quedan iguales."""
 
     # --- anuncio ------------------------------------------------------------------
 
-    def announce(self, device_id: str, agents: Mapping[str, AgentGrant]) -> Announcement:
-        """Guarda lo que el dispositivo otorga a cada agente, pisando TODO lo anterior.
+    async def load(self) -> None:
+        """Lee lo guardado: el canal lo llama al arrancar."""
+        if self._store is None:
+            return
+        for device_id, user_id, name, text in await self._store.load_toolsets():
+            try:
+                toolset = Toolset.from_json(json.loads(text))
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                # Su app vuelve a anunciar al conectarse: no vale tumbar el arranque.
+                logger.warning(
+                    "Gateway: el anuncio guardado de %s no se pudo leer (%s)",
+                    device_id,
+                    type(exc).__name__,
+                )
+                continue
+            self._announced[device_id] = AnnouncedDevice(device_id, user_id, name, toolset)
 
-        Las tools desconocidas se ignoran; un agente que se queda sin ninguna no se guarda.
-        Qué agentes puede otorgar el usuario lo filtra la ruta, antes de llegar acá.
+    async def announce(self, device: AnnouncedDevice) -> None:
+        """Guarda lo que declara y otorga el dispositivo, pisando TODO lo anterior.
+
+        Qué agentes puede otorgar el usuario y qué nombres no puede usar lo filtra la ruta,
+        antes de llegar acá.
         """
-        accepted: dict[str, AgentGrant] = {}
-        ignored: dict[str, list[str]] = {}
-        for agent_id, grant in agents.items():
-            known = frozenset(t for t in grant.tools if t in self._timeouts)
-            unknown = sorted(set(grant.tools) - known)
-            if unknown:
-                ignored[agent_id] = unknown
-            if known:
-                accepted[agent_id] = AgentGrant(known, grant.shared)
-        self._grants[device_id] = accepted
+        async with self._writing:
+            if self._store is not None:
+                await self._store.save_toolset(
+                    device.device_id,
+                    device.user_id,
+                    device.name,
+                    json.dumps(device.toolset.to_json()),
+                )
+            self._announced[device.device_id] = device
         logger.info(
-            "Gateway: el dispositivo %s otorgó tools a %d agentes (%s).",
-            device_id,
-            len(accepted),
+            "Gateway: el dispositivo %s declaró %d tools y las otorgó a %d agentes (%s).",
+            device.device_id,
+            len(device.toolset.tools),
+            len(device.toolset.grants),
             ", ".join(
                 f"{a}: {len(g.tools)}{' compartidas' if g.shared else ''}"
-                for a, g in sorted(accepted.items())
+                for a, g in sorted(device.toolset.grants.items())
             )
             or "ninguno",
         )
-        return Announcement(accepted, ignored)
 
-    def clear(self, device_id: str) -> None:
-        """Borra todo lo que el dispositivo otorgó (el anuncio plano retirado lo usa)."""
-        self._grants.pop(device_id, None)
+    async def clear(self, device_id: str) -> None:
+        """Olvida todo lo que el dispositivo anunció (un anuncio retirado, un vínculo roto)."""
+        async with self._writing:
+            if self._store is not None:
+                await self._store.delete_toolset(device_id)
+            self._announced.pop(device_id, None)
 
-    def granted(self, device_id: str, agent_id: str) -> frozenset[str]:
-        grant = self._grants.get(device_id, {}).get(agent_id)
-        return grant.tools if grant else frozenset()
+    # --- consulta -----------------------------------------------------------------
 
-    def shared(self, device_id: str, agent_id: str) -> bool:
-        grant = self._grants.get(device_id, {}).get(agent_id)
-        return grant.shared if grant else False
+    def announced(self, device_id: str) -> AnnouncedDevice | None:
+        return self._announced.get(device_id)
 
-    def target(self, user_id: str, agent_id: str, tool: str, *, shared: bool = False) -> str | None:
-        """El dispositivo del usuario con flujo abierto más reciente que otorgó ``tool`` a
-        ``agent_id``. Con ``shared`` solo cuenta uno que además la comparte."""
-        for device_id in self._hub.connected_devices(user_id):
-            if tool in self.granted(device_id, agent_id) and (
-                not shared or self.shared(device_id, agent_id)
-            ):
-                return device_id
-        return None
+    def announced_by(self, user_id: str) -> list[AnnouncedDevice]:
+        """Los del usuario, conectados o no."""
+        return [d for d in self._announced.values() if d.user_id == user_id]
 
-    def reachable(self, user_id: str, agent_id: str, tool: str) -> bool:
-        """Si ``agent_id`` puede usar ``tool`` en un turno de ``user_id`` ahora mismo.
+    def connected(self, user_id: str) -> list[str]:
+        """Los conectados del usuario, del más reciente al más viejo."""
+        return self._hub.connected_devices(user_id)
 
-        Sí cuando un teléfono conectado del usuario se la otorgó, o cuando el de OTRO
-        usuario se la otorgó y la comparte (el camino de ``owner``; si quien pide no es
-        operador, la ejecución contesta ``not_operator``). Solo decide qué ve el modelo:
-        ``call_device`` vuelve a chequear todo al llamar.
-        """
-        if self.target(user_id, agent_id, tool) is not None:
-            return True
-        return any(
-            owner != user_id
-            and tool in self.granted(device_id, agent_id)
-            and self.shared(device_id, agent_id)
+    def granted(self, device_id: str, agent_id: str, tool: str) -> ToolDeclaration | None:
+        """Lo que el dispositivo declaró de ``tool``, si se la otorgó a ese agente."""
+        device = self._announced.get(device_id)
+        grant = device.toolset.grants.get(agent_id) if device else None
+        if device is None or grant is None or tool not in grant.tools:
+            return None
+        return device.toolset.tools.get(tool)
+
+    def shared(self, device_id: str, agent_id: str, tool: str) -> ToolDeclaration | None:
+        """Como ``granted``, si además un operador puede usarla desde fuera."""
+        declared = self.granted(device_id, agent_id, tool)
+        if declared is None or not declared.shareable:
+            return None
+        return declared if self._announced[device_id].toolset.grants[agent_id].shared else None
+
+    def shared_by_others(self, user_id: str, agent_id: str) -> set[str]:
+        """Los nombres de las tools que los demás comparten ahora con los operadores."""
+        return {
+            tool
             for device_id, owner in self._hub.connected_device_owners().items()
-        )
+            if owner != user_id and (device := self._announced.get(device_id)) is not None
+            for tool in device.toolset.tools
+            if self.shared(device_id, agent_id, tool) is not None
+        }
 
     # --- llamada ------------------------------------------------------------------
 
@@ -248,21 +244,25 @@ class DeviceHub:
         tool: str,
         args: dict[str, Any],
         *,
+        device_id: str | None = None,
         requester: Requester | None = None,
-        wait: float | None = None,
     ) -> DeviceResponse:
-        """Manda la llamada de ``agent`` al dispositivo destino y espera su respuesta o el
-        timeout.
+        """Manda la llamada de ``agent`` al dispositivo y espera su respuesta o el plazo.
 
-        ``requester`` marca una llamada pedida por otro usuario: solo llega a un
-        dispositivo que comparte las tools de ese agente, y el evento lleva
-        ``requested_by``. ``wait`` reemplaza el timeout de la tool en esta llamada.
+        ``device_id`` es el que eligió la tool entre los del turno. ``requester`` marca una
+        llamada pedida por otro usuario: va al dispositivo conectado más reciente que comparte
+        esa tool con ese agente, y el evento lleva ``requested_by``.
         """
-        if tool not in self._timeouts:
-            raise ValueError(f"Tool de dispositivo desconocida: {tool!r}")
-        device_id = self.target(user_id, agent.id, tool, shared=requester is not None)
-        if device_id is None:
-            return self._no_target(user_id, agent, tool, requester)
+        if requester is not None:
+            device_id = next(
+                (d for d in self.connected(user_id) if self.shared(d, agent.id, tool)), None
+            )
+            declared = self.shared(device_id, agent.id, tool) if device_id else None
+        else:
+            connected = device_id is not None and device_id in self.connected(user_id)
+            declared = self.granted(device_id, agent.id, tool) if device_id and connected else None
+        if device_id is None or declared is None:
+            return self._no_target(user_id, device_id, agent, tool, requester)
         event: dict[str, Any] = {
             "tool": tool,
             "args": args,
@@ -270,12 +270,11 @@ class DeviceHub:
         }
         if requester is not None:
             event["requested_by"] = {"id": requester.id, "name": requester.name}
-        if wait is None:
-            wait = self._timeouts[tool]
+        wait = declared.wait(args)
         call_id = secrets.token_urlsafe(16)
         expires = self._clock() + timedelta(seconds=wait)
         future: asyncio.Future[DeviceResponse] = asyncio.get_running_loop().create_future()
-        self._calls[call_id] = _Call(device_id, tool, future, expires)
+        self._calls[call_id] = _Call(device_id, declared, future, expires)
         start = time.monotonic()
         try:
             delivered = self._hub.publish_to_device(
@@ -314,58 +313,50 @@ class DeviceHub:
             if not future.done():
                 future.cancel()
                 self._calls.pop(call_id, None)
-                if tool in CANCELLABLE_TOOLS:
+                if declared.interruptible:
                     self._hub.publish_to_device(
                         user_id, device_id, CANCEL_EVENT, {"call_id": call_id}
                     )
             self._purge()
 
     def _no_target(
-        self, user_id: str, agent: AgentRef, tool: str, requester: Requester | None
+        self,
+        user_id: str,
+        device_id: str | None,
+        agent: AgentRef,
+        tool: str,
+        requester: Requester | None,
     ) -> DeviceResponse:
-        """Por qué no hay destino: sin compartir, sin otorgar o sin teléfono conectado."""
-        if tool in COMPUTER_TOOLS:
-            return self._no_computer(user_id, agent, tool)
-        if requester is not None and self.target(user_id, agent.id, tool) is not None:
+        """Por qué no sale: sin compartir, sin otorgar o sin conexión."""
+        connected = self.connected(user_id)
+        if requester is None:
+            if device_id in connected:
+                return DeviceResponse.failure(
+                    ERROR_NOT_GRANTED,
+                    f"The device is connected but does not let the agent '{agent.name}' use "
+                    f"'{tool}'. Only the user can enable it for this agent, in the Inaki app of "
+                    "that device; do not retry.",
+                )
+            return DeviceResponse.failure(
+                ERROR_UNAVAILABLE,
+                "The device is not connected right now: the Inaki app must be open on it.",
+            )
+        if any(self.granted(d, agent.id, tool) for d in connected):
             return DeviceResponse.failure(
                 ERROR_NOT_SHARED,
-                f"This user's phone lets the agent '{agent.name}' use '{tool}' but does not "
+                f"This user's device lets the agent '{agent.name}' use '{tool}' but does not "
                 "share it with operators. Only the owner can turn sharing on for this agent "
                 "in the app.",
             )
-        if self._hub.connected_devices(user_id):
-            whose = "This user's phone" if requester is not None else "The user's phone"
+        if connected:
             return DeviceResponse.failure(
                 ERROR_NOT_GRANTED,
-                f"{whose} is connected but does not let the agent '{agent.name}' use "
-                f"'{tool}'. Only the owner of the phone can enable it for this agent in the "
-                "Inaki app; do not retry.",
-            )
-        if requester is not None:
-            return DeviceResponse.failure(
-                ERROR_UNAVAILABLE, "No phone of this user is connected right now."
+                f"This user's device is connected but does not let the agent '{agent.name}' use "
+                f"'{tool}'. Only its owner can enable it for this agent in the Inaki app; do "
+                "not retry.",
             )
         return DeviceResponse.failure(
-            ERROR_UNAVAILABLE,
-            "No phone of this user is connected right now. This is about the phone of the "
-            "user in this conversation; to reach another user's phone pass 'owner' "
-            "(operators only, and only if that user shares their device tools with this "
-            "agent).",
-        )
-
-    def _no_computer(self, user_id: str, agent: AgentRef, tool: str) -> DeviceResponse:
-        """Lo mismo para las tools de ordenador. No se sabe qué es cada dispositivo conectado,
-        así que no se afirma que haya un ordenador."""
-        if self._hub.connected_devices(user_id):
-            return DeviceResponse.failure(
-                ERROR_NOT_GRANTED,
-                f"No connected computer of the user lets the agent '{agent.name}' use '{tool}'. "
-                "Only the user can enable it for this agent, in the Inaki desktop app of that "
-                "computer, and the app must be open; do not retry.",
-            )
-        return DeviceResponse.failure(
-            ERROR_UNAVAILABLE,
-            "No computer of this user is connected right now: the Inaki desktop app must be open.",
+            ERROR_UNAVAILABLE, "No device of this user is connected right now."
         )
 
     def resolver(self, device_id: str, call_id: str, response: DeviceResponse) -> None:
@@ -374,7 +365,7 @@ class DeviceHub:
 
     def expects_image(self, device_id: str, call_id: str) -> None:
         """Comprueba, ANTES de leer el cuerpo, que la llamada sigue abierta y admite imagen."""
-        if self._open_call(device_id, call_id).tool not in CAPTURE_TOOLS:
+        if self._open_call(device_id, call_id).tool.result != "image":
             raise NotACaptureError(call_id)
 
     def _open_call(self, device_id: str, call_id: str) -> _Call:

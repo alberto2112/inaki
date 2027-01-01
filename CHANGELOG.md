@@ -18,6 +18,20 @@ Breaking changes and the steps they need are explained in
 - The gateway keeps the folders of the session list, so every device of a user shows the same ones
   (`/v1/folders`, `PUT /v1/sessions/{id}/folder`, event `folders.changed`, capability `folders`).
   They travel in a backup. Each app starts using them once it is updated too.
+- Each device now declares its own tools (`PUT /v1/device/toolset`): name, description, parameters and
+  timeouts. A new kind of client can offer tools to the agents without changing the server.
+- A chat uses the tools of the device the user writes from, plus those of the devices chosen in that
+  chat (`GET /v1/devices`, `/v1/sessions/{id}/devices`, `device_ids` in an ephemeral turn, capability
+  `device_toolsets`). Other channels, such as Telegram, still use every connected device. When several
+  devices offer the same tool, the agent picks one with `device`.
+- A device can change its name after pairing: it sends `name` with the tools it declares.
+
+### Changed
+
+- **Update the apps together with the server.** An older app gets `410` from
+  `PUT /v1/device/agent-tools` and its device tools disappear until it is updated. Chat keeps working.
+- To use another user's device (`owner`), an operator needs a device of their own that declares the
+  same tool: an agent never sees a tool definition written by another user's device.
 
 ## [3.3.0] - 2026-12-31
 

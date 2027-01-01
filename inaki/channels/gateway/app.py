@@ -51,6 +51,7 @@ from inaki.channels.gateway.instructions import SessionInstructions
 from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
+from inaki.channels.gateway.turn_devices import SqliteChatDevices
 from inaki.channels.gateway.turns import TurnManager
 from inaki.kernel.domain.identity import ResolvedUser
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
@@ -63,7 +64,7 @@ from inaki.shared.errors import (
 
 logger = logging.getLogger(__name__)
 
-CAPABILITIES = ("client_message_id", "message_queue", "folders")
+CAPABILITIES = ("client_message_id", "message_queue", "folders", "device_toolsets")
 """Lo que este servidor acepta y uno anterior rechaza: la app lo mira antes de usarlo."""
 PAIR_LIMIT_PER_MINUTE = 10
 PAIR_FAILURES_PER_IP = 5
@@ -159,6 +160,7 @@ def create_app(
     turns: TurnManager | None = None,
     ephemerals: EphemeralManager | None = None,
     devices: DeviceHub | None = None,
+    chat_devices: SqliteChatDevices | None = None,
     sse_heartbeat_seconds: float = 20,
     file_store: FileStore | None = None,
     max_upload_mb: int = 50,
@@ -187,14 +189,15 @@ def create_app(
         agents=agents, file_store=EphemeralStore(), sse_heartbeat_seconds=sse_heartbeat_seconds
     )
     app.state.ephemerals = ephemerals
-    devices = devices or DeviceHub(hub)
+    devices = devices or DeviceHub(hub, store=store)
+    chat_devices = chat_devices or SqliteChatDevices(sessions)
     app.state.devices = devices
     app.state.sessions = sessions
     app.state.file_store = file_store
     app.state.files = file_store.files
     app.state.hub = hub
     app.state.turns = turns
-    authenticator = Authenticator(store, identity_gate)
+    authenticator = Authenticator(store, identity_gate, on_removed=devices.clear)
     global_limit = IpLimiter(rate_limit_per_minute)
     pair_limit = IpLimiter(pair_limit_per_minute)
     failures_per_ip = IpLimiter(pair_failures_per_ip, window=3600.0)
@@ -342,6 +345,7 @@ def create_app(
             commands=SlashCommands(agents, reloader),
         ),
         files=file_store.files,
+        chat_devices=chat_devices,
         max_upload_mb=max_upload_mb,
         rewind=RewindService(
             sessions=sessions, files=file_store.files, hub=hub, turns=turns, agents=agents
@@ -367,7 +371,16 @@ def create_app(
     register_ephemeral_routes(
         app, authenticated=authenticated, ephemerals=ephemerals, max_upload_mb=max_upload_mb
     )
-    register_device_routes(app, authenticated=authenticated, central=devices, agents=agents)
+    register_device_routes(
+        app,
+        authenticated=authenticated,
+        central=devices,
+        agents=agents,
+        store=store,
+        identity_gate=identity_gate,
+        service=service,
+        chat_devices=chat_devices,
+    )
     if avatars is not None:
         register_avatar_routes(app, authenticated=authenticated, agents=agents, avatars=avatars)
     return app

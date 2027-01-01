@@ -13,11 +13,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from inaki.embedding.base import BaseEmbeddingProvider, ResolvedEmbeddingConfig
 from inaki.shared.errors import EmbeddingError
+
+if TYPE_CHECKING:
+    from onnxruntime import InferenceSession
+    from tokenizers import Tokenizer
 
 PROVIDER_NAME = "e5_onnx"
 
@@ -29,8 +34,8 @@ class E5OnnxProvider(BaseEmbeddingProvider):
 
     def __init__(self, cfg: ResolvedEmbeddingConfig) -> None:
         self._cfg = cfg
-        self._session = None
-        self._tokenizer = None
+        self._session: InferenceSession | None = None
+        self._tokenizer: Tokenizer | None = None
         self._model_path = Path(cfg.model_dirname)
         self._dimension = cfg.dimension
 

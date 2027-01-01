@@ -507,12 +507,12 @@ class BackgroundDelegationQueueAdapter:
             )
         # queued/running: si el consumer ya la lanzó, se corta su asyncio.Task; si todavía
         # está en la cola, ``_run_task`` la saltea al no encontrarla en ``_tasks``.
-        previous = task.status
+        status = task.status
         handle = self._handles.pop(task_id, None)
         if handle is not None:
             handle.cancel()
         await self._transition(task, "cancelled", finished_at=now_ts)
-        logger.info("background-delegation %s: cancelada (estaba %s)", task_id, previous)
+        logger.info("background-delegation %s: cancelada (estaba %s)", task_id, status)
         return CancelOutcome(outcome="cancelled", task_id=task_id)
 
     async def _cancel_of_finished(self, task_id: str, caller_agent_id: str) -> CancelOutcome:

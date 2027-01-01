@@ -42,7 +42,7 @@ def _build_metadata_with_embedding(
     if embedding is None:
         embedding = np.array([0.1] * 512, dtype=np.float32)
     buffer = io.BytesIO()
-    np.savez_compressed(buffer, **{str(face_idx): embedding})
+    np.savez_compressed(buffer, **{str(face_idx): embedding})  # type: ignore[arg-type]
 
     from datetime import datetime
 

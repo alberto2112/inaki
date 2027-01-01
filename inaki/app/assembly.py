@@ -103,6 +103,7 @@ from inaki.kernel.ports.llm_port import ILLMProvider
 from inaki.kernel.ports.memory_port import IMemoryRepository
 from inaki.kernel.ports.scope_registry_port import IScopeRegistry
 from inaki.kernel.ports.tool_config_port import IToolConfigStore
+from inaki.kernel.ports.tool_port import IToolExecutor
 from inaki.kernel.ports.turn_tracer_port import ITurnTracer, NullTurnTracer
 from inaki.kernel.conversation_history import ConversationHistory
 from inaki.kernel.run_agent import RunAgentUseCase
@@ -144,6 +145,7 @@ from inaki.perception.wiring import (
     build_photos_singletons,
     build_transcribe_audio,
 )
+from inaki.scheduler.ports.use_case import IManualTaskRunner
 from inaki.scheduler.wiring import (
     SchedulerBundle,
     build_dispatch_ports,
@@ -1247,13 +1249,15 @@ class _BotSource:
         self.consolidate_memory = b.jobs.consolidate
         self.reconcile_memory = b.jobs.reconcile
         self.schedule_task = b.scheduler[0].use_case if b.scheduler else None
-        self.manual_task_runner = b.scheduler[0].service if b.scheduler else None
+        self.manual_task_runner: IManualTaskRunner | None = (
+            b.scheduler[0].service if b.scheduler else None
+        )
         self.process_photo = b.process_photo
         self.transcribe_audio = b.transcribe_audio
         self.telegram_file_repo = b.telegram_file_repo
         self.telegram_file_downloader = b.telegram_file_downloader
         self.channel_outbound_registry = b.outbounds
-        self.tools = b.tools
+        self.tools: IToolExecutor = b.tools
 
 
 # ---------------------------------------------------------------------------

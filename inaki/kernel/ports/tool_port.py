@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any
 
 from pydantic import BaseModel
@@ -123,6 +124,31 @@ class ITool(ABC):
     async def execute(self, **kwargs) -> ToolResult: ...
 
 
+def compose_routing_text(description: str, keywords: str) -> str:
+    """Lo que se embebe para el semantic routing: la descripción (lo que ve el LLM) y los
+    ``routing_keywords`` (disparadores multilingües, solo para el retrieval). Sin keywords,
+    la descripción tal cual."""
+    return f"{description}\n\n{keywords}".strip() if keywords else description
+
+
+def routing_text(tool: ITool) -> str:
+    """``compose_routing_text`` de una tool ya construida."""
+    return compose_routing_text(tool.description, getattr(tool, "routing_keywords", "") or "")
+
+
+class ITurnToolSource(ABC):
+    """Tools que no son del agente sino de UN turno: dependen de quién habla y desde dónde.
+
+    El registro de un agente es el mismo para todos sus usuarios; las que declara un
+    dispositivo solo pueden existir en los turnos de su dueño.
+    """
+
+    @abstractmethod
+    async def turn_tools(self) -> Sequence[ITool]:
+        """Las tools del turno en curso. Se llama UNA vez, con el scope del turno ya puesto."""
+        ...
+
+
 class IToolExecutor(ABC):
     @abstractmethod
     def register(self, tool: ITool) -> None: ...
@@ -160,6 +186,22 @@ class IToolExecutor(ABC):
         turno efímero escriba memoria o agende (falla cerrado). Solo se consulta con
         ``run_tool_loop(sin_rastro=True)``.
         """
+        return True
+
+    def open_turn(self) -> AbstractAsyncContextManager[None]:
+        """Suma las tools de este turno (``ITurnToolSource``) mientras dure el contexto.
+
+        Las ve todo lo que corra dentro, subagentes incluidos. Default: no suma ninguna.
+        """
+        return nullcontext()
+
+    async def warm(self, texts: Iterable[str]) -> None:
+        """Calcula por adelantado los embeddings de unos ``routing_text``, para que no
+        los pague el primer turno que use esas tools. Default: nada."""
+
+    def reserves(self, name: str) -> bool:
+        """Si ``name`` ya es de una tool del agente, o un alias suyo: ninguna tool de turno
+        puede llamarse así. Default ``True``: un executor que no lo sepa no acepta ninguna."""
         return True
 
     def resolve_name(self, tool_name: str) -> str:

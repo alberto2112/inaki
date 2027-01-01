@@ -682,25 +682,27 @@ class RunAgentUseCase:
                 TurnScope(effective_channel, effective_chat_id, identity)
             )
             try:
-                return await self._execute_turn(
-                    user_input=user_input,
-                    tools_override=tools_override,
-                    intermediate_sink=intermediate_sink,
-                    ctx=ctx,
-                    channel=effective_channel,
-                    chat_id=effective_chat_id,
-                    ephemeral=ephemeral,
-                    skip_marker=skip_marker,
-                    is_operator=is_operator,
-                    query=query,
-                    skip_routing=skip_routing,
-                    identity=identity,
-                    origin=origin,
-                    user_row_id=user_row_id,
-                    take_queued=take_queued,
-                    discard_input_on_failure=discard_input_on_failure,
-                    extra_sections=extra_sections,
-                )
+                # Con el scope ya puesto: qué tools trae el turno depende de quién habla.
+                async with self._tools.open_turn():
+                    return await self._execute_turn(
+                        user_input=user_input,
+                        tools_override=tools_override,
+                        intermediate_sink=intermediate_sink,
+                        ctx=ctx,
+                        channel=effective_channel,
+                        chat_id=effective_chat_id,
+                        ephemeral=ephemeral,
+                        skip_marker=skip_marker,
+                        is_operator=is_operator,
+                        query=query,
+                        skip_routing=skip_routing,
+                        identity=identity,
+                        origin=origin,
+                        user_row_id=user_row_id,
+                        take_queued=take_queued,
+                        discard_input_on_failure=discard_input_on_failure,
+                        extra_sections=extra_sections,
+                    )
             finally:
                 reset_current_turn_scope(token_scope)
         finally:
@@ -761,23 +763,24 @@ class RunAgentUseCase:
         try:
             token_scope = set_current_turn_scope(TurnScope(channel, chat_id, identity))
             try:
-                response = await self._execute_turn(
-                    user_input=user_input,
-                    tools_override=None,
-                    intermediate_sink=intermediate_sink,
-                    ctx=ctx,
-                    channel=channel,
-                    chat_id=chat_id,
-                    ephemeral=False,
-                    skip_marker=None,
-                    is_operator=is_operator,
-                    identity=identity,
-                    source=source,
-                    tracer=tracer,
-                    # Nada de lo dicho deja huella: el kernel rechaza escribir
-                    # memoria, agendar y delegar en background (spec S5).
-                    without_trace=True,
-                )
+                async with self._tools.open_turn():
+                    response = await self._execute_turn(
+                        user_input=user_input,
+                        tools_override=None,
+                        intermediate_sink=intermediate_sink,
+                        ctx=ctx,
+                        channel=channel,
+                        chat_id=chat_id,
+                        ephemeral=False,
+                        skip_marker=None,
+                        is_operator=is_operator,
+                        identity=identity,
+                        source=source,
+                        tracer=tracer,
+                        # Nada de lo dicho deja huella: el kernel rechaza escribir
+                        # memoria, agendar y delegar en background (spec S5).
+                        without_trace=True,
+                    )
             finally:
                 reset_current_turn_scope(token_scope)
         finally:

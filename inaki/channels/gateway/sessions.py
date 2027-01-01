@@ -98,6 +98,14 @@ _SCHEMA = (
         PRIMARY KEY (usuario_id, session_id)
     )
     """,
+    # Con qué dispositivos trabaja cada sesión (``turn_devices.py``): ``elegidos`` es JSON.
+    """
+    CREATE TABLE IF NOT EXISTS dispositivos_sesion (
+        session_id TEXT PRIMARY KEY,
+        ultimo     TEXT,
+        elegidos   TEXT NOT NULL DEFAULT '[]'
+    )
+    """,
     "CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor INTEGER NOT NULL)",
 )
 
@@ -327,8 +335,8 @@ class SqliteSessions:
         return await self.get(user_id, session_id)
 
     async def delete(self, user_id: str, session_id: str) -> bool:
-        """Borra la sesión, sus eventos durables, su cursor de leído, su sitio en una carpeta
-        y las instrucciones heredadas, en UNA transacción.
+        """Borra la sesión, sus eventos durables, su cursor de leído, su sitio en una carpeta,
+        sus dispositivos y las instrucciones heredadas, en UNA transacción.
 
         Los eventos llevan el contenido de la sesión (``message.created``): S2 pide que el
         contexto desaparezca de la base de datos. Algunos cargan el id en ``$.session_id`` y
@@ -363,6 +371,10 @@ class SqliteSessions:
                 "DELETE FROM sesiones WHERE usuario_id = ? AND session_id = ?",
                 (user_id, session_id),
             )
+            if cur.rowcount == 1:  # sin dueño propio: solo si la sesión era de este usuario
+                await db.execute(
+                    "DELETE FROM dispositivos_sesion WHERE session_id = ?", (session_id,)
+                )
             await db.commit()
             return cur.rowcount == 1
 

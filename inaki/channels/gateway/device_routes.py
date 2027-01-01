@@ -1,24 +1,29 @@
-"""Rutas ``/v1/device/*``: lo que el dispositivo otorga a cada agente (y si lo comparte con
-los operadores) y las respuestas a sus llamadas.
+"""Rutas de los dispositivos: qué declara y otorga cada uno, sus respuestas a las llamadas, la
+lista de los del usuario y cuáles usa cada chat.
 
-``PUT /v1/device/tools``, el anuncio plano de antes (un conjunto para TODOS los agentes), se
-retiró: contesta ``410`` y borra lo que ese dispositivo había otorgado, para que una app
-vieja nunca deje tools abiertas a cualquier agente.
+``PUT /v1/device/toolset`` es el anuncio: la definición de las tools y a qué agentes se otorgan,
+en una sola foto completa. Los dos anteriores (``/v1/device/agent-tools``, con nombres que el
+servidor conocía de antemano, y ``/v1/device/tools``, para TODOS los agentes) se retiraron:
+contestan ``410`` y borran lo que ese dispositivo había otorgado, para que una app vieja nunca
+deje tools abiertas.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from inaki.channels.gateway.auth import Authenticated
+from inaki.channels.gateway.auth import CHANNEL, Authenticated
+from inaki.channels.gateway.device_tools import seen_description
 from inaki.channels.gateway.devices import (
-    AgentGrant,
+    AnnouncedDevice,
     CallResolvedError,
     DeviceHub,
     DeviceResponse,
@@ -27,6 +32,21 @@ from inaki.channels.gateway.devices import (
 )
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.ports import ReachableAgent
+from inaki.channels.gateway.service import SessionNotFoundError, SessionService
+from inaki.channels.gateway.store import SqliteDevices
+from inaki.channels.gateway.toolsets import (
+    MAX_TOOLS,
+    AgentGrant,
+    ToolDeclaration,
+    Toolset,
+    encodable,
+    parse_tools,
+)
+from inaki.channels.gateway.turn_devices import MAX_CHOSEN_DEVICES, SqliteChatDevices
+from inaki.kernel.ports.identity_port import IIdentityGate
+from inaki.kernel.ports.tool_port import compose_routing_text
+
+logger = logging.getLogger(__name__)
 
 
 MAX_CAPTURE_BYTES = 10 * 1024 * 1024
@@ -71,14 +91,29 @@ def _call_errors() -> Iterator[None]:
 class AgentGrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    tools: list[str] = Field(max_length=50)
+    tools: list[str] = Field(max_length=MAX_TOOLS)
     shared_with_operators: bool = False
 
 
-class AgentToolsRequest(BaseModel):
+class ToolsetRequest(BaseModel):
+    """Cada tool se valida por separado (``toolsets``): una mala no cuesta las demás."""
+
     model_config = ConfigDict(extra="forbid")
 
+    platform: str = Field(min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
+    name: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+        | None
+    ) = None
+    """Cómo se llama ahora el dispositivo; sin él conserva el nombre que tenía."""
+    tools: list[Any] = Field(max_length=MAX_TOOLS)
     agents: dict[str, AgentGrantRequest]
+
+
+class ChatDevicesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_ids: list[str] = Field(max_length=MAX_CHOSEN_DEVICES)
 
 
 class ResponseRequest(BaseModel):
@@ -104,41 +139,154 @@ def register_device_routes(
     authenticated: Callable[[Request], Awaitable[Authenticated]],
     central: DeviceHub,
     agents: Mapping[str, ReachableAgent],
+    store: SqliteDevices,
+    identity_gate: IIdentityGate,
+    service: SessionService,
+    chat_devices: SqliteChatDevices,
 ) -> None:
-    @app.put("/v1/device/agent-tools")
+    warming: set[asyncio.Task[None]] = set()
+
+    async def _own(user_id: str) -> dict[str, str]:
+        """``device_id`` → nombre de los que siguen vinculados a este usuario."""
+        own: dict[str, str] = {}
+        for device_id, name in (await store.list_names()).items():
+            owner = await identity_gate.resolver(CHANNEL, device_id)
+            if owner is not None and owner.user_id == user_id:
+                own[device_id] = name
+        return own
+
+    def _reserved(agent_id: str, tool: str) -> bool:
+        tools = agents[agent_id].tools
+        return tools is not None and tools.reserves(tool)
+
+    async def _warm(toolset: Toolset) -> None:
+        """Los embeddings de lo declarado, ya: si no, los paga el primer turno."""
+        for agent_id, grant in toolset.grants.items():
+            tools = agents[agent_id].tools
+            if tools is None:
+                continue
+            try:
+                await tools.warm(_routing_text(toolset.tools[name]) for name in sorted(grant.tools))
+            except Exception as exc:  # noqa: BLE001 — el turno los calcula si acá no se pudo
+                logger.warning(
+                    "Gateway: no se pudieron preparar las tools de '%s' (%s)",
+                    agent_id,
+                    type(exc).__name__,
+                )
+
+    @app.put("/v1/device/toolset")
     async def announce(
-        body: AgentToolsRequest, auth: Authenticated = Depends(authenticated)
+        body: ToolsetRequest, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        # El mismo filtro que ``/v1/me``: el agente tiene el canal activo y el usuario lo tiene.
-        reachable = {
-            agent_id: AgentGrant(frozenset(grant.tools), grant.shared_with_operators)
-            for agent_id, grant in body.agents.items()
-            if agent_id in agents and auth.user.allows(agent_id)
-        }
-        result = central.announce(auth.device.device_id, reachable)
+        declared, ignored = parse_tools(body.tools)
+        grants: dict[str, AgentGrant] = {}
+        ignored_grants: dict[str, list[dict[str, str]]] = {}
+        for agent_id, asked in body.agents.items():
+            # El mismo filtro que ``/v1/me``: el agente tiene el canal activo y el usuario lo tiene.
+            if agent_id not in agents or not auth.user.allows(agent_id):
+                continue
+            accepted: set[str] = set()
+            for name in sorted(set(asked.tools)):
+                if name not in declared:
+                    reason = "not_declared"
+                elif _reserved(agent_id, name):
+                    reason = "reserved_name"
+                else:
+                    accepted.add(name)
+                    continue
+                ignored_grants.setdefault(agent_id, []).append(
+                    {"name": encodable(name), "reason": reason}
+                )
+            if accepted:
+                grants[agent_id] = AgentGrant(frozenset(accepted), asked.shared_with_operators)
+        toolset = Toolset(body.platform, declared, grants)
+        await central.announce(
+            AnnouncedDevice(
+                auth.device.device_id, auth.user.user_id, body.name or auth.device.name, toolset
+            )
+        )
+        task = asyncio.create_task(_warm(toolset), name="gateway-tools-embeddings")
+        warming.add(task)
+        task.add_done_callback(warming.discard)
         return {
-            "agents": {
-                agent_id: {
-                    "tools": sorted(grant.tools),
-                    "shared_with_operators": grant.shared,
-                }
-                for agent_id, grant in sorted(result.accepted.items())
-            },
+            "tools": sorted(declared),
+            "agents": toolset.to_json()["agents"],
             "ignored": {
-                "agents": sorted(set(body.agents) - set(reachable)),
-                "tools": dict(sorted(result.ignored_tools.items())),
+                "tools": ignored,
+                "agents": sorted(
+                    encodable(a) for a in body.agents if a not in agents or not auth.user.allows(a)
+                ),
+                "grants": dict(sorted(ignored_grants.items())),
             },
         }
 
+    @app.put("/v1/device/agent-tools")
     @app.put("/v1/device/tools")
     async def legacy_announce(auth: Authenticated = Depends(authenticated)) -> Response:
-        central.clear(auth.device.device_id)
+        await central.clear(auth.device.device_id)
         raise ErrorApi(
             410,
             "anuncio_retirado",
-            "Las tools del dispositivo se otorgan por agente: actualizá la app "
-            "(PUT /v1/device/agent-tools). Se borró lo que este dispositivo había otorgado.",
+            "Cada dispositivo declara sus propias herramientas: actualizá la app "
+            "(PUT /v1/device/toolset). Se borró lo que este dispositivo había otorgado.",
         )
+
+    @app.get("/v1/devices")
+    async def devices(
+        agent_id: str = Query(min_length=1, max_length=100),
+        auth: Authenticated = Depends(authenticated),
+    ) -> dict[str, Any]:
+        """Los dispositivos del usuario y qué le otorga cada uno a ese agente."""
+        if agent_id not in agents or not auth.user.allows(agent_id):
+            raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
+        own = await _own(auth.user.user_id)
+        connected = set(central.connected(auth.user.user_id))
+        output = []
+        for device_id, name in own.items():
+            announced = central.announced(device_id)
+            grant = announced.toolset.grants.get(agent_id) if announced else None
+            output.append(
+                {
+                    "id": device_id,
+                    "name": name,
+                    "platform": announced.toolset.platform if announced else None,
+                    "connected": device_id in connected,
+                    "current": device_id == auth.device.device_id,
+                    "tools": sorted(grant.tools) if grant else [],
+                }
+            )
+        output.sort(key=lambda device: not device["current"])
+        return {"devices": output}
+
+    async def _require_session(auth: Authenticated, session_id: str) -> None:
+        try:
+            await service.get(auth.user.user_id, session_id)
+        except SessionNotFoundError:
+            raise ErrorApi(404, "sesion_no_encontrada", "La sesión no existe.") from None
+
+    @app.get("/v1/sessions/{session_id}/devices")
+    async def session_devices(
+        session_id: str, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        """Los elegidos en este chat que siguen siendo del usuario."""
+        await _require_session(auth, session_id)
+        chosen = (await chat_devices.get(session_id)).chosen
+        own = await _own(auth.user.user_id) if chosen else {}
+        return {"device_ids": [d for d in chosen if d in own]}
+
+    @app.put("/v1/sessions/{session_id}/devices")
+    async def choose_devices(
+        session_id: str, body: ChatDevicesRequest, auth: Authenticated = Depends(authenticated)
+    ) -> dict[str, Any]:
+        """Los dispositivos que este chat usa además del que escribe (``[]`` = ninguno)."""
+        await _require_session(auth, session_id)
+        chosen = list(dict.fromkeys(body.device_ids))
+        if set(chosen) - (await _own(auth.user.user_id)).keys():
+            raise ErrorApi(
+                404, "dispositivo_no_encontrado", "Alguno de los dispositivos no existe."
+            )
+        await chat_devices.choose(session_id, chosen)
+        return {"device_ids": chosen}
 
     @app.post("/v1/device/tool-calls/{call_id}", status_code=204)
     async def answer(
@@ -156,7 +304,7 @@ def register_device_routes(
     async def answer_image(
         call_id: str, request: Request, auth: Authenticated = Depends(authenticated)
     ) -> Response:
-        """La respuesta correcta de una captura: el JPEG crudo como cuerpo."""
+        """La respuesta correcta de una tool de imagen: el JPEG crudo como cuerpo."""
         device_id = auth.device.device_id
         with _call_errors():
             central.expects_image(device_id, call_id)
@@ -166,3 +314,7 @@ def register_device_routes(
         with _call_errors():
             central.resolver(device_id, call_id, DeviceResponse(ok=True, result={}, image=image))
         return Response(status_code=204)
+
+
+def _routing_text(declared: ToolDeclaration) -> str:
+    return compose_routing_text(seen_description(declared), declared.routing_keywords)

@@ -27,6 +27,15 @@ CREATE TABLE IF NOT EXISTS dispositivos (
 );
 """
 
+# Lo último que anunció cada dispositivo (``toolsets.py``), en JSON.
+_CREATE_TOOLSETS = """
+CREATE TABLE IF NOT EXISTS herramientas_dispositivo (
+    device_id  TEXT PRIMARY KEY,
+    usuario_id TEXT NOT NULL,
+    anuncio    TEXT NOT NULL
+);
+"""
+
 
 @dataclass(frozen=True)
 class Device:
@@ -60,6 +69,7 @@ class SqliteDevices:
             return
         async with self._connect() as db:
             await db.execute(_CREATE_DEVICES)
+            await db.execute(_CREATE_TOOLSETS)
             await db.commit()
         self._schema_ready = True
         logger.debug("gateway.db schema listo: %s", self._db_path)
@@ -107,7 +117,52 @@ class SqliteDevices:
         await self.ensure_schema()
         async with self._connect() as db:
             await db.execute("DELETE FROM dispositivos WHERE device_id = ?", (device_id,))
+            await db.execute(
+                "DELETE FROM herramientas_dispositivo WHERE device_id = ?", (device_id,)
+            )
             await db.commit()
+
+    async def save_toolset(self, device_id: str, user_id: str, name: str, toolset: str) -> None:
+        """Lo anunciado y el nombre con que llegó, juntos: el del emparejamiento era el primero."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                "INSERT INTO herramientas_dispositivo (device_id, usuario_id, anuncio) "
+                "VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET "
+                "usuario_id = excluded.usuario_id, anuncio = excluded.anuncio",
+                (device_id, user_id, toolset),
+            )
+            await db.execute(
+                "UPDATE dispositivos SET nombre = ? WHERE device_id = ?", (name, device_id)
+            )
+            await db.commit()
+
+    async def delete_toolset(self, device_id: str) -> None:
+        await self.ensure_schema()
+        async with self._connect() as db:
+            await db.execute(
+                "DELETE FROM herramientas_dispositivo WHERE device_id = ?", (device_id,)
+            )
+            await db.commit()
+
+    async def load_toolsets(self) -> list[tuple[str, str, str, str]]:
+        """``(device_id, usuario_id, nombre, anuncio)`` de los que siguen emparejados."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            rows = await db.execute_fetchall(
+                "SELECT h.device_id, h.usuario_id, d.nombre, h.anuncio "
+                "FROM herramientas_dispositivo h JOIN dispositivos d USING (device_id)"
+            )
+        return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+    async def list_names(self) -> dict[str, str]:
+        """``device_id`` → nombre de los emparejados, en el orden en que se emparejaron."""
+        await self.ensure_schema()
+        async with self._connect() as db:
+            rows = await db.execute_fetchall(
+                "SELECT device_id, nombre FROM dispositivos ORDER BY creado"
+            )
+        return {r[0]: r[1] for r in rows}
 
     async def list_ids(self) -> list[str]:
         """Los ``device_id`` emparejados: la forma de llegar a un usuario sin un lookup por id.

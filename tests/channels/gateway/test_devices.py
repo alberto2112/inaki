@@ -1,12 +1,10 @@
-"""Tools de dispositivo (contrato de la app, S1-S6): anuncio, ``device.tool_call`` a UN
-dispositivo, respuesta con 204/404/409, timeouts, ``device_unavailable`` y las tools proxy."""
+"""La central de dispositivos: a cuál va una llamada, cuánto se espera y cómo se contesta."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,80 +12,39 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from inaki.channels.gateway import device_routes
 from inaki.channels.gateway.app import create_app
 from inaki.channels.gateway.devices import (
-    AgentGrant,
-    AgentRef,
-    DeviceHub,
-    UnknownCallError,
     CallResolvedError,
+    DeviceHub,
     DeviceResponse,
+    UnknownCallError,
 )
-from inaki.channels.gateway.hub import EventHub
-from inaki.channels.gateway.sessions import SqliteSessions
 from inaki.channels.gateway.store import SqliteDevices
-from inaki.channels.gateway.device_tools import (
-    FindContactTool,
-    GetLocationTool,
-    NotifyTool,
-    SendSmsTool,
-    build_device_tools,
+from inaki.kernel.domain.identity import ResolvedUser, UserRole
+from tests.channels.gateway.conftest import fake_agent, link, link_async
+from tests.channels.gateway.device_kit import (
+    DEV,
+    LUIS,
+    OPS,
+    Phone,
+    announce,
+    declare,
+    make_hub,
 )
-from inaki.kernel.domain.identity import UserRole, ResolvedUser
-from inaki.shared.channel_context import TurnScope
-from inaki.shared.identity import USER_CHANNEL, IdentityScope
-from tests.channels.gateway.conftest import fake_agent, link_async
 from tests.conftest import FakeIdentityGate
 
 MARTA = ResolvedUser(user_id="marta", name="Marta", role=UserRole.OPERATOR, agents=None)
-DEV = AgentRef(id="dev", name="Dev")
+JPEG = b"\xff\xd8\xff" + b"0" * 32
 
-
-def _grant(central: DeviceHub, device_id: str, tools: list[str], shared: bool = False) -> None:
-    """Otorga ``tools`` al agente ``dev`` en ``device_id`` (pisa lo anterior del dispositivo)."""
-    central.announce(device_id, {"dev": AgentGrant(frozenset(tools), shared)})
-
-
-async def _current() -> bool:
-    return True
-
-
-def _hub(tmp_path: Path) -> EventHub:
-    return EventHub(SqliteSessions(tmp_path / "gateway.db"), retention_hours=72)
-
-
-class Phone:
-    """Un flujo SSE abierto de un dispositivo: lee los ``device.tool_call`` que le llegan."""
-
-    def __init__(self, hub: EventHub, user_id: str, device_id: str) -> None:
-        self.device_id = device_id
-        self.stream = hub.open_stream(user_id, None, _current, 30, device_id=device_id)
-
-    async def next_call(self, timeout: float = 1.0) -> dict[str, Any]:
-        chunk = await asyncio.wait_for(self.stream.__anext__(), timeout)
-        lines = dict(line.split(": ", 1) for line in chunk.strip().split("\n"))
-        assert lines["event"] == "device.tool_call"
-        assert "id" not in lines  # transitorio: sin id
-        return dict(json.loads(lines["data"]))
-
-    async def nothing(self, timeout: float = 0.05) -> bool:
-        try:
-            await asyncio.wait_for(self.stream.__anext__(), timeout)
-        except TimeoutError:
-            return True
-        return False
-
-    async def close(self) -> None:
-        await self.stream.aclose()
+Http = tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]]
 
 
 # --- hub -------------------------------------------------------------------------------
 
 
-async def test_event_device_arrives_only_to_streams_that_device(
-    tmp_path: Path,
-) -> None:
-    hub = _hub(tmp_path)
+async def test_event_device_arrives_only_to_streams_that_device(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
     phone_a, phone_b = Phone(hub, "marta", "a"), Phone(hub, "marta", "b")
     phone_luis = Phone(hub, "luis", "a")
 
@@ -101,110 +58,192 @@ async def test_event_device_arrives_only_to_streams_that_device(
 
 async def test_device_tool_call_does_not_distribute_per_user(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        await _hub(tmp_path).publish("marta", "device.tool_call", {})
+        await make_hub(tmp_path).publish("marta", "device.tool_call", {})
 
 
 async def test_devices_connected_most_recent_most_old(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
-    old, new_value = Phone(hub, "marta", "viejo"), Phone(hub, "marta", "nuevo")
-    Phone(hub, "marta", "viejo")  # reconecta: ahora es el más reciente
+    hub = make_hub(tmp_path)
+    _old, _new = Phone(hub, "marta", "viejo"), Phone(hub, "marta", "nuevo")
+    _again = Phone(hub, "marta", "viejo")  # reconecta: ahora es el más reciente
 
     assert hub.connected_devices("marta") == ["viejo", "nuevo"]
-    await old.close()
-    await new_value.close()
 
 
-# --- central ---------------------------------------------------------------------------
+# --- a quién llega ---------------------------------------------------------------------
 
 
-async def test_without_target_answers_at_once_and_a_phone_without_grant_is_not_granted(
+async def test_a_call_reaches_only_the_chosen_device_and_returns_its_answer(
     tmp_path: Path,
 ) -> None:
-    hub = _hub(tmp_path)
+    hub = make_hub(tmp_path)
     central = DeviceHub(hub)
-    _grant(central, "a", ["notify"])  # anunciado pero sin flujo abierto
-    Phone(hub, "marta", "b")  # flujo abierto pero sin la tool
-
-    response = await asyncio.wait_for(central.call_device("marta", DEV, "notify", {}), 0.5)
-
-    assert (response.ok, response.error) == (False, "not_granted")
-    assert central.in_flight() == 0
-
-
-async def test_target_is_connected_most_recent_with_tool_enabled(
-    tmp_path: Path,
-) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub)
-    _grant(central, "viejo", ["notify"])
-    _grant(central, "nuevo", ["notify"])
-    _grant(central, "sin_tool", ["get_location"])
-    old = Phone(hub, "marta", "viejo")
-    new_value = Phone(hub, "marta", "nuevo")
-    no_tool = Phone(hub, "marta", "sin_tool")
+    await announce(central, "a", "notify")
+    await announce(central, "b", "notify")
+    a, b = Phone(hub, "marta", "a"), Phone(hub, "marta", "b")
 
     task = asyncio.create_task(
-        central.call_device("marta", DEV, "notify", {"title": "t", "text": "x"})
+        central.call_device("marta", DEV, "notify", {"title": "t"}, device_id="a")
     )
-    call = await new_value.next_call()
-    central.resolver("nuevo", call["call_id"], DeviceResponse(True, {"shown": True}))
+    call = await a.next_call()
+    central.resolver("a", call["call_id"], DeviceResponse(True, {"shown": True}))
 
     assert await task == DeviceResponse(ok=True, result={"shown": True})
     assert call["tool"] == "notify"
-    assert call["args"] == {"title": "t", "text": "x"}
+    assert call["args"] == {"title": "t"}
+    assert call["agent"] == {"id": "dev", "name": "Dev"}
+    assert "requested_by" not in call
     assert datetime.fromisoformat(call["expires_at"].replace("Z", "+00:00")).tzinfo is not None
-    assert await old.nothing()
-    assert await no_tool.nothing()
+    assert await b.nothing()
 
 
-async def test_announcement_overwrites_previous_and_ignores_names_unknown(tmp_path: Path) -> None:
-    central = DeviceHub(_hub(tmp_path))
+async def test_the_permission_is_checked_again_when_the_call_leaves(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+    await announce(central, "a", "notify")
 
-    first = central.announce(
-        "a", {"dev": AgentGrant(frozenset({"send_sms", "notify", "teletransportar"}))}
-    )
-    assert first.accepted == {"dev": AgentGrant(frozenset({"notify", "send_sms"}))}
-    assert first.ignored_tools == {"dev": ["teletransportar"]}
-    _grant(central, "a", ["get_location"])
-    assert central.granted("a", "dev") == {"get_location"}
+    async def error(agent: Any = DEV, user: str = "marta") -> str | None:
+        answer = central.call_device(user, agent, "notify", {}, device_id="a")
+        return (await asyncio.wait_for(answer, 0.5)).error
 
-
-@pytest.mark.parametrize(
-    ("tool", "seconds"),
-    [("notify", 30.0), ("get_location", 30.0), ("send_sms", 120.0), ("find_contact", 30.0)],
-)
-def test_timeouts_contract(tool: str, seconds: float) -> None:
-    from inaki.channels.gateway.devices import TIMEOUTS_SECONDS
-
-    assert TIMEOUTS_SECONDS[tool] == seconds
+    assert await error() == "device_unavailable"  # anunciado, sin flujo abierto
+    phone = Phone(hub, "marta", "a")
+    assert await error(agent=OPS) == "not_granted"  # lo otorgado es por agente
+    assert await error(user="luis") == "device_unavailable"  # es de otro usuario
+    await announce(central, "a", "get_location")  # la persona la apagó a mitad del turno
+    assert await error() == "not_granted"
+    assert await phone.nothing()
+    assert central.in_flight() == 0
 
 
-async def test_without_response_to_time_is_device_timeout_and_late_is_unknown(
+async def test_an_announcement_replaces_the_previous_one_whole(tmp_path: Path) -> None:
+    central = DeviceHub(make_hub(tmp_path))
+    await announce(central, "a", "notify", "send_sms", shared=True)
+    await announce(central, "a", "notify")
+
+    assert central.granted("a", "dev", "notify") is not None
+    assert central.granted("a", "dev", "send_sms") is None
+    assert central.shared("a", "dev", "notify") is None  # el flag también se pisa
+
+
+# --- el dispositivo de otro usuario ----------------------------------------------------
+
+
+async def test_other_user_only_reaches_a_device_that_shares_and_it_says_who_asks(
     tmp_path: Path,
 ) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub, timeouts={"notify": 0.05})
-    _grant(central, "a", ["notify"])
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+    await announce(central, "privado", "get_location")
+    await announce(central, "compartido", "get_location", shared=True)
+    shared = Phone(hub, "marta", "compartido")
+    private = Phone(hub, "marta", "privado")  # el más reciente, pero no comparte
+
+    task = asyncio.create_task(
+        central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
+    )
+    call = await shared.next_call()
+
+    assert call["requested_by"] == {"id": "luis", "name": "Luis"}
+    assert await private.nothing()
+    central.resolver("compartido", call["call_id"], DeviceResponse(True, {"lat": 1}))
+    assert (await task).ok
+
+
+async def test_why_another_users_device_cannot_be_used(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+
+    async def error() -> str | None:
+        answer = central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
+        return (await asyncio.wait_for(answer, 0.5)).error
+
+    await announce(central, "a", "get_location", shared=True)
+    assert await error() == "device_unavailable"
+    phone = Phone(hub, "marta", "a")
+    await announce(central, "a", "get_location")
+    assert await error() == "not_shared"
+    # Compartida en la app, pero declarada como solo del dueño.
+    await announce(central, "a", declare("get_location", shareable=False), shared=True)
+    assert await error() == "not_shared"
+    await announce(central, "a", "notify", shared=True)
+    assert await error() == "not_granted"
+    assert await phone.nothing()
+
+
+# --- plazo, corte y respuesta ----------------------------------------------------------
+
+
+async def test_the_wait_is_the_declared_one(tmp_path: Path) -> None:
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub, clock=lambda: now)
+    run = declare(
+        "run",
+        parameters={"type": "object", "properties": {"timeout": {"type": "integer"}}},
+        timeout_seconds=130,
+        timeout_arg={"name": "timeout", "default": 120},
+    )
+    await announce(central, "mac", run)
+    mac = Phone(hub, "marta", "mac")
+
+    task = asyncio.create_task(
+        central.call_device("marta", DEV, "run", {"timeout": 300}, device_id="mac")
+    )
+    call = await mac.next_call()
+    central.resolver("mac", call["call_id"], DeviceResponse(True, {}))
+
+    assert (await task).ok
+    assert datetime.fromisoformat(call["expires_at"]) - now == timedelta(seconds=430)
+    assert await mac.nothing()  # contestada: no hay nada que cortar
+
+
+async def test_no_answer_in_time_is_device_timeout_and_a_late_one_is_unknown(
+    tmp_path: Path,
+) -> None:
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+    await announce(central, "a", declare("notify", timeout_seconds=0.05))
     phone = Phone(hub, "marta", "a")
 
-    task = asyncio.create_task(central.call_device("marta", DEV, "notify", {}))
-    call = await phone.next_call()
-    response = await task
+    response = await central.call_device("marta", DEV, "notify", {}, device_id="a")
 
+    call = await phone.next_call()
     assert response.error == "device_timeout"
     with pytest.raises(UnknownCallError):
         central.resolver("a", call["call_id"], DeviceResponse(True, {"shown": True}))
+    # Cortar un ``send_sms`` a medias no es lo que nadie pidió.
+    assert await phone.nothing()
 
 
-async def test_other_device_cannot_reply_and_second_response_is_resolved(
-    tmp_path: Path,
-) -> None:
-    hub = _hub(tmp_path)
+async def test_an_interruptible_call_that_ends_early_tells_its_device(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
     central = DeviceHub(hub)
-    _grant(central, "a", ["get_location"])
+    await announce(central, "mac", declare("run", interruptible=True, timeout_seconds=0.05))
+    mac, other = Phone(hub, "marta", "mac"), Phone(hub, "marta", "otro")
+
+    await central.call_device("marta", DEV, "run", {}, device_id="mac")
+    expired = await mac.next_call()
+    assert await mac.next_event() == ("device.tool_cancel", {"call_id": expired["call_id"]})
+
+    await announce(central, "mac", declare("run", interruptible=True))
+    task = asyncio.create_task(central.call_device("marta", DEV, "run", {}, device_id="mac"))
+    stopped = await mac.next_call()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await mac.next_event() == ("device.tool_cancel", {"call_id": stopped["call_id"]})
+    assert await other.nothing()
+    assert central.in_flight() == 0
+
+
+async def test_other_device_cannot_reply_and_second_response_is_resolved(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+    await announce(central, "a", "get_location")
     phone = Phone(hub, "marta", "a")
 
-    task = asyncio.create_task(central.call_device("marta", DEV, "get_location", {}))
+    task = asyncio.create_task(central.call_device("marta", DEV, "get_location", {}, device_id="a"))
     call_id = (await phone.next_call())["call_id"]
     with pytest.raises(UnknownCallError):
         central.resolver("intruso", call_id, DeviceResponse(True, {"lat": 0}))
@@ -217,30 +256,59 @@ async def test_other_device_cannot_reply_and_second_response_is_resolved(
     assert (await task).error == "permission_denied"
 
 
-async def test_turn_cancelled_does_not_leave_call_pending(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
+async def test_the_log_never_carries_the_arguments(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    hub = make_hub(tmp_path)
     central = DeviceHub(hub)
-    _grant(central, "a", ["notify"])
-    phone = Phone(hub, "marta", "a")
+    await announce(central, "mac", declare("run", timeout_seconds=0.05))
+    _mac = Phone(hub, "marta", "mac")
 
-    task = asyncio.create_task(central.call_device("marta", DEV, "notify", {}))
-    call_id = (await phone.next_call())["call_id"]
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    with caplog.at_level("DEBUG"):
+        await central.call_device(
+            "marta", DEV, "run", {"command": "echo secreto123"}, device_id="mac"
+        )
 
-    assert central.in_flight() == 0
-    with pytest.raises(UnknownCallError):
-        central.resolver("a", call_id, DeviceResponse(True, {"shown": True}))
+    assert caplog.records
+    assert "secreto123" not in caplog.text
 
 
-# --- rutas -----------------------------------------------------------------------------
+# --- lo anunciado sobrevive a un reinicio ----------------------------------------------
+
+
+async def test_what_was_announced_survives_a_restart_and_goes_with_the_device(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = SqliteDevices(tmp_path / "gateway.db")
+    await store.create("a", "Pixel", "hash-a")
+    await store.create("b", "Mac", "hash-b")
+    await store.create("roto", "Roto", "hash-c")
+    central = DeviceHub(make_hub(tmp_path), store=store)
+    await announce(central, "a", "notify", name="Pixel", shared=True)
+    await announce(central, "b", "run", name="Mac")
+    await store.save_toolset("roto", "marta", "Roto", '{"platform": "x"}')
+
+    async def restarted() -> DeviceHub:
+        fresh = DeviceHub(make_hub(tmp_path), store=store)
+        await fresh.load()
+        return fresh
+
+    fresh = await restarted()
+    assert fresh.announced("a") == central.announced("a")
+    assert fresh.announced("roto") is None
+
+    await store.delete("a")
+    await fresh.clear("b")
+    last = await restarted()
+    assert last.announced("a") is None
+    assert last.announced("b") is None
+
+
+# --- rutas de respuesta ----------------------------------------------------------------
 
 
 @pytest.fixture
-async def http(
-    tmp_path: Path,
-) -> AsyncIterator[tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]]]:
+async def http(tmp_path: Path) -> AsyncIterator[Http]:
     store = SqliteDevices(tmp_path / "gateway.db")
     await store.ensure_schema()
     gate = FakeIdentityGate()
@@ -260,18 +328,17 @@ async def http(
         yield client, app, headers
 
 
-async def test_post_tool_call_204_404_other_device_and_409_duplicate(
-    http: tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]],
-) -> None:
-    client, app, h = http
+async def _pending(app: Any, **declared: Any) -> tuple[asyncio.Task[DeviceResponse], str]:
     central: DeviceHub = app.state.devices
-    _grant(central, "a", ["notify"])
+    await announce(central, "a", declare("tool", **declared))
     phone = Phone(app.state.hub, "marta", "a")
+    task = asyncio.create_task(central.call_device("marta", DEV, "tool", {}, device_id="a"))
+    return task, (await phone.next_call())["call_id"]
 
-    task = asyncio.create_task(
-        central.call_device("marta", DEV, "notify", {"title": "t", "text": "x"})
-    )
-    call_id = (await phone.next_call())["call_id"]
+
+async def test_post_tool_call_204_404_other_device_and_409_duplicate(http: Http) -> None:
+    client, app, h = http
+    task, call_id = await _pending(app)
     body = {"status": "ok", "result": {"shown": True}}
 
     other = await client.post(f"/v1/device/tool-calls/{call_id}", json=body, headers=h["b"])
@@ -286,18 +353,10 @@ async def test_post_tool_call_204_404_other_device_and_409_duplicate(
     assert await task == DeviceResponse(ok=True, result={"shown": True})
 
 
-async def test_post_tool_call_error_arrives_with_class_and_detail(
-    http: tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]],
-) -> None:
+async def test_post_tool_call_error_arrives_with_class_and_detail(http: Http) -> None:
     client, app, h = http
-    central: DeviceHub = app.state.devices
-    _grant(central, "a", ["send_sms"])
-    phone = Phone(app.state.hub, "marta", "a")
+    task, call_id = await _pending(app)
 
-    task = asyncio.create_task(
-        central.call_device("marta", DEV, "send_sms", {"to": ["1"], "text": "x"})
-    )
-    call_id = (await phone.next_call())["call_id"]
     r = await client.post(
         f"/v1/device/tool-calls/{call_id}",
         json={"status": "error", "error": "rejected_by_user", "detail": "no"},
@@ -315,10 +374,11 @@ async def test_post_tool_call_error_arrives_with_class_and_detail(
         {"status": "error"},
         {"status": "quizas", "result": {}},
         {"status": "ok", "result": {}, "extra": 1},
+        {"estado": "ok", "resultado": {}},
     ],
 )
 async def test_post_tool_call_with_body_inconsistent_is_422(
-    http: tuple[httpx.AsyncClient, Any, dict[str, dict[str, str]]], body: dict[str, Any]
+    http: Http, body: dict[str, Any]
 ) -> None:
     client, _, h = http
 
@@ -328,14 +388,53 @@ async def test_post_tool_call_with_body_inconsistent_is_422(
     assert r.json()["error"] == "solicitud_invalida"
 
 
+async def test_image_answers_the_call_once_and_only_from_its_device(http: Http) -> None:
+    client, app, h = http
+    task, call_id = await _pending(app, result="image")
+    url = f"/v1/device/tool-calls/{call_id}/image"
+
+    other = await client.post(url, content=JPEG, headers=h["b"])
+    ok = await client.post(url, content=JPEG, headers=h["a"])
+    dup = await client.post(url, content=JPEG, headers=h["a"])
+
+    assert (other.status_code, ok.status_code, dup.status_code) == (404, 204, 409)
+    assert (await task).image == JPEG
+
+
+async def test_invalid_or_too_large_image_leaves_the_call_open(
+    http: Http, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, app, h = http
+    monkeypatch.setattr(device_routes, "MAX_CAPTURE_BYTES", 64)
+    task, call_id = await _pending(app, result="image")
+    url = f"/v1/device/tool-calls/{call_id}/image"
+
+    bad = await client.post(url, content=b"png", headers=h["a"])
+    large = await client.post(url, content=JPEG + b"0" * 64, headers=h["a"])
+
+    assert (bad.status_code, bad.json()["error"]) == (422, "imagen_invalida")
+    assert (large.status_code, large.json()["error"]) == (413, "imagen_demasiado_grande")
+    assert not task.done()
+    assert (await client.post(url, content=JPEG, headers=h["a"])).status_code == 204
+    assert (await task).ok
+
+
+async def test_image_is_refused_for_a_tool_that_answers_json(http: Http) -> None:
+    client, app, h = http
+    task, call_id = await _pending(app)
+
+    r = await client.post(f"/v1/device/tool-calls/{call_id}/image", content=JPEG, headers=h["a"])
+
+    assert (r.status_code, r.json()["error"]) == (422, "llamada_sin_imagen")
+    task.cancel()
+
+
 def test_path_events_opens_stream_with_device_id(
     make_client: Callable[..., TestClient],
     store: SqliteDevices,
     fake_identity_gate: FakeIdentityGate,
     marta: ResolvedUser,
 ) -> None:
-    from tests.channels.gateway.conftest import link
-
     client = make_client()
     asyncio.run(store.ensure_schema())
     h = link(store, fake_identity_gate, marta, "tel-1", "tok-1")
@@ -353,481 +452,3 @@ def test_path_events_opens_stream_with_device_id(
         pass
 
     assert calls[-1]["device_id"] == "tel-1"
-
-
-# --- tools proxy -----------------------------------------------------------------------
-
-
-class FakeCentral:
-    def __init__(self, response: DeviceResponse) -> None:
-        self.response = response
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
-
-    async def call_device(
-        self,
-        user_id: str,
-        agent: AgentRef,
-        tool: str,
-        args: dict[str, Any],
-        *,
-        wait: float | None = None,
-    ) -> DeviceResponse:
-        assert agent == DEV
-        self.calls.append((user_id, tool, args))
-        return self.response
-
-
-def _scope_of(user: str | None) -> Callable[[], TurnScope | None]:
-    identity = IdentityScope(USER_CHANNEL, user) if user else None
-    return lambda: TurnScope("gateway", "sesion", identity)
-
-
-def test_tools_device_with_its_schemas() -> None:
-    tools = {
-        t.name: t
-        for t in build_device_tools(
-            get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
-        )
-    }
-
-    assert set(tools) == {
-        "notify",
-        "get_location",
-        "send_sms",
-        "listen_sms",
-        "find_contact",
-        "take_photo",
-        "take_screenshot",
-        "run_on_user_computer",
-    }
-    assert tools["notify"].parameters_schema["required"] == ["title", "text"]
-    assert set(tools["get_location"].parameters_schema["properties"]) == {"owner"}
-    to = tools["send_sms"].parameters_schema["properties"]["to"]
-    assert (to["type"], to["minItems"], to["maxItems"]) == ("array", 1, 20)
-    assert tools["find_contact"].parameters_schema["required"] == ["query"]
-    assert "find_contact" in tools["send_sms"].description
-
-
-async def test_tool_calls_phone_user_turn() -> None:
-    central = FakeCentral(DeviceResponse(True, {"lat": 40.4, "lon": -3.7}))
-    tool = GetLocationTool(
-        get_central=lambda: central,  # type: ignore[arg-type,return-value]
-        get_turn_scope=_scope_of("marta"),
-        agent=DEV,
-    )
-
-    result = await tool.execute()
-
-    assert result.success
-    assert json.loads(result.output) == {"lat": 40.4, "lon": -3.7}
-    assert central.calls == [("marta", "get_location", {})]
-
-
-async def test_without_user_linked_tool_is_device_unavailable_without_calling() -> None:
-    central = FakeCentral(DeviceResponse(True, {}))
-    group = lambda: TurnScope("telegram", "-100", IdentityScope("telegram", "-100"))  # noqa: E731
-    for scope in (_scope_of(None), group, lambda: None):
-        tool = NotifyTool(get_central=lambda: central, get_turn_scope=scope, agent=DEV)  # type: ignore[arg-type,return-value]
-        result = await tool.execute(title="t", text="x")
-        assert (result.success, result.error) == (False, "device_unavailable")
-    assert central.calls == []
-
-
-async def test_without_channel_tool_is_device_unavailable() -> None:
-    tool = NotifyTool(get_central=lambda: None, get_turn_scope=_scope_of("marta"), agent=DEV)
-
-    result = await tool.execute(title="t", text="x")
-
-    assert (result.success, result.error) == (False, "device_unavailable")
-
-
-async def test_error_phone_arrives_model_with_class_and_detail() -> None:
-    central = FakeCentral(DeviceResponse.failure("device_timeout", "120 s"))
-    tool = SendSmsTool(get_central=lambda: central, get_turn_scope=_scope_of("marta"), agent=DEV)  # type: ignore[arg-type,return-value]
-
-    result = await tool.execute(to=["+34600000000"], text="hola")
-
-    assert not result.success
-    assert result.error == "device_timeout"
-    assert result.retryable is False  # el SMS pudo salir: reintentar lo duplicaría
-    assert json.loads(result.output) == {"error": "device_timeout", "detalle": "120 s"}
-
-
-async def test_confirmation_timeout_arrives_model_and_does_not_retry_only() -> None:
-    central = FakeCentral(DeviceResponse.failure("confirmation_timeout", "no answer"))
-    tool = SendSmsTool(get_central=lambda: central, get_turn_scope=_scope_of("marta"), agent=DEV)  # type: ignore[arg-type,return-value]
-
-    result = await tool.execute(to=["+34600000000"], text="hola")
-
-    assert (result.success, result.error, result.retryable) == (
-        False,
-        "confirmation_timeout",
-        False,
-    )
-    assert json.loads(result.output) == {"error": "confirmation_timeout", "detalle": "no answer"}
-    assert "confirmation_timeout" in SendSmsTool.description
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"to": [], "text": "hola"},
-        {"to": [str(i) for i in range(21)], "text": "hola"},
-        {"to": ["1", ""], "text": "hola"},
-        {"to": ["1"], "text": "  "},
-        {"text": "hola"},
-    ],
-)
-async def test_send_sms_validates_recipients_and_text_without_calling(
-    kwargs: dict[str, Any],
-) -> None:
-    central = FakeCentral(DeviceResponse(True, {}))
-    tool = SendSmsTool(get_central=lambda: central, get_turn_scope=_scope_of("marta"), agent=DEV)  # type: ignore[arg-type,return-value]
-
-    result = await tool.execute(**kwargs)
-
-    assert result.error == "invalid_args"
-    assert central.calls == []
-
-
-async def test_send_sms_travels_with_list_recipients() -> None:
-    central = FakeCentral(DeviceResponse(True, {"results": []}))
-    tool = SendSmsTool(get_central=lambda: central, get_turn_scope=_scope_of("marta"), agent=DEV)  # type: ignore[arg-type,return-value]
-
-    await tool.execute(to=[" +34600000000", "611"], text="hola")
-
-    assert central.calls == [("marta", "send_sms", {"to": ["+34600000000", "611"], "text": "hola"})]
-
-
-async def test_find_contact_travels_with_query_and_returns_contacts() -> None:
-    contacts = {"contacts": [{"name": "Isabelle Martin", "numbers": ["+34600111222"]}]}
-    central = FakeCentral(DeviceResponse(True, contacts))
-    tool = FindContactTool(
-        get_central=lambda: central,  # type: ignore[arg-type,return-value]
-        get_turn_scope=_scope_of("marta"),
-        agent=DEV,
-    )
-
-    result = await tool.execute(query="  isabelle ")
-
-    assert result.success
-    assert json.loads(result.output) == contacts
-    assert central.calls == [("marta", "find_contact", {"query": "isabelle"})]
-
-
-@pytest.mark.parametrize("kwargs", [{}, {"query": "  "}, {"query": 3}])
-async def test_find_contact_without_query_is_invalid_args_without_calling(
-    kwargs: dict[str, Any],
-) -> None:
-    central = FakeCentral(DeviceResponse(True, {}))
-    tool = FindContactTool(
-        get_central=lambda: central,  # type: ignore[arg-type,return-value]
-        get_turn_scope=_scope_of("marta"),
-        agent=DEV,
-    )
-
-    result = await tool.execute(**kwargs)
-
-    assert result.error == "invalid_args"
-    assert central.calls == []
-
-
-@pytest.mark.parametrize(
-    ("error", "retryable"),
-    [("device_timeout", True), ("permission_denied", False), ("tool_disabled", False)],
-)
-async def test_find_contact_only_retries_timeout(error: str, retryable: bool) -> None:
-    central = FakeCentral(DeviceResponse.failure(error))
-    tool = FindContactTool(
-        get_central=lambda: central,  # type: ignore[arg-type,return-value]
-        get_turn_scope=_scope_of("marta"),
-        agent=DEV,
-    )
-
-    result = await tool.execute(query="isabelle")
-
-    assert (result.error, result.retryable) == (error, retryable)
-
-
-async def test_find_contact_announced_is_accepted(tmp_path: Path) -> None:
-    central = DeviceHub(_hub(tmp_path))
-    _grant(central, "a", ["send_sms", "find_contact"])
-    assert central.granted("a", "dev") == {"find_contact", "send_sms"}
-
-
-# --- compartir con operadores --------------------------------------------------------------
-
-from datetime import timezone  # noqa: E402
-
-from inaki.channels.gateway.devices import (  # noqa: E402
-    ERROR_NOT_SHARED,
-    Requester,
-)
-from inaki.identity.domain.user import User  # noqa: E402
-
-LUIS = Requester(id="luis", name="Luis")
-
-
-async def test_announcement_saves_if_device_shares_and_by_default_no(
-    tmp_path: Path,
-) -> None:
-    central = DeviceHub(_hub(tmp_path))
-
-    _grant(central, "a", ["notify"], shared=True)
-    _grant(central, "b", ["notify"])
-
-    assert (central.shared("a", "dev"), central.shared("b", "dev")) == (True, False)
-    _grant(central, "a", ["notify"])  # el anuncio es estado completo: pisa también el flag
-    assert central.shared("a", "dev") is False
-
-
-async def test_other_user_only_arrives_to_device_that_shares_and_carries_requester(
-    tmp_path: Path,
-) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub)
-    _grant(central, "privado", ["get_location"])
-    _grant(central, "compartido", ["get_location"], shared=True)
-    phone_shared = Phone(hub, "marta", "compartido")
-    phone_private = Phone(hub, "marta", "privado")  # el más reciente, pero no comparte
-
-    task = asyncio.create_task(
-        central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
-    )
-    call = await phone_shared.next_call()
-
-    assert call["requested_by"] == {"id": "luis", "name": "Luis"}
-    assert await phone_private.nothing()
-    central.resolver("compartido", call["call_id"], DeviceResponse(True, {"lat": 1}))
-    assert (await task).ok
-
-
-async def test_call_own_does_not_carry_requested_by(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub)
-    _grant(central, "a", ["notify"], shared=True)
-    phone = Phone(hub, "marta", "a")
-
-    task = asyncio.create_task(
-        central.call_device("marta", DEV, "notify", {"title": "t", "text": "x"})
-    )
-    call = await phone.next_call()
-
-    assert "requested_by" not in call
-    central.resolver("a", call["call_id"], DeviceResponse(True, {"shown": True}))
-    await task
-
-
-async def test_without_device_shared_other_user_receives_not_shared(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub)
-    _grant(central, "a", ["get_location"])
-    phone = Phone(hub, "marta", "a")
-
-    response = await central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
-
-    assert (response.ok, response.error) == (False, ERROR_NOT_SHARED)
-    assert await phone.nothing()
-
-
-async def test_without_any_device_connected_other_user_receives_device_unavailable(
-    tmp_path: Path,
-) -> None:
-    central = DeviceHub(_hub(tmp_path))
-
-    response = await central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
-
-    assert response.error == "device_unavailable"
-
-
-class CentralWithRequester(FakeCentral):
-    def __init__(self, response: DeviceResponse) -> None:
-        super().__init__(response)
-        self.requesters: list[Requester | None] = []
-
-    async def call_device(  # type: ignore[override]
-        self,
-        user_id: str,
-        agent: AgentRef,
-        tool: str,
-        args: dict[str, Any],
-        *,
-        requester: Requester | None = None,
-    ) -> DeviceResponse:
-        self.requesters.append(requester)
-        return await super().call_device(user_id, agent, tool, args)
-
-
-class FakeDirectory:
-    def __init__(self, *users: User) -> None:
-        self.users = list(users)
-
-    async def list_users(self) -> list[User]:
-        return self.users
-
-
-def _u(id_: str, name: str, role: UserRole = UserRole.GUEST, revoked: bool = False) -> User:
-    revoked_at = datetime(2026, 1, 1, tzinfo=timezone.utc) if revoked else None
-    return User(id=id_, name=name, role=role, revoked_at=revoked_at)
-
-
-ALBERTO = _u("alberto", "Alberto Pérez", UserRole.OPERATOR)
-OPERATOR = _u("marta", "Marta", UserRole.OPERATOR)
-PARENT = _u("padre", "Papá")
-
-
-def _location(central: FakeCentral, who: str, directory: FakeDirectory | None) -> GetLocationTool:
-    return GetLocationTool(
-        get_central=lambda: central,  # type: ignore[arg-type,return-value]
-        get_turn_scope=_scope_of(who),
-        get_directory=(lambda: directory) if directory else None,  # type: ignore[arg-type,return-value]
-        agent=DEV,
-    )
-
-
-async def test_operator_calls_phone_other_per_its_name_without_accents_nor_uppercase() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {"lat": 1.0}))
-    tool = _location(central, "marta", FakeDirectory(ALBERTO, OPERATOR, PARENT))
-
-    result = await tool.execute(owner="  alberto perez ")
-
-    assert result.success
-    assert central.calls == [("alberto", "get_location", {})]
-    assert central.requesters == [Requester(id="marta", name="Marta")]
-
-
-async def test_owner_also_accepts_per_id() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(central, "marta", FakeDirectory(ALBERTO, OPERATOR))
-
-    await tool.execute(owner="alberto")
-
-    assert central.calls == [("alberto", "get_location", {})]
-
-
-async def test_guest_no_arrives_phone_other() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(central, "padre", FakeDirectory(ALBERTO, PARENT))
-
-    result = await tool.execute(owner="Alberto Pérez")
-
-    assert (result.success, result.error, result.retryable) == (
-        False,
-        "not_operator",
-        False,
-    )
-    assert central.calls == []
-
-
-async def test_owner_unknown_or_revoked_is_unknown_owner() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    revoked = _u("ex", "Exa", UserRole.OPERATOR, revoked=True)
-    tool = _location(central, "marta", FakeDirectory(OPERATOR, revoked))
-
-    for owner in ("Nadie", "Exa", "ex"):
-        result = await tool.execute(owner=owner)
-        assert result.error == "unknown_owner"
-    assert central.calls == []
-
-
-async def test_two_users_with_same_name_is_ambiguous_owner_with_candidates() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(
-        central,
-        "marta",
-        FakeDirectory(OPERATOR, _u("ana-1", "Ana"), _u("ana-2", "ANA")),
-    )
-
-    result = await tool.execute(owner="ana")
-
-    assert result.error == "ambiguous_owner"
-    detail = json.loads(result.output)["detalle"]
-    assert "ana-1" in detail and "ana-2" in detail
-    assert central.calls == []
-
-
-async def test_owner_that_is_own_user_is_call_usual() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(central, "padre", FakeDirectory(ALBERTO, PARENT))
-
-    result = await tool.execute(owner="papá")
-
-    assert result.success
-    assert central.calls == [("padre", "get_location", {})]
-    assert central.requesters == [None]
-
-
-async def test_owner_empty_is_call_usual() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(central, "padre", None)
-
-    await tool.execute(owner="  ")
-
-    assert central.calls == [("padre", "get_location", {})]
-
-
-async def test_not_shared_arrives_model_without_retry() -> None:
-    central = CentralWithRequester(DeviceResponse.failure(ERROR_NOT_SHARED, "x"))
-    tool = _location(central, "marta", FakeDirectory(ALBERTO, OPERATOR))
-
-    result = await tool.execute(owner="alberto")
-
-    assert (result.error, result.retryable) == (ERROR_NOT_SHARED, False)
-
-
-def test_all_tools_device_but_the_ones_of_the_owner_accept_owner_optional() -> None:
-    for tool in build_device_tools(
-        get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
-    ):
-        if tool.name in {"listen_sms", "run_on_user_computer"}:
-            continue
-        assert tool.parameters_schema["properties"]["owner"]["type"] == "string"
-        assert "owner" not in tool.parameters_schema.get("required", [])
-        assert "not_shared" in tool.description
-
-
-@pytest.mark.parametrize("owner", ["Ana", "Nadie", "ana-1"])
-async def test_guest_no_discovers_other_users_per_owner(owner: str) -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(
-        central, "padre", FakeDirectory(PARENT, _u("ana-1", "Ana"), _u("ana-2", "Ana"))
-    )
-
-    result = await tool.execute(owner=owner)
-
-    assert result.error == "not_operator"
-    assert "ana-" not in result.output
-    assert central.calls == []
-
-
-async def test_operator_revoked_no_arrives_phone_other() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    revoked_one = _u("marta", "Marta", UserRole.OPERATOR, revoked=True)
-    tool = _location(central, "marta", FakeDirectory(ALBERTO, revoked_one))
-
-    result = await tool.execute(owner="alberto")
-
-    assert result.error == "not_operator"
-    assert central.calls == []
-
-
-async def test_turn_without_user_with_owner_is_device_unavailable() -> None:
-    central = CentralWithRequester(DeviceResponse(True, {}))
-    tool = _location(central, None, FakeDirectory(ALBERTO))  # type: ignore[arg-type]
-
-    result = await tool.execute(owner="alberto")
-
-    assert result.error == "device_unavailable"
-    assert central.calls == []
-
-
-async def test_reannounce_without_field_leaves_share(tmp_path: Path) -> None:
-    hub = _hub(tmp_path)
-    central = DeviceHub(hub)
-    _grant(central, "a", ["get_location"], shared=True)
-    _grant(central, "a", ["get_location"])
-    Phone(hub, "marta", "a")
-
-    response = await central.call_device("marta", DEV, "get_location", {}, requester=LUIS)
-
-    assert response.error == ERROR_NOT_SHARED

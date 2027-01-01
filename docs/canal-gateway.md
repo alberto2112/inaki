@@ -158,10 +158,13 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/files/{file_id}/thumb` | | 200 JPEG (lado mayor 320 px) | 404 `fichero_no_encontrado`, 404 `miniatura_no_disponible` |
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
-| `PUT /v1/device/agent-tools` | `{agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (tope 50 tools por agente; el flag por defecto `false`) | 200 `{agents: {<agent_id>: {tools, shared_with_operators}}, ignored: {agents: [...], tools: {<agent_id>: [...]}}}` (lo aceptado y lo ignorado, ordenado) | 422 |
-| `PUT /v1/device/tools` | (cualquiera; retirada) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
+| `PUT /v1/device/toolset` | `{platform, name?, tools: [<declaración>...], agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (ver [Declaración](#declaración); tope 50 tools) | 200 `{tools, agents, ignored: {tools: [{name, reason}], agents: [...], grants: {<agent_id>: [{name, reason}]}}}` (lo aceptado y lo ignorado) | 422 |
+| `GET /v1/devices` | `?agent_id=` | 200 `{devices: [{id, name, platform, connected, current, tools}]}`: los del usuario, el que pregunta primero; `tools` son las que otorgó a ese agente; `platform` es `null` si no anunció nada | 404 `agente_no_disponible` |
+| `GET /v1/sessions/{id}/devices` | | 200 `{device_ids}`: los elegidos en ese chat | 404 `sesion_no_encontrada` |
+| `PUT /v1/sessions/{id}/devices` | `{device_ids: [...]}` (tope 20; reemplaza la elección) | 200 `{device_ids}` | 404 `sesion_no_encontrada` / `dispositivo_no_encontrado` (no es del usuario; no cambia nada), 422 |
+| `PUT /v1/device/agent-tools`, `PUT /v1/device/tools` | (cualquiera; retiradas) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
 | `POST /v1/device/tool-calls/{call_id}` | `{status: "ok", result}` o `{status: "error", error, detail?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
-| `POST /v1/device/tool-calls/{call_id}/image` | el JPEG crudo (tope 10 MB); solo `take_photo` y `take_screenshot` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta`, 413 `imagen_demasiado_grande`, 422 `imagen_invalida` / `llamada_sin_imagen` |
+| `POST /v1/device/tool-calls/{call_id}/image` | el JPEG crudo (tope 10 MB); solo una tool con `result: "image"` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta`, 413 `imagen_demasiado_grande`, 422 `imagen_invalida` / `llamada_sin_imagen` |
 
 Errores genéricos de cualquier ruta: 404 `no_encontrado`, 405 `metodo_no_permitido`, 422
 `solicitud_invalida` (campo y motivo, sin echar el valor), 429 `limite_excedido` (con
@@ -212,7 +215,8 @@ Notas de forma:
   la respuesta y los mensajes son los de siempre. Lógica en `channels/gateway/resends.py`.
 - **`capacidades`** (en `GET /v1/me`): lo que este servidor acepta y uno anterior rechazaría
   (un campo JSON desconocido es 422). Hoy, `client_message_id`, `message_queue` (ver
-  [Mensajes en cola](#mensajes-en-cola)) y `folders` (las rutas de carpetas). Un servidor
+  [Mensajes en cola](#mensajes-en-cola)), `folders` (las rutas de carpetas) y
+  `device_toolsets` (`/v1/device/toolset` y la elección de dispositivos). Un servidor
   sin la clave no tiene ninguna.
 - **Carpetas**: agrupan la lista de sesiones y son las mismas en todos los dispositivos del
   usuario. El nombre es único por usuario, porque la app une por nombre las carpetas de varios
@@ -508,7 +512,8 @@ una nota que dice por qué. El dueño de una sesión ya borrada se recupera de
 El contexto vive en el dispositivo: la app manda el historial en cada turno y el servidor no
 guarda nada de él.
 
-- `POST /v1/ephemeral/turn`: `datos` = `{agent_id, eph_id, historial, estado, texto}`. Corre
+- `POST /v1/ephemeral/turn`: `datos` = `{agent_id, eph_id, historial, estado, texto, device_ids?}`
+  (`device_ids`: los [dispositivos elegidos](#qué-ve-el-agente-en-un-turno)). Corre
   `execute_injected` (comparte `_execute_turn` con el turno persistente) y cuenta el turno
   por el stream de la PROPIA petición: `turn.started · [turn.thinking · tool.* ·
   turn.intermediate]* · final` (o `turn.failed`), sin `id:` y sin pasar por el hub.
@@ -557,95 +562,139 @@ guarda nada de él.
    aprender. Si consolidar falla: 502 `consolidacion_fallida` y no se borra.
 4. Se borran `history.db` (el scope y sus instrucciones), las filas de ficheros (el fichero en disco solo si
    ninguna otra fila lo usa: el almacén es por sha256), los eventos durables, el cursor de
-   leído y la fila de la sesión, y se emite `session.deleted`.
+   leído, los dispositivos elegidos y la fila de la sesión, y se emite `session.deleted`.
 
 Se conservan los recuerdos ya consolidados y `conversation_identity`. Las delegaciones `bg-N`
 en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una nota.
 
 ## Tools de dispositivo
 
-El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
-`send_sms`, `listen_sms` (escucha por un tiempo los SMS de un número), `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
-de `send_sms`), `take_photo` (cámara trasera por defecto) y `take_screenshot`. El ordenador con la
-app de escritorio es otro: `run_on_user_computer` (ver [abajo](#comandos-en-el-ordenador-del-usuario)). Todas se registran (`wiring.build_gateway_device_tools`) en cada agente con
-`channels.gateway` activo, cada instancia con el id y el nombre de SU agente, y resuelven la
-`DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
-agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
-de dispositivo que ningún teléfono conectado del usuario otorgó a ese agente (ni comparte otro
-usuario con él) queda fuera de los schemas del turno (`ITool.available`, ver
-[`semantic-routing.md`](semantic-routing.md#unavailable-tools--out-of-every-path)). Ocultarla
-no la niega: si el modelo la llama igual, la ejecución contesta `not_granted`. El contrato con la app (formas de `args` y `resultado`, clases de error) lo
-fija el documento de la app; acá, lo que hace el servidor:
+Cada dispositivo es un proveedor remoto de tools para el agente, y es él quien las DECLARA: nombre,
+descripción, parámetros, esperas. El servidor no conoce ninguna de antemano, así que un cliente
+nuevo (otro sistema, un aparato de la casa) ofrece herramientas sin tocar el servidor. Hoy las apps
+declaran `notify`, `get_location`, `send_sms`, `listen_sms`, `find_contact`, `take_photo` y
+`take_screenshot` (Android), y `run_on_user_computer` (escritorio).
 
-1. **Anuncio.** La app manda TODO lo que otorga, por agente, con `PUT /v1/device/agent-tools`
-   en cada (re)conexión del SSE y en cada cambio. Es una foto: se guarda por
-   `(device_id, agent_id)` en memoria y pisa todo lo anterior de ese dispositivo; tras un
-   reinicio la app lo reenvía al reconectar. Cada agente lleva su `shared_with_operators`
-   (falta → `false`). Se ignora (y se devuelve en `ignored.agents`) el agente que no declara
-   el canal o que el usuario no tiene permitido, el mismo filtro que `/v1/me`; las tools
-   desconocidas van a `ignored.tools`, y un agente sin ninguna tool aceptada no se guarda.
-   `extra="forbid"` en todos los niveles: los ajustes del teléfono (`sms_silent`,
-   `sms_contacts_only`) nunca viajan. El anuncio plano de antes, `PUT /v1/device/tools`,
-   contesta `410 anuncio_retirado` y borra lo que ese dispositivo había otorgado: nunca se lee
-   como "para todos los agentes".
-2. **Llamada.** El usuario sale de la identidad del turno (`("user", <usuario_id>)`): un turno
-   sin usuario vinculado (un grupo, el scheduler) recibe `device_unavailable`. Lo otorgado vale
-   en cualquier canal por el que llegue el turno: cuenta el agente cuya tool se ejecuta, y un
-   subagente delegado llama con las suyas. El destino es el dispositivo del usuario que otorgó
-   la tool A ESE AGENTE, con flujo SSE abierto, conectado más recientemente. Sin destino, al
-   instante: `not_granted` (no reintentable: solo el usuario puede otorgarla en la app) si hay
-   algún dispositivo del usuario conectado, `device_unavailable` si no hay ninguno. Si hay,
-   recibe un transitorio `device.tool_call` con
+El código: `toolsets.py` valida lo declarado, `devices.py` (`DeviceHub`) guarda los anuncios y hace
+las llamadas, `turn_devices.py` decide qué dispositivos usa un turno y `device_tools.py`
+(`DeviceToolSource`) arma las tools de ese turno. Cada agente con `channels.gateway` activo registra
+su fuente, que no es una lista fija: se consulta al empezar cada turno (`ITurnToolSource`, ver
+[`semantic-routing.md`](semantic-routing.md#tools-of-a-single-turn)).
+
+### Declaración
+
+`PUT /v1/device/toolset` lleva TODO: las tools y a qué agentes se otorgan. La app lo manda en cada
+(re)conexión del SSE y en cada cambio. Es una foto y pisa la anterior. Se guarda en `gateway.db`
+(`herramientas_dispositivo`) y se borra con el dispositivo; no entra en un backup.
+
+```json
+{"platform": "fridge", "name": "Nevera de la cocina",
+ "tools": [{"name": "fridge_temperature", "description": "Temperature inside the fridge, in °C.",
+            "parameters": {"type": "object", "properties": {}}, "routing_keywords": "nevera, frigo"}],
+ "agents": {"ada": {"tools": ["fridge_temperature"], "shared_with_operators": false}}}
+```
+
+| Campo de una tool | Qué es | Si falta |
+|---|---|---|
+| `name` | `[a-z][a-z0-9_]{0,63}` | obligatorio |
+| `description` | Lo que lee el modelo (tope 4000 caracteres) | obligatorio |
+| `parameters` | JSON Schema de tipo `object`, sin `$ref`, y sin `anyOf`, `oneOf`, `allOf`, `not` ni `enum` en la raíz (tope 16 KB y 8 niveles) | obligatorio |
+| `routing_keywords` | Palabras para el routing semántico; el modelo no las ve (tope 2000) | `""` |
+| `result` | `json`, o `image`: contesta con un JPEG en `.../image` | `json` |
+| `timeout_seconds` | Cuánto se espera la respuesta (tope 20 minutos, todo incluido) | 30 |
+| `timeout_arg` | `{name, default}`: el argumento cuyos segundos se suman a la espera | ninguno |
+| `retryable_errors` | Las clases de error que el modelo puede reintentar | `[]` |
+| `interruptible` | El dispositivo sabe cortarla a mitad (`device.tool_cancel`) | `false` |
+| `shareable` | Un operador puede usarla en el dispositivo de otro usuario (`owner`) | `false` |
+
+- `name` es cómo se llama el dispositivo para el usuario y para el agente (1 a 100 caracteres, sin
+  contar los espacios de los extremos). Reemplaza al del emparejamiento; si falta, conserva el que
+  tenía.
+- Una tool mal declarada se ignora con su motivo en `ignored.tools` y las demás valen. Un campo
+  desconocido DENTRO de una tool se ignora (una app más nueva puede mandarlo); en el resto del
+  cuerpo es 422.
+- `device`, `owner` y `question` son argumentos del servidor: una declaración que los usa se ignora
+  (`reserved_argument`).
+- Otorgar una tool sin declararla se ignora (`not_declared`). Otorgar una con el nombre o un alias de
+  una tool del agente, también (`reserved_name`): **nadie pisa una tool del servidor**.
+- Se ignora (`ignored.agents`) el agente que no declara el canal o que el usuario no tiene permitido,
+  el mismo filtro que `/v1/me`.
+- Los ajustes de la app (`sms_silent`, `sms_contacts_only`) nunca viajan.
+- Los anuncios de antes, `PUT /v1/device/agent-tools` y `PUT /v1/device/tools`, contestan
+  `410 anuncio_retirado` y borran lo otorgado por ese dispositivo.
+
+### Qué ve el agente en un turno
+
+Lo que los dispositivos EN USO le otorgaron a ÉL y están conectados. Depende de dónde viene el turno:
+
+| El turno viene de | Dispositivos en uso |
+|---|---|
+| Un chat de la app | El último que escribió en él + los elegidos en ese chat |
+| Un recordatorio o una tarea que vuelve a un chat | Los mismos |
+| Un chat donde nadie escribió ni eligió, u otro canal (Telegram) | Todos los conectados del usuario |
+| Un turno sin usuario vinculado (un grupo, el scheduler) | Ninguno |
+
+Quién escribió sale del token de la petición, no del cuerpo. La elección se guarda por chat
+(`dispositivos_sesion`) y NO otorga nada: solo elige entre lo que ya estaba otorgado. En el chat
+efímero viaja como `device_ids` en `datos`.
+
+**La misma tool en varios dispositivos en uso.** Si la definición es la misma, el agente ve UNA tool
+con un argumento `device` que lista los nombres (dos iguales llevan `(2)`). Si lo omite, va al
+dispositivo que escribió; si ese no la ofrece, `device` es obligatorio. Un nombre que no está en la
+lista es `invalid_args` y no ejecuta nada. Si las definiciones difieren, ve una por dispositivo, con
+el nombre de este en el de la tool (`temp_kitchen`) y al principio de la descripción.
+
+**Solo el texto propio.** La definición entra en las instrucciones del modelo, así que la que ve el
+agente la escribió siempre un dispositivo del usuario del turno, nunca el de otro. Por eso un operador
+usa `owner` en una tool que solo otros comparten si alguno de sus dispositivos, aunque esté apagado,
+declaró una con ese nombre.
+
+### Llamada y respuesta
+
+1. **Llamada.** El dispositivo elegido recibe un transitorio `device.tool_call` con
    `{call_id, tool, args, agent: {id, name}, expires_at}` (solo sus flujos, vía
-   `EventHub.publish_to_device`).
-   **Otro dueño.** Todas menos `listen_sms` y `run_on_user_computer` aceptan `owner` opcional: el nombre (sin mayúsculas ni
-   tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
-   `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
-   el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
-   (`not_operator`; un `guest` nunca llega al teléfono de otro) y el destino solo puede ser un
-   dispositivo que otorgó la tool a ese agente Y la comparte (`shared_with_operators` de ese
-   agente): otorgada pero sin compartir → `not_shared`; sin otorgar → `not_granted`. El evento lleva además `requested_by: {id, name}` para que la app
-   muestre quién pidió la llamada.
-3. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
+   `EventHub.publish_to_device`). `tool` es siempre el nombre que declaró. Si se desconectó a mitad
+   del turno o dejó de otorgarla, la llamada falla al instante: `device_unavailable` o `not_granted`.
+   Ninguno de los dos se reintenta, diga lo que diga la declaración.
+   **Otro dueño.** Una tool `shareable` acepta `owner` opcional: el nombre (sin mayúsculas ni tildes)
+   o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno → `unknown_owner`;
+   varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es el propio usuario, la
+   llamada de siempre. Si no, quien pide debe ser operador (`not_operator`; un `guest` nunca llega al
+   dispositivo de otro) y el destino es el dispositivo de ese usuario que otorgó la tool a ese agente
+   Y la comparte (`shared_with_operators`), conectado más recientemente: otorgada pero sin compartir →
+   `not_shared`; sin otorgar → `not_granted`. La espera y el tipo de resultado son los que declaró el
+   destino. El evento lleva además `requested_by: {id, name}` para que la app muestre quién pidió la
+   llamada.
+2. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
-   (hasta `expires_at`; después, 404). Una captura correcta contesta con la imagen en
+   (hasta `expires_at`; después, 404). Una tool con `result: "image"` contesta bien con la imagen en
    `.../image`; sus errores van por la ruta de siempre. La imagen queda en `device/` del
    workspace del agente y el modelo recibe `{path, description}`: la descripción es del
    describer de escena (`photos.scene`), guiada por el argumento `question`, que no viaja al
-   teléfono. Sin describer, o si falla, llega `note` en su lugar.
-4. **Timeouts.** 30 s `notify`, `get_location` y `find_contact`, 120 s `send_sms`, `listen_sms` y las capturas (pueden pedir
-   confirmación humana) → `device_timeout`. `send_sms` nunca se marca reintentable: el SMS pudo
-   salir. `listen_sms` tampoco: la suscripción pudo quedar hecha. `find_contact` y las capturas solo reintentan el `device_timeout`.
+   dispositivo. Sin describer, o si falla, llega `note` en su lugar.
+3. **Espera.** Al vencer, `device_timeout`. Si la tool es `interruptible`, un `/stop` o el vencimiento
+   mandan `device.tool_cancel` `{call_id}` al dispositivo de la llamada. Si no tiene flujo abierto en
+   ese momento, el aviso se pierde.
 
-**SMS recibidos.** `listen_sms` (`action`: `start`, `stop` o `list`) suscribe al agente a los SMS
-de un número, 24 h por defecto y 21 días como máximo. La suscripción vive solo en el teléfono: el
-servidor no la guarda ni la conoce. El teléfono crea para ella una sesión persistente con sus
-instrucciones y manda cada SMS como un mensaje normal de esa sesión; el agente contesta con
-`send_sms`. Es solo del dueño del teléfono: no acepta `owner`, y un agente que solo tiene
-teléfonos compartidos por otros no la ve. Errores propios: `already_listening`, `session_failed` y
-`not_in_contacts`. `send_sms` rechaza con `text_too_long` un texto de más de 3 SMS, sin enviar nada.
+El dispositivo comprueba por su cuenta el permiso, los argumentos y sus políticas (solo contactos,
+confirmación, interruptores); el servidor no las replica. El log lleva tool, dispositivo, resultado y
+duración, nunca los `args` ni el `resultado`.
 
-### Comandos en el ordenador del usuario
+### Lo que declaran las apps
 
-`run_on_user_computer` ejecuta un comando de shell en el ordenador donde el usuario tiene la app de
-escritorio. No es `shell_exec`, que corre en el servidor: por eso el nombre dice dónde.
+Las reglas de cada tool son de la app. Las que importan al leer el servidor:
 
-- **Args**: `command`, `timeout` (1 a 900 s; el servidor manda siempre uno, 120 por defecto) y
-  `working_dir` opcional. Un argumento desconocido es `invalid_args`: ignorar un `cwd` ejecutaría
-  otra cosa.
-- **Resultado**: `{exit_code, output, timed_out, truncated, computer, os}`. Un comando que falla es
-  un resultado, no un error. Errores propios: `invalid_working_dir` y `start_failed`.
-- **Espera**: 120 s para que la persona confirme, más el `timeout` del comando, más 10 s de margen.
-  La app descuenta de `expires_at` lo que dura el comando para saber hasta cuándo puede preguntar.
-- **Corte**: un `/stop` o el vencimiento mandan `device.tool_cancel` `{call_id}` al dispositivo de la
-  llamada, que mata el comando. Si no tiene flujo abierto en ese momento, el aviso se pierde y el
-  comando sigue hasta su `timeout`. Solo esta tool lo usa (`CANCELLABLE_TOOLS`).
-- **Solo del dueño**: no acepta `owner`. Nunca es reintentable: el comando pudo ejecutarse.
-- Con varios ordenadores del usuario que la otorgaron al mismo agente, va al último que se conectó.
-
-Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
-el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los
-`args` ni el `resultado`.
+- **`send_sms`** nunca declara un error reintentable: el SMS pudo salir. `listen_sms` tampoco: la
+  suscripción pudo quedar hecha. `find_contact` y las capturas solo declaran `device_timeout`.
+- **`listen_sms`** (`start`, `stop` o `list`) suscribe al agente a los SMS de un número, 24 h por
+  defecto y 21 días como máximo. La suscripción vive solo en el teléfono: el servidor no la guarda ni
+  la conoce. El teléfono crea para ella una sesión persistente con sus instrucciones y manda cada SMS
+  como un mensaje normal de esa sesión; el agente contesta con `send_sms`. No es `shareable`.
+- **`run_on_user_computer`** ejecuta un comando de shell en el ordenador donde el usuario tiene la app
+  de escritorio. No es `shell_exec`, que corre en el servidor: por eso el nombre dice dónde. Su espera
+  son 120 s para que la persona confirme, más el `timeout` del comando, más 10 s de margen
+  (`timeout_seconds` 130 y `timeout_arg`). Es la única `interruptible`: un corte mata el comando. No es
+  `shareable` ni declara errores reintentables: el comando pudo ejecutarse.
 
 ## Títulos
 

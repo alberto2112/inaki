@@ -9,19 +9,19 @@ from inaki.channels.gateway.channel import GatewayChannel
 from inaki.channels.gateway.commands import Reloader
 from inaki.channels.gateway.config import GatewayListenerConfig
 from inaki.channels.gateway.delivery import ProactiveDelivery
-from inaki.channels.gateway.outbound import GatewayChannelOutbound
-from inaki.channels.gateway.devices import AgentRef, DeviceHub
+from inaki.channels.gateway.device_tools import DescribeImage, DeviceToolSource
+from inaki.channels.gateway.devices import AgentRef
 from inaki.channels.gateway.hub import EventHub
+from inaki.channels.gateway.outbound import GatewayChannelOutbound
 from inaki.channels.gateway.ports import PaginableHistory, ReachableAgent, UserDirectory
 from inaki.channels.gateway.service import SessionService
 from inaki.channels.gateway.session_admin import SessionAdmin
 from inaki.channels.gateway.sessions import SqliteSessions
-from inaki.channels.gateway.device_tools import DescribeImage, build_device_tools
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.channel_port import IChannel, IChannelOutbound
 from inaki.kernel.ports.history_port import IHistoryStore
 from inaki.kernel.ports.identity_port import IIdentityGate
-from inaki.kernel.ports.tool_port import ITool
+from inaki.kernel.ports.tool_port import ITurnToolSource
 from inaki.shared.channel_context import TurnScope
 
 
@@ -83,25 +83,28 @@ def build_gateway_device_tools(
     agent_name: str,
     workspace: str,
     describe: DescribeImage | None = None,
-) -> list[ITool]:
-    """Las tools de dispositivo de UN agente, con enlace tardío al canal.
+    reserved: Callable[[str], bool] = lambda _name: False,
+) -> ITurnToolSource:
+    """La fuente de tools de dispositivo de UN agente, con enlace tardío al canal.
 
-    Igual que el outbound: el canal existe recién en la pasada 5, así que la central de
-    dispositivos se resuelve al ejecutar. Sin canal, las tools contestan
-    ``device_unavailable``. ``directorio`` (los usuarios de ``identity``) resuelve el
-    ``owner`` con el que un operador llega al teléfono de otro usuario. ``workspace`` es donde
-    quedan las fotos y capturas; ``describe``, el describer de escena del agente (``None`` = sin él).
+    Igual que el outbound: el canal existe recién en la pasada 5, así que se resuelve en cada
+    turno. Sin canal no hay tools de dispositivo. ``directory`` (los usuarios de ``identity``)
+    resuelve el ``owner`` con el que un operador llega al dispositivo de otro usuario.
+    ``workspace`` es donde quedan las imágenes; ``describe``, el describer de escena del agente
+    (``None`` = sin él); ``reserved``, si un nombre ya es de una tool suya.
     """
 
-    def _central() -> DeviceHub | None:
+    def _channel() -> GatewayChannel | None:
         channel = get_channel()
-        return channel.devices if isinstance(channel, GatewayChannel) else None
+        return channel if isinstance(channel, GatewayChannel) else None
 
-    return build_device_tools(
-        get_central=_central,
+    return DeviceToolSource(
+        get_central=lambda: c.devices if (c := _channel()) else None,
+        get_turn_devices=lambda: c.turn_devices if (c := _channel()) else None,
         get_turn_scope=get_turn_scope,
         get_directory=lambda: directory,
         agent=AgentRef(id=agent_id, name=agent_name),
         workspace=workspace,
         describe=describe,
+        reserved=reserved,
     )

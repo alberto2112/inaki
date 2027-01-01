@@ -29,8 +29,9 @@ from inaki.channels.gateway.service import (
     session_to_json,
 )
 from inaki.channels.gateway.sessions import Session
-from inaki.channels.gateway.uploads import CLIENT_MESSAGE_ID, read_input
+from inaki.channels.gateway.turn_devices import SqliteChatDevices
 from inaki.channels.gateway.turns import Receipt, TurnManager
+from inaki.channels.gateway.uploads import CLIENT_MESSAGE_ID, read_input
 from inaki.channels.gateway.withdraw import WithdrawService
 from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.shared.conversation_instructions import MAX_INSTRUCTIONS_CHARS
@@ -172,6 +173,7 @@ def register_session_routes(
     deletion: DeletionService,
     rewind: RewindService,
     withdraw: WithdrawService,
+    chat_devices: SqliteChatDevices,
 ) -> None:
     resends = ResendGuard(agents)
 
@@ -330,6 +332,8 @@ def register_session_routes(
                 if entry.rewind_from is not None:
                     # Con el cuerpo ya leído y validado: un rechazo no borra nada.
                     await rewind.rewind(session, entry.rewind_from)
+                # Antes del turno: qué tools de dispositivo ve depende de quién escribió.
+                await chat_devices.wrote(session.session_id, auth.device.device_id)
                 result = await media.receive(auth.user, session, entry)
         output = result.a_json()
         if existing is not None:

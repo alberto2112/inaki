@@ -57,8 +57,15 @@ class Authenticated:
 
 
 class Authenticator:
-    def __init__(self, store: SqliteDevices, identity_gate: IIdentityGate) -> None:
+    def __init__(
+        self,
+        store: SqliteDevices,
+        identity_gate: IIdentityGate,
+        *,
+        on_removed: Callable[[str], Awaitable[None]] | None = None,
+    ) -> None:
         self._store = store
+        self._on_removed = on_removed
         self._gate = identity_gate
 
     async def authenticate(self, header: str | None) -> Authenticated:
@@ -74,6 +81,8 @@ class Authenticator:
             # Desvincular y revocar no tienen vuelta atrás: la fila se purga para que el
             # token no reviva si alguien re-vincula a mano el mismo ``device_id``.
             await self._store.delete(device.device_id)
+            if self._on_removed is not None:
+                await self._on_removed(device.device_id)
             raise UnauthenticatedError("El dispositivo ya no está vinculado a un usuario.")
         await self._store.touch(device.device_id)
         return Authenticated(device=device, user=user)

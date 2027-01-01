@@ -19,6 +19,10 @@ Quién puede pedirla (solo operadores) lo decide la tool, no la central.
 Lo anunciado vive en memoria: la app lo reenvía en cada (re)conexión del SSE, y sin flujo
 abierto un dispositivo nunca es destino. Las políticas (solo contactos, confirmación) las
 aplica el teléfono al ejecutar; el servidor no las replica.
+
+Una llamada de ``CANCELLABLE_TOOLS`` que se corta sin respuesta (un /stop, el timeout) manda
+``device.tool_cancel`` al dispositivo, para que no siga con lo que ya nadie espera. Si en ese
+momento no tiene flujo abierto, el aviso se pierde y vale el límite que aplica él.
 """
 
 from __future__ import annotations
@@ -36,6 +40,12 @@ from inaki.channels.gateway.hub import EventHub
 
 logger = logging.getLogger(__name__)
 
+COMPUTER_CONFIRM_SECONDS = 120.0
+"""Lo que tiene la persona para contestar si un comando se ejecuta en su ordenador."""
+
+COMPUTER_MARGIN_SECONDS = 10.0
+"""Lo que se espera de más a un comando, para arrancarlo, cortarlo y que llegue la respuesta."""
+
 TIMEOUTS_SECONDS: dict[str, float] = {
     "notify": 30.0,
     "get_location": 30.0,
@@ -44,14 +54,23 @@ TIMEOUTS_SECONDS: dict[str, float] = {
     "find_contact": 30.0,
     "take_photo": 120.0,
     "take_screenshot": 120.0,
+    "run_on_user_computer": COMPUTER_CONFIRM_SECONDS + COMPUTER_MARGIN_SECONDS,
 }
 """Las tools de dispositivo que el servidor conoce y cuánto espera a cada una. ``send_sms``,
-``listen_sms`` y las capturas esperan más porque pueden pedir confirmación humana en el teléfono."""
+``listen_sms`` y las capturas esperan más porque pueden pedir confirmación humana en el teléfono.
+A ``run_on_user_computer`` la tool le suma lo que dure el comando (``wait`` de ``call_device``)."""
 
 CAPTURE_TOOLS = frozenset({"take_photo", "take_screenshot"})
 """Las tools cuya respuesta es una imagen: las únicas que la admiten."""
 
+COMPUTER_TOOLS = frozenset({"run_on_user_computer"})
+"""Las que ofrece un ordenador y no un teléfono: los errores lo nombran así."""
+
+CANCELLABLE_TOOLS = frozenset({"run_on_user_computer"})
+"""Las que el dispositivo puede cortar a mitad. Las demás no: un ``send_sms`` a medias es peor."""
+
 CALL_EVENT = "device.tool_call"
+CANCEL_EVENT = "device.tool_cancel"
 
 ERROR_UNAVAILABLE = "device_unavailable"
 ERROR_TIMEOUT = "device_timeout"
@@ -230,13 +249,14 @@ class DeviceHub:
         args: dict[str, Any],
         *,
         requester: Requester | None = None,
+        wait: float | None = None,
     ) -> DeviceResponse:
         """Manda la llamada de ``agent`` al dispositivo destino y espera su respuesta o el
         timeout.
 
         ``requester`` marca una llamada pedida por otro usuario: solo llega a un
         dispositivo que comparte las tools de ese agente, y el evento lleva
-        ``requested_by``.
+        ``requested_by``. ``wait`` reemplaza el timeout de la tool en esta llamada.
         """
         if tool not in self._timeouts:
             raise ValueError(f"Tool de dispositivo desconocida: {tool!r}")
@@ -250,7 +270,8 @@ class DeviceHub:
         }
         if requester is not None:
             event["requested_by"] = {"id": requester.id, "name": requester.name}
-        wait = self._timeouts[tool]
+        if wait is None:
+            wait = self._timeouts[tool]
         call_id = secrets.token_urlsafe(16)
         expires = self._clock() + timedelta(seconds=wait)
         future: asyncio.Future[DeviceResponse] = asyncio.get_running_loop().create_future()
@@ -293,12 +314,18 @@ class DeviceHub:
             if not future.done():
                 future.cancel()
                 self._calls.pop(call_id, None)
+                if tool in CANCELLABLE_TOOLS:
+                    self._hub.publish_to_device(
+                        user_id, device_id, CANCEL_EVENT, {"call_id": call_id}
+                    )
             self._purge()
 
     def _no_target(
         self, user_id: str, agent: AgentRef, tool: str, requester: Requester | None
     ) -> DeviceResponse:
         """Por qué no hay destino: sin compartir, sin otorgar o sin teléfono conectado."""
+        if tool in COMPUTER_TOOLS:
+            return self._no_computer(user_id, agent, tool)
         if requester is not None and self.target(user_id, agent.id, tool) is not None:
             return DeviceResponse.failure(
                 ERROR_NOT_SHARED,
@@ -324,6 +351,21 @@ class DeviceHub:
             "user in this conversation; to reach another user's phone pass 'owner' "
             "(operators only, and only if that user shares their device tools with this "
             "agent).",
+        )
+
+    def _no_computer(self, user_id: str, agent: AgentRef, tool: str) -> DeviceResponse:
+        """Lo mismo para las tools de ordenador. No se sabe qué es cada dispositivo conectado,
+        así que no se afirma que haya un ordenador."""
+        if self._hub.connected_devices(user_id):
+            return DeviceResponse.failure(
+                ERROR_NOT_GRANTED,
+                f"No connected computer of the user lets the agent '{agent.name}' use '{tool}'. "
+                "Only the user can enable it for this agent, in the Inaki desktop app of that "
+                "computer, and the app must be open; do not retry.",
+            )
+        return DeviceResponse.failure(
+            ERROR_UNAVAILABLE,
+            "No computer of this user is connected right now: the Inaki desktop app must be open.",
         )
 
     def resolver(self, device_id: str, call_id: str, response: DeviceResponse) -> None:

@@ -10,6 +10,12 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+### Added
+
+- `run_on_user_computer`: an agent can run shell commands on the user's own computer, through the
+  Inaki desktop app. Off until the user enables it there for that agent; `shell_exec` still runs on
+  the server. Stopping the turn kills the command (new event `device.tool_cancel`).
+
 ## [3.3.0] - 2026-12-31
 
 ### Added

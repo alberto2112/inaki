@@ -51,9 +51,10 @@ TRANSIENT_TYPES = frozenset(
         "resync",
         "server.restarting",
         "device.tool_call",
+        "device.tool_cancel",
     }
 )
-DEVICE_TYPES = frozenset({"device.tool_call"})
+DEVICE_TYPES = frozenset({"device.tool_call", "device.tool_cancel"})
 """Transitorios que van a UN dispositivo, nunca en fan-out a todo el usuario."""
 
 _MAX_PENDING = 1000

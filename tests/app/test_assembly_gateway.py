@@ -107,6 +107,7 @@ async def test_device_tools_only_for_whoever_declares_channel_and_with_late_link
         "find_contact",
         "take_photo",
         "take_screenshot",
+        "run_on_user_computer",
     }
 
     assert all(n in h.agents["a2"].tools for n in names)

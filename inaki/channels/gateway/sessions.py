@@ -78,6 +78,26 @@ _SCHEMA = (
         texto      TEXT NOT NULL
     )
     """,
+    # Las carpetas de la lista de sesiones (``folders.py``).
+    """
+    CREATE TABLE IF NOT EXISTS carpetas (
+        usuario_id TEXT NOT NULL,
+        carpeta_id TEXT NOT NULL,
+        nombre     TEXT NOT NULL,
+        posicion   INTEGER NOT NULL,
+        PRIMARY KEY (usuario_id, carpeta_id),
+        UNIQUE (usuario_id, nombre)
+    )
+    """,
+    # Una sesión está en una carpeta como máximo.
+    """
+    CREATE TABLE IF NOT EXISTS carpeta_sesiones (
+        usuario_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        carpeta_id TEXT NOT NULL,
+        PRIMARY KEY (usuario_id, session_id)
+    )
+    """,
     "CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor INTEGER NOT NULL)",
 )
 
@@ -136,6 +156,10 @@ class SqliteSessions:
     def __init__(self, db_path: str | Path) -> None:
         self._db_path = str(Path(db_path).expanduser())
         self._schema_ready = False
+
+    @property
+    def path(self) -> str:
+        return self._db_path
 
     def _connect(self) -> aiosqlite.Connection:
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -303,8 +327,8 @@ class SqliteSessions:
         return await self.get(user_id, session_id)
 
     async def delete(self, user_id: str, session_id: str) -> bool:
-        """Borra la sesión, sus eventos durables, su cursor de leído y las
-        instrucciones heredadas, en UNA transacción.
+        """Borra la sesión, sus eventos durables, su cursor de leído, su sitio en una carpeta
+        y las instrucciones heredadas, en UNA transacción.
 
         Los eventos llevan el contenido de la sesión (``message.created``): S2 pide que el
         contexto desaparezca de la base de datos. Algunos cargan el id en ``$.session_id`` y
@@ -329,6 +353,10 @@ class SqliteSessions:
             )
             await db.execute(
                 "DELETE FROM instrucciones_sesion WHERE usuario_id = ? AND session_id = ?",
+                (user_id, session_id),
+            )
+            await db.execute(
+                "DELETE FROM carpeta_sesiones WHERE usuario_id = ? AND session_id = ?",
                 (user_id, session_id),
             )
             cur = await db.execute(

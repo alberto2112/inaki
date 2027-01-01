@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 DURABLE_TYPES = frozenset(
     {
+        "folders.changed",
         "message.created",
         "messages.taken",
         "messages.truncated",

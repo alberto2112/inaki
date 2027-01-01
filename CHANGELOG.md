@@ -15,6 +15,9 @@ Breaking changes and the steps they need are explained in
 - `run_on_user_computer`: an agent can run shell commands on the user's own computer, through the
   Inaki desktop app. Off until the user enables it there for that agent; `shell_exec` still runs on
   the server. Stopping the turn kills the command (new event `device.tool_cancel`).
+- The gateway keeps the folders of the session list, so every device of a user shows the same ones
+  (`/v1/folders`, `PUT /v1/sessions/{id}/folder`, event `folders.changed`, capability `folders`).
+  They travel in a backup. Each app starts using them once it is updated too.
 
 ## [3.3.0] - 2026-12-31
 

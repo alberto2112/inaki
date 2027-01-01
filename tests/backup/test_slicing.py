@@ -224,6 +224,13 @@ def _gateway_setup(conn: sqlite3.Connection) -> None:
             "mime, sha256, tamano, creado) VALUES (?, ?, ?, ?, ?, 'n', 'm', 's', 1, 't')",
             (f"f-{agent}", user, sid, agent, f"/ws/{agent}/file.png"),
         )
+        conn.execute(
+            "INSERT INTO carpetas VALUES (?, ?, ?, 0)",
+            (user, f"c-{agent}", SECRET_A if agent == "ana" else SECRET_B),
+        )
+        conn.execute("INSERT INTO carpeta_sesiones VALUES (?, ?, ?)", (user, sid, f"c-{agent}"))
+    # Another folder of the same user that holds nothing of the selected agent.
+    conn.execute("INSERT INTO carpetas VALUES ('ana-user', 'c-empty', ?, 1)", (SECRET_B,))
     conn.execute(
         "INSERT INTO eventos (usuario_id, tipo, payload, creado) VALUES ('ana-user','x','{}','t')"
     )
@@ -239,6 +246,8 @@ def test_gateway_cut_keeps_the_selected_agents_sessions_and_their_children(
     assert conn.execute("SELECT session_id FROM instrucciones_sesion").fetchall() == [("s-a",)]
     assert conn.execute("SELECT session_id FROM marcas_no_leido").fetchall() == [("s-a",)]
     assert conn.execute("SELECT file_id FROM ficheros").fetchall() == [("f-ana",)]
+    assert conn.execute("SELECT session_id FROM carpeta_sesiones").fetchall() == [("s-a",)]
+    assert conn.execute("SELECT carpeta_id FROM carpetas").fetchall() == [("c-ana",)]
     assert conn.execute("SELECT COUNT(*) FROM dispositivos").fetchone() == (0,)
     assert conn.execute("SELECT COUNT(*) FROM eventos").fetchone() == (0,)
     conn.close()

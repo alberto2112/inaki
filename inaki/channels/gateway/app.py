@@ -34,6 +34,8 @@ from inaki.channels.gateway.devices import DeviceHub
 from inaki.channels.gateway.ephemerals import EphemeralManager
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.files import FileStore, SqliteFiles
+from inaki.channels.gateway.folder_routes import register_folder_routes
+from inaki.channels.gateway.folders import FolderService, SqliteFolders
 from inaki.channels.gateway.hub import EventHub
 from inaki.channels.gateway.commands import Reloader, SlashCommands
 from inaki.channels.gateway.media import MediaService
@@ -61,7 +63,7 @@ from inaki.shared.errors import (
 
 logger = logging.getLogger(__name__)
 
-CAPABILITIES = ("client_message_id", "message_queue")
+CAPABILITIES = ("client_message_id", "message_queue", "folders")
 """Lo que este servidor acepta y uno anterior rechaza: la app lo mira antes de usarlo."""
 PAIR_LIMIT_PER_MINUTE = 10
 PAIR_FAILURES_PER_IP = 5
@@ -354,6 +356,12 @@ def create_app(
             instructions=instructions,
             turn_wait=delete_wait,
         ),
+    )
+    register_folder_routes(
+        app,
+        authenticated=authenticated,
+        agents=agents,
+        service=FolderService(SqliteFolders(sessions), service, hub),
     )
     register_file_routes(app, authenticated=authenticated, files=file_store.files)
     register_ephemeral_routes(

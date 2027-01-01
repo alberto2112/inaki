@@ -9,7 +9,8 @@ Always (sensitive tier off or on):
   buffer is meaningless and a stale ``ultimo_seq`` would hide new messages.
 
 When cutting, sessions belong to their agent and everything else follows the kept
-sessions. Sessions, session instructions, unread marks and the file index travel.
+sessions. Sessions, session instructions, unread marks, folders and the file index travel;
+a cut leaves out the folders with no kept session (their names would tell what was there).
 """
 
 from __future__ import annotations
@@ -21,6 +22,11 @@ _KEPT_SESSION = "session_id IN (SELECT session_id FROM sesiones)"
 # Closures run on the UNCUT snapshot, so "kept" is spelled out against the agents.
 _OWN_SESSION = f"session_id IN (SELECT session_id FROM sesiones WHERE {_AGENT})"
 _OWN_FILE = f"{_AGENT} AND (session_id IS NULL OR {_OWN_SESSION})"
+# Runs after ``carpeta_sesiones`` is cut, so only kept sessions count.
+_HOLDS_KEPT_SESSION = (
+    "EXISTS (SELECT 1 FROM carpeta_sesiones c "
+    "WHERE c.usuario_id = carpetas.usuario_id AND c.carpeta_id = carpetas.carpeta_id)"
+)
 _ALL = "1"
 
 GATEWAY_BACKUP_SPEC = DatabaseSpec(
@@ -29,6 +35,8 @@ GATEWAY_BACKUP_SPEC = DatabaseSpec(
         TableRule("sesiones", keep=_AGENT),
         TableRule("marcas_no_leido", keep=_KEPT_SESSION),
         TableRule("instrucciones_sesion", keep=_KEPT_SESSION),
+        TableRule("carpeta_sesiones", keep=_KEPT_SESSION),
+        TableRule("carpetas", keep=_HOLDS_KEPT_SESSION),
         TableRule("ficheros", keep=f"{_AGENT} AND (session_id IS NULL OR {_KEPT_SESSION})"),
         # A device pairs with the instance through a gateway vinculo, and those never
         # travel in a cut: its devices would pair with nobody, so a cut keeps none.

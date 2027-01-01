@@ -368,5 +368,5 @@ class ProcessPhotoUseCase:
             str(idx): np.asarray(d.embedding, dtype=np.float32) for idx, d in enumerate(detections)
         }
         buffer = io.BytesIO()
-        np.savez_compressed(buffer, **arrays)
+        np.savez_compressed(buffer, **arrays)  # type: ignore[arg-type]  # el stub lo confunde con allow_pickle
         return buffer.getvalue()

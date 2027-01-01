@@ -333,8 +333,9 @@ def _dump_defaults(model: type[BaseModel]) -> dict:
             if field.default is not PydanticUndefined:
                 dumped[name] = field.default
         elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            submodel: type[BaseModel] = annotation
             if isinstance(dumped.get(name), dict) and field.default_factory is annotation:
-                dumped[name] = _dump_defaults(annotation)
+                dumped[name] = _dump_defaults(submodel)
     return dumped
 
 

@@ -13,9 +13,14 @@ Con ``owner`` la llamada va al dispositivo de OTRO usuario, resuelto por nombre 
 ni tildes) o por id. Solo un operador puede hacerlo (``not_operator``), solo en una tool
 declarada ``shareable``, y solo a un dispositivo que la comparte (``not_shared``).
 
-La definición que ve el agente la escribió SIEMPRE un dispositivo del propio usuario del turno:
-la de otro sería texto ajeno dentro de las instrucciones del modelo. Por eso un operador usa la
-tool compartida de otro solo si alguno de sus dispositivos declaró una con ese nombre.
+Un operador puede además ELEGIR en un chat el dispositivo que otro operador comparte. Ese entra
+con el nombre de su dueño (``Pixel (Ana)``) y nunca es el destino por defecto: la posición de Ana
+no contesta "¿dónde estoy?".
+
+La definición que ve el agente la escribió un dispositivo del propio usuario del turno o uno que
+él eligió así: cualquier otra sería texto ajeno dentro de las instrucciones del modelo. Por eso,
+sin elegirlo, un operador usa la tool compartida de otro solo si alguno de sus dispositivos
+declaró una con ese nombre.
 
 La central es del canal global (pasada 5 del ensamblado) y la fuente es por agente (pasada 3),
 así que la resuelve por enlace tardío (``get_central``).
@@ -42,6 +47,7 @@ from inaki.channels.gateway.devices import (
     ERROR_NOT_SHARED,
     ERROR_UNAVAILABLE,
     AgentRef,
+    AnnouncedDevice,
     DeviceHub,
     DeviceResponse,
     Requester,
@@ -99,6 +105,12 @@ _OWNER_ERRORS = (
     "call again with the id listed)."
 )
 
+_FOREIGN_DEVICES = (
+    "A name that ends with a person in parentheses is the device of THAT person, who shares it "
+    "with this user: use it only when the user means that person or that device, always pass it "
+    "explicitly, and say whose it is. It tells nothing about the user of this conversation."
+)
+
 _QUESTION_SCHEMA = {
     "type": "string",
     "description": "What you need to know from the image; it directs the description.",
@@ -141,6 +153,16 @@ class Choice:
 
     device_id: str
     label: str
+    owner_id: str | None = None
+    """El otro operador que lo comparte; ``None`` si es del usuario del turno."""
+
+
+@dataclass(frozen=True)
+class _Foreign:
+    """Lo que el turno puede usar de otros: los dispositivos con el nombre de su dueño."""
+
+    requester: Requester
+    devices: tuple[tuple[AnnouncedDevice, str], ...]
 
 
 class DeviceTool(ITool):
@@ -158,15 +180,20 @@ class DeviceTool(ITool):
         get_directory: Callable[[], UserDirectory | None],
         workspace: str,
         describe: DescribeImage | None = None,
+        requester: Requester | None = None,
         only_on: str | None = None,
         name: str | None = None,
     ) -> None:
         """``choices``: los dispositivos del turno que la ofrecen; vacío si solo sirve con
-        ``owner``. ``only_on`` y ``name`` distinguen dos definiciones de la misma tool."""
+        ``owner``. ``requester``: quien habla, si alguno es de otro. ``only_on`` y ``name``
+        distinguen dos definiciones de la misma tool."""
         self._declared = declared
         self._choices = tuple(choices)
-        self._default = self._choices[0] if len(self._choices) == 1 else None
-        for choice in self._choices:
+        self._requester = requester
+        own = [choice for choice in self._choices if choice.owner_id is None]
+        self._origin = origin
+        self._default = own[0] if len(own) == 1 else None
+        for choice in own:
             if choice.device_id == origin:
                 self._default = choice
         self._user_id = user_id
@@ -193,12 +220,16 @@ class DeviceTool(ITool):
             properties["question"] = _QUESTION_SCHEMA
         if self._declared.shareable:
             properties["owner"] = _OWNER_SCHEMA
-        if len(self._choices) > 1:
-            default = (
-                f"Default: {self._default.label!r}, the one the user is writing from."
-                if self._default
-                else "Always pass it; if it is not clear which one, ask the user."
-            )
+        foreign = any(choice.owner_id is not None for choice in self._choices)
+        if len(self._choices) > 1 or foreign:
+            if self._default is None:
+                default = "Always pass it; if it is not clear which one, ask the user."
+            elif self._default.device_id == self._origin:
+                default = f"Default: {self._default.label!r}, the one the user is writing from."
+            else:
+                default = f"Default: {self._default.label!r}, the user's own."
+            if foreign:
+                default = f"{default} {_FOREIGN_DEVICES}"
             properties["device"] = {
                 "type": "string",
                 "enum": [choice.label for choice in self._choices],
@@ -220,12 +251,18 @@ class DeviceTool(ITool):
                 return self._failure(resolved)
             owner_id, requester = resolved
         target: Choice | None = None
-        if requester is None:
-            # Con el dispositivo de otro, ``device`` no dice nada: nombra los del usuario.
+        if requester is not None:
+            theirs = self._choose_of(owner_id, device)
+            if isinstance(theirs, DeviceResponse):
+                return self._failure(theirs)
+            target = theirs
+        else:
             chosen = self._choose(device)
             if isinstance(chosen, DeviceResponse):
                 return self._failure(chosen)
             target = chosen
+            if target.owner_id is not None:
+                owner_id, requester = target.owner_id, self._requester
         response = await self._central.call_device(
             owner_id,
             self._agent,
@@ -237,6 +274,29 @@ class DeviceTool(ITool):
         if not response.ok:
             return self._failure(response)
         return await self._success(response, _text(question))
+
+    def _choose_of(self, owner_id: str, device: Any) -> Choice | DeviceResponse | None:
+        """El dispositivo de ``owner_id`` para una llamada con ``owner``: el que nombra ``device``
+        o el único elegido en este chat. ``None``: no hay ninguno elegido ni nombrado, y vale
+        cualquiera de los que comparte. Un nombre que no es de ese dueño es un error, salvo el de
+        uno propio, que no dice nada del de otro."""
+        theirs = [choice for choice in self._choices if choice.owner_id == owner_id]
+        names = ", ".join(repr(choice.label) for choice in theirs)
+        if device:
+            asked = _normalize(device) if isinstance(device, str) else None
+            named = next((c for c in self._choices if _normalize(c.label) == asked), None)
+            if named in theirs:
+                return named
+            if named is None or named.owner_id is not None:
+                detail = f"must be one of: {names}" if theirs else "is not one of theirs: omit it"
+                return DeviceResponse.failure(
+                    ERROR_INVALID_ARGS, f"'device', with that 'owner', {detail}. Nothing was done."
+                )
+        if len(theirs) > 1:
+            return DeviceResponse.failure(
+                ERROR_INVALID_ARGS, f"'device' is missing: say which one of {names}."
+            )
+        return theirs[0] if theirs else None
 
     def _choose(self, device: Any) -> Choice | DeviceResponse:
         """El dispositivo que pide la llamada. Un nombre que no es de los del turno es un error:
@@ -387,6 +447,7 @@ class DeviceToolSource(ITurnToolSource):
         if scope.identity.channel != USER_CHANNEL or not user_id:
             return ()
         in_use = await turn_devices.in_use(scope, user_id)
+        foreign = await self._foreign(central, user_id, in_use)
 
         def build(declared: ToolDeclaration, choices: Sequence[Choice], **options: Any) -> ITool:
             return DeviceTool(
@@ -399,10 +460,11 @@ class DeviceToolSource(ITurnToolSource):
                 get_directory=self._get_directory,
                 workspace=self._workspace,
                 describe=self._describe,
+                requester=foreign.requester if foreign else None,
                 **options,
             )
 
-        offered = self._offered(central, user_id, in_use)
+        offered = self._offered(central, user_id, in_use, foreign)
         taken = set(offered)
         tools: list[ITool] = []
         for name, offers in offered.items():
@@ -418,19 +480,55 @@ class DeviceToolSource(ITurnToolSource):
                 tools.append(build(own_one, ()))
         return tools
 
-    def _offered(
+    async def _foreign(
         self, central: DeviceHub, user_id: str, in_use: DevicesInUse
+    ) -> _Foreign | None:
+        """Los elegidos de otros que este usuario puede usar: los dos tienen que ser operadores
+        activos. Qué tools comparte cada uno lo mira ``_offered``."""
+        directory = self._get_directory()
+        if not in_use.foreign or directory is None:
+            return None
+        operators = {
+            user.id: user
+            for user in await directory.list_users()
+            if user.revoked_at is None and user.role == UserRole.OPERATOR
+        }
+        if (speaker := operators.get(user_id)) is None:
+            return None
+        known = (central.announced(device_id) for device_id in in_use.foreign)
+        return _Foreign(
+            Requester(id=speaker.id, name=speaker.name),
+            tuple(
+                (device, operators[device.user_id].name)
+                for device in known
+                if device is not None and device.user_id != user_id and device.user_id in operators
+            ),
+        )
+
+    def _offered(
+        self,
+        central: DeviceHub,
+        user_id: str,
+        in_use: DevicesInUse,
+        foreign: _Foreign | None,
     ) -> dict[str, list[tuple[Choice, ToolDeclaration]]]:
-        """Por tool, los dispositivos del turno que se la otorgan a este agente."""
+        """Por tool, los dispositivos del turno que se la otorgan a este agente y los de otros
+        que además la comparten. Los propios, primero."""
         known = (central.announced(device_id) for device_id in in_use.device_ids)
         devices = [d for d in known if d is not None and d.user_id == user_id]
-        labels = _labels(d.name for d in devices)
+        others = foreign.devices if foreign else ()
+        labels = _labels(
+            [*(d.name for d in devices), *(f"{d.name} ({owner})" for d, owner in others)]
+        )
         offered: dict[str, list[tuple[Choice, ToolDeclaration]]] = {}
-        for device, label in zip(devices, labels, strict=True):
+        for device, label in zip([*devices, *(d for d, _ in others)], labels, strict=True):
+            own = device.user_id == user_id
+            allowed = central.granted if own else central.shared
+            choice = Choice(device.device_id, label, None if own else device.user_id)
             for name in device.toolset.tools:
-                declared = central.granted(device.device_id, self._agent.id, name)
+                declared = allowed(device.device_id, self._agent.id, name)
                 if declared is not None:
-                    offered.setdefault(name, []).append((Choice(device.device_id, label), declared))
+                    offered.setdefault(name, []).append((choice, declared))
         return offered
 
     def _free_name(self, tool: str, label: str, taken: set[str]) -> str:

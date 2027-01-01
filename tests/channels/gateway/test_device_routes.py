@@ -14,6 +14,7 @@ import pytest
 from inaki.channels.gateway.device_tools import DeviceToolSource
 from inaki.channels.gateway.devices import DeviceHub
 from inaki.channels.gateway.turn_devices import SqliteChatDevices, TurnDevices
+from inaki.kernel.domain.identity import ResolvedUser, UserRole
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 from inaki.shared.channel_context import (
     TurnScope,
@@ -419,6 +420,82 @@ async def test_every_route_needs_the_device_token(setup: Setup, verb: str, path:
     body = {**_toolset("notify")} if path.endswith("toolset") else {"device_ids": []}
     r = await setup.env.http.request(verb, path, json=None if verb == "GET" else body)
     assert r.status_code == 401
+
+
+# --- los que comparten otros operadores ------------------------------------------------
+
+ANA = ResolvedUser(user_id="ana", name="Ana", role=UserRole.OPERATOR, agents=None)
+
+
+async def _ana(setup: Setup, gate: FakeIdentityGate, device_id: str = "de-ana") -> dict[str, str]:
+    return await link_async(setup.env.app.state.store, gate, ANA, device_id, f"tok-{device_id}")
+
+
+async def _shared(setup: Setup, headers: dict[str, str], agent: str = "dev") -> list[Any]:
+    r = await setup.env.http.get(f"/v1/devices?agent_id={agent}", headers=headers)
+    return list(r.json()["shared_devices"])
+
+
+async def test_an_operator_is_told_what_others_share(
+    setup: Setup, fake_identity_gate: FakeIdentityGate
+) -> None:
+    ana = await _ana(setup, fake_identity_gate)
+    body = _toolset("get_location", "listen_sms", shared=True)
+    body["tools"][0]["shareable"] = True
+    await setup.announce(ana, {**body, "name": "Pixel"})
+    # De un invitado, ni aunque comparta; y lo propio va en su lista de siempre.
+    guest = _toolset("ping", shared=True)
+    guest["tools"][0]["shareable"] = True
+    await setup.announce(setup.env.headers_luis, guest)
+    await setup.announce(setup.movil, guest)
+
+    expected = {
+        "id": "de-ana",
+        "name": "Pixel",
+        "platform": "android",
+        "connected": False,
+        "tools": ["get_location"],
+        "owner": {"id": "ana", "name": "Ana"},
+    }
+    assert await _shared(setup, setup.mac) == [expected]
+    _stream = Phone(setup.env.app.state.hub, "ana", "de-ana")
+    assert await _shared(setup, setup.mac) == [{**expected, "connected": True}]
+
+    assert await _shared(setup, setup.env.headers_luis) == []
+    assert await _shared(setup, setup.mac, "ana") == []
+    assert [d["id"] for d in await _shared(setup, ana)] == ["movil"]
+    no_agent = await setup.env.http.get("/v1/devices", headers=setup.mac)
+    assert no_agent.json()["shared_devices"] == []
+    removed = await setup.env.http.delete("/v1/devices/de-ana", headers=setup.mac)
+    assert removed.status_code == 404
+
+
+async def test_a_chat_keeps_the_shared_ones_it_chose_while_they_are_shared(
+    setup: Setup, fake_identity_gate: FakeIdentityGate
+) -> None:
+    http = setup.env.http
+    ana = await _ana(setup, fake_identity_gate)
+    body = _toolset("get_location", shared=True)
+    body["tools"][0]["shareable"] = True
+    url = f"/v1/sessions/{await setup.env.create_session()}/devices"
+    choice = {"device_ids": ["movil", "de-ana"]}
+
+    r = await http.put(url, json=choice, headers=setup.mac)
+    assert (r.status_code, r.json()["error"]) == (404, "dispositivo_no_encontrado")
+
+    await setup.announce(ana, body)
+    assert (await http.put(url, json=choice, headers=setup.mac)).json() == choice
+    assert (await http.get(url, headers=setup.movil)).json() == choice
+
+    await setup.announce(ana, _toolset("get_location", shared=False))
+    assert (await http.get(url, headers=setup.mac)).json() == {"device_ids": ["movil"]}
+
+    # Un invitado no puede elegirlo ni en un chat suyo.
+    await setup.announce(ana, body)
+    r = await http.post("/v1/sessions", json={"agent_id": "dev"}, headers=setup.env.headers_luis)
+    theirs = f"/v1/sessions/{r.json()['sesion']['session_id']}/devices"
+    r = await http.put(theirs, json={"device_ids": ["de-ana"]}, headers=setup.env.headers_luis)
+    assert (r.status_code, r.json()["error"]) == (404, "dispositivo_no_encontrado")
 
 
 # --- el turno ---------------------------------------------------------------------------

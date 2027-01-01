@@ -79,12 +79,14 @@ PAPA = _user("padre", "Papá")
 class _AllConnected:
     """Los dispositivos del turno: todos los conectados, con ``origin`` como el que escribió."""
 
-    def __init__(self, hub: EventHub, origin: str | None) -> None:
-        self.hub, self.origin = hub, origin
+    def __init__(self, hub: EventHub, origin: str | None, foreign: tuple[str, ...] = ()) -> None:
+        self.hub, self.origin, self.foreign = hub, origin, foreign
 
     async def in_use(self, _scope: TurnScope, user_id: str) -> DevicesInUse:
         ids = self.hub.connected_devices(user_id)
-        return DevicesInUse(tuple(sorted(ids, key=lambda d: d != self.origin)), self.origin)
+        return DevicesInUse(
+            tuple(sorted(ids, key=lambda d: d != self.origin)), self.origin, self.foreign
+        )
 
 
 @pytest.fixture
@@ -97,6 +99,7 @@ async def _tools(
     *,
     user: str | None = "marta",
     origin: str | None = None,
+    foreign: tuple[str, ...] = (),
     agent: AgentRef = DEV,
     directory: Directory | None = None,
     workspace: Path = Path("."),
@@ -106,7 +109,7 @@ async def _tools(
     hub = central.hub if isinstance(central, Central) else None
     source = DeviceToolSource(
         get_central=lambda: central,
-        get_turn_devices=lambda: _AllConnected(hub, origin) if hub else None,  # type: ignore[arg-type,return-value]
+        get_turn_devices=lambda: _AllConnected(hub, origin, foreign) if hub else None,  # type: ignore[arg-type,return-value]
         get_turn_scope=lambda: TurnScope("gateway", "s", identity),
         get_directory=lambda: directory,
         agent=agent,
@@ -127,7 +130,8 @@ async def test_the_agent_sees_the_same_tools_as_before_the_apps_declared_them(
     central: Central,
 ) -> None:
     """Las apps declaran lo que antes llevaba escrito el servidor. Cambian los textos
-    de ``owner``, que pone el servidor: hablan de un dispositivo y no de un teléfono. El de
+    de ``owner``, que pone el servidor: hablan de un dispositivo y no de un teléfono; y
+    ``run_on_user_computer`` lo acepta desde que se puede compartir un ordenador. El de
     ``take_screenshot`` es el de hoy, que sirve para el teléfono y el ordenador."""
     declared = app_tools()
     await announce(central, "a", *(parse_declaration(raw) for raw in declared))
@@ -359,7 +363,8 @@ async def _location(central: Central, who: str, *users: User) -> ITool:
 async def test_an_operator_reaches_another_user_by_name_or_id(central: Central, owner: str) -> None:
     tool = await _location(central, "marta", ALBERTO, MARTA, PAPA)
 
-    result = await tool.execute(owner=owner, device="da igual")
+    # ``device`` puede venir con el nombre de uno propio: no dice nada del de otro.
+    result = await tool.execute(owner=owner, device="Tel-mio")
 
     assert result.success
     assert central.calls == [("alberto", None, "get_location", {})]
@@ -460,3 +465,147 @@ async def test_what_is_not_shared_does_not_appear(central: Central) -> None:
     _a, _b = Phone(central.hub, "padre", "otro"), Phone(central.hub, "padre", "otro2")
 
     assert await _tools(central, directory=Directory(MARTA, PAPA)) == {}
+
+
+# --- el dispositivo de otro operador, elegido en el chat -------------------------------
+
+ANA = _user("ana", "Ana", UserRole.OPERATOR)
+
+
+async def _shared_phone(central: Central, **options: Any) -> Phone:
+    await announce(
+        central,
+        "de-ana",
+        "get_location",
+        **{"user": "ana", "name": "Pixel", "shared": True, **options},
+    )
+    return Phone(central.hub, "ana", "de-ana")
+
+
+async def test_a_chosen_device_of_another_operator_needs_no_declaration_of_ones_own(
+    central: Central,
+) -> None:
+    await announce(central, "linux", "run_on_user_computer", name="Linux")
+    _linux, _ana = Phone(central.hub, "marta", "linux"), await _shared_phone(central)
+
+    tools = await _tools(
+        central, origin="linux", foreign=("de-ana",), directory=Directory(MARTA, ANA)
+    )
+
+    assert set(tools) == {"run_on_user_computer", "get_location"}
+    tool = tools["get_location"]
+    assert _properties(tool)["device"]["enum"] == ["Pixel (Ana)"]
+    assert "device" in tool.parameters_schema["required"]
+    # Aunque sea el único: "¿dónde estoy?" no puede contestarse con la posición de Ana.
+    missing = await tool.execute()
+    assert (missing.error, missing.retryable) == ("invalid_args", False)
+    assert "Pixel (Ana)" in missing.output
+    assert central.calls == []
+
+    assert (await tool.execute(device="pixel (ana)")).success
+    assert central.calls == [("ana", "de-ana", "get_location", {})]
+    assert central.requesters == [Requester(id="marta", name="Marta")]
+
+
+async def test_the_default_is_always_a_device_of_ones_own(central: Central) -> None:
+    await announce(central, "mio", "get_location", name="Pixel")
+    _mine, _ana = Phone(central.hub, "marta", "mio"), await _shared_phone(central)
+
+    for origin in ("mio", None):
+        tools = await _tools(
+            central, origin=origin, foreign=("de-ana",), directory=Directory(MARTA, ANA)
+        )
+        tool = tools["get_location"]
+        assert _properties(tool)["device"]["enum"] == ["Pixel", "Pixel (Ana)"]
+        assert "device" not in tool.parameters_schema.get("required", [])
+        assert (await tool.execute()).success
+        assert (central.calls[-1][:2], central.requesters[-1]) == (("marta", "mio"), None)
+
+
+async def test_owner_goes_to_the_device_chosen_in_the_chat(central: Central) -> None:
+    _ana = await _shared_phone(central)
+    tools = await _tools(central, foreign=("de-ana",), directory=Directory(MARTA, ANA))
+
+    for args in ({"owner": "Ana"}, {"owner": "ana", "device": "Pixel (Ana)"}):
+        assert (await tools["get_location"].execute(**args)).success
+        assert central.calls[-1] == ("ana", "de-ana", "get_location", {})
+
+
+async def test_owner_never_lands_on_another_device_than_the_named_one(central: Central) -> None:
+    _ana = await _shared_phone(central)
+    await announce(central, "ipad", "get_location", user="ana", name="iPad", shared=True)
+    _ipad = Phone(central.hub, "ana", "ipad")
+    directory = Directory(MARTA, ANA)
+
+    one = (await _tools(central, foreign=("de-ana",), directory=directory))["get_location"]
+    for device in ("iPad (Ana)", "iPad", "Moto (Bob)"):
+        assert (await one.execute(owner="Ana", device=device)).error == "invalid_args"
+    both = (await _tools(central, foreign=("de-ana", "ipad"), directory=directory))["get_location"]
+    missing = await both.execute(owner="Ana")
+    assert missing.error == "invalid_args"
+    assert "Pixel (Ana)" in missing.output and "iPad (Ana)" in missing.output
+
+    # El elegido estaba apagado al empezar el turno: nombrarlo no manda la llamada a otro.
+    await announce(central, "mio", "get_location")
+    _mine = Phone(central.hub, "marta", "mio")
+    none = (await _tools(central, directory=directory))["get_location"]
+    assert (await none.execute(owner="Ana", device="Pixel (Ana)")).error == "invalid_args"
+    assert central.calls == []
+
+    assert (await both.execute(owner="Ana", device="iPad (Ana)")).success
+    assert central.calls == [("ana", "ipad", "get_location", {})]
+
+
+@pytest.mark.parametrize(
+    ("speaker", "owner", "options", "chosen"),
+    [
+        pytest.param(MARTA, ANA, {}, (), id="not chosen"),
+        pytest.param(_user("marta", "Marta"), ANA, {}, ("de-ana",), id="guest asks"),
+        pytest.param(
+            _user("marta", "Marta", UserRole.OPERATOR, revoked=True),
+            ANA,
+            {},
+            ("de-ana",),
+            id="revoked asks",
+        ),
+        pytest.param(MARTA, _user("ana", "Ana"), {}, ("de-ana",), id="guest owner"),
+        pytest.param(
+            MARTA,
+            _user("ana", "Ana", UserRole.OPERATOR, revoked=True),
+            {},
+            ("de-ana",),
+            id="revoked owner",
+        ),
+        pytest.param(MARTA, ANA, {"shared": False}, ("de-ana",), id="not shared"),
+        pytest.param(MARTA, ANA, {"agents": ("ops",)}, ("de-ana",), id="another agent"),
+    ],
+)
+async def test_when_the_device_of_another_stays_out(
+    central: Central, speaker: User, owner: User, options: dict[str, Any], chosen: tuple[str, ...]
+) -> None:
+    _ana = await _shared_phone(central, **options)
+
+    assert await _tools(central, foreign=chosen, directory=Directory(speaker, owner)) == {}
+
+
+async def test_a_tool_that_is_not_shareable_stays_out_of_a_shared_device(central: Central) -> None:
+    private = declare("listen_sms", shareable=False)
+    await announce(central, "de-ana", private, "notify", user="ana", shared=True)
+    _ana = Phone(central.hub, "ana", "de-ana")
+
+    tools = await _tools(central, foreign=("de-ana",), directory=Directory(MARTA, ANA))
+
+    assert set(tools) == {"notify"}
+
+
+async def test_different_definitions_say_whose_device_it_is(central: Central) -> None:
+    await announce(central, "mio", declare("get_location", description="Mine."), name="Moto")
+    _mine, _ana = Phone(central.hub, "marta", "mio"), await _shared_phone(central)
+
+    tools = await _tools(
+        central, origin="mio", foreign=("de-ana",), directory=Directory(MARTA, ANA)
+    )
+
+    assert set(tools) == {"get_location_moto", "get_location_pixel_ana"}
+    assert (await tools["get_location_moto"].execute()).success
+    assert (await tools["get_location_pixel_ana"].execute()).error == "invalid_args"

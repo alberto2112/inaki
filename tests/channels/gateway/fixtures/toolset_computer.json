@@ -33,7 +33,7 @@
     },
     "retryable_errors": [],
     "interruptible": true,
-    "shareable": false
+    "shareable": true
   },
   {
     "name": "take_screenshot",

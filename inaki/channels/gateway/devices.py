@@ -243,6 +243,17 @@ class DeviceHub:
             return None
         return declared if self._announced[device_id].toolset.grants[agent_id].shared else None
 
+    def shared_devices(self, user_id: str, agent_id: str) -> list[tuple[AnnouncedDevice, set[str]]]:
+        """Los de otros usuarios que comparten algo con ese agente, conectados o no, y qué."""
+        found = []
+        for device in self._announced.values():
+            if device.user_id == user_id:
+                continue
+            tools = {t for t in device.toolset.tools if self.shared(device.device_id, agent_id, t)}
+            if tools:
+                found.append((device, tools))
+        return found
+
     def shared_by_others(self, user_id: str, agent_id: str) -> set[str]:
         """Los nombres de las tools que los demás comparten ahora con los operadores."""
         return {
@@ -268,19 +279,21 @@ class DeviceHub:
         """Manda la llamada de ``agent`` al dispositivo y espera su respuesta o el plazo.
 
         ``device_id`` es el que eligió la tool entre los del turno. ``requester`` marca una
-        llamada pedida por otro usuario: va al dispositivo conectado más reciente que comparte
-        esa tool con ese agente, y el evento lleva ``requested_by``.
+        llamada pedida por otro usuario, y el evento lleva ``requested_by``: solo va a un
+        dispositivo que comparte esa tool con ese agente. Sin ``device_id`` es el conectado más
+        reciente de los que la comparten; con él es ese o ninguno.
         """
-        if requester is not None:
-            device_id = next(
-                (d for d in self.connected(user_id) if self.shared(d, agent.id, tool)), None
-            )
-            declared = self.shared(device_id, agent.id, tool) if device_id else None
-        else:
-            connected = device_id is not None and device_id in self.connected(user_id)
-            declared = self.granted(device_id, agent.id, tool) if device_id and connected else None
+        connected = self.connected(user_id)
+        if device_id is not None:
+            connected = [d for d in connected if d == device_id]
+        elif requester is None:
+            connected = []
+        allowed = self.granted if requester is None else self.shared
+        device_id, declared = next(
+            ((d, found) for d in connected if (found := allowed(d, agent.id, tool))), (None, None)
+        )
         if device_id is None or declared is None:
-            return self._no_target(user_id, device_id, agent, tool, requester)
+            return self._no_target(connected, agent, tool, requester)
         event: dict[str, Any] = {
             "tool": tool,
             "args": args,
@@ -339,16 +352,15 @@ class DeviceHub:
 
     def _no_target(
         self,
-        user_id: str,
-        device_id: str | None,
+        connected: list[str],
         agent: AgentRef,
         tool: str,
         requester: Requester | None,
     ) -> DeviceResponse:
-        """Por qué no sale: sin compartir, sin otorgar o sin conexión."""
-        connected = self.connected(user_id)
+        """Por qué no sale: sin compartir, sin otorgar o sin conexión. ``connected``: los
+        conectados entre los que podían atenderla."""
         if requester is None:
-            if device_id in connected:
+            if connected:
                 return DeviceResponse.failure(
                     ERROR_NOT_GRANTED,
                     f"The device is connected but does not let the agent '{agent.name}' use "

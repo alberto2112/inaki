@@ -10,6 +10,21 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+## [3.4.1] - 2027-01-01
+
+### Added
+
+- An operator can choose in a chat of the apps a device that another operator shares with that agent
+  (`shared_devices` in `GET /v1/devices?agent_id=`), without having one of their own with the same
+  tool. The agent sees it with the name of its owner, `Pixel (Ana)`, and never uses it by default.
+  Both have to be operators. It needs the updated apps.
+- A computer can be shared with operators: `run_on_user_computer` accepts `owner`. Where its owner
+  turned on "without asking", it does not ask for the other operators either.
+
+### Fixed
+
+- With `owner`, a `device` that is not one of that person's is now an error. It used to be ignored.
+
 ## [3.4.0] - 2027-01-01
 
 ### Added

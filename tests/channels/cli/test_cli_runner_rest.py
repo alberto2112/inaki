@@ -44,8 +44,8 @@ def mock_client() -> IDaemonClient:
     return client
 
 
-def _run_cli(mock_client, inputs: list[str], agent_id: str = "dev") -> tuple[str, str]:
-    """Helper: ejecuta run_cli con stdin simulado; retorna (stdout, stderr)."""
+def _run_cli(mock_client, inputs: list[str], agent_id: str = "dev") -> str:
+    """Helper: ejecuta run_cli con stdin simulado; retorna stdout."""
     from inaki.channels.cli.runner import run_cli
 
     with patch("builtins.input", side_effect=inputs + [EOFError()]):

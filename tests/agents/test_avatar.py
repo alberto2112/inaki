@@ -53,8 +53,8 @@ def test_png_becomes_square_webp_with_stable_version(avatars: AgentAvatars, fold
     raw = (folder / AVATAR_FILENAME).read_bytes()
     assert version == hashlib.sha256(raw).hexdigest()[:12]
     assert avatars.version("dev") == version == avatars.version("dev")
-    image = avatars.get("dev")
-    assert image is not None and image.data == raw and image.version == version
+    served = avatars.get("dev")
+    assert served is not None and served.data == raw and served.version == version
 
 
 def test_non_square_is_center_cropped(avatars: AgentAvatars, folder: Path) -> None:

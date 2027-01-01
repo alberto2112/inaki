@@ -364,7 +364,13 @@ class FakeCentral:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
     async def call_device(
-        self, user_id: str, agent: AgentRef, tool: str, args: dict[str, Any]
+        self,
+        user_id: str,
+        agent: AgentRef,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        wait: float | None = None,
     ) -> DeviceResponse:
         assert agent == DEV
         self.calls.append((user_id, tool, args))
@@ -392,6 +398,7 @@ def test_tools_device_with_its_schemas() -> None:
         "find_contact",
         "take_photo",
         "take_screenshot",
+        "run_on_user_computer",
     }
     assert tools["notify"].parameters_schema["required"] == ["title", "text"]
     assert set(tools["get_location"].parameters_schema["properties"]) == {"owner"}
@@ -768,11 +775,11 @@ async def test_not_shared_arrives_model_without_retry() -> None:
     assert (result.error, result.retryable) == (ERROR_NOT_SHARED, False)
 
 
-def test_all_tools_device_but_listen_sms_accept_owner_optional() -> None:
+def test_all_tools_device_but_the_ones_of_the_owner_accept_owner_optional() -> None:
     for tool in build_device_tools(
         get_central=lambda: None, get_turn_scope=_scope_of(None), agent=DEV, workspace="."
     ):
-        if tool.name == "listen_sms":
+        if tool.name in {"listen_sms", "run_on_user_computer"}:
             continue
         assert tool.parameters_schema["properties"]["owner"]["type"] == "string"
         assert "owner" not in tool.parameters_schema.get("required", [])

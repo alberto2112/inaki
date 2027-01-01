@@ -217,7 +217,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 |---|---|
 | `message.created`, `messages.taken`, `messages.truncated`, `messages.withdrawn`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `secret.notice`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
-| `device.tool_call` | No, y va SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
+| `device.tool_call`, `device.tool_cancel` | No, y van SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
 - **`data`**: los eventos de una sesión llevan `session_id`, y además `message.created`,
   `message`; `messages.taken` y `messages.withdrawn`, `ids` y `client_message_ids`;
@@ -225,7 +225,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
   `secret.notice`, `text`; `tool.started`, `name`; `tool.finished`, `name` y `ok`;
   `unread.changed`, `no_leidos`. `session.created` y `session.updated` llevan `{session}` (la
   sesión, en vez de `session_id`); `resync` y `server.restarting`, `{}`. La forma de
-  `device.tool_call` está en [Tools de dispositivo](#tools-de-dispositivo).
+  `device.tool_call` y `device.tool_cancel` está en [Tools de dispositivo](#tools-de-dispositivo).
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
   inválido, cayó fuera de lo retenido (`event_retention_hours`, default 72) o es mayor que el
   último asignado (el servidor se restauró de un backup), envía `resync`:
@@ -551,7 +551,8 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 
 El teléfono es un proveedor remoto de tools para el agente: `notify`, `get_location`,
 `send_sms`, `listen_sms` (escucha por un tiempo los SMS de un número), `find_contact` (busca contactos por nombre en la agenda, para sacar el número antes
-de `send_sms`), `take_photo` (cámara trasera por defecto) y `take_screenshot`. Todas se registran (`wiring.build_gateway_device_tools`) en cada agente con
+de `send_sms`), `take_photo` (cámara trasera por defecto) y `take_screenshot`. El ordenador con la
+app de escritorio es otro: `run_on_user_computer` (ver [abajo](#comandos-en-el-ordenador-del-usuario)). Todas se registran (`wiring.build_gateway_device_tools`) en cada agente con
 `channels.gateway` activo, cada instancia con el id y el nombre de SU agente, y resuelven la
 `DeviceHub` del canal por enlace tardío, como el outbound. El teléfono otorga cada tool a UN
 agente: un agente solo llega a las tools que el teléfono le otorgó a él. Y solo las VE: una tool
@@ -582,7 +583,7 @@ fija el documento de la app; acá, lo que hace el servidor:
    recibe un transitorio `device.tool_call` con
    `{call_id, tool, args, agent: {id, name}, expires_at}` (solo sus flujos, vía
    `EventHub.publish_to_device`).
-   **Otro dueño.** Todas menos `listen_sms` aceptan `owner` opcional: el nombre (sin mayúsculas ni
+   **Otro dueño.** Todas menos `listen_sms` y `run_on_user_computer` aceptan `owner` opcional: el nombre (sin mayúsculas ni
    tildes) o el id de OTRO usuario, buscado entre los activos de `identity`. Ninguno →
    `unknown_owner`; varios → `ambiguous_owner` con nombres e ids (se repite con el id); si es
    el propio usuario, la llamada de siempre. Si no, quien pide debe ser operador
@@ -608,6 +609,24 @@ instrucciones y manda cada SMS como un mensaje normal de esa sesión; el agente 
 `send_sms`. Es solo del dueño del teléfono: no acepta `owner`, y un agente que solo tiene
 teléfonos compartidos por otros no la ve. Errores propios: `already_listening`, `session_failed` y
 `not_in_contacts`. `send_sms` rechaza con `text_too_long` un texto de más de 3 SMS, sin enviar nada.
+
+### Comandos en el ordenador del usuario
+
+`run_on_user_computer` ejecuta un comando de shell en el ordenador donde el usuario tiene la app de
+escritorio. No es `shell_exec`, que corre en el servidor: por eso el nombre dice dónde.
+
+- **Args**: `command`, `timeout` (1 a 900 s; el servidor manda siempre uno, 120 por defecto) y
+  `working_dir` opcional. Un argumento desconocido es `invalid_args`: ignorar un `cwd` ejecutaría
+  otra cosa.
+- **Resultado**: `{exit_code, output, timed_out, truncated, computer, os}`. Un comando que falla es
+  un resultado, no un error. Errores propios: `invalid_working_dir` y `start_failed`.
+- **Espera**: 120 s para que la persona confirme, más el `timeout` del comando, más 10 s de margen.
+  La app descuenta de `expires_at` lo que dura el comando para saber hasta cuándo puede preguntar.
+- **Corte**: un `/stop` o el vencimiento mandan `device.tool_cancel` `{call_id}` al dispositivo de la
+  llamada, que mata el comando. Si no tiene flujo abierto en ese momento, el aviso se pierde y el
+  comando sigue hasta su `timeout`. Solo esta tool lo usa (`CANCELLABLE_TOOLS`).
+- **Solo del dueño**: no acepta `owner`. Nunca es reintentable: el comando pudo ejecutarse.
+- Con varios ordenadores del usuario que la otorgaron al mismo agente, va al último que se conectó.
 
 Las políticas (solo contactos, confirmación, interruptores) las aplica el teléfono al ejecutar;
 el servidor no las replica. El log lleva tool, dispositivo, resultado y duración, nunca los

@@ -87,6 +87,20 @@ Administración (sin daemon, no hay UI de admin en la app): `inaki users add|tok
 `inaki users links <id>` lista las puertas; `inaki users unlink gateway <device_id>`
 corta un dispositivo.
 
+### Quitar un dispositivo
+
+`DELETE /v1/devices/{device_id}` lo usa la app: la persona quita uno suyo de la lista, o quita el
+servidor y la app se desvincula a sí misma. Solo sirve con los propios; con el de otro usuario
+contesta el mismo 404 que con uno que no existe, también a un operador (para eso está
+`inaki users unlink`).
+
+Hace, en este orden: borra el vínculo, contesta `device_unavailable` a las llamadas que esperaban
+a ese dispositivo (con `device.tool_cancel` si se pueden cortar), cierra su flujo SSE sin esperar
+al latido, y borra lo declarado y la fila. Una petición suya que ya estaba en marcha no lo trae de
+vuelta: ni abre otro flujo ni declara herramientas (401). Deja de contar en los chats donde estaba
+elegido. Las conversaciones son del usuario y no se tocan. Para volver necesita un token
+de registro nuevo.
+
 ### Sesiones desde la terminal: `inaki sessions`
 
 Para el operador de la máquina, sobre las sesiones de todos los usuarios y sin daemon:
@@ -159,7 +173,8 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
 | `PUT /v1/device/toolset` | `{platform, name?, tools: [<declaración>...], agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (ver [Declaración](#declaración); tope 50 tools) | 200 `{tools, agents, ignored: {tools: [{name, reason}], agents: [...], grants: {<agent_id>: [{name, reason}]}}}` (lo aceptado y lo ignorado) | 422 |
-| `GET /v1/devices` | `?agent_id=` | 200 `{devices: [{id, name, platform, connected, current, tools}]}`: los del usuario, el que pregunta primero; `tools` son las que otorgó a ese agente; `platform` es `null` si no anunció nada | 404 `agente_no_disponible` |
+| `GET /v1/devices` | `?agent_id=` (opcional) | 200 `{devices: [{id, name, platform, connected, last_used, current, tools}]}`: los del usuario, el que pregunta primero; `tools` son las que otorgó a ese agente (`[]` sin `agent_id`); `platform` es `null` si no anunció nada; `last_used` es su última petición (ISO 8601 UTC) o `null` | 404 `agente_no_disponible` |
+| `DELETE /v1/devices/{device_id}` | | 204: lo desvincula (ver [Quitar un dispositivo](#quitar-un-dispositivo)) | 404 `dispositivo_no_encontrado` (no existe o no es del usuario) |
 | `GET /v1/sessions/{id}/devices` | | 200 `{device_ids}`: los elegidos en ese chat | 404 `sesion_no_encontrada` |
 | `PUT /v1/sessions/{id}/devices` | `{device_ids: [...]}` (tope 20; reemplaza la elección) | 200 `{device_ids}` | 404 `sesion_no_encontrada` / `dispositivo_no_encontrado` (no es del usuario; no cambia nada), 422 |
 | `PUT /v1/device/agent-tools`, `PUT /v1/device/tools` | (cualquiera; retiradas) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
@@ -215,9 +230,10 @@ Notas de forma:
   la respuesta y los mensajes son los de siempre. Lógica en `channels/gateway/resends.py`.
 - **`capacidades`** (en `GET /v1/me`): lo que este servidor acepta y uno anterior rechazaría
   (un campo JSON desconocido es 422). Hoy, `client_message_id`, `message_queue` (ver
-  [Mensajes en cola](#mensajes-en-cola)), `folders` (las rutas de carpetas) y
-  `device_toolsets` (`/v1/device/toolset` y la elección de dispositivos). Un servidor
-  sin la clave no tiene ninguna.
+  [Mensajes en cola](#mensajes-en-cola)), `folders` (las rutas de carpetas),
+  `device_toolsets` (`/v1/device/toolset` y la elección de dispositivos) y `device_removal`
+  (`DELETE /v1/devices/{id}`, y `last_used` y `agent_id` opcional en `GET /v1/devices`). Un
+  servidor sin la clave no tiene ninguna.
 - **Carpetas**: agrupan la lista de sesiones y son las mismas en todos los dispositivos del
   usuario. El nombre es único por usuario, porque la app une por nombre las carpetas de varios
   servidores: cada servidor guarda solo sus sesiones. Una sesión está en una carpeta como

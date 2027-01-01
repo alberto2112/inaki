@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from inaki.channels.gateway.auth import CHANNEL, Authenticated
+from inaki.channels.gateway.auth import CHANNEL, Authenticated, UnauthenticatedError
 from inaki.channels.gateway.device_tools import seen_description
 from inaki.channels.gateway.devices import (
     AnnouncedDevice,
@@ -29,11 +29,12 @@ from inaki.channels.gateway.devices import (
     DeviceResponse,
     NotACaptureError,
     UnknownCallError,
+    iso,
 )
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.service import SessionNotFoundError, SessionService
-from inaki.channels.gateway.store import SqliteDevices
+from inaki.channels.gateway.store import Device, SqliteDevices
 from inaki.channels.gateway.toolsets import (
     MAX_TOOLS,
     AgentGrant,
@@ -146,14 +147,13 @@ def register_device_routes(
 ) -> None:
     warming: set[asyncio.Task[None]] = set()
 
-    async def _own(user_id: str) -> dict[str, str]:
-        """``device_id`` → nombre de los que siguen vinculados a este usuario."""
-        own: dict[str, str] = {}
-        for device_id, name in (await store.list_names()).items():
-            owner = await identity_gate.resolver(CHANNEL, device_id)
-            if owner is not None and owner.user_id == user_id:
-                own[device_id] = name
-        return own
+    async def _owns(user_id: str, device_id: str) -> bool:
+        owner = await identity_gate.resolver(CHANNEL, device_id)
+        return owner is not None and owner.user_id == user_id
+
+    async def _own(user_id: str) -> dict[str, Device]:
+        """Los que siguen vinculados a este usuario, por ``device_id``."""
+        return {d.device_id: d for d in await store.list_all() if await _owns(user_id, d.device_id)}
 
     def _reserved(agent_id: str, tool: str) -> bool:
         tools = agents[agent_id].tools
@@ -200,11 +200,13 @@ def register_device_routes(
             if accepted:
                 grants[agent_id] = AgentGrant(frozenset(accepted), asked.shared_with_operators)
         toolset = Toolset(body.platform, declared, grants)
-        await central.announce(
+        kept = await central.announce(
             AnnouncedDevice(
                 auth.device.device_id, auth.user.user_id, body.name or auth.device.name, toolset
             )
         )
+        if not kept:
+            raise UnauthenticatedError("El dispositivo ya no está vinculado a un usuario.")
         task = asyncio.create_task(_warm(toolset), name="gateway-tools-embeddings")
         warming.add(task)
         task.add_done_callback(warming.discard)
@@ -233,30 +235,46 @@ def register_device_routes(
 
     @app.get("/v1/devices")
     async def devices(
-        agent_id: str = Query(min_length=1, max_length=100),
+        agent_id: str | None = Query(default=None, min_length=1, max_length=100),
         auth: Authenticated = Depends(authenticated),
     ) -> dict[str, Any]:
-        """Los dispositivos del usuario y qué le otorga cada uno a ese agente."""
-        if agent_id not in agents or not auth.user.allows(agent_id):
+        """Los dispositivos del usuario y, si se pregunta por un agente, qué le otorga cada uno."""
+        if agent_id is not None and (agent_id not in agents or not auth.user.allows(agent_id)):
             raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
         own = await _own(auth.user.user_id)
         connected = set(central.connected(auth.user.user_id))
         output = []
-        for device_id, name in own.items():
+        for device_id, device in own.items():
             announced = central.announced(device_id)
-            grant = announced.toolset.grants.get(agent_id) if announced else None
+            grant = announced.toolset.grants.get(agent_id) if announced and agent_id else None
             output.append(
                 {
                     "id": device_id,
-                    "name": name,
+                    "name": device.name,
                     "platform": announced.toolset.platform if announced else None,
                     "connected": device_id in connected,
+                    "last_used": iso(device.last_used) if device.last_used else None,
                     "current": device_id == auth.device.device_id,
                     "tools": sorted(grant.tools) if grant else [],
                 }
             )
-        output.sort(key=lambda device: not device["current"])
+        output.sort(key=lambda listed: not listed["current"])
         return {"devices": output}
+
+    @app.delete("/v1/devices/{device_id}", status_code=204)
+    async def remove_device(
+        device_id: str, auth: Authenticated = Depends(authenticated)
+    ) -> Response:
+        """Desvincula un dispositivo del usuario (también el que lo pide): su token muere ya."""
+        if not await _owns(auth.user.user_id, device_id):
+            raise ErrorApi(404, "dispositivo_no_encontrado", "El dispositivo no existe.")
+        # Primero el vínculo: si algo falla después, el token ya no autentica. La fila va
+        # última: si queda, se purga en cuanto alguien use ese token.
+        await identity_gate.unlink(CHANNEL, device_id)
+        await central.remove(auth.user.user_id, device_id)
+        await store.delete(device_id)
+        logger.info("Gateway: se quitó el dispositivo %s.", device_id)
+        return Response(status_code=204)
 
     async def _require_session(auth: Authenticated, session_id: str) -> None:
         try:

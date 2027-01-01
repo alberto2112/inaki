@@ -25,6 +25,9 @@ Breaking changes and the steps they need are explained in
   `device_toolsets`). Other channels, such as Telegram, still use every connected device. When several
   devices offer the same tool, the agent picks one with `device`.
 - A device can change its name after pairing: it sends `name` with the tools it declares.
+- A user can remove their own devices (`DELETE /v1/devices/{id}`, capability `device_removal`). The
+  device loses its access at once; the conversations stay. `GET /v1/devices` says when each one was
+  last used (`last_used`).
 
 ### Changed
 

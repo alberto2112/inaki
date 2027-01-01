@@ -10,10 +10,11 @@ from inaki.shared.identity import IdentityScope
 
 @runtime_checkable
 class IIdentityGate(Protocol):
-    """Resuelve quién es el remitente de un canal y canjea sus tokens de registro.
+    """Resuelve quién es el remitente de un canal, canjea sus tokens de registro y lo desvincula.
 
-    Lo consume la compuerta de un canal. ``redeem`` lanza ``InvalidTokenError`` si el
-    token no sirve y ``RedemptionsExhaustedError`` si la puerta agotó sus intentos.
+    Lo consume la compuerta de un canal, que decide quién puede pedir ``unlink``. ``redeem``
+    lanza ``InvalidTokenError`` si el token no sirve y ``RedemptionsExhaustedError`` si la
+    puerta agotó sus intentos.
     """
 
     async def resolver(self, channel: str, external_id: str) -> ResolvedUser | None:
@@ -28,6 +29,10 @@ class IIdentityGate(Protocol):
         self, token: str, channel: str, external_id: str, label: str, *, agent_id: str
     ) -> ResolvedUser:
         """Vincula la puerta al dueño del token."""
+        ...
+
+    async def unlink(self, channel: str, external_id: str) -> bool:
+        """Borra el vínculo de la puerta. ``False`` si no existía."""
         ...
 
 

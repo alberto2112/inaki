@@ -124,7 +124,7 @@ class _Call:
     expires: datetime
 
 
-def _iso(moment: datetime) -> str:
+def iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
@@ -163,13 +163,17 @@ class DeviceHub:
                 continue
             self._announced[device_id] = AnnouncedDevice(device_id, user_id, name, toolset)
 
-    async def announce(self, device: AnnouncedDevice) -> None:
+    async def announce(self, device: AnnouncedDevice) -> bool:
         """Guarda lo que declara y otorga el dispositivo, pisando TODO lo anterior.
+
+        ``False`` = se lo quitó mientras lo pedía, y no se guarda nada.
 
         Qué agentes puede otorgar el usuario y qué nombres no puede usar lo filtra la ruta,
         antes de llegar acá.
         """
         async with self._writing:
+            if self._hub.is_removed(device.device_id):
+                return False
             if self._store is not None:
                 await self._store.save_toolset(
                     device.device_id,
@@ -189,6 +193,7 @@ class DeviceHub:
             )
             or "ninguno",
         )
+        return True
 
     async def clear(self, device_id: str) -> None:
         """Olvida todo lo que el dispositivo anunció (un anuncio retirado, un vínculo roto)."""
@@ -196,6 +201,19 @@ class DeviceHub:
             if self._store is not None:
                 await self._store.delete_toolset(device_id)
             self._announced.pop(device_id, None)
+
+    async def remove(self, user_id: str, device_id: str) -> None:
+        """Corta todo lo del dispositivo que su usuario quitó: llamadas en curso, flujo y anuncio."""
+        for call_id, call in self._calls.items():
+            if call.device_id != device_id or call.future.done():
+                continue
+            if call.tool.interruptible:
+                self._hub.publish_to_device(user_id, device_id, CANCEL_EVENT, {"call_id": call_id})
+            call.future.set_result(
+                DeviceResponse.failure(ERROR_UNAVAILABLE, "The user removed this device.")
+            )
+        self._hub.close_device(user_id, device_id)
+        await self.clear(device_id)
 
     # --- consulta -----------------------------------------------------------------
 
@@ -281,7 +299,7 @@ class DeviceHub:
                 user_id,
                 device_id,
                 CALL_EVENT,
-                {"call_id": call_id, **event, "expires_at": _iso(expires)},
+                {"call_id": call_id, **event, "expires_at": iso(expires)},
             )
             if not delivered:
                 # El flujo se cerró entre elegir el destino y publicar.

@@ -170,10 +170,26 @@ from the turn's schemas after routing, sticky, pinning and even `tools_override`
 re-routing, and the one-shot child drops them too. The outcome carries the set as
 `RoutingOutcome.unavailable_tools`.
 
-The case that drove it: a device tool (`notify`, `send_sms`…) that no connected
-phone of the turn's user granted to this agent. Hiding is not access control. The
-model can still call a hidden tool by name, and the call executes, so the tool
-must refuse it itself (`not_granted`).
+Hiding is not access control. The model can still call a hidden tool by name, and
+the call executes, so the tool must refuse it itself.
+
+### Tools of a single turn
+
+Some tools exist only for one turn: the ones a user's devices declare (see
+[`canal-gateway.md`](canal-gateway.md#tools-de-dispositivo)). An `ITurnToolSource`
+builds them, and `ToolRegistry.add_turn_source(...)` registers the source instead of
+a fixed list.
+
+- `RunAgentUseCase` (and the one-shot child, on its own registry) opens the turn with
+  `IToolExecutor.open_turn()`. The source is asked once and its tools stay fixed until
+  the turn ends. They live in a `ContextVar`: two turns of the same agent never see
+  each other's tools.
+- Schemas, routing, page-in and execution all read fixed tools plus turn tools. A turn
+  tool whose name or alias is already taken by a fixed one is dropped.
+- A source that fails is logged and adds nothing: the turn goes on without its tools.
+- Their embeddings are kept by content, not by name, because two users can declare the
+  same tool differently. The gateway computes them when a device announces its tools,
+  so the first turn does not wait for the embedder.
 
 ---
 

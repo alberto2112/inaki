@@ -139,6 +139,30 @@ class RunAgentOneShotUseCase:
                 "recorder debe ser el reabierto de esta misma delegación"
             )
 
+        # El registro del hijo puede ser otro que el del padre: abre el suyo, con el scope del
+        # turno que delega (en background no hay turno, y no suma ninguna tool).
+        async with self._tools.open_turn():
+            return await self._run(
+                task,
+                system_prompt,
+                max_iterations,
+                timeout_seconds,
+                recorder=recorder,
+                previous_history=previous_history,
+                close_at_limit=close_at_limit,
+            )
+
+    async def _run(
+        self,
+        task: str,
+        system_prompt: str | None,
+        max_iterations: int,
+        timeout_seconds: int,
+        *,
+        recorder: IDelegationTranscript | None,
+        previous_history: Sequence[Message],
+        close_at_limit: bool,
+    ) -> str:
         # REQ-OS-2: usa el system_prompt del caller, o el default del agente.
         effective_prompt = system_prompt if system_prompt is not None else self._cfg.system_prompt
 

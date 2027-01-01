@@ -8,8 +8,8 @@
 - Otro canal (Telegram, el scheduler): todos los conectados del usuario.
 
 Elegir un dispositivo no otorga nada: qué puede usar cada agente lo sigue diciendo el anuncio
-de ese dispositivo. Solo cuentan los conectados del usuario del turno, así que un id ajeno o
-viejo en lo guardado no llega a ningún lado.
+de ese dispositivo. Los elegidos que son de OTRO usuario van aparte (``foreign``): acá solo se
+sabe que están conectados, y ``device_tools`` decide si este usuario puede usarlos.
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ class DevicesInUse:
     device_ids: tuple[str, ...] = ()
     origin: str | None = None
     """El que escribió, si está conectado: adonde va una llamada que no dice cuál."""
+    foreign: tuple[str, ...] = ()
+    """Los elegidos que son de otro usuario. SIN comprobar: que estén acá no da permiso."""
 
 
 _ephemeral: ContextVar[tuple[str, ChatDevices] | None] = ContextVar(
@@ -102,7 +104,7 @@ class TurnDevices:
 
     async def in_use(self, scope: TurnScope, user_id: str) -> DevicesInUse:
         connected = self._hub.connected_devices(user_id)
-        if scope.channel != CHANNEL or not connected:
+        if scope.channel != CHANNEL:
             return DevicesInUse(tuple(connected))
         ephemeral = _ephemeral.get()
         if ephemeral is not None and ephemeral[0] == scope.chat_id:
@@ -113,4 +115,6 @@ class TurnDevices:
             return DevicesInUse(tuple(connected))
         origin = chat.last if chat.last in connected else None
         others = (d for d in connected if d != origin and d in chat.chosen)
-        return DevicesInUse((*((origin,) if origin else ()), *others), origin)
+        owners = self._hub.connected_device_owners()
+        foreign = tuple(d for d in chat.chosen if owners.get(d, user_id) != user_id)
+        return DevicesInUse((*((origin,) if origin else ()), *others), origin, foreign)

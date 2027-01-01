@@ -46,11 +46,30 @@ async def test_the_one_that_wrote_plus_the_chosen_ones(chat: Chat) -> None:
     assert await devices.in_use(scope, "marta") == DevicesInUse(("mac",), "mac")
 
     await chats.choose(session_id, ["movil", "movil", "de-luis", "apagado"])
-    assert await devices.in_use(scope, "marta") == DevicesInUse(("mac", "movil"), "mac")
+    # El de otro va aparte: quién puede usarlo lo decide la fuente de tools.
+    assert await devices.in_use(scope, "marta") == DevicesInUse(
+        ("mac", "movil"), "mac", ("de-luis",)
+    )
     assert (await chats.get(session_id)).chosen == ("movil", "de-luis", "apagado")
 
     await chats.wrote(session_id, "movil")
-    assert await devices.in_use(scope, "marta") == DevicesInUse(("movil",), "movil")
+    assert await devices.in_use(scope, "marta") == DevicesInUse(("movil",), "movil", ("de-luis",))
+
+
+async def test_the_device_of_another_user_needs_none_of_ones_own(chat: Chat) -> None:
+    """Un recordatorio que vuelve al chat con las apps del usuario cerradas."""
+    chats, devices, hub, session_id = chat
+    _other = Phone(hub, "luis", "de-luis")
+    await chats.wrote(session_id, "apagado")
+    await chats.choose(session_id, ["de-luis"])
+
+    assert await devices.in_use(TurnScope("gateway", session_id), "marta") == DevicesInUse(
+        foreign=("de-luis",)
+    )
+    # En otro canal no hay elección, y sin elegirlo no cuenta.
+    assert await devices.in_use(TurnScope("telegram", session_id), "marta") == DevicesInUse()
+    await chats.choose(session_id, [])
+    assert await devices.in_use(TurnScope("gateway", session_id), "marta") == DevicesInUse()
 
 
 async def test_if_the_one_that_wrote_is_gone_only_the_chosen_ones_are_left(chat: Chat) -> None:

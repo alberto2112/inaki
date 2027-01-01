@@ -173,10 +173,10 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `POST /v1/ephemeral/turn` | multipart (`datos` + `files[]`/`voz`) o JSON puro | stream SSE | 404 `agente_no_disponible`, 409 `eph_id_en_uso`, 413, 422, 503 |
 | `DELETE /v1/ephemeral/{eph_id}` | | 204 | 404 `efimera_no_encontrada`, 500 `borrado_fallido` |
 | `PUT /v1/device/toolset` | `{platform, name?, tools: [<declaración>...], agents: {<agent_id>: {tools: [...], shared_with_operators?: bool}}}` (ver [Declaración](#declaración); tope 50 tools) | 200 `{tools, agents, ignored: {tools: [{name, reason}], agents: [...], grants: {<agent_id>: [{name, reason}]}}}` (lo aceptado y lo ignorado) | 422 |
-| `GET /v1/devices` | `?agent_id=` (opcional) | 200 `{devices: [{id, name, platform, connected, last_used, current, tools}]}`: los del usuario, el que pregunta primero; `tools` son las que otorgó a ese agente (`[]` sin `agent_id`); `platform` es `null` si no anunció nada; `last_used` es su última petición (ISO 8601 UTC) o `null` | 404 `agente_no_disponible` |
+| `GET /v1/devices` | `?agent_id=` (opcional) | 200 `{devices: [{id, name, platform, connected, last_used, current, tools}]}`: los del usuario, el que pregunta primero; `tools` son las que otorgó a ese agente (`[]` sin `agent_id`); `platform` es `null` si no anunció nada; `last_used` es su última petición (ISO 8601 UTC) o `null`. Además, `shared_devices: [{id, name, platform, connected, tools, owner: {id, name}}]`: los que otros operadores comparten con ese agente (`[]` si quien pregunta no es operador o no dice el agente) | 404 `agente_no_disponible` |
 | `DELETE /v1/devices/{device_id}` | | 204: lo desvincula (ver [Quitar un dispositivo](#quitar-un-dispositivo)) | 404 `dispositivo_no_encontrado` (no existe o no es del usuario) |
-| `GET /v1/sessions/{id}/devices` | | 200 `{device_ids}`: los elegidos en ese chat | 404 `sesion_no_encontrada` |
-| `PUT /v1/sessions/{id}/devices` | `{device_ids: [...]}` (tope 20; reemplaza la elección) | 200 `{device_ids}` | 404 `sesion_no_encontrada` / `dispositivo_no_encontrado` (no es del usuario; no cambia nada), 422 |
+| `GET /v1/sessions/{id}/devices` | | 200 `{device_ids}`: los elegidos en ese chat que se pueden seguir eligiendo | 404 `sesion_no_encontrada` |
+| `PUT /v1/sessions/{id}/devices` | `{device_ids: [...]}` (tope 20; reemplaza la elección) | 200 `{device_ids}` | 404 `sesion_no_encontrada` / `dispositivo_no_encontrado` (no es del usuario ni de los `shared_devices` de ese agente; no cambia nada), 422 |
 | `PUT /v1/device/agent-tools`, `PUT /v1/device/tools` | (cualquiera; retiradas) | | 410 `anuncio_retirado` (y borra lo otorgado por ese dispositivo) |
 | `POST /v1/device/tool-calls/{call_id}` | `{status: "ok", result}` o `{status: "error", error, detail?}` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta` |
 | `POST /v1/device/tool-calls/{call_id}/image` | el JPEG crudo (tope 10 MB); solo una tool con `result: "image"` | 204 | 404 `llamada_desconocida`, 409 `llamada_resuelta`, 413 `imagen_demasiado_grande`, 422 `imagen_invalida` / `llamada_sin_imagen` |
@@ -660,10 +660,17 @@ dispositivo que escribió; si ese no la ofrece, `device` es obligatorio. Un nomb
 lista es `invalid_args` y no ejecuta nada. Si las definiciones difieren, ve una por dispositivo, con
 el nombre de este en el de la tool (`temp_kitchen`) y al principio de la descripción.
 
-**Solo el texto propio.** La definición entra en las instrucciones del modelo, así que la que ve el
-agente la escribió siempre un dispositivo del usuario del turno, nunca el de otro. Por eso un operador
-usa `owner` en una tool que solo otros comparten si alguno de sus dispositivos, aunque esté apagado,
-declaró una con ese nombre.
+**El dispositivo de otro operador.** En un chat de la app, un operador puede elegir también un
+dispositivo que OTRO operador comparte con ese agente (`shared_devices`). En cada turno se comprueba que
+los dos sigan siendo operadores activos y que el dispositivo siga compartiendo; cada llamada vuelve a
+mirar lo compartido y lleva `requested_by`. El agente lo ve con el nombre de su dueño (`Pixel (Ana)`) y
+nunca es el destino por defecto: aunque sea el único, `device` es obligatorio. Vale también en un
+recordatorio que vuelve a ese chat: quien comparte acepta que se use sin nadie delante.
+
+**El texto de otro, solo si se eligió.** La definición entra en las instrucciones del modelo, así que la
+que ve el agente la escribió un dispositivo del usuario del turno o uno que él eligió así en ese chat. Por
+eso, sin elegirlo, un operador usa `owner` en una tool que solo otros comparten si alguno de sus
+dispositivos, aunque esté apagado, declaró una con ese nombre.
 
 ### Llamada y respuesta
 
@@ -679,7 +686,7 @@ declaró una con ese nombre.
    dispositivo de otro) y el destino es el dispositivo de ese usuario que otorgó la tool a ese agente
    Y la comparte (`shared_with_operators`), conectado más recientemente: otorgada pero sin compartir →
    `not_shared`; sin otorgar → `not_granted`. La espera y el tipo de resultado son los que declaró el
-   destino. El evento lleva además `requested_by: {id, name}` para que la app muestre quién pidió la
+   destino. Si en el chat hay elegido un dispositivo de ese usuario, va a ese; con varios, `device` dice cuál, y un nombre que no es de los suyos es `invalid_args`. El evento lleva además `requested_by: {id, name}` para que la app muestre quién pidió la
    llamada.
 2. **Respuesta.** `POST /v1/device/tool-calls/{call_id}`: solo el dispositivo al que fue la
    llamada; id desconocido, vencido o de otro dispositivo → 404; una segunda respuesta → 409
@@ -709,8 +716,9 @@ Las reglas de cada tool son de la app. Las que importan al leer el servidor:
 - **`run_on_user_computer`** ejecuta un comando de shell en el ordenador donde el usuario tiene la app
   de escritorio. No es `shell_exec`, que corre en el servidor: por eso el nombre dice dónde. Su espera
   son 120 s para que la persona confirme, más el `timeout` del comando, más 10 s de margen
-  (`timeout_seconds` 130 y `timeout_arg`). Es la única `interruptible`: un corte mata el comando. No es
-  `shareable` ni declara errores reintentables: el comando pudo ejecutarse.
+  (`timeout_seconds` 130 y `timeout_arg`). Es la única `interruptible`: un corte mata el comando. No
+  declara errores reintentables: el comando pudo ejecutarse. Es `shareable`: si el dueño la dejó «sin
+  preguntar», tampoco pregunta cuando la pide otro operador.
 
 ## Títulos
 

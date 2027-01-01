@@ -34,6 +34,7 @@ from inaki.channels.gateway.devices import (
 from inaki.channels.gateway.errors import ErrorApi
 from inaki.channels.gateway.ports import ReachableAgent
 from inaki.channels.gateway.service import SessionNotFoundError, SessionService
+from inaki.channels.gateway.sessions import Session
 from inaki.channels.gateway.store import Device, SqliteDevices
 from inaki.channels.gateway.toolsets import (
     MAX_TOOLS,
@@ -44,6 +45,7 @@ from inaki.channels.gateway.toolsets import (
     parse_tools,
 )
 from inaki.channels.gateway.turn_devices import MAX_CHOSEN_DEVICES, SqliteChatDevices
+from inaki.kernel.domain.identity import ResolvedUser, UserRole
 from inaki.kernel.ports.identity_port import IIdentityGate
 from inaki.kernel.ports.tool_port import compose_routing_text
 
@@ -155,6 +157,23 @@ def register_device_routes(
         """Los que siguen vinculados a este usuario, por ``device_id``."""
         return {d.device_id: d for d in await store.list_all() if await _owns(user_id, d.device_id)}
 
+    async def _shared_with(
+        user: ResolvedUser, agent_id: str
+    ) -> dict[str, tuple[AnnouncedDevice, set[str], ResolvedUser]]:
+        """Los que otros operadores comparten con ese agente, si ``user`` también lo es."""
+        found: dict[str, tuple[AnnouncedDevice, set[str], ResolvedUser]] = {}
+        if user.role is not UserRole.OPERATOR:
+            return found
+        for device, tools in central.shared_devices(user.user_id, agent_id):
+            owner = await identity_gate.resolver(CHANNEL, device.device_id)
+            if (
+                owner is not None
+                and owner.user_id == device.user_id
+                and owner.role is UserRole.OPERATOR
+            ):
+                found[device.device_id] = (device, tools, owner)
+        return found
+
     def _reserved(agent_id: str, tool: str) -> bool:
         tools = agents[agent_id].tools
         return tools is not None and tools.reserves(tool)
@@ -238,7 +257,11 @@ def register_device_routes(
         agent_id: str | None = Query(default=None, min_length=1, max_length=100),
         auth: Authenticated = Depends(authenticated),
     ) -> dict[str, Any]:
-        """Los dispositivos del usuario y, si se pregunta por un agente, qué le otorga cada uno."""
+        """Los dispositivos del usuario y, si se pregunta por un agente, qué le otorga cada uno.
+
+        Lo que comparten otros operadores va aparte (``shared_devices``): una app que no conoce
+        esa clave no los confunde con los propios.
+        """
         if agent_id is not None and (agent_id not in agents or not auth.user.allows(agent_id)):
             raise ErrorApi(404, "agente_no_disponible", "El agente no está disponible.")
         own = await _own(auth.user.user_id)
@@ -259,7 +282,21 @@ def register_device_routes(
                 }
             )
         output.sort(key=lambda listed: not listed["current"])
-        return {"devices": output}
+        shared = await _shared_with(auth.user, agent_id) if agent_id else {}
+        return {
+            "devices": output,
+            "shared_devices": [
+                {
+                    "id": device.device_id,
+                    "name": device.name,
+                    "platform": device.toolset.platform,
+                    "connected": device.device_id in central.connected(device.user_id),
+                    "tools": sorted(tools),
+                    "owner": {"id": owner.user_id, "name": owner.name},
+                }
+                for device, tools, owner in shared.values()
+            ],
+        }
 
     @app.delete("/v1/devices/{device_id}", status_code=204)
     async def remove_device(
@@ -276,30 +313,35 @@ def register_device_routes(
         logger.info("Gateway: se quitó el dispositivo %s.", device_id)
         return Response(status_code=204)
 
-    async def _require_session(auth: Authenticated, session_id: str) -> None:
+    async def _require_session(auth: Authenticated, session_id: str) -> Session:
         try:
-            await service.get(auth.user.user_id, session_id)
+            return await service.get(auth.user.user_id, session_id)
         except SessionNotFoundError:
             raise ErrorApi(404, "sesion_no_encontrada", "La sesión no existe.") from None
+
+    async def _usable(auth: Authenticated, session: Session) -> set[str]:
+        """Los que se pueden elegir en ese chat."""
+        own = await _own(auth.user.user_id)
+        return own.keys() | (await _shared_with(auth.user, session.agent_id)).keys()
 
     @app.get("/v1/sessions/{session_id}/devices")
     async def session_devices(
         session_id: str, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
-        """Los elegidos en este chat que siguen siendo del usuario."""
-        await _require_session(auth, session_id)
+        """Los elegidos en este chat que siguen siendo del usuario o compartidos con él."""
+        session = await _require_session(auth, session_id)
         chosen = (await chat_devices.get(session_id)).chosen
-        own = await _own(auth.user.user_id) if chosen else {}
-        return {"device_ids": [d for d in chosen if d in own]}
+        usable = await _usable(auth, session) if chosen else set()
+        return {"device_ids": [d for d in chosen if d in usable]}
 
     @app.put("/v1/sessions/{session_id}/devices")
     async def choose_devices(
         session_id: str, body: ChatDevicesRequest, auth: Authenticated = Depends(authenticated)
     ) -> dict[str, Any]:
         """Los dispositivos que este chat usa además del que escribe (``[]`` = ninguno)."""
-        await _require_session(auth, session_id)
+        session = await _require_session(auth, session_id)
         chosen = list(dict.fromkeys(body.device_ids))
-        if set(chosen) - (await _own(auth.user.user_id)).keys():
+        if set(chosen) - await _usable(auth, session):
             raise ErrorApi(
                 404, "dispositivo_no_encontrado", "Alguno de los dispositivos no existe."
             )

@@ -94,6 +94,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`dispositivos-de-otros-operadores`](#dispositivos-de-otros-operadores) | En un chat de la app, un operador puede elegir un dispositivo que otro operador comparte con ese agente, también un ordenador. Requiere las apps actualizadas |
 | [`alias-de-tools`](#alias-de-tools) | Una llamada a `bash`, `run_command` u otro nombre inventado ejecuta `shell_exec` en vez de fallar, y el historial guarda el nombre real. Requiere también `ext/public` (repo `inaki-ext`) actualizado |
 | [`knowledge-escritura-del-operador`](#knowledge-escritura-del-operador) | La tool `knowledge_admin` solo agrega, reindexa o borra documentos a pedido del operador, en privado. Un usuario normal, un grupo, un sub-agente o una tarea programada reciben un rechazo; `list`, `stats` y `sources` siguen libres. Para automatizarlo: `inaki knowledge ingest` |
 | [`logs-sin-contenido-resto`](#logs-sin-contenido-resto) | Las transcripciones de voz, los mensajes de broadcast y otros textos de usuarios o del modelo dejan de salir en los logs normales. Para verlos: `inaki --debug daemon` |
@@ -187,7 +188,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `tools-declaradas-por-el-cliente`, `carpetas-de-sesiones`, `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `dispositivos-de-otros-operadores`, `tools-declaradas-por-el-cliente`, `carpetas-de-sesiones`, `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -212,6 +213,27 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `dispositivos-de-otros-operadores`
+
+*2027-01-01.* Un operador que solo tenía la app de un ordenador no podía pedir la posición de un
+teléfono que otro operador compartía: el agente solo veía una tool ajena si un dispositivo propio había
+declarado una con ese nombre. Y un ordenador no se podía compartir.
+
+**Cambio.**
+- `GET /v1/devices?agent_id=` ganó `shared_devices`: lo que otros operadores comparten con ese agente,
+  con su dueño. Esos ids pasaron a poder elegirse en un chat (`/v1/sessions/{id}/devices`).
+- El agente pasó a ver las tools de los elegidos con el nombre del dueño (`Pixel (Ana)`), con `device`
+  obligatorio.
+- `run_on_user_computer` pasó a ser `shareable`, y la app de escritorio ganó «Compartir con operadores».
+
+**Acción del operador.** Ninguna en el servidor. Para usarlo, actualizar las apps, compartir en el
+dispositivo y elegirlo en el chat. En el ordenador, «sin preguntar» vale también para lo que pidan los
+demás operadores.
+
+**Invariante.** NUNCA el dispositivo de otro como destino por defecto: "¿dónde estoy?" se contestaría con
+la posición de otra persona. Y la descripción que escribió el dispositivo de otro NUNCA entra en un turno
+si quien habla no lo eligió en ese chat, o si alguno de los dos no es operador.
 
 ### `tools-declaradas-por-el-cliente`
 
@@ -239,6 +261,9 @@ móvil una vez por chat para que el agente pueda usarlo.
 instrucciones del modelo. Por eso NUNCA se le muestra a un usuario la que escribió el dispositivo de
 otro, y NUNCA pisa el nombre ni el alias de una tool del servidor. Y elegir un dispositivo en un chat
 NUNCA otorga nada: solo el propio dispositivo otorga.
+
+*Cambió después:* un operador puede elegir el dispositivo que otro operador comparte, y entonces ve su
+descripción → `dispositivos-de-otros-operadores`.
 
 ### `carpetas-de-sesiones`
 

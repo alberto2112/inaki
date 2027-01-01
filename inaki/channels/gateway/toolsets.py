@@ -6,7 +6,7 @@ ofrece herramientas sin tocar el servidor.
 
 Una descripción escrita por un cliente entra en las instrucciones del modelo. Por eso acá se
 valida todo lo que llega (topes, nombres, forma del schema) y ``device_tools`` decide quién la
-ve: solo el dueño del dispositivo. Una tool mal declarada se ignora con su motivo; las demás
+ve: el dueño del dispositivo, y otro operador si se lo comparten y lo elige en un chat. Una tool mal declarada se ignora con su motivo; las demás
 del mismo anuncio valen.
 """
 

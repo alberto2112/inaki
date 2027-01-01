@@ -452,3 +452,34 @@ def test_path_events_opens_stream_with_device_id(
         pass
 
     assert calls[-1]["device_id"] == "tel-1"
+
+
+# --- el dispositivo concreto de otro usuario -------------------------------------------
+
+
+async def test_a_call_to_the_chosen_device_of_another_user(tmp_path: Path) -> None:
+    hub = make_hub(tmp_path)
+    central = DeviceHub(hub)
+    for device_id in ("a", "b"):
+        await announce(central, device_id, "ping", shared=True)
+    a, b = Phone(hub, "marta", "a"), Phone(hub, "marta", "b")  # ``b``, el más reciente
+
+    call = asyncio.create_task(
+        central.call_device("marta", DEV, "ping", {}, device_id="a", requester=LUIS)
+    )
+    event = await a.next_call()
+    assert event["requested_by"] == {"id": "luis", "name": "Luis"}
+    central.resolver("a", event["call_id"], DeviceResponse(True, {"ok": 1}))
+    assert (await call).ok
+
+    # Dejó de compartir a mitad del turno: no cae en ``b``, que sí comparte.
+    await announce(central, "a", "ping", shared=False)
+    response = await central.call_device("marta", DEV, "ping", {}, device_id="a", requester=LUIS)
+    assert response.error == "not_shared"
+    await a.stream.aclose()
+    response = await central.call_device("marta", DEV, "ping", {}, device_id="a", requester=LUIS)
+    assert response.error == "device_unavailable"
+    # Ni se llega al de un tercero nombrando a otro dueño.
+    response = await central.call_device("luis", DEV, "ping", {}, device_id="b", requester=LUIS)
+    assert response.error == "device_unavailable"
+    assert await b.nothing()

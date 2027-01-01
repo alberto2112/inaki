@@ -588,8 +588,8 @@ en vuelo de esa sesión NO se cancelan: su resultado cae en la Bandeja con una n
 Cada dispositivo es un proveedor remoto de tools para el agente, y es él quien las DECLARA: nombre,
 descripción, parámetros, esperas. El servidor no conoce ninguna de antemano, así que un cliente
 nuevo (otro sistema, un aparato de la casa) ofrece herramientas sin tocar el servidor. Hoy las apps
-declaran `notify`, `get_location`, `send_sms`, `listen_sms`, `find_contact`, `take_photo` y
-`take_screenshot` (Android), y `run_on_user_computer` (escritorio).
+declaran `notify`, `get_location`, `send_sms`, `listen_sms`, `find_contact` y `take_photo`
+(Android), `run_on_user_computer` (escritorio) y `take_screenshot` (las dos).
 
 El código: `toolsets.py` valida lo declarado, `devices.py` (`DeviceHub`) guarda los anuncios y hace
 las llamadas, `turn_devices.py` decide qué dispositivos usa un turno y `device_tools.py`

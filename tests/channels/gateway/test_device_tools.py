@@ -25,8 +25,8 @@ from tests.channels.gateway.device_kit import (
     OPS,
     Phone,
     announce,
+    app_tools,
     declare,
-    fixture_tools,
     make_hub,
 )
 
@@ -126,9 +126,10 @@ def _properties(tool: ITool) -> dict[str, Any]:
 async def test_the_agent_sees_the_same_tools_as_before_the_apps_declared_them(
     central: Central,
 ) -> None:
-    """Las apps declaran lo que antes llevaba escrito el servidor. Lo único que cambia son los
-    textos de ``owner``, que pone el servidor: hablan de un dispositivo y no de un teléfono."""
-    declared = [*fixture_tools("toolset_android"), *fixture_tools("toolset_computer")]
+    """Las apps declaran lo que antes llevaba escrito el servidor. Cambian los textos
+    de ``owner``, que pone el servidor: hablan de un dispositivo y no de un teléfono. El de
+    ``take_screenshot`` es el de hoy, que sirve para el teléfono y el ordenador."""
+    declared = app_tools()
     await announce(central, "a", *(parse_declaration(raw) for raw in declared))
     _a = Phone(central.hub, "marta", "a")
 

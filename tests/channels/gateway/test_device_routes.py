@@ -24,7 +24,7 @@ from inaki.shared.channel_context import (
 from inaki.shared.identity import USER_CHANNEL, IdentityScope
 from inaki.tools.registry import ToolRegistry
 from tests.channels.gateway.conftest import link_async
-from tests.channels.gateway.device_kit import DEV, Phone, fixture_tools
+from tests.channels.gateway.device_kit import DEV, Phone, app_tools
 from tests.channels.gateway.factory import LUIS, MARTA, Env, build
 from tests.conftest import FakeIdentityGate
 
@@ -159,7 +159,7 @@ async def test_the_announcement_says_what_it_took_and_why_it_left_the_rest(setup
 
 
 async def test_what_the_apps_declare_today_is_taken_whole(setup: Setup) -> None:
-    tools = [*fixture_tools("toolset_android"), *fixture_tools("toolset_computer")]
+    tools = app_tools()
     names = sorted(t["name"] for t in tools)
 
     answer = await setup.announce(

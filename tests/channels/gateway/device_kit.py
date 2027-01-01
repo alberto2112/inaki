@@ -66,6 +66,15 @@ def fixture_tools(name: str) -> list[dict[str, Any]]:
     return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
+def app_tools() -> list[dict[str, Any]]:
+    """Lo que declaran hoy las dos apps, una vez cada tool: las que comparten tienen que ser
+    iguales, o el agente vería una por dispositivo."""
+    tools: dict[str, dict[str, Any]] = {}
+    for raw in [*fixture_tools("toolset_android"), *fixture_tools("toolset_computer")]:
+        assert tools.setdefault(raw["name"], raw) == raw
+    return list(tools.values())
+
+
 async def announce(
     central: DeviceHub,
     device_id: str,

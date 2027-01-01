@@ -103,6 +103,8 @@ class _Subscriber:
     def __init__(self, device_id: str | None, order: int) -> None:
         self.tail: asyncio.Queue[Any] = asyncio.Queue(maxsize=_MAX_PENDING)
         self.device_id = device_id
+        self.removed = False
+        """Se le quitó el acceso: recibe lo que tenía en cola y se cierra."""
         self.order = order
         """Orden de apertura (creciente): el flujo más nuevo tiene el número más alto."""
 
@@ -120,6 +122,9 @@ class EventHub:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._subs: dict[str, set[_Subscriber]] = {}
         self._openings = 0
+        # Dispositivos a los que se quitó el acceso: su ``device_id`` no vuelve a usarse, y lo
+        # que ya se había autenticado cuando se quitaron no puede abrirles otro flujo.
+        self._removed: set[str] = set()
         self._closed = False
         # Persistir + repartir en orden: dos durables concurrentes llegan en orden de ``seq``.
         self._order = asyncio.Lock()
@@ -186,6 +191,22 @@ class EventHub:
                 delivered += 1
         return delivered
 
+    def close_device(self, user_id: str, device_id: str) -> None:
+        """Cierra ya los flujos de un dispositivo al que se le quitó el acceso, para siempre.
+
+        Recibe antes lo que tenía pendiente, y deja de contar como conectado en el acto.
+        """
+        self._removed.add(device_id)
+        for subscriptions in list(self._subs.get(user_id, ())):
+            if subscriptions.device_id == device_id:
+                subscriptions.removed = True
+                self._enqueue(user_id, subscriptions, _CLOSE)
+                self._forget(user_id, subscriptions)
+
+    def is_removed(self, device_id: str) -> bool:
+        """``True`` si ``close_device`` le quitó el acceso."""
+        return device_id in self._removed
+
     def connected_devices(self, user_id: str) -> list[str]:
         """``device_id`` con flujo abierto del usuario, del conectado más recientemente al más viejo."""
         last: dict[str, int] = {}
@@ -249,7 +270,7 @@ class EventHub:
         ``resync=True`` (un ``Last-Event-ID`` inválido) fuerza el aviso ``resync``.
         ``device_id`` identifica la conexión para lo que va a un solo dispositivo.
         """
-        if self._closed:
+        if self._closed or device_id in self._removed:
             return _Stream(self._empty())
         self._openings += 1
         subscriptions = _Subscriber(device_id, self._openings)
@@ -304,6 +325,8 @@ class EventHub:
                 except TimeoutError:
                     # Latido: aprovecha para confirmar que el vínculo sigue vivo; si un
                     # ``unlink``/``revoke`` lo cortó, el flujo se cierra acá.
+                    if subscriptions.removed:
+                        continue  # el cierre ya está en la cola, detrás de lo pendiente
                     if not await current():
                         return
                     verified = time.monotonic()
@@ -312,8 +335,9 @@ class EventHub:
                 if item is _CLOSE:
                     return
                 # Con tráfico continuo el timeout nunca salta: se revalida por tiempo
-                # transcurrido, como mucho cada ``heartbeat_seconds``.
-                if time.monotonic() - verified >= heartbeat_seconds:
+                # transcurrido, como mucho cada ``heartbeat_seconds``. Al quitado no: lo que le
+                # queda en cola es de antes (entre ello, cancelar lo que estaba haciendo).
+                if not subscriptions.removed and time.monotonic() - verified >= heartbeat_seconds:
                     if not await current():
                         return
                     verified = time.monotonic()

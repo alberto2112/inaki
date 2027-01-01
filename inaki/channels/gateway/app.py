@@ -64,7 +64,13 @@ from inaki.shared.errors import (
 
 logger = logging.getLogger(__name__)
 
-CAPABILITIES = ("client_message_id", "message_queue", "folders", "device_toolsets")
+CAPABILITIES = (
+    "client_message_id",
+    "message_queue",
+    "folders",
+    "device_toolsets",
+    "device_removal",
+)
 """Lo que este servidor acepta y uno anterior rechaza: la app lo mira antes de usarlo."""
 PAIR_LIMIT_PER_MINUTE = 10
 PAIR_FAILURES_PER_IP = 5

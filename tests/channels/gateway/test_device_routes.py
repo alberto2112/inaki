@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +317,10 @@ async def test_a_name_that_cannot_be_is_refused_and_nothing_changes(
 # --- la lista y la elección ------------------------------------------------------------
 
 
+def _without(body: dict[str, Any], key: str) -> dict[str, Any]:
+    return {"devices": [{k: v for k, v in d.items() if k != key} for d in body["devices"]]}
+
+
 async def test_the_list_has_only_the_devices_of_the_user(
     setup: Setup, fake_identity_gate: FakeIdentityGate
 ) -> None:
@@ -327,7 +332,9 @@ async def test_the_list_has_only_the_devices_of_the_user(
 
     r = await setup.env.http.get("/v1/devices?agent_id=dev", headers=setup.mac)
 
-    assert r.json() == {
+    used = [datetime.fromisoformat(d.pop("last_used")) for d in r.json()["devices"]]
+    assert all(datetime.now(timezone.utc) - u < timedelta(minutes=1) for u in used)
+    assert _without(r.json(), "last_used") == {
         "devices": [
             {
                 "id": "dev-m",
@@ -351,6 +358,23 @@ async def test_the_list_has_only_the_devices_of_the_user(
     assert [d["id"] for d in asked_by_phone.json()["devices"]] == ["movil", "dev-m"]
     other = await setup.env.http.get("/v1/devices?agent_id=ana", headers=setup.mac)
     assert [d["tools"] for d in other.json()["devices"]] == [[], []]
+
+
+async def test_without_an_agent_the_list_says_no_tools(setup: Setup) -> None:
+    await setup.announce(setup.movil, _toolset("notify"))
+
+    r = await setup.env.http.get("/v1/devices", headers=setup.mac)
+
+    assert [(d["id"], d["platform"], d["tools"]) for d in r.json()["devices"]] == [
+        ("dev-m", None, []),
+        ("movil", "android", []),
+    ]
+
+
+async def test_a_device_that_never_came_back_has_no_last_use(setup: Setup) -> None:
+    r = await setup.env.http.get("/v1/devices", headers=setup.mac)
+
+    assert {d["id"]: d["last_used"] for d in r.json()["devices"]}["movil"] is None
 
 
 async def test_the_list_is_only_for_an_agent_of_the_user(setup: Setup) -> None:
@@ -482,3 +506,157 @@ async def test_the_name_with_the_device_does_not_clash_with_a_tool_of_the_server
     assert setup.seen == [
         {"shell_exec", "get_location_movil", "get_location_mac", "get_location_movil_2"}
     ]
+
+
+# --- quitar un dispositivo --------------------------------------------------------------
+
+
+async def _remove(setup: Setup, device_id: str, headers: dict[str, str]) -> Any:
+    return await setup.env.http.delete(f"/v1/devices/{device_id}", headers=headers)
+
+
+async def _new_session(setup: Setup, headers: dict[str, str]) -> str:
+    r = await setup.env.http.post("/v1/sessions", json={"agent_id": "dev"}, headers=headers)
+    return str(r.json()["sesion"]["session_id"])
+
+
+async def _ids(setup: Setup) -> list[str]:
+    r = await setup.env.http.get("/v1/devices", headers=setup.mac)
+    return [d["id"] for d in r.json()["devices"]]
+
+
+async def test_the_server_says_that_devices_can_be_removed(setup: Setup) -> None:
+    r = await setup.env.http.get("/v1/me", headers=setup.mac)
+
+    assert "device_removal" in r.json()["capacidades"]
+
+
+async def test_a_removed_device_loses_its_access_at_once(setup: Setup) -> None:
+    await setup.announce(setup.movil, _toolset("notify"))
+    hub = setup.env.app.state.hub
+    movil, mac = Phone(hub, "marta", "movil"), Phone(hub, "marta", "dev-m")
+
+    r = await _remove(setup, "movil", setup.mac)
+
+    assert (r.status_code, r.content) == (204, b"")
+    with pytest.raises(StopAsyncIteration):
+        await movil.next_event()
+    assert hub.connected_devices("marta") == ["dev-m"]
+    assert await mac.nothing()
+    assert await _ids(setup) == ["dev-m"]
+    assert setup.central.announced("movil") is None
+    assert "movil" not in await setup.env.app.state.store.list_ids()
+    assert (await setup.env.http.get("/v1/me", headers=setup.movil)).status_code == 401
+    assert (await setup.env.http.get("/v1/me", headers=setup.mac)).status_code == 200
+
+
+async def test_a_removed_device_leaves_the_chats_where_it_was_chosen(setup: Setup) -> None:
+    session = await _new_session(setup, setup.mac)
+    url = f"/v1/sessions/{session}/devices"
+    await setup.env.http.put(url, json={"device_ids": ["movil"]}, headers=setup.mac)
+
+    await _remove(setup, "movil", setup.mac)
+
+    assert (await setup.env.http.get(url, headers=setup.mac)).json() == {"device_ids": []}
+
+
+async def test_the_conversations_written_from_a_removed_device_stay(setup: Setup) -> None:
+    session = await _new_session(setup, setup.movil)
+
+    await _remove(setup, "movil", setup.mac)
+
+    listed = (await setup.env.http.get("/v1/sessions", headers=setup.mac)).json()["sesiones"]
+    assert session in {s["session_id"] for s in listed}
+
+
+async def test_a_device_can_remove_itself(setup: Setup) -> None:
+    assert (await _remove(setup, "movil", setup.movil)).status_code == 204
+
+    assert await _ids(setup) == ["dev-m"]
+
+
+async def test_nobody_removes_the_device_of_another_user(setup: Setup) -> None:
+    """Ni un operador: contesta lo mismo que con uno que no existe."""
+    other = [d for d in await setup.env.app.state.store.list_ids() if d not in ("movil", "dev-m")]
+    answers = [await _remove(setup, d, setup.mac) for d in (*other, "ghost")]
+
+    assert other
+    assert {(r.status_code, r.json()["error"]) for r in answers} == {
+        (404, "dispositivo_no_encontrado")
+    }
+    assert len({r.text for r in answers}) == 1
+    assert (await setup.env.http.get("/v1/me", headers=setup.env.headers_luis)).status_code == 200
+
+
+async def test_a_call_waiting_on_a_removed_device_fails_at_once(setup: Setup) -> None:
+    tool = _tool("run", interruptible=True, timeout_seconds=600)
+    await setup.announce(
+        setup.movil,
+        {
+            "platform": "android",
+            "tools": [tool],
+            "agents": {"dev": {"tools": ["run"], "shared_with_operators": False}},
+        },
+    )
+    movil = Phone(setup.env.app.state.hub, "marta", "movil")
+    call = asyncio.create_task(
+        setup.central.call_device("marta", DEV, "run", {}, device_id="movil")
+    )
+    asked = await movil.next_call()
+
+    await _remove(setup, "movil", setup.mac)
+
+    response = await asyncio.wait_for(call, 1)
+    assert (response.ok, response.error) == (False, "device_unavailable")
+    # Lo que estaba haciendo se corta: el aviso sale antes de cerrarle el flujo.
+    assert await movil.next_event() == ("device.tool_cancel", {"call_id": asked["call_id"]})
+    with pytest.raises(StopAsyncIteration):
+        await movil.next_event()
+
+
+async def test_a_request_in_flight_does_not_bring_a_removed_device_back(setup: Setup) -> None:
+    """Ya se habían autenticado cuando se quitó: ni el flujo se abre ni el anuncio queda."""
+    store, hub = setup.env.app.state.store, setup.env.app.state.hub
+    removed, touched, touch = asyncio.Event(), asyncio.Semaphore(0), store.touch
+
+    async def slow_touch(device_id: str) -> None:
+        if device_id == "movil":
+            touched.release()
+            await removed.wait()
+        await touch(device_id)
+
+    store.touch = slow_touch
+    stream = asyncio.create_task(setup.env.http.get("/v1/events", headers=setup.movil))
+    announcement = asyncio.create_task(
+        setup.env.http.put("/v1/device/toolset", json=_toolset("notify"), headers=setup.movil)
+    )
+    await touched.acquire()
+    await touched.acquire()
+
+    await _remove(setup, "movil", setup.mac)
+    removed.set()
+
+    assert (await asyncio.wait_for(stream, 2)).content == b""
+    assert (await asyncio.wait_for(announcement, 2)).status_code == 401
+    assert hub.connected_devices("marta") == []
+    assert setup.central.announced("movil") is None
+    async with store._connect() as db:
+        saved = await db.execute_fetchall("SELECT device_id FROM herramientas_dispositivo")
+    assert [row[0] for row in saved] == []
+
+
+async def test_a_removal_cut_halfway_still_takes_the_access_away(setup: Setup) -> None:
+    store, hub = setup.env.app.state.store, setup.env.app.state.hub
+    movil, delete = Phone(hub, "marta", "movil"), store.delete
+
+    async def failing(device_id: str) -> None:
+        raise OSError("disk full")
+
+    store.delete = failing
+    with pytest.raises(OSError):
+        await _remove(setup, "movil", setup.mac)
+    store.delete = delete
+
+    with pytest.raises(StopAsyncIteration):
+        await movil.next_event()
+    assert (await setup.env.http.get("/v1/me", headers=setup.movil)).status_code == 401

@@ -265,3 +265,16 @@ async def test_correct_redemption_does_not_spend_quota(store) -> None:
     assert await uc.is_blocked("telegram", "1") is False
     with pytest.raises(InvalidTokenError):  # todavía le queda su único intento
         await uc.redeem("ABCD-EFGH", "telegram", "1", "x", agent_id="a1")
+
+
+async def test_unlink_cuts_that_gate_and_no_other(store) -> None:
+    uc = _build(store)
+    for external_id, user in (("1", "ana"), ("2", "luis")):
+        token = await _signup_with_token(store, user)
+        await uc.redeem(token, "gateway", external_id, "x", agent_id="a1")
+
+    assert await uc.unlink("gateway", "1") is True
+
+    assert await uc.resolver("gateway", "1") is None
+    assert await uc.resolver("gateway", "2") is not None
+    assert await uc.unlink("gateway", "1") is False

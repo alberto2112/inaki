@@ -12,6 +12,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -26,6 +27,8 @@ CREATE TABLE IF NOT EXISTS dispositivos (
     ultimo_uso   TEXT
 );
 """
+
+_DEVICE_COLUMNS = "device_id, nombre, token_sha256, creado, ultimo_uso"
 
 # Lo último que anunció cada dispositivo (``toolsets.py``), en JSON.
 _CREATE_TOOLSETS = """
@@ -48,6 +51,17 @@ class Device:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _device(row: Any) -> Device:
+    """Una fila de ``dispositivos``, con las columnas en el orden de ``_DEVICE_COLUMNS``."""
+    return Device(
+        device_id=row[0],
+        name=row[1],
+        token_sha256=row[2],
+        created=datetime.fromisoformat(row[3]),
+        last_used=datetime.fromisoformat(row[4]) if row[4] else None,
+    )
 
 
 class SqliteDevices:
@@ -88,20 +102,11 @@ class SqliteDevices:
         await self.ensure_schema()
         async with self._connect() as db:
             async with db.execute(
-                "SELECT device_id, nombre, token_sha256, creado, ultimo_uso "
-                "FROM dispositivos WHERE token_sha256 = ?",
+                f"SELECT {_DEVICE_COLUMNS} FROM dispositivos WHERE token_sha256 = ?",
                 (token_sha256,),
             ) as cur:
                 row = await cur.fetchone()
-        if row is None:
-            return None
-        return Device(
-            device_id=row[0],
-            name=row[1],
-            token_sha256=row[2],
-            created=datetime.fromisoformat(row[3]),
-            last_used=datetime.fromisoformat(row[4]) if row[4] else None,
-        )
+        return _device(row) if row is not None else None
 
     async def touch(self, device_id: str) -> None:
         """Marca ``last_used`` = ahora."""
@@ -155,14 +160,14 @@ class SqliteDevices:
             )
         return [(r[0], r[1], r[2], r[3]) for r in rows]
 
-    async def list_names(self) -> dict[str, str]:
-        """``device_id`` → nombre de los emparejados, en el orden en que se emparejaron."""
+    async def list_all(self) -> list[Device]:
+        """Los emparejados, en el orden en que se emparejaron."""
         await self.ensure_schema()
         async with self._connect() as db:
             rows = await db.execute_fetchall(
-                "SELECT device_id, nombre FROM dispositivos ORDER BY creado"
+                f"SELECT {_DEVICE_COLUMNS} FROM dispositivos ORDER BY creado"
             )
-        return {r[0]: r[1] for r in rows}
+        return [_device(r) for r in rows]
 
     async def list_ids(self) -> list[str]:
         """Los ``device_id`` emparejados: la forma de llegar a un usuario sin un lookup por id.

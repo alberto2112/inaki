@@ -130,6 +130,9 @@ class FakeIdentityGate:
     def forget(self, channel: str, external_id: str) -> None:
         del self._gates[(channel, external_id)]
 
+    async def unlink(self, channel: str, external_id: str) -> bool:
+        return self._gates.pop((channel, external_id), None) is not None
+
     def register_token(self, token: str, user: ResolvedUser) -> None:
         self._tokens[token] = user
 

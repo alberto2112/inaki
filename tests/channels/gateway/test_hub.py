@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -350,3 +351,25 @@ async def test_full_queue_closes_stream_and_releases_subscriber(
     assert hub.subscribers("marta") == 0
     with pytest.raises(StopAsyncIteration):
         await _take(stream, 1)
+
+
+async def test_a_removed_device_receives_what_was_pending_before_it_closes(
+    hub: EventHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Aunque ya tocara revalidar el vínculo, que a esas alturas no existe."""
+
+    async def gone() -> bool:
+        return False
+
+    clock = SimpleNamespace(monotonic=lambda: 0.0)
+    monkeypatch.setattr("inaki.channels.gateway.hub.time", clock)
+    stream = hub.open_stream("marta", None, gone, 5, device_id="movil")
+    reading = asyncio.create_task(_take(stream, 1))
+    await asyncio.sleep(0.01)
+    clock.monotonic = lambda: 100.0
+    hub.publish_to_device("marta", "movil", "device.tool_cancel", {"call_id": "c1"})
+    hub.close_device("marta", "movil")
+
+    assert _parse((await reading)[0])["event"] == "device.tool_cancel"
+    with pytest.raises(StopAsyncIteration):
+        await stream.__anext__()

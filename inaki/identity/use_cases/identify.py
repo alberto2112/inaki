@@ -1,7 +1,7 @@
 """IdentificarUseCase — quién es el remitente de una puerta y el canje de tokens.
 
 Es lo que consume la compuerta de un canal: ``resolver`` (¿quién es?),
-``is_blocked`` (¿callarse?) y ``redeem`` (vincular la puerta con un token).
+``is_blocked`` (¿callarse?), ``redeem`` (vincular la puerta con un token) y ``unlink``.
 
 ``redeem`` encadena: limitador → canje atómico en ``identity.db`` → reetiquetado →
 aviso por las demás puertas. Los dos últimos pasos corren FUERA de la transacción
@@ -96,6 +96,10 @@ class IdentifyUseCase:
         await self._relabel(link)
         await self._warn(user, link, agent_id)
         return _resolved(user)
+
+    async def unlink(self, channel: str, external_id: str) -> bool:
+        """Borra el vínculo de la puerta. ``False`` si no existía."""
+        return await self._store.unlink(channel, external_id)
 
     async def _relabel(self, link: Link) -> None:
         try:

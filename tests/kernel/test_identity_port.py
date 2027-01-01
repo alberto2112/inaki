@@ -21,6 +21,9 @@ class _Gate(_ResolverOnly):
     ) -> ResolvedUser:
         return ResolvedUser(user_id="ana", name="Ana", role=UserRole.GUEST)
 
+    async def unlink(self, channel: str, external_id: str) -> bool:
+        return True
+
 
 class _Relabeler:
     async def relabel(self, agent_id: str, source: IdentityScope, target: IdentityScope) -> int:

@@ -10,6 +10,8 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+## [3.4.0] - 2027-01-01
+
 ### Added
 
 - `run_on_user_computer`: an agent can run shell commands on the user's own computer, through the

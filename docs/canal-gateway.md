@@ -147,6 +147,11 @@ Todas las rutas salvo `/v1/pair` exigen `Authorization: Bearer <token_dispositiv
 | `GET /v1/sessions/{id}/instructions` | | 200 `{session_id, instrucciones}` (`""` si no tiene) | 404 `sesion_no_encontrada` / `agente_no_disponible` |
 | `PUT /v1/sessions/{id}/instructions` | `{instrucciones}` (se recorta, tope 4000; `""` las borra; idempotente; también en la Bandeja) | 200 `{session_id, instrucciones}` | 404, 422 |
 | `DELETE /v1/sessions/{id}` | `?consolidar=si\|no` | 200 `{session_id, consolidado}` | 404, 409 `sin_consolidar` (+ `pendientes`), 409 `turno_en_curso`, 502 `consolidacion_fallida` |
+| `GET /v1/folders` | | 200 `{carpetas: [{carpeta_id, nombre, posicion, sesiones: [<session_id>...]}]}`, en orden | |
+| `POST /v1/folders` | `{carpeta_id, nombre, posicion}` (el id lo pone la app, 1..64 `[A-Za-z0-9_-]`; nombre 1..200; idempotente) | 200 `{carpeta}`: la nueva, o la que ya hay con ese id o ese nombre | 422 |
+| `PATCH /v1/folders/{id}` | `{nombre?, posicion?}` (al menos uno) | 200 `{carpeta}` | 404 `carpeta_no_encontrada`, 409 `carpeta_existente`, 422 |
+| `DELETE /v1/folders/{id}` | | 204 (también si no estaba) | |
+| `PUT /v1/sessions/{id}/folder` | `{carpeta_id: <id> \| null}` (obligatorio; `null` la saca; idempotente) | 200 `{session_id, carpeta_id}` | 404 `sesion_no_encontrada` / `carpeta_no_encontrada`, 409 `bandeja_sin_carpeta` |
 | `GET /v1/events` | cabecera `Last-Event-ID` | stream SSE | |
 | `GET /v1/files` | `?session_id=&kind=image\|video\|audio\|document&origin=user\|agent&q=&order=newest\|oldest&before=<cursor>&after_file=<file_id>&limit=` (default 50, tope 100) | 200 `{ficheros, siguiente}` (más nuevo primero salvo `order=oldest`) | 404 `fichero_no_encontrado` (`after_file`), 422 `solicitud_invalida` |
 | `GET /v1/files/{file_id}` | | 200 el fichero | 404 `fichero_no_encontrado` |
@@ -206,8 +211,16 @@ Notas de forma:
   repite un comando ni corre un turno. Así la app puede reenviar ante la duda. Sin el campo,
   la respuesta y los mensajes son los de siempre. Lógica en `channels/gateway/resends.py`.
 - **`capacidades`** (en `GET /v1/me`): lo que este servidor acepta y uno anterior rechazaría
-  (un campo JSON desconocido es 422). Hoy, `client_message_id` y `message_queue` (ver
-  [Mensajes en cola](#mensajes-en-cola)). Un servidor sin la clave no tiene ninguna.
+  (un campo JSON desconocido es 422). Hoy, `client_message_id`, `message_queue` (ver
+  [Mensajes en cola](#mensajes-en-cola)) y `folders` (las rutas de carpetas). Un servidor
+  sin la clave no tiene ninguna.
+- **Carpetas**: agrupan la lista de sesiones y son las mismas en todos los dispositivos del
+  usuario. El nombre es único por usuario, porque la app une por nombre las carpetas de varios
+  servidores: cada servidor guarda solo sus sesiones. Una sesión está en una carpeta como
+  máximo; la Bandeja, en ninguna. Borrar una carpeta no borra sus sesiones, y borrar una sesión
+  la saca de su carpeta. `posicion` ordena (menor primero; a igual posición, por nombre) y la
+  decide la app. Si la carpeta está plegada es cosa de cada dispositivo y no llega acá. Lógica
+  en `channels/gateway/folders.py`.
 
 ## SSE: `GET /v1/events`
 
@@ -215,7 +228,7 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
 
 | Tipo | Durable |
 |---|---|
-| `message.created`, `messages.taken`, `messages.truncated`, `messages.withdrawn`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
+| `folders.changed`, `message.created`, `messages.taken`, `messages.truncated`, `messages.withdrawn`, `session.created`, `session.updated`, `session.deleted`, `turn.finished`, `turn.failed`, `unread.changed` | Sí: llevan `id:` (`seq` por usuario) y se persisten ANTES de repartirse |
 | `turn.started`, `turn.thinking`, `turn.intermediate`, `tool.started`, `tool.finished`, `inflight.ack`, `secret.notice`, `resync`, `server.restarting` | No: se reparten y se olvidan, sin `id:` |
 | `device.tool_call`, `device.tool_cancel` | No, y van SOLO a los flujos de un dispositivo (ver [Tools de dispositivo](#tools-de-dispositivo)) |
 
@@ -224,7 +237,9 @@ Un flujo por dispositivo, con los eventos de todos los dispositivos del usuario.
   `messages.truncated`, `desde_id`; `turn.failed`, `error_clase`; `turn.intermediate` y
   `secret.notice`, `text`; `tool.started`, `name`; `tool.finished`, `name` y `ok`;
   `unread.changed`, `no_leidos`. `session.created` y `session.updated` llevan `{session}` (la
-  sesión, en vez de `session_id`); `resync` y `server.restarting`, `{}`. La forma de
+  sesión, en vez de `session_id`); `folders.changed`, `resync` y
+  `server.restarting`, `{}` (`folders.changed` solo avisa: la app vuelve a pedir
+  `GET /v1/folders`). La forma de
   `device.tool_call` y `device.tool_cancel` está en [Tools de dispositivo](#tools-de-dispositivo).
 - **`Last-Event-ID`**: al reconectar el servidor reenvía los durables posteriores. Si el id es
   inválido, cayó fuera de lo retenido (`event_retention_hours`, default 72) o es mayor que el

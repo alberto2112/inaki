@@ -74,6 +74,7 @@ existe este documento— y la contradicción no queda flotando.
 
 ### Migración automática en caliente — sin acción
 
+`carpetas-de-sesiones` (agrega las tablas `carpetas` y `carpeta_sesiones` a `gateway.db`),
 `instrucciones-por-conversacion` (agrega la tabla `conversation_instructions` a `history.db` y pasa ahí las instrucciones de sesión de `gateway.db`),
 `cola-de-mensajes` (agrega `delivery` a `history`),
 `resultado-de-tools` (agrega `tool_ok` a `history`),
@@ -185,7 +186,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `in-flight-message-injection`, `turn-kill-switch`
 - **Retención y alcance del registro**: `tool-output-completo`, `ventana-cuenta-conversacion`,
   `trim-cuenta-conversacion`, `search-history-retention-horizon`
-- **Telegram y canales**: `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
+- **Telegram y canales**: `carpetas-de-sesiones`, `cola-de-mensajes`, `telegram-arranque-sin-red`, `canales-enabled`, `resultado-de-tools`, `client-message-id`, `device-tools-por-agente`, `user-data-layout`, `canal-gateway`, `biblioteca-de-medios`, `cascada-de-audios`, `transcription-enabled`, `canal-android`, `logs-sin-contenido`, `kernel-para-turnos-sin-historia`, `identidad-de-usuario`, `grupos-persisten-sin-turno`, `model-con-provider`, `slash-de-config`, `operator-user-ids`, `timestamps-solo-en-user`, `rotulo-del-emisor-en-grupos`, `telegram-composicion`, `channels-validados-al-cargar`, `attachment-grammar`,
   `formato-en-el-borde-del-transporte`,
   `groups-vs-broadcast`, `broadcast-human-reset`, `rate-limit-por-intervenciones`,
   `broadcast-topology-config`, `broadcast-arranque-observable`,
@@ -210,6 +211,22 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `carpetas-de-sesiones`
+
+*2027-01-01.* Las carpetas de la lista de sesiones vivían solo en cada app: un usuario con varios
+dispositivos tenía que ordenar la lista en cada uno.
+
+**Cambio.** El canal gateway pasó a guardarlas (`/v1/folders`, `PUT /v1/sessions/{id}/folder`) y a
+avisar con `folders.changed`. Las dos tablas nuevas se crearon solas al arrancar. Las carpetas que
+cada app tenía antes no se subieron: se empezó de cero.
+
+**Acción del operador.** Ninguna en el servidor. Cada app las sincroniza cuando se actualiza; una
+app anterior ignora el aviso y sigue con las suyas.
+
+**Invariante.** El nombre es único por usuario: la app une por nombre las carpetas de varios
+servidores, y dos con el mismo nombre serían una sola en la pantalla. Y `folders.changed` NUNCA lleva
+la carpeta: si la llevara, dos avisos cruzados dejarían a un dispositivo con el estado viejo.
 
 ### `alias-de-tools`
 

@@ -1,7 +1,7 @@
 """Port `IBackgroundDelegationQueue` — cola de delegaciones async.
 
 El feature ``background-delegation`` (REQ-BGD-1..8) desacopla las delegaciones
-largas (``delegate(..., wait=False)``) del turno del agente padre. El port
+largas (``delegate``) del turno del agente padre. El port
 expone seis operaciones:
 
 - ``enqueue`` — registra una task y devuelve un ``task_id`` (``bg-N``) en <50ms,
@@ -57,6 +57,7 @@ class IBackgroundDelegationQueue(Protocol):
         max_iterations: int,
         timeout_seconds: int,
         input_files: Sequence[str] = (),
+        grant_parent_workspace: bool = False,
     ) -> EnqueuedTask:
         """Encola una delegación. Retorna el ``task_id`` (``bg-N``) en <50ms.
 
@@ -64,14 +65,16 @@ class IBackgroundDelegationQueue(Protocol):
         viajan con cada task porque la cola es una sola para todo el arnés y
         cada agente que delega fija el suyo.
 
-        Si el que delega tiene un directorio de trabajo por delegación
-        (``delegation.grant_workdir``), la cola lo crea ANTES de devolver y lo informa en
-        ``EnqueuedTask.workdir``; si no pudo crearlo, la delegación se encola igual y lo
-        dice (``workdir_unavailable``).
+        Cada delegación tiene su propio directorio de trabajo: la cola lo crea ANTES de
+        devolver y lo informa en ``EnqueuedTask.workdir``. Si no puede crearlo lanza
+        ``WorkdirUnavailable`` y NO se encoló nada.
+
+        ``grant_parent_workspace`` le presta al hijo el workspace del caller: sin él, sus
+        tools de ficheros solo alcanzan el directorio de trabajo. Queda en la fila.
 
         ``input_files`` son rutas del workspace del caller que se COPIAN al workdir antes
         de encolar, para que el hijo las vea desde su primer paso. Si no se pueden copiar
-        (flag apagado, fuera del workspace, inexistentes, topes...) lanza
+        (fuera del workspace, inexistentes, topes...) lanza
         ``InputFilesRejected`` y NO se creó ningún directorio ni se encoló nada.
         """
         ...
@@ -113,6 +116,7 @@ class IBackgroundDelegationQueue(Protocol):
         *,
         target_agent_id: str | None = None,
         allowed_targets: Collection[str] = (),
+        grant_parent_workspace: bool = False,
     ) -> ResumeOutcome:
         """Reanuda ``task_id`` (en ``awaiting_input``) con ``answer`` como siguiente turno.
 
@@ -120,7 +124,8 @@ class IBackgroundDelegationQueue(Protocol):
         resultado del nuevo tramo llega como un ``[bg-N] ...`` más. ``target_agent_id``,
         si se da, debe ser el de la fila (si no, ``target_mismatch``). ``allowed_targets``
         es la allow-list ``tools.allowed`` del caller (vacía = sin restricción) y se
-        valida contra el target de la fila.
+        valida contra el target de la fila. ``grant_parent_workspace=True`` le presta al hijo
+        el workspace del caller desde este tramo; ``False`` conserva lo que ya tenía.
 
         Siempre devuelve un ``ResumeOutcome``; solo ``resumed`` cambia el estado de la
         task (la única otra mutación es la marca ``transcript_incomplete`` cuando la

@@ -148,48 +148,20 @@ async def test_startup_opens_store_and_shutdown_closes_it(
     assert store._db is None  # type: ignore[attr-defined]
 
 
-def test_with_flag_caller_has_workdir_and_roots_are_those_of_regulars(
-    home: Path, fake_edges: AsyncMock
-) -> None:
-    """REQ-BGW-1 S2: ``grant_workdir`` en un agente solo le da workdir a ese agente; los
-    sub-agentes no delegan, así que no aportan raíz."""
-    with_ = agent_cfg("ana", delegation=AgentDelegationConfig(enabled=True, grant_workdir=True))
+def test_workdir_roots_are_those_of_the_regular_agents(home: Path, fake_edges: AsyncMock) -> None:
+    """Los sub-agentes no delegan, así que no aportan raíz."""
+    with_ = agent_cfg("ana", delegation=AgentDelegationConfig(enabled=True))
     without = agent_cfg("beto", delegation=AgentDelegationConfig(enabled=True))
 
     harness = _assemble(home, with_, without, subs=[agent_cfg("worker")])
 
     manager = harness.background_queue._workdirs
     assert manager is not None
-    assert manager.has_workdir("ana") is True
-    assert manager.has_workdir("beto") is False
     assert set(manager._workspaces) == {"ana", "beto"}  # el sub-agente no tiene raíz
     assert (
         manager._workspaces["ana"]
         == Path(harness.agents["ana"].agent_config.workspace.path).resolve()
     )
-
-
-def test_without_flag_nobody_has_workdir_but_manager_exists(
-    home: Path, fake_edges: AsyncMock
-) -> None:
-    """El gestor se construye SIEMPRE: ``inspect`` y la poda lo necesitan aunque ningún
-    caller tenga el flag (una fila vieja puede traer un workdir)."""
-    harness = _assemble(home, agent_cfg("dev", delegation_enabled=True))
-
-    manager = harness.background_queue._workdirs
-    assert manager is not None
-    assert manager.has_workdir("dev") is False
-
-
-def test_flag_without_delegation_enabled_gives_no_workdir(
-    home: Path, fake_edges: AsyncMock
-) -> None:
-    """Sin ``delegate`` el agente no puede encolar nada: el flag solo vale con ``enabled``."""
-    cfg = agent_cfg("dev", delegation=AgentDelegationConfig(enabled=False, grant_workdir=True))
-
-    harness = _assemble(home, cfg)
-
-    assert harness.background_queue._workdirs.has_workdir("dev") is False  # type: ignore[union-attr]
 
 
 # --- bases harness-global sin clave propia en ``app.data_dir`` (data-dir) ---------------------

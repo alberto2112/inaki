@@ -24,10 +24,15 @@ import pytest
 import pytest_asyncio
 
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
-from inaki.agents.delegation.result_contract import RESULT_FORMAT_FOOTER_PAUSABLE
+from inaki.agents.delegation.result_contract import RESULT_FORMAT_FOOTER
 from inaki.agents.delegation.sqlite_task_store import SQLiteBackgroundTaskStore
 from inaki.agents.delegation.workdirs import WorkdirManager
-from inaki.kernel.domain.background_task import BackgroundTask, EnqueuedTask, InputFilesRejected
+from inaki.kernel.domain.background_task import (
+    BackgroundTask,
+    EnqueuedTask,
+    InputFilesRejected,
+    WorkdirUnavailable,
+)
 from inaki.kernel.domain.agent_settings import OneShotSettings
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.run_agent_one_shot import RunAgentOneShotUseCase
@@ -133,7 +138,7 @@ def _build(
     pool = one_shot_for or {}
     adapter = BackgroundDelegationQueueAdapter(
         dispatcher=dispatcher,
-        one_shot_resolver=lambda caller, target: pool.get(target),
+        one_shot_resolver=lambda caller, target, reach: pool.get(target),
         max_concurrent=max_concurrent,
         store=store,
         workdirs=workdirs,
@@ -349,8 +354,8 @@ def _create(manager: WorkdirManager, caller: str = "inaki") -> Path:
     return path
 
 
-def _manager(root: Path, *, with_flag: bool = True) -> WorkdirManager:
-    return WorkdirManager(workspaces={"inaki": root}, with_workdir=["inaki"] if with_flag else [])
+def _manager(root: Path) -> WorkdirManager:
+    return WorkdirManager(workspaces={"inaki": root})
 
 
 class TestWorkdirOnEnqueue:
@@ -366,7 +371,6 @@ class TestWorkdirOnEnqueue:
         assert created.is_dir()
         assert created.parent == root.resolve() / "dwss"
         assert len(created.name) == 8
-        assert enqueued.workdir_unavailable is False
         assert enqueued.input_files == []
 
     async def test_path_absolute_stay_row_survives_restart(self, store, root: Path) -> None:
@@ -392,19 +396,6 @@ class TestWorkdirOnEnqueue:
         assert a.workdir != b.workdir
         assert Path(a.workdir).is_dir() and Path(b.workdir).is_dir()  # type: ignore[arg-type]
 
-    async def test_without_flag_no_create_nothing(self, store, root: Path) -> None:
-        adapter, _ = _build(store=store, workdirs=_manager(root, with_flag=False))
-        await adapter.start()
-
-        enqueued = await _enqueue_complete(adapter)
-        row = await store.get(enqueued.task_id, "inaki")
-        await adapter.stop()
-
-        assert enqueued.workdir is None
-        assert enqueued.workdir_unavailable is False
-        assert not (root / "dwss").exists()
-        assert row is not None and row.workdir is None
-
     async def test_without_manager_injected_no_create_nothing(self, store, root: Path) -> None:
         adapter, _ = _build(store=store, workdirs=None)
         await adapter.start()
@@ -412,42 +403,8 @@ class TestWorkdirOnEnqueue:
         enqueued = await _enqueue_complete(adapter)
         await adapter.stop()
 
-        assert enqueued.workdir is None and enqueued.workdir_unavailable is False
-        assert not (root / "dwss").exists()
-
-    async def test_flag_per_caller(self, store, root: Path) -> None:
-        """Triangulación: otro caller sin flag no recibe directorio aunque comparta cola."""
-        manager = WorkdirManager(workspaces={"inaki": root, "otro": root}, with_workdir=["inaki"])
-        adapter, _ = _build(store=store, workdirs=manager)
-        await adapter.start()
-
-        with_ = await _enqueue_complete(adapter, caller="inaki")
-        without = await _enqueue_complete(adapter, caller="otro")
-        await adapter.stop()
-
-        assert with_.workdir is not None
-        assert without.workdir is None
-
-    async def test_dwss_no_writable_enqueue_without_workdir_log_error(
-        self, store, root: Path, caplog
-    ) -> None:
-        """REQ-BGW-2 S4: sin ``input_files`` es degradación ruidosa, no abortar."""
-        caplog.set_level(logging.ERROR, logger=_LOGGER)
-        (root / "dwss").write_text("soy un fichero, no un directorio")
-        adapter, _ = _build(store=store, workdirs=_manager(root))
-        await adapter.start()
-
-        enqueued = await _enqueue_complete(adapter)
-        row = await store.get(enqueued.task_id, "inaki")
-        await adapter.stop()
-
-        assert enqueued.task_id == "bg-1000"  # la delegación SÍ se encoló
         assert enqueued.workdir is None
-        assert enqueued.workdir_unavailable is True
-        assert row is not None and row.workdir is None
-        errors = [r.getMessage() for r in _errors(caplog)]
-        assert len(errors) == 1
-        assert "background task workdir unavailable" in errors[0]
+        assert not (root / "dwss").exists()
 
     async def test_task_degraded_memory_keep_workdir(self, tmp_path: Path, root: Path) -> None:
         """REQ-BGW-3: una task ``bg-m*`` (sin fila) mantiene la ruta en memoria."""
@@ -571,35 +528,6 @@ class TestInputFiles:
         assert threads[0] != threading.get_ident()
         assert enqueued.workdir is not None and Path(enqueued.workdir).is_dir()
 
-    async def test_without_flag_reject_no_create_nor_enqueue_nothing(
-        self, store, root: Path
-    ) -> None:
-        """REQ-BGW-11 S2."""
-        _inputs(root)
-        adapter, dispatcher = _build(store=store, workdirs=_manager(root, with_flag=False))
-        await adapter.start()
-
-        with pytest.raises(InputFilesRejected) as exc_info:
-            await _enqueue_complete(adapter, input_files=["datos.csv"])
-        rows = await store.list_by_status(["queued", "running"])
-        await adapter.stop()
-
-        assert exc_info.value.reason == "input_files_require_workdir"
-        assert not (root / "dwss").exists()
-        assert rows == []
-        assert adapter._tasks == {} and adapter._queue.empty()
-
-    async def test_without_manager_injected_reject(self, store, root: Path) -> None:
-        _inputs(root)
-        adapter, _ = _build(store=store, workdirs=None)
-        await adapter.start()
-
-        with pytest.raises(InputFilesRejected) as exc_info:
-            await _enqueue_complete(adapter, input_files=["datos.csv"])
-        await adapter.stop()
-
-        assert exc_info.value.reason == "input_files_require_workdir"
-
     @pytest.mark.parametrize(
         ("requested_item", "reason"),
         [
@@ -636,12 +564,12 @@ class TestInputFiles:
         adapter, _ = _build(store=store, workdirs=_manager(root))
         await adapter.start()
 
-        with pytest.raises(InputFilesRejected) as exc_info:
+        with pytest.raises(WorkdirUnavailable) as exc_info:
             await _enqueue_complete(adapter, input_files=["datos.csv"])
         rows = await store.list_by_status(["queued"])
         await adapter.stop()
 
-        assert exc_info.value.reason == "input_files_workdir_unavailable"
+        assert exc_info.value.path == str(root / "dwss")
         assert rows == [] and adapter._tasks == {}
 
     async def test_abort_after_copying_no_leave_directory_orphan(self, store, root: Path) -> None:
@@ -706,7 +634,7 @@ class TestRunTaskContract:
         await adapter.stop()
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Prompt del caller.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Prompt del caller.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_without_system_prompt_caller_footer_go_over_default_child(self, store) -> None:
         """REQ-BGD-5 S3."""
@@ -716,7 +644,7 @@ class TestRunTaskContract:
         await _run(adapter)
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Default del sub-agente.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Default del sub-agente.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_row_keep_system_prompt_caller_without_footer(self, store) -> None:
         adapter, _ = _build(store=store, one_shot_for={"r": _one_shot(_JSON_OK)})
@@ -863,7 +791,7 @@ class TestResultBeforeDispatch:
         dispatcher.dispatch = AsyncMock(return_value="Listo: el informe quedó guardado")
         adapter = BackgroundDelegationQueueAdapter(
             dispatcher=dispatcher,
-            one_shot_resolver=lambda caller, target: _one_shot(_JSON_OK),
+            one_shot_resolver=lambda caller, target, reach: _one_shot(_JSON_OK),
             result_sender=sender,
             store=store,
         )
@@ -899,9 +827,7 @@ class TestChildPromptWithWorkdir:
         await adapter.stop()
 
         sent = child.execute.await_args.kwargs["task"]
-        relative = f"dwss/{Path(enqueued.workdir).name}/"  # type: ignore[arg-type]
         assert sent.startswith("analizá los datos")
-        assert f"`{relative}`" in sent
         assert f"`{enqueued.workdir}`" in sent
         assert "Input files provided for this task: a.md, datos.csv" in sent
 
@@ -919,9 +845,7 @@ class TestChildPromptWithWorkdir:
 
     async def test_without_workdir_prompt_identical_today(self, store, root: Path) -> None:
         child = _one_shot(_JSON_OK)
-        adapter, _ = _build(
-            store=store, one_shot_for={"r": child}, workdirs=_manager(root, with_flag=False)
-        )
+        adapter, _ = _build(store=store, one_shot_for={"r": child}, workdirs=None)
 
         await _run(adapter, prompt="investigá X")
 
@@ -965,7 +889,7 @@ class TestChildPromptWithWorkdir:
         adapter, dispatcher = _build(
             store=store,
             one_shot_for={"r": _one_shot(_JSON_OK)},
-            workdirs=_manager(root, with_flag=False),
+            workdirs=None,
         )
 
         await _run(adapter)
@@ -1825,11 +1749,11 @@ class TestPruneAndSweepOfWorkdirs:
         w1, w2 = tmp_path / "w1", tmp_path / "w2"
         w1.mkdir()
         w2.mkdir()
-        old = WorkdirManager(workspaces={"inaki": w1}, with_workdir=["inaki"])
+        old = WorkdirManager(workspaces={"inaki": w1})
         prunable = _create(old)
         orphan_in_w1 = _create(old)  # sin fila, bajo la raíz VIEJA
         task_id = await _seed_with_workdir(store, str(prunable))
-        new_value = WorkdirManager(workspaces={"inaki": w2}, with_workdir=["inaki"])
+        new_value = WorkdirManager(workspaces={"inaki": w2})
         adapter, _ = _build(store=store, workdirs=new_value)
 
         await adapter.start()
@@ -2072,7 +1996,7 @@ class TestPostStartupWarning:
         dispatcher.dispatch = AsyncMock(return_value="avisé al usuario")
         adapter = BackgroundDelegationQueueAdapter(
             dispatcher=dispatcher,
-            one_shot_resolver=lambda c, t: None,
+            one_shot_resolver=lambda c, t, _r: None,
             max_concurrent=1,
             store=store,
             result_sender=sender,
@@ -2212,7 +2136,7 @@ def _build_with_sender(
     dispatcher.dispatch = AsyncMock(return_value="")
     adapter = BackgroundDelegationQueueAdapter(
         dispatcher=dispatcher,
-        one_shot_resolver=lambda c, t: None,
+        one_shot_resolver=lambda c, t, _r: None,
         max_concurrent=1,
         store=store,
         result_sender=sender,
@@ -2356,7 +2280,7 @@ class TestLifecycleSafetyNet:
     def _queue(store, sender, dispatcher):
         return BackgroundDelegationQueueAdapter(
             dispatcher=dispatcher,
-            one_shot_resolver=lambda c, t: _one_shot(_JSON_OK),
+            one_shot_resolver=lambda c, t, _r: _one_shot(_JSON_OK),
             max_concurrent=1,
             store=store,
             result_sender=sender,
@@ -3097,7 +3021,7 @@ class TestPauseNeedsInput:
         await adapter.stop()
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Sos el hijo.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Sos el hijo.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_row_save_question_rendered_fields_pause(self, store) -> None:
         adapter, dispatcher = _build(store=store, one_shot_for={"r": _child_that_pauses()})
@@ -3535,7 +3459,7 @@ class TestPauseDispatch:
         dispatcher.dispatch = AsyncMock(return_value="")
         adapter = BackgroundDelegationQueueAdapter(
             dispatcher=dispatcher,
-            one_shot_resolver=lambda c, t: _child_that_pauses(),
+            one_shot_resolver=lambda c, t, _r: _child_that_pauses(),
             max_concurrent=1,
             store=store,
             result_sender=sender,
@@ -3561,7 +3485,7 @@ class TestPauseDispatch:
         dispatcher.dispatch = AsyncMock(return_value="Le pregunto al usuario cuál cuenta.")
         adapter = BackgroundDelegationQueueAdapter(
             dispatcher=dispatcher,
-            one_shot_resolver=lambda c, t: _child_that_pauses(),
+            one_shot_resolver=lambda c, t, _r: _child_that_pauses(),
             max_concurrent=1,
             store=store,
             result_sender=sender,
@@ -4328,7 +4252,7 @@ class TestResumeRejections:
 
         no_target = await adapter.resume(task_id, "inaki", _ANSWER)
 
-        def blows_up(_caller, _target):
+        def blows_up(_caller, _target, _reach):
             raise KeyError("config rota")
 
         adapter._one_shot_resolver = blows_up
@@ -4541,7 +4465,7 @@ class TestHappyResume:
         kw = child2.execute.await_args.kwargs
         assert kw["max_iterations"] == 8  # max 10 - 2 usadas en el tramo 1
         assert kw["timeout_seconds"] == 300  # el de la fila, completo, aunque el tramo 1 gastó
-        assert kw["system_prompt"].endswith(RESULT_FORMAT_FOOTER_PAUSABLE)
+        assert kw["system_prompt"].endswith(RESULT_FORMAT_FOOTER)
 
     async def test_segment_2_use_recorder_reopened_history_copy(self, store) -> None:
         child2 = _child_continues()

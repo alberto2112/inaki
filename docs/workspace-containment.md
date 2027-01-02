@@ -37,6 +37,21 @@ workspace:
 > contención de ningún tipo. Si el LLM puede llamar a `shell_exec`, puede operar
 > sobre cualquier path al que llegue el proceso.
 
+## Sub-agentes
+
+Un sub-agente no hereda este alcance. Cada delegación tiene su propio directorio,
+`<workspace.path del que delega>/dwss/<8 caracteres>`, y sus cuatro tools de fichero no
+salen de él: siempre `strict`, sea cual sea la `containment` del que delega. Los paths
+relativos salen de ese directorio.
+
+Con `delegate(grant_parent_workspace=true)` esas tools alcanzan además el workspace del que
+delega, con su misma `containment` y nunca más que él.
+
+No es un sandbox completo: `shell_exec` y las demás extensiones no están encerradas, y las
+tools que envían ficheros siguen resolviendo contra el workspace del que delega.
+
+## Notas
+
 Si `workspace.path` no está definido en ninguna capa, el default es
 `~/inaki-workspace`. Para evitar ambigüedades en producción (systemd),
 especificá siempre un path absoluto.

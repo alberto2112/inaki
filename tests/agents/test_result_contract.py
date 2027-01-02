@@ -124,31 +124,6 @@ class TestRenderResult:
 # delegation-resume — footer pausable y render de la pausa
 # ---------------------------------------------------------------------------
 
-# El footer del camino sync NO cambia con este cambio (REQ-RES-1 S2): se fija verbatim para
-# que la plantilla única parametrizada no lo altere por accidente.
-_FOOTER_SYNC_ORIGINAL = """\
-You MUST end your response with a fenced JSON block in the following format, exactly:
-
-```json
-{
-  "status": "success" | "failed",
-  "summary": "one-sentence description of what you did",
-  "details": "COMPLETE OUTPUT HERE — verbatim, not a summary",
-  "reason": "failure reason code or null"
-}
-```
-
-Rules for each field:
-- `status`: `"success"` if you completed the task, `"failed"` if you could not.
-- `summary`: one short sentence (what you did or why you failed).
-- `details`: the COMPLETE output you produced — the FULL text of anything you wrote, \
-generated, or computed. If the task asked you to write articles, posts, code, plans, or \
-any artifact, paste the ENTIRE content here verbatim. Do NOT summarize or truncate. \
-If nothing was produced, use null.
-- `reason`: a short error code if status is "failed", otherwise null.
-
-This JSON block is the LAST thing in your response. Do not add any text after the closing fence."""
-
 _BLOCK_PAUSE = """\
 Avancé hasta donde pude.
 
@@ -159,31 +134,22 @@ Avancé hasta donde pude.
 
 
 class TestPausableFooter:
-    def test_sync_footer_keeps_its_exact_text(self) -> None:
-        assert RESULT_FORMAT_FOOTER == _FOOTER_SYNC_ORIGINAL
-
-    def test_footer_without_pause_does_not_mention_needs_input_or_question(self) -> None:
-        """REQ-RES-1 S2: el camino sync no ofrece la pausa."""
-        for footer in (RESULT_FORMAT_FOOTER, with_footer("Base")):
-            assert "needs_input" not in footer
-            assert "question" not in footer
-
     def test_pausable_footer_offers_needs_input_and_question(self) -> None:
-        effective = with_footer("Base", can_pause=True)
+        effective = with_footer("Base")
 
         assert '"success" | "failed" | "needs_input"' in effective
         assert '"question"' in effective
         assert "required with `needs_input`" in effective
 
     def test_pausable_footer_carries_single_precise_question_rule(self) -> None:
-        effective = with_footer("Base", can_pause=True)
+        effective = with_footer("Base")
 
         assert "ONE precise question" in effective
         assert "Never use it to ask permission" in effective
         assert "only the user or the delegating agent can provide" in effective
 
     def test_pausable_footer_keeps_four_fields_and_closing(self) -> None:
-        effective = with_footer("Base", can_pause=True)
+        effective = with_footer("Base")
 
         for field in ('"status"', '"summary"', '"details"', '"reason"'):
             assert field in effective
@@ -194,18 +160,14 @@ class TestPausableFooter:
         )
 
     def test_pausable_variant_respects_base_and_default_prompt(self) -> None:
-        assert with_footer("Base", can_pause=True).startswith("Base\n\n")
-        assert with_footer(None, default_value="Def", can_pause=True).startswith("Def\n\n")
-        assert "Def" not in with_footer("Base", default_value="Def", can_pause=True)
-
-    def test_can_pause_is_false_by_default(self) -> None:
-        assert with_footer("Base") == with_footer("Base", can_pause=False)
-        assert with_footer("Base") != with_footer("Base", can_pause=True)
+        assert with_footer("Base").startswith("Base\n\n")
+        assert with_footer(None, default_value="Def").startswith("Def\n\n")
+        assert "Def" not in with_footer("Base", default_value="Def")
 
 
 class TestRenderPause:
     def test_needs_input_with_question_pauses_and_exposes_question(self) -> None:
-        r = render_result("bg-1010", _BLOCK_PAUSE, can_pause=True)
+        r = render_result("bg-1010", _BLOCK_PAUSE)
 
         assert r.result_status == "needs_input"
         assert r.parse_error is False
@@ -214,26 +176,26 @@ class TestRenderPause:
 
     def test_render_offers_both_ways_to_continue(self) -> None:
         """REQ-RES-15: resume propio o preguntar al usuario, y nunca re-delegar."""
-        r = render_result("bg-1010", _BLOCK_PAUSE, can_pause=True)
+        r = render_result("bg-1010", _BLOCK_PAUSE)
 
         assert 'delegate(resume="bg-1010", task="<answer>")' in r.content
         assert "ask the user" in r.content
         assert "Do NOT start a new delegation" in r.content
 
     def test_render_keeps_child_details(self) -> None:
-        r = render_result("bg-1010", _BLOCK_PAUSE, can_pause=True)
+        r = render_result("bg-1010", _BLOCK_PAUSE)
 
         assert "Ya leí los 3 informes" in r.content
         assert r.details == "Ya leí los 3 informes"
 
     def test_includes_workdir_path_when_present(self) -> None:
         """REQ-RES-15 S1."""
-        r = render_result("bg-1010", _BLOCK_PAUSE, can_pause=True, workdir="dwss/x7k2p9qa/")
+        r = render_result("bg-1010", _BLOCK_PAUSE, workdir="dwss/x7k2p9qa/")
 
         assert "dwss/x7k2p9qa/" in r.content
 
     def test_without_workdir_mentions_no_directory(self) -> None:
-        r = render_result("bg-1010", _BLOCK_PAUSE, can_pause=True)
+        r = render_result("bg-1010", _BLOCK_PAUSE)
 
         assert "dwss" not in r.content
         assert "Working directory" not in r.content
@@ -244,7 +206,7 @@ class TestRenderPause:
             '"question": "  ¿Sí o no?  \\n"}\n```'
         )
 
-        r = render_result("bg-1011", raw, can_pause=True)
+        r = render_result("bg-1011", raw)
 
         assert r.question == "¿Sí o no?"
         assert r.content.startswith("[bg-1011] needs_input: ¿Sí o no?")
@@ -259,7 +221,7 @@ class TestRenderPause:
             f'"details": null, "question": {question}}}\n```'
         )
 
-        r = render_result("bg-1012", raw, can_pause=True)
+        r = render_result("bg-1012", raw)
 
         assert r.parse_error is True
         assert r.result_status is None
@@ -270,38 +232,22 @@ class TestRenderPause:
     def test_needs_input_without_question_field_is_also_parse_error(self) -> None:
         raw = '```json\n{"status": "needs_input", "summary": "Necesito algo"}\n```'
 
-        r = render_result("bg-1013", raw, can_pause=True)
+        r = render_result("bg-1013", raw)
 
         assert r.parse_error is True
         assert r.question is None
 
     def test_success_and_failure_carry_no_question_or_pause_details(self) -> None:
-        ok = render_result("bg-1014", _BLOCK_OK, can_pause=True)
+        ok = render_result("bg-1014", _BLOCK_OK)
 
         assert ok.question is None
         assert ok.result_status == "success"
         assert ok.content == "[bg-1014] success: Investigué X\n\nEl detalle íntegro"
 
-    def test_valid_json_and_prose_without_json_unchanged_with_can_pause(self) -> None:
-        """REQ-BGD-5 S1-S3: pausable no altera los desenlaces de siempre."""
-        assert render_result("bg-1015", _BLOCK_OK, can_pause=True) == render_result(
-            "bg-1015", _BLOCK_OK
-        )
-        without_json = "Listo, ya lo hice todo."
-        assert render_result("bg-1016", without_json, can_pause=True) == render_result(
-            "bg-1016", without_json
-        )
-
-    def test_without_can_pause_needs_input_does_not_pause(self) -> None:
-        """El camino que no ofrece la pausa jamás produce una pregunta reanudable."""
-        r = render_result("bg-1017", _BLOCK_PAUSE)
-
-        assert r.question is None
-
 
 class TestRenderNonResumableQuestion:
     def _rendered(self) -> RenderedResult:
-        return render_result("bg-1020", _BLOCK_PAUSE, can_pause=True)
+        return render_result("bg-1020", _BLOCK_PAUSE)
 
     def test_says_not_resumable_and_names_the_reason(self) -> None:
         text = render_non_resumable_question("bg-1020", self._rendered(), "snapshot failed")
@@ -331,7 +277,7 @@ class TestRenderNonResumableQuestion:
 
     def test_without_details_leaves_no_empty_tail(self) -> None:
         raw = '```json\n{"status": "needs_input", "summary": "s", "question": "¿Q?"}\n```'
-        rendered = render_result("bg-1021", raw, can_pause=True)
+        rendered = render_result("bg-1021", raw)
 
         text = render_non_resumable_question("bg-1021", rendered, "m")
 

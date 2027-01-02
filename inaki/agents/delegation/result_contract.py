@@ -1,8 +1,5 @@
 """Contrato de resultado de una delegación: footer de formato + render al padre.
 
-Lo comparten los dos caminos de delegación, para que un hijo se comporte igual
-corra en el turno del padre (``delegate`` sync) o en background (``wait=false``):
-
 - ``RESULT_FORMAT_FOOTER`` / ``with_footer``: instrucciones que se le agregan al
   system prompt del hijo para que cierre con un bloque ```json``` parseable. Sin el
   footer el hijo no tiene contrato y ``parse_delegation_result`` devuelve
@@ -11,8 +8,7 @@ corra en el turno del padre (``delegate`` sync) o en background (``wait=false``)
   que se le inyecta al padre (REQ-BGD-5). Función pura.
 
 Vive en ``agents`` y no junto al parser del kernel: el footer es política de
-delegación, y sus dos consumidores (``delegate_tool`` y ``background_queue``) están
-en este paquete.
+delegación, y su consumidor (``background_queue``) está en este paquete.
 """
 
 from __future__ import annotations
@@ -29,70 +25,36 @@ from inaki.kernel.domain.delegation_result import DelegationResult
 # cerrar su respuesta con un bloque ```json``` con los campos requeridos, que
 # ``parse_delegation_result`` extrae. El texto va en INGLÉS: lo lee el LLM.
 #
-# Plantilla ÚNICA con dos variantes: el hijo sync (``wait=true``) solo puede cerrar con
-# ``success``/``failed``; el background además puede PAUSAR con ``needs_input`` + una
-# pregunta (``delegate(resume=...)`` la retoma). Sin transcript durable, el sync no tiene
-# de dónde reanudar: no se le ofrece.
+# El hijo puede además PAUSAR con ``needs_input`` + una pregunta: ``delegate(resume=...)`` la
+# retoma desde su transcript durable.
 # ---------------------------------------------------------------------------
-_FOOTER_OPENING = """\
+RESULT_FORMAT_FOOTER = """\
 You MUST end your response with a fenced JSON block in the following format, exactly:
 
 ```json
 {
-  "status": %(status)s,
+  "status": "success" | "failed" | "needs_input",
   "summary": "one-sentence description of what you did",
   "details": "COMPLETE OUTPUT HERE — verbatim, not a summary",
-  "reason": "failure reason code or null"%(campo_question)s
+  "reason": "failure reason code or null",
+  "question": "your ONE question, only with needs_input, otherwise null"
 }
 ```
 
 Rules for each field:
-- `status`: `"success"` if you completed the task, `"failed"` if you could not.%(regla_status)s
+- `status`: `"success"` if you completed the task, `"failed"` if you could not. \
+Use `"needs_input"` ONLY if you cannot continue without information that only the user or the \
+delegating agent can provide. Your work so far is kept and you will continue this same task \
+with the answer. Never use it to ask permission for something you can decide yourself.
 - `summary`: one short sentence (what you did or why you failed).
 - `details`: the COMPLETE output you produced — the FULL text of anything you wrote, \
 generated, or computed. If the task asked you to write articles, posts, code, plans, or \
 any artifact, paste the ENTIRE content here verbatim. Do NOT summarize or truncate. \
 If nothing was produced, use null.
-- `reason`: a short error code if status is "failed", otherwise null.%(regla_question)s
+- `reason`: a short error code if status is "failed", otherwise null.
+- `question`: required with `needs_input` (ONE precise question), otherwise null.
 
 This JSON block is the LAST thing in your response. Do not add any text after the closing fence."""
-
-_STATUS_SYNC = '"success" | "failed"'
-_PAUSABLE_STATUS = '"success" | "failed" | "needs_input"'
-_QUESTION_FIELD = ',\n  "question": "your ONE question, only with needs_input, otherwise null"'
-_PAUSABLE_STATUS_RULE = (
-    ' Use `"needs_input"` ONLY if you cannot continue without information that only the '
-    "user or the delegating agent can provide. Your work so far is kept and you will "
-    "continue this same task with the answer. Never use it to ask permission for "
-    "something you can decide yourself."
-)
-_QUESTION_RULE = (
-    "\n- `question`: required with `needs_input` (ONE precise question), otherwise null."
-)
-
-
-def _build_footer(*, can_pause: bool) -> str:
-    """Instancia la plantilla del footer: con o sin la pausa ``needs_input``."""
-    if not can_pause:
-        return _FOOTER_OPENING % {
-            "status": _STATUS_SYNC,
-            "campo_question": "",
-            "regla_status": "",
-            "regla_question": "",
-        }
-    return _FOOTER_OPENING % {
-        "status": _PAUSABLE_STATUS,
-        "campo_question": _QUESTION_FIELD,
-        "regla_status": _PAUSABLE_STATUS_RULE,
-        "regla_question": _QUESTION_RULE,
-    }
-
-
-# Footer del camino sync (y de cualquier hijo que no pueda pausar). Texto sin cambios.
-RESULT_FORMAT_FOOTER = _build_footer(can_pause=False)
-
-# Footer del hijo background: ofrece ``needs_input`` + ``question``.
-RESULT_FORMAT_FOOTER_PAUSABLE = _build_footer(can_pause=True)
 
 
 @dataclass(frozen=True)
@@ -105,8 +67,7 @@ class RenderedResult:
     hubo y ``content`` lleva el texto crudo.
 
     ``question`` y ``details`` solo vienen cuando el hijo PAUSÓ (``needs_input`` con
-    pregunta, en un render que admite pausa): la pregunta sin espacios sobrantes y lo que
-    el hijo dejó dicho. Con ellos la cola decide si pausa de verdad o degrada a
+    pregunta): la pregunta sin espacios sobrantes y lo que el hijo dejó dicho. Con ellos la cola decide si pausa de verdad o degrada a
     ``render_non_resumable_question``.
     """
 
@@ -117,19 +78,15 @@ class RenderedResult:
     details: str | None = None
 
 
-def with_footer(base: str | None, *, default_value: str = "", can_pause: bool = False) -> str:
+def with_footer(base: str | None, *, default_value: str = "") -> str:
     """Devuelve el system prompt efectivo del hijo: ``base`` + footer de formato.
 
     Si el caller no pasó prompt (``None``) se usa ``default_value`` (el prompt del
     sub-agente ya resuelto). Solo ``None`` cae al default: un prompt vacío del caller
-    es un prompt, igual que en el camino sync (REQ-OS-2).
-
-    ``can_pause`` elige la variante del footer: solo el hijo background (que tiene
-    transcript durable de donde reanudar) puede cerrar con ``needs_input``.
+    es un prompt (REQ-OS-2).
     """
     prompt = base if base is not None else default_value
-    footer = RESULT_FORMAT_FOOTER_PAUSABLE if can_pause else RESULT_FORMAT_FOOTER
-    return prompt + "\n\n" + footer
+    return prompt + "\n\n" + RESULT_FORMAT_FOOTER
 
 
 def _format_error_content(task_id: str, raw: str) -> RenderedResult:
@@ -148,7 +105,6 @@ def render_result(
     task_id: str,
     raw: str,
     *,
-    can_pause: bool = False,
     workdir: str | None = None,
 ) -> RenderedResult:
     """Parsea la respuesta final del hijo y arma el mensaje ``[bg-N] ...`` para el padre.
@@ -158,7 +114,7 @@ def render_result(
     - éxito declarado → ``[bg-N] success: <summary>`` + ``details`` si hay;
     - fallo declarado por el hijo → ``[bg-N] failed (reported by the child, reason:
       <reason>): <summary>`` + ``details``;
-    - pausa (solo con ``can_pause``): ``needs_input`` con una ``question`` no vacía →
+    - pausa: ``needs_input`` con una ``question`` no vacía →
       ``[bg-N] needs_input: <question>`` + cómo continuar (ver ``_render_pause``).
       ``needs_input`` SIN pregunta, o en blanco, no pausa: es ``result_parse_error``;
     - sin bloque JSON válido → el texto crudo, marcado ``result_parse_error``: el
@@ -173,7 +129,7 @@ def render_result(
     if parsed.status == "failed" and parsed.reason == "result_parse_error":
         return _format_error_content(task_id, raw)
 
-    if can_pause and parsed.status == "needs_input":
+    if parsed.status == "needs_input":
         question = (parsed.question or "").strip()
         if not question:
             return _format_error_content(task_id, raw)

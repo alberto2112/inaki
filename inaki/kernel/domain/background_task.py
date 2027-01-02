@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from inaki.shared.message import Role
 
@@ -159,6 +159,20 @@ class DelegationFailure(BaseModel):
     not_started_tools: list[str] = []
 
 
+class ChildReach(BaseModel):
+    """Hasta dónde llegan las tools de ficheros del hijo de UNA delegación.
+
+    Siempre su ``workdir``; el workspace del padre, solo si el padre se lo prestó con
+    ``delegate(grant_parent_workspace=true)``. Se fija al construir al hijo: ninguna tool lo
+    decide ni lo lee de un ``ContextVar``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    workdir: str
+    parent_workspace: bool = False
+
+
 class BackgroundTask(BaseModel):
     """Estado de una delegación async.
 
@@ -196,10 +210,11 @@ class BackgroundTask(BaseModel):
     # ¿El padre ya se enteró de este desenlace? Una task nueva no necesita aviso;
     # el barrido de arranque marca ``False`` a las interrumpidas.
     notified: bool = True
-    # Directorio de trabajo propio (ruta ABSOLUTA) cuando el que delega tiene
-    # ``delegation.grant_workdir``. Se fija al encolar y es inmutable; vive y muere con la
-    # fila. ``None`` = sin workdir (flag apagado, ``wait=true`` o no se pudo crear).
+    # Directorio de trabajo propio (ruta ABSOLUTA). Se fija al encolar y es inmutable; vive y
+    # muere con la fila. ``None`` solo en filas anteriores al 2027-01-02, cuando era opcional.
     workdir: str | None = None
+    # El padre le prestó su workspace al hijo. ``resume`` puede concederlo, nunca quitarlo.
+    grant_parent_workspace: bool = False
     # Basenames de los insumos copiados al workdir antes de encolar (``input_files``).
     input_files: list[str] = []
     # El transcript durable quedó cortado: una escritura falló mientras corría el hijo. Se
@@ -370,54 +385,56 @@ class TaskInspection(BaseModel):
 
 
 class EnqueuedTask(BaseModel):
-    """Lo que devuelve ``IBackgroundDelegationQueue.enqueue`` (antes, solo el id).
+    """Lo que devuelve ``IBackgroundDelegationQueue.enqueue``.
 
-    ``workdir`` es la ruta absoluta del directorio de trabajo creado, si lo hubo.
-    ``workdir_unavailable`` distingue "el caller tiene workdir pero no se pudo crear"
-    (la delegación se encoló igual y el resultado ``queued`` lo dice) de "el caller no
-    tiene workdir": nunca se finge un directorio que no existe.
+    ``workdir`` es la ruta absoluta del directorio de trabajo del hijo; ``None`` solo en una
+    cola armada sin gestor de directorios (tests).
     """
 
     task_id: str
     workdir: str | None = None
-    workdir_unavailable: bool = False
     input_files: list[str] = []
 
 
 # Motivos estables de rechazo de ``input_files`` (REQ-BGW-11..13). El tool los expone tal
 # cual como ``reason`` del ``DelegationResult`` fallido.
 InputFilesRejection = Literal[
-    "input_files_require_background",
-    "input_files_require_workdir",
     "input_file_outside_workspace",
     "input_file_not_found",
     "input_file_not_a_file",
     "input_file_name_collision",
     "input_files_too_many",
     "input_files_too_large",
-    "input_files_workdir_unavailable",
     "input_file_copy_failed",
 ]
 
 # Mensajes dirigidos al LLM (en inglés). ``{path}`` es la ruta ofensora (o el nombre en
 # colisiones); los motivos con cifras (too_many / too_large) los arma quien los lanza.
 _REJECTION_MESSAGES: dict[str, str] = {
-    "input_files_require_background": "input_files requires background mode (wait=false).",
-    "input_files_require_workdir": (
-        "input_files requires a working directory, and this agent is not granted one "
-        "(delegation.grant_workdir)."
-    ),
     "input_file_outside_workspace": "Input file is outside your workspace: {path}",
     "input_file_not_found": "Input file not found: {path}",
     "input_file_not_a_file": "Input file is not a regular file: {path}",
     "input_file_name_collision": "Two input files share the name '{path}'.",
     "input_files_too_many": "Too many input files.",
     "input_files_too_large": "Input files are too large.",
-    "input_files_workdir_unavailable": (
-        "Could not create the working directory for the input files."
-    ),
     "input_file_copy_failed": "Could not copy input file: {path}",
 }
+
+
+class WorkdirUnavailable(Exception):
+    """No se pudo crear el directorio de trabajo: la delegación NO se encoló.
+
+    El hijo no tiene dónde trabajar sin él. ``path`` es dónde se intentó; el mensaje va en
+    inglés porque lo lee el LLM.
+    """
+
+    def __init__(self, path: str | None = None) -> None:
+        self.path = path
+        super().__init__(
+            "Could not create the child's working directory, so the delegation was not "
+            "started. This is a problem with the disk or its permissions, not with your call: "
+            "tell the user."
+        )
 
 
 class InputFilesRejected(Exception):

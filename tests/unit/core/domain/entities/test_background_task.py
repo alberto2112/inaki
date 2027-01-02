@@ -357,7 +357,6 @@ class TestEnqueuedTask:
 
         assert res.task_id == "bg-1000"
         assert res.workdir is None
-        assert res.workdir_unavailable is False
         assert res.input_files == []
 
     def test_with_workdir_inputs(self) -> None:
@@ -367,12 +366,6 @@ class TestEnqueuedTask:
 
         assert res.workdir == "/ws/dwss/abcd1234"
         assert res.input_files == ["a.md", "b.csv"]
-
-    def test_workdir_unavailable_marker_no_could_create(self) -> None:
-        res = EnqueuedTask(task_id="bg-m1", workdir_unavailable=True)
-
-        assert res.workdir is None
-        assert res.workdir_unavailable is True
 
 
 class TestWorkdirState:
@@ -458,15 +451,12 @@ class TestInputFilesRejected:
     @pytest.mark.parametrize(
         ("reason", "fragment"),
         [
-            ("input_files_require_background", "background mode"),
-            ("input_files_require_workdir", "grant_workdir"),
             ("input_file_outside_workspace", "outside your workspace"),
             ("input_file_not_found", "not found"),
             ("input_file_not_a_file", "not a regular file"),
             ("input_file_name_collision", "share the name"),
             ("input_files_too_many", "Too many"),
             ("input_files_too_large", "too large"),
-            ("input_files_workdir_unavailable", "working directory"),
             ("input_file_copy_failed", "copy"),
         ],
     )

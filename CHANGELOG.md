@@ -10,6 +10,37 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+### Added
+
+- `grant_parent_workspace`, a parameter of `delegate`, off by default. With it the agent lends its
+  own workspace to the sub-agent for that task, never beyond what the agent itself can reach. It can
+  also be granted when resuming a paused task.
+
+### Changed
+
+- Every delegation now has its own working directory, and the sub-agent's file tools (`read_file`,
+  `write_file`, `patch_file`, `edit_file`) cannot leave it unless the agent lends its workspace.
+  Relative paths start there. Before, they reached the whole workspace of the agent that delegated.
+  `shell_exec` and other extensions are not confined.
+- `input_files` of `delegate` always works. If the working directory cannot be created, the
+  delegation fails instead of running without it.
+- Delegations get 300 seconds by default instead of 60 (`delegation.timeout_seconds`). A value
+  written in the config still applies.
+
+### Security
+
+- A sub-agent can no longer run a tool outside its `tools.allowed`, nor `delegate` or
+  `background_tasks`. Before, those tools were only hidden from it, and they ran if it named them.
+
+### Removed
+
+- The setting `delegation.grant_workdir`. If it is still in a config file it is ignored with a
+  warning; the line can be deleted.
+- The `wait` parameter of `delegate`. With `wait=true` the agent stopped reading messages in that
+  conversation until the sub-agent finished. Delegations now always run in the background and the
+  result arrives as a `[bg-N]` message. A call that still sends `wait=true` also runs in the
+  background, and the agent is told so.
+
 ## [3.4.1] - 2027-01-01
 
 ### Added

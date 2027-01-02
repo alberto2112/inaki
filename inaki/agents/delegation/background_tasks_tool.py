@@ -165,7 +165,7 @@ class BackgroundTasksTool(ITool):
     name = "background_tasks"
     description = (
         "List, inspect or cancel your background delegations (the bg-N tasks launched with "
-        "delegate wait=false). action=list returns each pending task with its status. "
+        "delegate). action=list returns each pending task with its status. "
         "action=inspect with a task_id shows why a task ended (or how it is going): status, "
         "timings, budget, failure details and the last steps of the child's transcript. "
         "action=cancel with a task_id stops a queued or running task, or dismisses a "
@@ -362,6 +362,7 @@ class BackgroundTasksTool(ITool):
             "delivery_error": t.error,
             "workdir": _workdir_a_dict(insp.workdir) if insp.workdir is not None else None,
             "input_files": t.input_files,
+            "grant_parent_workspace": t.grant_parent_workspace,
             "persisted": insp.persisted,
             "messages_total": insp.messages_total,
             "messages_omitted": max(0, insp.messages_total - len(insp.messages)),

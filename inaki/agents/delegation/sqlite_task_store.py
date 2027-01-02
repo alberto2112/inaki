@@ -99,7 +99,8 @@ CREATE TABLE IF NOT EXISTS bg_tasks (
     notified            INTEGER NOT NULL DEFAULT 1,
     workdir             TEXT,
     input_files         TEXT    NOT NULL DEFAULT '[]',
-    transcript_incomplete INTEGER NOT NULL DEFAULT 0
+    transcript_incomplete INTEGER NOT NULL DEFAULT 0,
+    grant_parent_workspace INTEGER NOT NULL DEFAULT 0
 )
 """
 _SCHEMA_INDICES = (
@@ -137,6 +138,7 @@ _UPDATABLE_FIELDS = frozenset(
         "error",
         "notified",
         "transcript_incomplete",
+        "grant_parent_workspace",
     }
 )
 
@@ -144,7 +146,8 @@ _TASK_COLUMNS = (
     "id, caller_agent_id, target_agent_id, prompt, system_prompt, channel, chat_id, "
     "max_iterations, timeout_seconds, status, created_at, run_started_at, finished_at, "
     "iterations_used, result, result_status, result_parse_error, failure_json, "
-    "delivery_error, notified, workdir, input_files, transcript_incomplete"
+    "delivery_error, notified, workdir, input_files, transcript_incomplete, "
+    "grant_parent_workspace"
 )
 
 # Retención (REQ-BGP-7). Dos cotas SIMULTÁNEAS sobre las terminadas (incluida la
@@ -309,6 +312,7 @@ def _row_to_task(row: aiosqlite.Row) -> BackgroundTask:
         workdir=row["workdir"],
         input_files=_inputs_list(row["input_files"], row["id"]),
         transcript_incomplete=bool(row["transcript_incomplete"]),
+        grant_parent_workspace=bool(row["grant_parent_workspace"]),
     )
 
 
@@ -323,7 +327,12 @@ def _assignments(fields: dict[str, Any]) -> dict[str, Any]:
             columns["delivery_error"] = value
         elif field in ("run_started_at", "finished_at"):
             columns[field] = _iso(value) if value is not None else None
-        elif field in ("result_parse_error", "notified", "transcript_incomplete"):
+        elif field in (
+            "result_parse_error",
+            "notified",
+            "transcript_incomplete",
+            "grant_parent_workspace",
+        ):
             columns[field] = int(bool(value))
         else:
             columns[field] = value
@@ -496,6 +505,9 @@ class SQLiteBackgroundTaskStore:
     async def _ensure_schema(db: aiosqlite.Connection) -> None:
         """Crea tablas e índices; siembra el contador solo si la tabla es NUEVA.
 
+        Una base anterior al 2027-01-02 gana la columna ``grant_parent_workspace`` sin perder
+        filas: el registro de delegaciones sobrevive a la actualización.
+
         Todo en una transacción ``IMMEDIATE``: dos procesos que abren a la vez se
         serializan, y la detección ("¿existía ``bg_tasks``?") y la siembra no se parten.
         """
@@ -506,6 +518,13 @@ class SQLiteBackgroundTaskStore:
             ) as cur:
                 new = await cur.fetchone() is None
             await db.execute(_SCHEMA_TASKS)
+            async with db.execute("PRAGMA table_info(bg_tasks)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            if "grant_parent_workspace" not in columns:
+                await db.execute(
+                    "ALTER TABLE bg_tasks ADD COLUMN "
+                    "grant_parent_workspace INTEGER NOT NULL DEFAULT 0"
+                )
             for index in _SCHEMA_INDICES:
                 await db.execute(index)
             await db.execute(_SCHEMA_MESSAGES)
@@ -535,8 +554,8 @@ class SQLiteBackgroundTaskStore:
         cur = await self._conn().execute(
             "INSERT INTO bg_tasks (caller_agent_id, target_agent_id, prompt, system_prompt, "
             "channel, chat_id, max_iterations, timeout_seconds, status, created_at, "
-            "workdir, input_files) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "workdir, input_files, grant_parent_workspace) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 task.caller_agent_id,
                 task.target_agent_id,
@@ -550,6 +569,7 @@ class SQLiteBackgroundTaskStore:
                 _iso(task.started_at),
                 task.workdir,
                 json.dumps(task.input_files, ensure_ascii=False),
+                int(task.grant_parent_workspace),
             ),
         )
         return f"bg-{cur.lastrowid}"

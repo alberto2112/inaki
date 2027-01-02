@@ -21,6 +21,7 @@ from inaki.app.assembly import (
     _Draft,
     _Registries,
     _wire_delegation,
+    child_resolver,
     _wire_scheduler,
     _wire_send_file,
     _wire_telegram_tools,
@@ -111,7 +112,7 @@ def test_delegation_disabled_does_not_register_delegate_nor_section() -> None:
     b = draft(agent_cfg("worker"))
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("sub")])
 
-    _wire_delegation(b, global_cfg(), registry, {"worker": b}, _harness())
+    _wire_delegation(b, registry, {"worker": b}, _harness())
 
     assert "delegate" not in b.tools._tools
     assert _section(b) is None
@@ -133,10 +134,7 @@ def test_delegation_enabled_registers_delegate_with_budgets_caller() -> None:
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("specialist")])
     harness = _harness()
 
-    # El global dice otra cosa: manda el ``delegation`` del agente que delega.
-    _wire_delegation(
-        b, global_cfg(max_iterations_per_sub=99, timeout_seconds=999), registry, {}, harness
-    )
+    _wire_delegation(b, registry, {}, harness)
 
     tool = cast(DelegateTool, b.tools._tools["delegate"])
     assert isinstance(tool, DelegateTool)
@@ -153,8 +151,8 @@ def test_allow_list_filters_sub_agents_and_empty_allows_all() -> None:
     open_one = draft(agent_cfg("q", delegation_enabled=True))
     registry: Any = FakeRegistry([filtered.cfg, open_one.cfg], subs)
 
-    _wire_delegation(filtered, global_cfg(), registry, {}, _harness())
-    _wire_delegation(open_one, global_cfg(), registry, {}, _harness())
+    _wire_delegation(filtered, registry, {}, _harness())
+    _wire_delegation(open_one, registry, {}, _harness())
 
     assert cast(DelegateTool, filtered.tools._tools["delegate"])._allowed_targets == ["b"]
     assert cast(DelegateTool, open_one.tools._tools["delegate"])._allowed_targets == ["b", "c"]
@@ -164,23 +162,25 @@ def test_without_eligible_sub_agents_no_delegate() -> None:
     b = draft(agent_cfg("p", delegation_enabled=True, allowed_targets=["ghost"]))
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("b")])
 
-    _wire_delegation(b, global_cfg(), registry, {}, _harness())
+    _wire_delegation(b, registry, {}, _harness())
 
     assert "delegate" not in b.tools._tools
 
 
-def test_build_child_resolves_against_caller_and_unknown_gives_none() -> None:
+def test_child_resolver_resolves_against_caller_and_unknown_gives_none() -> None:
     b = draft(agent_cfg("late-a", delegation_enabled=True))
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("late-b")])
+    caller = SimpleNamespace(agent_config=b.cfg, llm=b.llm, tools=b.tools, tracer=b.tracer)
+    agents: Any = {}
+    resolve = child_resolver(registry, agents)
+    agents["late-a"] = caller  # enlace tardío: los agentes se congelan después del arnés
 
-    _wire_delegation(b, global_cfg(), registry, {}, _harness())
-
-    tool = cast(DelegateTool, b.tools._tools["delegate"])
-    child = tool._build_child("late-b")
+    child = resolve("late-a", "late-b", None)
     assert isinstance(child, RunAgentOneShotUseCase)
     assert child._llm is b.llm, "el hijo efímero hereda el LLM del caller"
     assert child._tools is b.tools
-    assert tool._build_child("ghost") is None
+    assert resolve("late-a", "ghost", None) is None
+    assert resolve("ghost", "late-b", None) is None
 
 
 def test_section_discovery_exits_delta_raw_registry() -> None:
@@ -193,7 +193,7 @@ def test_section_discovery_exits_delta_raw_registry() -> None:
     }
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("deep_research")], raw={"deep_research": raw})
 
-    _wire_delegation(b, global_cfg(), registry, {}, _harness())
+    _wire_delegation(b, registry, {}, _harness())
 
     section = _section(b)
     assert section is not None
@@ -210,7 +210,7 @@ def test_without_delta_raw_section_falls_back_agent_built_and_skips_unknown() ->
     )
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("agent-b"), agent_cfg("ghost")], raw={})
 
-    _wire_delegation(b, global_cfg(), registry, {"agent-b": target}, _harness())
+    _wire_delegation(b, registry, {"agent-b": target}, _harness())
 
     section = _section(b)
     assert section is not None
@@ -223,7 +223,7 @@ def test_all_targets_unknown_does_not_leave_section() -> None:
     b = draft(agent_cfg("parent", delegation_enabled=True))
     registry: Any = FakeRegistry([b.cfg], [agent_cfg("ghost")], raw={})
 
-    _wire_delegation(b, global_cfg(), registry, {}, _harness())
+    _wire_delegation(b, registry, {}, _harness())
 
     assert "delegate" in b.tools._tools
     assert _section(b) is None

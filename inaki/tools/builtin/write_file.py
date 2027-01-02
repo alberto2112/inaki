@@ -6,14 +6,10 @@ import contextlib
 import json
 import logging
 import uuid
-from pathlib import Path
 
-from inaki.shared.path_resolution import (
-    ContainmentMode,
-    WorkspaceEscapeError,
-    resolve_path,
-)
-from inaki.kernel.ports.tool_port import ITool, ToolResult
+from inaki.shared.path_resolution import WorkspaceEscapeError
+from inaki.kernel.ports.tool_port import ToolResult
+from inaki.tools.builtin._file_tool import FileTool
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +32,7 @@ _LEGACY_OVERWRITE_MSG = (
 )
 
 
-class WriteFileTool(ITool):
+class WriteFileTool(FileTool):
     name = "write_file"
     description = (
         "Writes a WHOLE file: creates a new one, replaces one entirely, or appends to the end. "
@@ -87,10 +83,6 @@ class WriteFileTool(ITool):
         "required": ["file_path", "content"],
     }
 
-    def __init__(self, workspace: Path, containment: ContainmentMode = "strict") -> None:
-        self._workspace = workspace
-        self._containment = containment
-
     async def execute(  # type: ignore[override]
         self,
         file_path: str,
@@ -114,7 +106,7 @@ class WriteFileTool(ITool):
             )
 
         try:
-            resolved = resolve_path(file_path, self._workspace, self._containment)
+            resolved = self._resolve(file_path)
         except WorkspaceEscapeError as exc:
             logger.warning("write_file containment violation: %s", exc)
             return self._error(str(exc))

@@ -62,7 +62,7 @@ async def test_with_queue_real_hook_returns_immediately_even_if_parent_late(
 
     dispatcher.dispatch = AsyncMock(side_effect=slow_dispatch)
     tail = BackgroundDelegationQueueAdapter(
-        dispatcher=dispatcher, one_shot_resolver=lambda _c, _t: None, store=store
+        dispatcher=dispatcher, one_shot_resolver=lambda _c, _t, _r: None, store=store
     )
     await tail.start()  # el barrido deja la task `interrupted` sin avisar
     runtime = MagicMock(background_queue=tail)
@@ -111,7 +111,7 @@ async def test_with_queue_real_hook_forwards_question_pending_child_paused(
     dispatcher = MagicMock()
     dispatcher.dispatch = AsyncMock(return_value="")
     tail = BackgroundDelegationQueueAdapter(
-        dispatcher=dispatcher, one_shot_resolver=lambda _c, _t: None, store=store
+        dispatcher=dispatcher, one_shot_resolver=lambda _c, _t, _r: None, store=store
     )
     await tail.start()
     try:

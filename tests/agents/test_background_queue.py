@@ -44,7 +44,7 @@ def _build_adapter(
     dispatcher = dispatcher or MagicMock()
     dispatcher.dispatch = AsyncMock(return_value="")
 
-    def resolver(caller_id: str, target_id: str):
+    def resolver(caller_id: str, target_id: str, reach):
         return one_shot_for.get(target_id)
 
     adapter = BackgroundDelegationQueueAdapter(

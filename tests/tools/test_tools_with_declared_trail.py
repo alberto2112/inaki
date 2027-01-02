@@ -57,13 +57,10 @@ def test_scheduler_write_run_leaves_trace_and_query_no():
         assert tool.leaves_trace({"operation": op}) is False, op
 
 
-def test_delegate_leaves_trace_all_its_modes():
-    """Incluido ``wait=True``: el hijo sync usa las tools del padre y su loop no sabe
-    que el turno es efímero (agujero que encontró el verificador de T4)."""
+def test_delegate_always_leaves_trace():
+    """Su resultado necesita una conversación donde entregarse: un turno efímero no la tiene."""
     from inaki.agents.delegation.delegate_tool import DelegateTool
 
     tool = DelegateTool.__new__(DelegateTool)
-    assert tool.leaves_trace({"agent_id": "x", "task": "t"}) is True  # default: background
-    assert tool.leaves_trace({"agent_id": "x", "task": "t", "wait": False}) is True
+    assert tool.leaves_trace({"agent_id": "x", "task": "t"}) is True
     assert tool.leaves_trace({"resume": "bg-3", "task": "t"}) is True
-    assert tool.leaves_trace({"agent_id": "x", "task": "t", "wait": True}) is True

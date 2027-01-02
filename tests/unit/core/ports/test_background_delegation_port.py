@@ -21,6 +21,7 @@ class TestResumeInPort:
             "answer",
             "target_agent_id",
             "allowed_targets",
+            "grant_parent_workspace",
         ]
         # target_agent_id y allowed_targets son solo-keyword: no se pasan por posición.
         assert params["target_agent_id"].kind is inspect.Parameter.KEYWORD_ONLY

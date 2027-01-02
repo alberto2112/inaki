@@ -308,8 +308,7 @@ _DELEGATION_SECTION_COMMENT = """\
 #
 # delegation:
 #   max_iterations_per_sub: 10   # máx. iteraciones del tool-loop por llamada delegada
-#   timeout_seconds: 60          # presupuesto de reloj por llamada delegada (asyncio.wait_for)
-#   grant_workdir: false         # directorio de trabajo por delegación en background
+#   timeout_seconds: 300         # presupuesto de reloj por llamada delegada (asyncio.wait_for)
 """
 
 
@@ -672,10 +671,9 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
 def _check_delegation_budgets_in_sub(raw: dict, agent_id: str, path: Path) -> None:
     """Rechaza campos de ``delegation`` declarados en el YAML CRUDO de un sub-agente.
 
-    Los presupuestos (``max_iterations_per_sub``, ``timeout_seconds``) y
-    ``grant_workdir`` los fija el agente que DELEGA: el sub-agente nunca delega,
-    así que en su fichero no tendrían efecto, y el operador que los escribió cree
-    que aplican. Aborta en vez de ignorarlos (ver ``config-falla-ruidoso``). Itera
+    Los presupuestos (``max_iterations_per_sub``, ``timeout_seconds``) los fija el
+    agente que DELEGA: el sub-agente nunca delega, así que en su fichero no tendrían
+    efecto, y el operador que los escribió cree que aplican. Aborta en vez de ignorarlos (ver ``config-falla-ruidoso``). Itera
     ``DelegationConfig.model_fields``, así que un campo nuevo de ese bloque queda
     cubierto solo. Va sobre el fichero crudo porque tras el merge el sub HEREDA los
     defaults del global y ya no se distingue lo declarado de lo heredado.
@@ -691,8 +689,7 @@ def _check_delegation_budgets_in_sub(raw: dict, agent_id: str, path: Path) -> No
     raise ConfigError(
         f"Config inválida para el sub-agente '{agent_id}' ({path}): "
         f"{', '.join(f'delegation.{k}' for k in declared)} no tiene efecto en un "
-        f"sub-agente — lo que lleva una delegación (presupuestos, directorio de trabajo) "
-        f"lo fija el agente que delega. "
+        f"sub-agente — el presupuesto de una delegación lo fija el agente que delega. "
         f"Va en agents/main/{{caller}}/config.yaml (o como default en config/global.yaml)."
     )
 

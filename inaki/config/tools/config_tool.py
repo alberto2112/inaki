@@ -27,8 +27,7 @@ MEMORIA y pide el reload que lo aplica. Los valores pisados así llevan el orige
 ``runtime`` y se pierden en un ``/reload`` manual o un reinicio. Persistir un cambio es
 escribir la capa YAML y recargar el daemon (``inaki reload``). La tool NO decide su
 privilegio: lee el ``ChannelContext`` solo para saber a qué chat avisar cuando el daemon
-vuelva, nunca para autorizarse (la delegación sync corre dentro del turno del padre y
-heredaría ese contexto).
+vuelva, nunca para autorizarse (lo que corre dentro de un turno hereda ese contexto).
 
 Las credenciales NO salen de acá con ningún parámetro: el snapshot que recibe
 esta tool ya viene redactado desde ``RuntimeConfigUseCase``. De un secreto se

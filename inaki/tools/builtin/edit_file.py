@@ -7,22 +7,18 @@ import json
 import logging
 import re
 import uuid
-from pathlib import Path
 from typing import Any
 
-from inaki.shared.path_resolution import (
-    ContainmentMode,
-    WorkspaceEscapeError,
-    resolve_path,
-)
-from inaki.kernel.ports.tool_port import ITool, ToolResult
+from inaki.shared.path_resolution import WorkspaceEscapeError
+from inaki.kernel.ports.tool_port import ToolResult
+from inaki.tools.builtin._file_tool import FileTool
 
 logger = logging.getLogger(__name__)
 
 _VALID_OPS = ("replace", "insert_before", "insert_after", "delete_lines")
 
 
-class EditFileTool(ITool):
+class EditFileTool(FileTool):
     name = "edit_file"
     description = (
         "Preferred tool for updating an existing file: edits it in place by pattern matching "
@@ -119,15 +115,11 @@ class EditFileTool(ITool):
         "required": ["file_path", "edits"],
     }
 
-    def __init__(self, workspace: Path, containment: ContainmentMode = "strict") -> None:
-        self._workspace = workspace
-        self._containment = containment
-
     async def execute(  # type: ignore[override]
         self, edits: list[dict[str, Any]], file_path: str, **kwargs
     ) -> ToolResult:
         try:
-            resolved = resolve_path(file_path, self._workspace, self._containment)
+            resolved = self._resolve(file_path)
         except WorkspaceEscapeError as exc:
             logger.warning("edit_file containment violation: %s", exc)
             return self._error(str(exc))

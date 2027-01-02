@@ -350,9 +350,9 @@ async def test_persistent_turn_can_leave_trace(uc):
     assert seen[0]["without_trace"] is False
 
 
-async def test_in_ephemeral_turn_delegate_sync_is_not_executed(uc, mock_llm, mock_tools):
-    """Regresión del verificador de T4: un hijo ``delegate(wait=True)`` corría con las
-    tools del padre sin saber que el turno era efímero y podía escribir memoria."""
+async def test_in_ephemeral_turn_delegate_is_not_executed(uc, mock_llm, mock_tools):
+    """El hijo corre con las tools del padre sin saber que el turno era efímero: podría
+    escribir memoria en nombre de una conversación que no se guarda."""
     from inaki.agents.delegation.delegate_tool import DelegateTool
 
     mock_tools.leaves_trace = lambda name, kwargs: (
@@ -373,7 +373,7 @@ async def test_in_ephemeral_turn_delegate_sync_is_not_executed(uc, mock_llm, moc
                         "function": {
                             "name": "delegate",
                             "arguments": json.dumps(
-                                {"agent_id": "dev", "task": "guardá esto en memoria", "wait": True}
+                                {"agent_id": "dev", "task": "guardá esto en memoria"}
                             ),
                         },
                     }

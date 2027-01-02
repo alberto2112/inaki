@@ -105,7 +105,7 @@ async def rig(
     monkeypatch.setattr(background_queue, "_retry_delay", record_delay)
     queue = BackgroundDelegationQueueAdapter(
         dispatcher=LLMDispatcherAdapter({"inaki": agent}),
-        one_shot_resolver=lambda caller, target: one_shot,
+        one_shot_resolver=lambda caller, target, reach: one_shot,
         result_sender=sender,
         store=store,
     )

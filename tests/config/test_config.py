@@ -364,7 +364,7 @@ def test_delegation_config_default_max_iterations() -> None:
 
 def test_delegation_config_default_timeout_seconds() -> None:
     cfg = DelegationConfig()
-    assert cfg.timeout_seconds == 60
+    assert cfg.timeout_seconds == 300
 
 
 def test_delegation_config_yaml_override_max_iterations() -> None:
@@ -375,31 +375,6 @@ def test_delegation_config_yaml_override_max_iterations() -> None:
 def test_delegation_config_yaml_override_timeout_seconds() -> None:
     cfg = DelegationConfig(timeout_seconds=120)
     assert cfg.timeout_seconds == 120
-
-
-def test_delegation_config_grant_workdir_defaults_to_false() -> None:
-    """REQ-BGW-1: opt-in. Sin tocar nada, ninguna delegación recibe directorio de trabajo."""
-    assert DelegationConfig().grant_workdir is False
-    assert AgentDelegationConfig().grant_workdir is False
-
-
-def test_delegation_config_yaml_override_grant_workdir() -> None:
-    assert DelegationConfig(grant_workdir=True).grant_workdir is True
-    assert AgentDelegationConfig(enabled=True, grant_workdir=True).grant_workdir is True
-
-
-def test_only_grant_workdir_doc_is_its_docstring_and_says_what_matters() -> None:
-    """La doc de un campo de config NO vive en otro lado (``docs-de-config-autogeneradas``):
-    el docstring alimenta ``config-reference.md``, ``global.example.yaml`` y la UI web.
-    Si se recorta, el operador se entera de la contención "solo por prompt" por las malas."""
-    doc = " ".join((DelegationConfig.model_fields["grant_workdir"].description or "").split())
-
-    assert "dwss/" in doc  # dónde vive
-    assert "wait=false" in doc  # solo background
-    assert "instrucción" in doc  # contención solo por prompt
-    assert "input_files" in doc and "20 ficheros" in doc and "50 MiB" in doc
-    assert "se borra" in doc  # vida atada a la task
-    assert "sub-agente es error de carga" in doc  # lo fija el que delega
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +424,7 @@ def _make_global_config(**delegation_kwargs) -> GlobalConfig:
 def test_global_config_delegation_default_when_absent() -> None:
     cfg = _make_global_config()
     assert cfg.delegation.max_iterations_per_sub == 10
-    assert cfg.delegation.timeout_seconds == 60
+    assert cfg.delegation.timeout_seconds == 300
 
 
 def test_global_config_delegation_override_max_iterations() -> None:
@@ -535,13 +510,7 @@ def test_render_default_global_yaml_delegation_values_match_defaults() -> None:
     rendered = _render_default_global_yaml()
     cfg = DelegationConfig()
     assert str(cfg.max_iterations_per_sub) in rendered  # "10"
-    assert str(cfg.timeout_seconds) in rendered  # "60"
-
-
-def test_render_default_global_yaml_mentions_grant_workdir_without_prose() -> None:
-    """Una línea comentada con el default; la explicación es el docstring del schema."""
-    rendered = _render_default_global_yaml()
-    assert "#   grant_workdir: false" in rendered
+    assert str(cfg.timeout_seconds) in rendered  # "300"
 
 
 def test_render_default_global_yaml_delegation_is_commented_out() -> None:

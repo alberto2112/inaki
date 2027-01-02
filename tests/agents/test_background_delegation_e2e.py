@@ -66,7 +66,7 @@ async def test_end_to_end_async_delegation() -> None:
         '"details": null, "reason": null}\n```'
     )
 
-    def _resolve_one_shot(caller_id: str, target_id: str):
+    def _resolve_one_shot(caller_id: str, target_id: str, reach):
         return target_one_shot if target_id == "researcher" else None
 
     # Dispatcher real (lock-per-scope incluido)
@@ -150,7 +150,7 @@ async def test_end_to_end_dispatch_uses_lock_per_scope() -> None:
     dispatcher = LLMDispatcherAdapter({"inaki": caller})
     queue = BackgroundDelegationQueueAdapter(
         dispatcher=dispatcher,
-        one_shot_resolver=lambda _c, _t: target_one_shot,
+        one_shot_resolver=lambda _c, _t, _r: target_one_shot,
         max_concurrent=3,
     )
 
@@ -249,7 +249,7 @@ async def test_child_of_background_delegation_does_not_see_delegate_or_backgroun
     caller.run_agent.execute = AsyncMock(return_value="acuse")
     queue = BackgroundDelegationQueueAdapter(
         dispatcher=LLMDispatcherAdapter({"inaki": caller}),
-        one_shot_resolver=lambda _c, _t: one_shot,
+        one_shot_resolver=lambda _c, _t, _r: one_shot,
         max_concurrent=1,
     )
     await queue.start()
@@ -398,7 +398,7 @@ def _setup(
     parent = RecordingParent()
     queue = BackgroundDelegationQueueAdapter(
         dispatcher=parent,  # type: ignore[arg-type]
-        one_shot_resolver=lambda _caller, target: child if target == "r" else None,
+        one_shot_resolver=lambda _caller, target, _reach: child if target == "r" else None,
         max_concurrent=2,
         store=store,
     )
@@ -406,7 +406,6 @@ def _setup(
     container.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
     tool = DelegateTool(
         allowed_targets=["r"],
-        build_child=MagicMock(return_value=None),
         max_iterations_per_sub=max_iterations,
         timeout_seconds=30,
         caller_agent_id="inaki",
@@ -417,8 +416,8 @@ def _setup(
 
 
 async def _delegate(m: Setup) -> str:
-    """``delegate(wait=false)`` como lo haría el padre: devuelve el ``bg-N`` encolado."""
-    r = await m.tool.execute(agent_id="r", task="cobrá la factura 77", wait=False)
+    """``delegate`` como lo haría el padre: devuelve el ``bg-N`` encolado."""
+    r = await m.tool.execute(agent_id="r", task="cobrá la factura 77")
     assert r.success, r.output
     return json.loads(r.output)["details"].splitlines()[0]
 

@@ -11,11 +11,14 @@ import logging
 from pathlib import Path
 
 from inaki.config import AgentConfig
+from inaki.kernel.domain.background_task import ChildReach
 from inaki.kernel.ports.tool_port import ITool
+from inaki.shared.path_resolution import PathResolver
 from inaki.tools.builtin.edit_file import EditFileTool
 from inaki.tools.builtin.patch_file import PatchFileTool
 from inaki.tools.builtin.read_file import ReadFileTool
 from inaki.tools.builtin.write_file import WriteFileTool
+from inaki.tools.child_files import child_path_resolver
 from inaki.tools.config_store import YamlToolConfigStore
 
 logger = logging.getLogger(__name__)
@@ -48,10 +51,22 @@ def resolve_workspace(cfg: AgentConfig) -> Path:
 
 def build_builtin_tools(cfg: AgentConfig, *, workspace: Path) -> list[ITool]:
     """Las cuatro file tools sobre el workspace."""
-    containment = cfg.workspace.containment
+    return _file_tools(cfg, workspace=workspace)
+
+
+def build_child_file_tools(cfg: AgentConfig, reach: ChildReach) -> list[ITool]:
+    """Las mismas cuatro para el hijo de UNA delegación de ``cfg``, con el alcance ``reach``."""
+    workspace = Path(cfg.workspace.path).expanduser().resolve()
+    resolver = child_path_resolver(
+        reach, parent_workspace=workspace, containment=cfg.workspace.containment
+    )
+    return _file_tools(cfg, workspace=workspace, resolver=resolver)
+
+
+def _file_tools(
+    cfg: AgentConfig, *, workspace: Path, resolver: PathResolver | None = None
+) -> list[ITool]:
     return [
-        ReadFileTool(workspace=workspace, containment=containment),
-        WriteFileTool(workspace=workspace, containment=containment),
-        PatchFileTool(workspace=workspace, containment=containment),
-        EditFileTool(workspace=workspace, containment=containment),
+        tool(workspace=workspace, containment=cfg.workspace.containment, resolver=resolver)
+        for tool in (ReadFileTool, WriteFileTool, PatchFileTool, EditFileTool)
     ]

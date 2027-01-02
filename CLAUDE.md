@@ -205,6 +205,9 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** borrar una conversación sin marcarla "borrándose" y re-chequear al lanzar un
   turno: un POST en vuelo resucita la sesión recién borrada y deja filas huérfanas. Y tras
   esperar al turno, vuelve a medir lo pendiente antes de borrar. → `canal-android`
+- **NUNCA** un modo de `delegate` que espere al hijo dentro del turno: la conversación deja de
+  leer mensajes hasta que termina. Siempre encola; si el agente necesita el resultado, sigue
+  cuando llega el `[bg-N]`. → `delegar-siempre-en-background`
 - **NUNCA** presentar como `running` una delegación cuyo hijo ya terminó, ni dejar su
   resultado solo en una variable local de un camino que puede fallar: una entrega fallida
   es `delivery_failed`, con el resultado guardado y cancelable. → `bg-stuck-task`
@@ -225,6 +228,12 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** hacer `rmtree` sobre una ruta leída de la DB sin la compuerta de `WorkdirManager.delete`
   (absoluta, sin `..`, padre `dwss`, nombre `^[a-z0-9]{8}$`, ni la ruta ni su padre symlink):
   una fila corrupta o vieja no puede apuntar el borrado a otro lado. → `bg-delegation-transcript`
+- **NUNCA** darle al hijo de una delegación las file tools del padre tal cual: se construyen con
+  `build_child_file_tools`, encerradas en su directorio; `grant_parent_workspace` las amplía hasta lo
+  que alcanza el padre, nunca más. → `workdir-por-delegacion`
+- **NUNCA** restringir una tool solo ocultando su schema: el modelo la puede nombrar y el executor las
+  conoce todas. Lo que un turno no puede usar se rechaza en el tool loop (`can_run`).
+  → `workdir-por-delegacion`
 
 **Kernel y canales**
 

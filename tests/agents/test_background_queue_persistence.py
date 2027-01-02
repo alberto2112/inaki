@@ -24,7 +24,7 @@ import pytest
 import pytest_asyncio
 
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
-from inaki.agents.delegation.result_contract import RESULT_FORMAT_FOOTER_PAUSABLE
+from inaki.agents.delegation.result_contract import RESULT_FORMAT_FOOTER
 from inaki.agents.delegation.sqlite_task_store import SQLiteBackgroundTaskStore
 from inaki.agents.delegation.workdirs import WorkdirManager
 from inaki.kernel.domain.background_task import BackgroundTask, EnqueuedTask, InputFilesRejected
@@ -706,7 +706,7 @@ class TestRunTaskContract:
         await adapter.stop()
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Prompt del caller.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Prompt del caller.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_without_system_prompt_caller_footer_go_over_default_child(self, store) -> None:
         """REQ-BGD-5 S3."""
@@ -716,7 +716,7 @@ class TestRunTaskContract:
         await _run(adapter)
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Default del sub-agente.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Default del sub-agente.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_row_keep_system_prompt_caller_without_footer(self, store) -> None:
         adapter, _ = _build(store=store, one_shot_for={"r": _one_shot(_JSON_OK)})
@@ -3097,7 +3097,7 @@ class TestPauseNeedsInput:
         await adapter.stop()
 
         sent = child.execute.await_args.kwargs["system_prompt"]
-        assert sent == "Sos el hijo.\n\n" + RESULT_FORMAT_FOOTER_PAUSABLE
+        assert sent == "Sos el hijo.\n\n" + RESULT_FORMAT_FOOTER
 
     async def test_row_save_question_rendered_fields_pause(self, store) -> None:
         adapter, dispatcher = _build(store=store, one_shot_for={"r": _child_that_pauses()})
@@ -4541,7 +4541,7 @@ class TestHappyResume:
         kw = child2.execute.await_args.kwargs
         assert kw["max_iterations"] == 8  # max 10 - 2 usadas en el tramo 1
         assert kw["timeout_seconds"] == 300  # el de la fila, completo, aunque el tramo 1 gastó
-        assert kw["system_prompt"].endswith(RESULT_FORMAT_FOOTER_PAUSABLE)
+        assert kw["system_prompt"].endswith(RESULT_FORMAT_FOOTER)
 
     async def test_segment_2_use_recorder_reopened_history_copy(self, store) -> None:
         child2 = _child_continues()

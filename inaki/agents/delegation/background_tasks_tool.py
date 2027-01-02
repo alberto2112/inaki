@@ -165,7 +165,7 @@ class BackgroundTasksTool(ITool):
     name = "background_tasks"
     description = (
         "List, inspect or cancel your background delegations (the bg-N tasks launched with "
-        "delegate wait=false). action=list returns each pending task with its status. "
+        "delegate). action=list returns each pending task with its status. "
         "action=inspect with a task_id shows why a task ended (or how it is going): status, "
         "timings, budget, failure details and the last steps of the child's transcript. "
         "action=cancel with a task_id stops a queued or running task, or dismisses a "

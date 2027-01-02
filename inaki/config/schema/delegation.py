@@ -30,27 +30,26 @@ class DelegationConfig(_ConfigBaseModel):
     lo recibe marcado como incompleto. Lo fija el agente que
     delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
-    timeout_seconds: int = 60
+    timeout_seconds: int = 300
     """Presupuesto de reloj de una llamada delegada, en segundos.
 
     Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al
     vencerse, la delegación se corta y el caller recibe el timeout como
     resultado. Es un techo de tiempo real, independiente de
-    ``max_iterations_per_sub``, que cuenta vueltas. Vale igual para
-    ``wait=true`` y para la delegación en background. Lo fija el agente que
+    ``max_iterations_per_sub``, que cuenta vueltas. No cuenta la
+    espera en la cola, y se renueva al reanudar una tarea pausada. Lo fija el agente que
     delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
     grant_workdir: bool = False
-    """Da a cada delegación EN BACKGROUND un directorio de trabajo propio dentro del workspace.
+    """Da a cada delegación un directorio de trabajo propio dentro del workspace.
 
-    Con ``True``, al encolar una delegación ``wait=false`` se crea
+    Con ``True``, al encolar una delegación se crea
     ``<workspace.path del que delega>/dwss/<8 caracteres a-z0-9>``. El resultado
     ``queued`` de ``delegate`` le devuelve la ruta al agente, y el prompt del
     sub-agente le ordena crear ahí todo lo que produzca. Los ficheros de entrada se
     pasan con el parámetro ``input_files`` de ``delegate``, que los copia ahí ANTES
     de encolar (solo disponible con este flag; hasta 20 ficheros y 50 MiB en total,
-    siempre dentro del workspace). Las delegaciones ``wait=true`` nunca reciben
-    directorio.
+    siempre dentro del workspace).
 
     La contención es SOLO por instrucción: el sub-agente usa las tools del que
     delega, que resuelven contra su workspace entero, así que nada le impide

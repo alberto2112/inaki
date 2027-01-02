@@ -308,8 +308,8 @@ _DELEGATION_SECTION_COMMENT = """\
 #
 # delegation:
 #   max_iterations_per_sub: 10   # máx. iteraciones del tool-loop por llamada delegada
-#   timeout_seconds: 60          # presupuesto de reloj por llamada delegada (asyncio.wait_for)
-#   grant_workdir: false         # directorio de trabajo por delegación en background
+#   timeout_seconds: 300         # presupuesto de reloj por llamada delegada (asyncio.wait_for)
+#   grant_workdir: false         # directorio de trabajo por delegación
 """
 
 

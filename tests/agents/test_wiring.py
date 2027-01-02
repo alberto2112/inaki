@@ -122,3 +122,12 @@ def test_prompt_says_to_ask_user_unless_answer_is_known() -> None:
     assert "ask the user" in section
     assert "unless you already know the answer" in section
     assert "never start a new delegation for a paused task" in section.lower()
+
+
+def test_prompt_says_the_result_arrives_later_and_how_to_chain_steps() -> None:
+    section = _section_with_one_target()
+
+    assert "always runs in background" in section
+    assert "end your turn" in section
+    assert "[bg-N]" in section
+    assert "give the whole chain to one agent" in section

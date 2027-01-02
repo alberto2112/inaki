@@ -1631,8 +1631,7 @@ class BackgroundDelegationQueueAdapter:
         config vía inherit). Por eso recibe ambos ids: el caller define la herencia, el
         target la definición del sub-agente.
 
-        El hijo corre con el footer de formato JSON (mismo contrato que ``delegate`` sync)
-        y con un recorder que anota su transcript. Su respuesta se parsea con
+        El hijo corre con el footer de formato JSON y con un recorder que anota su transcript. Su respuesta se parsea con
         ``render_result``; un fallo se clasifica y se reporta con ``render_failure``
         (nunca ``str(exc)`` crudo). ``CancelledError`` no es ``Exception``: la
         cancelación (``cancel``/``stop``) se propaga limpia.
@@ -1692,9 +1691,7 @@ class BackgroundDelegationQueueAdapter:
                     task.target_agent_id,
                 )
                 return _Outcome(content=render_failure(task, failure), failure=failure)
-            system_prompt = with_footer(
-                task.system_prompt, default_value=one_shot.system_prompt, can_pause=True
-            )
+            system_prompt = with_footer(task.system_prompt, default_value=one_shot.system_prompt)
             if response is None:
                 raw = await one_shot.execute(
                     task=_child_task(task),
@@ -1728,7 +1725,6 @@ class BackgroundDelegationQueueAdapter:
         rendered = render_result(
             task.id,
             raw,
-            can_pause=True,
             workdir=relative_path(task.workdir) if task.workdir else None,
         )
         if rendered.question is not None:

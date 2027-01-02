@@ -1,7 +1,7 @@
 """Port `IBackgroundDelegationQueue` — cola de delegaciones async.
 
 El feature ``background-delegation`` (REQ-BGD-1..8) desacopla las delegaciones
-largas (``delegate(..., wait=False)``) del turno del agente padre. El port
+largas (``delegate``) del turno del agente padre. El port
 expone seis operaciones:
 
 - ``enqueue`` — registra una task y devuelve un ``task_id`` (``bg-N``) en <50ms,

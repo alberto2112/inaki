@@ -1,1 +1,1 @@
-"""Delegación a sub-agentes: sync (``delegate``) y en background (``bg-N``)."""
+"""Delegación a sub-agentes: ``delegate``, siempre en background (``bg-N``)."""

@@ -458,7 +458,6 @@ class TestInputFilesRejected:
     @pytest.mark.parametrize(
         ("reason", "fragment"),
         [
-            ("input_files_require_background", "background mode"),
             ("input_files_require_workdir", "grant_workdir"),
             ("input_file_outside_workspace", "outside your workspace"),
             ("input_file_not_found", "not found"),

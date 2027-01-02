@@ -198,7 +198,7 @@ class BackgroundTask(BaseModel):
     notified: bool = True
     # Directorio de trabajo propio (ruta ABSOLUTA) cuando el que delega tiene
     # ``delegation.grant_workdir``. Se fija al encolar y es inmutable; vive y muere con la
-    # fila. ``None`` = sin workdir (flag apagado, ``wait=true`` o no se pudo crear).
+    # fila. ``None`` = sin workdir (flag apagado o no se pudo crear).
     workdir: str | None = None
     # Basenames de los insumos copiados al workdir antes de encolar (``input_files``).
     input_files: list[str] = []
@@ -387,7 +387,6 @@ class EnqueuedTask(BaseModel):
 # Motivos estables de rechazo de ``input_files`` (REQ-BGW-11..13). El tool los expone tal
 # cual como ``reason`` del ``DelegationResult`` fallido.
 InputFilesRejection = Literal[
-    "input_files_require_background",
     "input_files_require_workdir",
     "input_file_outside_workspace",
     "input_file_not_found",
@@ -402,7 +401,6 @@ InputFilesRejection = Literal[
 # Mensajes dirigidos al LLM (en inglés). ``{path}`` es la ruta ofensora (o el nombre en
 # colisiones); los motivos con cifras (too_many / too_large) los arma quien los lanza.
 _REJECTION_MESSAGES: dict[str, str] = {
-    "input_files_require_background": "input_files requires background mode (wait=false).",
     "input_files_require_workdir": (
         "input_files requires a working directory, and this agent is not granted one "
         "(delegation.grant_workdir)."

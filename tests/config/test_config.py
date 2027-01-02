@@ -364,7 +364,7 @@ def test_delegation_config_default_max_iterations() -> None:
 
 def test_delegation_config_default_timeout_seconds() -> None:
     cfg = DelegationConfig()
-    assert cfg.timeout_seconds == 60
+    assert cfg.timeout_seconds == 300
 
 
 def test_delegation_config_yaml_override_max_iterations() -> None:
@@ -395,7 +395,7 @@ def test_only_grant_workdir_doc_is_its_docstring_and_says_what_matters() -> None
     doc = " ".join((DelegationConfig.model_fields["grant_workdir"].description or "").split())
 
     assert "dwss/" in doc  # dónde vive
-    assert "wait=false" in doc  # solo background
+    assert "wait" not in doc  # parámetro retirado de ``delegate``
     assert "instrucción" in doc  # contención solo por prompt
     assert "input_files" in doc and "20 ficheros" in doc and "50 MiB" in doc
     assert "se borra" in doc  # vida atada a la task
@@ -449,7 +449,7 @@ def _make_global_config(**delegation_kwargs) -> GlobalConfig:
 def test_global_config_delegation_default_when_absent() -> None:
     cfg = _make_global_config()
     assert cfg.delegation.max_iterations_per_sub == 10
-    assert cfg.delegation.timeout_seconds == 60
+    assert cfg.delegation.timeout_seconds == 300
 
 
 def test_global_config_delegation_override_max_iterations() -> None:
@@ -535,7 +535,7 @@ def test_render_default_global_yaml_delegation_values_match_defaults() -> None:
     rendered = _render_default_global_yaml()
     cfg = DelegationConfig()
     assert str(cfg.max_iterations_per_sub) in rendered  # "10"
-    assert str(cfg.timeout_seconds) in rendered  # "60"
+    assert str(cfg.timeout_seconds) in rendered  # "300"
 
 
 def test_render_default_global_yaml_mentions_grant_workdir_without_prose() -> None:

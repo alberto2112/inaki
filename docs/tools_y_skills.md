@@ -71,9 +71,8 @@ a flag passed through `RunAgentUseCase.execute`), and the executor
 `ToolResult(success=False, retryable=False)` before running the tool when it is not. Every
 caller passes `operator`, which has no default. Therefore:
 
-- **Do not read `ChannelContext` or a `ContextVar` to decide whether to run.** Synchronous
-  delegation runs inside the parent's turn and would inherit that context; the kernel already
-  covers the case, and the scheduler, `agent_send`, delegation and one-shots are never operator
+- **Do not read `ChannelContext` or a `ContextVar` to decide whether to run.** Whatever
+  runs inside a turn inherits that context; the kernel already covers the case, and the scheduler, `agent_send`, delegation and one-shots are never operator
   turns. You may read the context for something else (which chat to notify), never to
   authorize yourself.
 - Telegram: operator = private chat ∧ linked user ∧ `role == operator` ∧ not revoked

@@ -438,9 +438,8 @@ workspace:
 delegation:
   # Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
   max_iterations_per_sub: 10
-  timeout_seconds: 60   # Presupuesto de reloj de una llamada delegada, en segundos.
-  # Da a cada delegación EN BACKGROUND un directorio de trabajo propio dentro del
-  # workspace.
+  timeout_seconds: 300   # Presupuesto de reloj de una llamada delegada, en segundos.
+  # Da a cada delegación un directorio de trabajo propio dentro del workspace.
   grant_workdir: false
 
 # -----------------------------------------------------------------------------

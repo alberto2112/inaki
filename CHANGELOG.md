@@ -10,6 +10,18 @@ Breaking changes and the steps they need are explained in
 
 ## [Unreleased]
 
+### Changed
+
+- Delegations get 300 seconds by default instead of 60 (`delegation.timeout_seconds`). A value
+  written in the config still applies.
+
+### Removed
+
+- The `wait` parameter of `delegate`. With `wait=true` the agent stopped reading messages in that
+  conversation until the sub-agent finished. Delegations now always run in the background and the
+  result arrives as a `[bg-N]` message. A call that still sends `wait=true` also runs in the
+  background, and the agent is told so.
+
 ## [3.4.1] - 2027-01-01
 
 ### Added

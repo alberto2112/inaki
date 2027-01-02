@@ -247,12 +247,12 @@ that pass 5 fills (`_Registries`): same object, content arrives at the end.
 as a frozen settings VO (`inaki/kernel/domain/agent_settings.py`); the
 config→VO mapping lives in `inaki/app/settings.py` and in each module's `wiring.py`.
 
-**Note:** the `delegate` tool is registered in pass 3, once ALL agents exist. On each
-delegation it builds an **ephemeral one-shot child resolved against the caller**
+**Note:** the `delegate` tool is registered in pass 3, once ALL agents exist. It only
+enqueues; for each delegation the background queue builds an **ephemeral one-shot child resolved against the caller**
 (`inaki.agents.wiring.build_ephemeral_child`: inherits the caller's `llm` by default
 via the `inherit` primitive, operates with the caller's tools/resources, and narrows the
-visible subset with the sub's own `tools.allowed`). The async path resolves the same
-way via `one_shot_resolver(caller_id, target_id)`.
+visible subset with the sub's own `tools.allowed`). The queue gets it from
+`one_shot_resolver(caller_id, target_id)` (`child_resolver` in `inaki/app/assembly.py`).
 See [`arquitectura.md`](arquitectura.md) → delegación con herencia.
 
 **Note:** the background queue is durable. `start()` opens `background_tasks.db`, closes the

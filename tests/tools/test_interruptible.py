@@ -32,9 +32,8 @@ def test_registry_reports_what_the_tool_declares():
     assert registry.interruptible("no_existe", {}) is False
 
 
-def test_delegate_is_interruptible_only_while_it_waits():
-    """En background solo encola: cortarla a mitad dejaría la delegación a medio registrar."""
+def test_delegate_is_never_interruptible():
+    """Solo encola: cortarla a mitad dejaría la delegación a medio registrar."""
     tool = DelegateTool.__new__(DelegateTool)
-    assert tool.can_interrupt({"agent_id": "x", "task": "t", "wait": True}) is True
     assert tool.can_interrupt({"agent_id": "x", "task": "t"}) is False
-    assert tool.can_interrupt({"agent_id": "x", "task": "t", "wait": False}) is False
+    assert tool.can_interrupt({"agent_id": "x", "task": "t", "wait": True}) is False

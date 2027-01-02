@@ -11,7 +11,7 @@ Personal AI assistant designed to run as a systemd service on a **Raspberry Pi 5
 - **Long-term memory** — per-scope RAG (SQLite + sqlite-vec) with nightly LLM-powered consolidation and optional memory reconciliation (resolves contradictions and merges outdated facts automatically)
 - **Semantic routing** — tools and skills are selected via embedding similarity, not hardcoded lists
 - **Scheduler** — one-shot and recurring tasks (cron), managed from the LLM tool, the CLI, Telegram `/scheduler` and the admin API
-- **Agent delegation** — agents can delegate to other agents synchronously or in the background
+- **Agent delegation** — agents can delegate to other agents in the background
 - **Face recognition** — optional InsightFace pipeline for photos sent over Telegram or the client apps (lazy-loaded)
 - **Voice transcription** — optional Whisper transcription (OpenAI or Groq) of voice messages from Telegram and the client apps
 - **Knowledge sources** — RAG over local documents (Markdown, PDF) with configurable chunking

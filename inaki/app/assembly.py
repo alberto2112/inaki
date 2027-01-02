@@ -412,7 +412,7 @@ def assemble(
     for agent_id, draft in drafts.items():
         if registry.is_sub_agent(agent_id):
             continue
-        _wire_delegation(draft, global_config, registry, drafts, harness)
+        _wire_delegation(draft, registry, drafts, harness)
         _wire_scheduler(draft, global_config, harness)
         _wire_broadcast(draft)
         _wire_photos(draft, global_config, harness)
@@ -678,19 +678,6 @@ def _build_harness(
     # el dict de locks por scope (REQ-BGD-6). Resuelve agentes por enlace tardío.
     dispatcher = LLMDispatcherAdapter(registries.agents)
 
-    def _resolve_one_shot(caller_id: str, target_id: str) -> RunAgentOneShotUseCase | None:
-        caller = registries.agents.get(caller_id)
-        raw = registry.get_sub_agent_raw(target_id)
-        if caller is None or raw is None:
-            return None
-        return build_ephemeral_child(
-            raw,
-            caller_cfg=caller.agent_config,
-            caller_llm=caller.llm,
-            tools=caller.tools,
-            tracer=caller.tracer,
-        )
-
     # La cola es harness-global; los workspaces y el flag ``grant_workdir`` son per-agente
     # (del que DELEGA): el composition root los reparte. Solo los agentes regulares delegan,
     # así que los sub-agentes no aportan raíz. Estático por ensamblado: ``/reload`` y
@@ -698,7 +685,7 @@ def _build_harness(
     regular = {aid: b for aid, b in drafts.items() if not registry.is_sub_agent(aid)}
     background_queue = build_background_queue(
         dispatcher=dispatcher,
-        one_shot_resolver=_resolve_one_shot,
+        one_shot_resolver=child_resolver(registry, registries.agents),
         result_sender=router,
         store=build_background_task_store(data_db_path(global_cfg, BACKGROUND_TASKS_DB)),
         workspaces={aid: b.workspace for aid, b in regular.items()},
@@ -769,7 +756,6 @@ def _build_harness(
 
 def _wire_delegation(
     b: _Draft,
-    global_cfg: GlobalConfig,
     registry: AgentRegistry,
     drafts: dict[str, _Draft],
     harness: _Harness,
@@ -787,12 +773,10 @@ def _wire_delegation(
         logger.debug("Agente '%s': delegación sin sub-agentes elegibles", b.cfg.id)
         return
     try:
-        build_child = _child_builder(b, global_cfg, registry)
         b.tools.register(
             build_delegate_tool(
                 b.cfg.delegation,
                 allowed_targets=targets,
-                build_child=build_child,
                 caller_agent_id=b.cfg.id,
                 caller=turn_context,
                 queue=harness.background_queue,  # type: ignore[arg-type]
@@ -821,26 +805,27 @@ def _wire_delegation(
     logger.info("Agente '%s': delegation wired (sub_agents=%s)", b.cfg.id, targets)
 
 
-def _child_builder(
-    b: _Draft, global_cfg: GlobalConfig, registry: AgentRegistry
-) -> Callable[[str], RunAgentOneShotUseCase | None]:
-    """Un hijo efímero por delegación, resuelto contra ESTE caller. Cierra sobre
-    valores (config, llm, tools, tracer), no sobre el borrador."""
-    caller_cfg, caller_llm, tools, tracer = b.cfg, b.llm, b.tools, b.tracer
+def child_resolver(
+    registry: AgentRegistry, agents: Mapping[str, AgentRuntime]
+) -> Callable[[str, str], RunAgentOneShotUseCase | None]:
+    """``(caller, target)`` → un hijo efímero por delegación, resuelto contra ESE caller.
 
-    def _build_child(target_id: str) -> RunAgentOneShotUseCase | None:
+    ``agents`` se lee en cada llamada: al armar el arnés todavía está vacío."""
+
+    def _resolve(caller_id: str, target_id: str) -> RunAgentOneShotUseCase | None:
+        caller = agents.get(caller_id)
         raw = registry.get_sub_agent_raw(target_id)
-        if raw is None:
+        if caller is None or raw is None:
             return None
         return build_ephemeral_child(
             raw,
-            caller_cfg=caller_cfg,
-            caller_llm=caller_llm,
-            tools=tools,
-            tracer=tracer,
+            caller_cfg=caller.agent_config,
+            caller_llm=caller.llm,
+            tools=caller.tools,
+            tracer=caller.tracer,
         )
 
-    return _build_child
+    return _resolve
 
 
 def _wire_scheduler(b: _Draft, global_cfg: GlobalConfig, harness: _Harness) -> None:

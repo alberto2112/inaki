@@ -1,6 +1,6 @@
 """GestorDeWorkdirs — directorios de trabajo propios de las delegaciones en background.
 
-Con ``delegation.grant_workdir`` el que delega recibe, por cada delegación ``wait=false``,
+Con ``delegation.grant_workdir`` el que delega recibe, por cada delegación,
 un directorio ``<workspace del caller>/dwss/<8 chars a-z0-9>`` donde el hijo deja lo que
 produce (y donde se copian los ``input_files`` ANTES de encolar). Este módulo es el ÚNICO
 dueño del ciclo de vida de esos directorios: crearlos, borrarlos, barrer los huérfanos y

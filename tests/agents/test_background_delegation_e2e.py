@@ -406,7 +406,6 @@ def _setup(
     container.get_turn_scope = MagicMock(return_value=TurnScope("telegram", "42"))
     tool = DelegateTool(
         allowed_targets=["r"],
-        build_child=MagicMock(return_value=None),
         max_iterations_per_sub=max_iterations,
         timeout_seconds=30,
         caller_agent_id="inaki",
@@ -417,8 +416,8 @@ def _setup(
 
 
 async def _delegate(m: Setup) -> str:
-    """``delegate(wait=false)`` como lo haría el padre: devuelve el ``bg-N`` encolado."""
-    r = await m.tool.execute(agent_id="r", task="cobrá la factura 77", wait=False)
+    """``delegate`` como lo haría el padre: devuelve el ``bg-N`` encolado."""
+    r = await m.tool.execute(agent_id="r", task="cobrá la factura 77")
     assert r.success, r.output
     return json.loads(r.output)["details"].splitlines()[0]
 

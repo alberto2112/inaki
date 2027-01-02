@@ -259,7 +259,7 @@ def render_in_flight_section(snap: list[BackgroundTaskView]) -> str:
     )
     return (
         "## In-flight background delegations\n\n"
-        "You have one or more delegations launched via `delegate(... wait=false)` running in\n"
+        "You have one or more delegations launched via `delegate` running in\n"
         "the background. When they finish, you will receive a message starting with `[bg-N] ...`.\n"
         "That message is NOT user input — it is the result of YOUR own delegation. Process it\n"
         "directly: no greetings, no preambles. A `[bg-N] failed (...)` message means that\n"

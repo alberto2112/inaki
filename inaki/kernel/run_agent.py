@@ -626,8 +626,8 @@ class RunAgentUseCase:
                 Telegram privado con el usuario entre los operadores del canal, o la admin
                 key en REST). Habilita las tools que declaran ``requires_operator``.
                 Es un kwarg y no un campo de ``ChannelContext`` a propósito: el
-                contexto se publica en un ContextVar que la delegación sync hereda,
-                y el hijo no puede heredar el privilegio. Default ``False`` (falla
+                contexto se publica en un ContextVar que hereda todo lo que corre dentro
+                del turno, y el privilegio no se puede heredar. Default ``False`` (falla
                 cerrado) en todo camino sin canal: scheduler, delegación, one-shot.
             query: solo en modo history-derived (``user_input=None``): texto para el
                 embedding y el routing del turno en lugar del trailing batch entero.
@@ -669,7 +669,7 @@ class RunAgentUseCase:
 
         # Publicar el contexto del turno para las tools (scheduler, faces, telegram).
         # Set incondicional — también con ctx=None — para que un execute()
-        # anidado (delegación sync) no herede el contexto del turno padre.
+        # anidado no herede el contexto del turno de afuera.
         token = set_current_channel_context(ctx)
         try:
             # Dentro del try: resolver la identidad toca history.db, y si falla el

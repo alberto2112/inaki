@@ -190,7 +190,7 @@ tags:
 
 ### `BackgroundTask` — `inaki/kernel/domain/background_task.py`
 
-A `delegate(wait=false)` delegation. Its id is `bg-{rowid}`, starting at `bg-1000`; `bg-m{N}`
+A `delegate` delegation. Its id is `bg-{rowid}`, starting at `bg-1000`; `bg-m{N}`
 marks one that was not persisted (the store was down) and lives only in the process.
 
 It has nine statuses:

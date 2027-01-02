@@ -1,4 +1,4 @@
-"""Wiring del módulo agents: delegación (sync y background) y el sub-agente efímero.
+"""Wiring del módulo agents: delegación en background y el sub-agente efímero.
 
 Único fichero del módulo con permiso para importar ``inaki.config`` y el
 ``wiring.py`` de ``llm``: construir un hijo efímero ES resolver config
@@ -132,14 +132,12 @@ def build_delegate_tool(
     delegation: DelegationConfig,
     *,
     allowed_targets: list[str],
-    build_child: Callable[[str], RunAgentOneShotUseCase | None],
     caller_agent_id: str,
     caller: DelegationCaller,
     queue: IBackgroundDelegationQueue | None,
 ) -> DelegateTool:
     return DelegateTool(
         allowed_targets=allowed_targets,
-        build_child=build_child,
         max_iterations_per_sub=delegation.max_iterations_per_sub,
         timeout_seconds=delegation.timeout_seconds,
         caller_agent_id=caller_agent_id,
@@ -232,6 +230,14 @@ def build_discovery_section(
         "ONE question (see below).\n"
         "- You already delegated the same task and it failed — try a different approach "
         "or ask the user.\n\n"
+        "## How a delegation runs\n\n"
+        "- A delegation always runs in background: `delegate` only returns a task_id, and the "
+        "result arrives later as a `[bg-N]` message.\n"
+        "- After delegating, briefly tell the user what you delegated and end your turn. Do not "
+        "poll for the result.\n"
+        "- If you need the result to continue, continue when the `[bg-N]` message arrives.\n"
+        "- For steps that depend on each other, give the whole chain to one agent instead of "
+        "delegating each step.\n\n"
         "## When a background child pauses\n\n"
         "A background child may stop with ONE question instead of a result: you receive "
         "`[bg-N] needs_input: <question>`. Ask the user that question — unless you already "

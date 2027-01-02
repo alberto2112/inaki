@@ -1,14 +1,8 @@
-"""
-Integration tests for agent-delegation: tasks 7.1, 7.2, 7.3.
+"""Delegación de punta a punta: ``_wire_delegation`` + la cola real + el hijo efímero real.
 
-These tests build agents the way the assembler does (``_Draft``, without file
-IO: fakes for LLM and embedder, real tool registries and use cases) and run full
-end-to-end delegation scenarios through ``_wire_delegation``.
-
-Coverage:
-- Task 7.1 — End-to-end happy path (REQ-DG-4)
-- Task 7.2 — All failure modes (REQ-DG-2, REQ-DG-3, REQ-DG-5, REQ-DG-6, REQ-DG-8)
-- Task 7.3 — Sub-agent schema excludes delegate tool (REQ-DG-9)
+Los agentes se arman como los arma el ensamblador (``_Draft``, sin IO: LLM y embedder falsos,
+registro de tools y use cases reales). El padre delega, cierra su turno y el resultado llega
+después como ``[bg-N]``. Los modos de fallo del hijo están en ``test_background_queue*.py``.
 """
 
 from __future__ import annotations
@@ -19,9 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
-from inaki.agents.delegation.delegate_tool import DelegateTool
+from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
 from inaki.agents.delegation.result_contract import RESULT_FORMAT_FOOTER
 from inaki.tools.registry import ToolRegistry
 from inaki.kernel.domain.agent_settings import OneShotSettings
@@ -43,10 +35,11 @@ from inaki.config import (
     MemoriesConfig,
     ProviderConfig,
 )
-from inaki.app.assembly import _Draft, _wire_delegation
+from inaki.app.assembly import _Draft, _wire_delegation, child_resolver
 from inaki.memory.wiring import MemoryJobs
 from tests.app.conftest import FakeRegistry
 from inaki.app.settings import build_run_agent_settings
+from inaki.shared.message import Role
 
 # ===========================================================================
 # Shared helpers and fixtures
@@ -220,27 +213,45 @@ def _build_container(
     )
 
 
-_HARNESS = SimpleNamespace(background_queue=None)
+class _Parent:
+    """Dispatcher falso hacia el padre: guarda cada ``[bg-N] ...`` que se le entrega."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+        self.arrived = asyncio.Event()
+
+    async def dispatch(self, **kwargs) -> str:
+        self.prompts.append(kwargs["prompt"])
+        self.arrived.set()
+        return ""
 
 
-def _wire(
-    parent: _Draft,
-    global_config: GlobalConfig,
-    *,
-    subs: tuple[_Draft, ...] = (),
-    sub_ids: list[str] | None = None,
-    raw: dict[str, dict] | None = None,
-) -> None:
-    """La pasada 3 del ensamblador para ``parent``: ``sub_ids`` (o los ids de ``subs``)
-    son los sub-agentes del registry; ``raw`` sus deltas (sin delta → hijo irresoluble)."""
-    ids = sub_ids if sub_ids is not None else [b.cfg.id for b in subs]
-    registry = FakeRegistry(
-        [parent.cfg],
-        [_make_agent_config(i, False) for i in ids],
-        raw=raw if raw is not None else {},
+def _wire(parent: _Draft, global_config: GlobalConfig, *, child: _Draft, raw: dict) -> None:
+    """La pasada 3 del ensamblador para ``parent``, con ``child`` como sub-agente de delta
+    ``raw`` y la cola real resolviendo al hijo con el resolver de producción."""
+    registry = FakeRegistry([parent.cfg], [child.cfg], raw={child.cfg.id: raw})
+    caller = SimpleNamespace(
+        agent_config=parent.cfg, llm=parent.llm, tools=parent.tools, tracer=parent.tracer
     )
-    drafts = {parent.cfg.id: parent, **{b.cfg.id: b for b in subs}}
-    _wire_delegation(parent, global_config, registry, drafts, _HARNESS)  # type: ignore[arg-type]
+    queue = BackgroundDelegationQueueAdapter(
+        dispatcher=_Parent(),  # type: ignore[arg-type]
+        one_shot_resolver=child_resolver(registry, {parent.cfg.id: caller}),  # type: ignore[arg-type, dict-item]
+    )
+    harness = SimpleNamespace(background_queue=queue)
+    drafts = {parent.cfg.id: parent, child.cfg.id: child}
+    _wire_delegation(parent, registry, drafts, harness)  # type: ignore[arg-type]
+
+
+async def _delegate(parent: _Draft, text: str) -> tuple[str, str]:
+    """Corre el turno del padre y espera al hijo: ``(respuesta del padre, [bg-N] ...)``."""
+    queue = parent.tools._tools["delegate"]._queue  # type: ignore[attr-defined]
+    await queue.start()
+    try:
+        answer = await parent.run_agent.execute(text)
+        await asyncio.wait_for(queue._dispatcher.arrived.wait(), timeout=5.0)
+    finally:
+        await queue.stop()
+    return answer, queue._dispatcher.prompts[0]
 
 
 def _minimal_sub_delta(child: _Draft) -> dict:
@@ -270,23 +281,18 @@ def _wire_both(
     borrador del hijo solo sirve para el fallback de la discovery section y su ``llm``
     NO se usa (el efímero hereda el del padre). Pasá ``sub_delta`` para forzar override."""
     delta = sub_delta if sub_delta is not None else _minimal_sub_delta(child)
-    _wire(parent, global_config, subs=(child,), raw={child.cfg.id: delta})
+    _wire(parent, global_config, child=child, raw=delta)
 
 
 def _tool_call_response(agent_id: str, task: str) -> LLMResponse:
-    """Build a scripted LLM response that represents a delegate tool call.
-
-    NOTA Phase 4 (REQ-DG-10): pasamos ``wait=True`` para preservar la intención
-    original de estos tests (sync path con DelegationResult parseado). El nuevo
-    default es async y ese path está cubierto en `test_delegate_tool.py`.
-    """
+    """Build a scripted LLM response that represents a delegate tool call."""
     return LLMResponse(
         text_blocks=[],
         tool_calls=[
             {
                 "function": {
                     "name": "delegate",
-                    "arguments": json.dumps({"agent_id": agent_id, "task": task, "wait": True}),
+                    "arguments": json.dumps({"agent_id": agent_id, "task": task}),
                 }
             }
         ],
@@ -380,26 +386,8 @@ def _child_turn_calls(parent_llm: AsyncMock) -> list:
 # ===========================================================================
 
 
-async def test_happy_path_end_to_end(tmp_path):
-    """
-    Task 7.1 / REQ-DG-4: Full round-trip delegation.
-
-    Parent LLM:
-      1st call → delegate tool call targeting "child"
-      2nd call → final text synthesizing child result (no more tool calls)
-
-    Child LLM:
-      1st call → valid trailing ```json``` block with status=success
-
-    Assertions:
-      1. Parent execute() returns final synthesized text.
-      2. Parent LLM was called twice.
-      3. Child LLM was called once.
-      4. Child LLM system prompt contains RESULT_FORMAT_FOOTER (6.2 wired).
-      5. Child LLM tool_schemas does NOT include "delegate" (REQ-DG-9).
-      6. Parent system prompt contains child's id (6.1 wired).
-      7. DelegationResult embedded in the chain has status="success".
-    """
+async def test_happy_path_end_to_end():
+    """El padre delega y cierra su turno sin esperar; el resultado del hijo llega después."""
     global_cfg = _make_global_config(max_iterations_per_sub=10, timeout_seconds=60)
 
     # Bajo C el hijo efímero hereda el llm del parent → el MISMO parent_llm sirve el turno
@@ -412,7 +400,7 @@ async def test_happy_path_end_to_end(tmp_path):
             summary="2 + 2 = 4",
             details="Computed by basic arithmetic.",
         ),
-        final="The specialist computed 2 + 2 = 4.",
+        final="I delegated it.",
     )
 
     parent_cfg = _make_agent_config(
@@ -435,11 +423,10 @@ async def test_happy_path_end_to_end(tmp_path):
 
     _wire_both(parent_container, child_container, global_cfg)
 
-    # --- Execute the full chain ---
-    result = await parent_container.run_agent.execute("What is 2 + 2?")
+    result, delivered = await _delegate(parent_container, "What is 2 + 2?")
 
-    # Assertion 1: final text is the parent's final response
-    assert result == "The specialist computed 2 + 2 = 4."
+    # Assertion 1: el turno del padre cerró con su propia respuesta
+    assert result == "I delegated it."
 
     # Assertion 2: parent_llm called 3 veces (delegate + turno del hijo heredado + final)
     assert parent_llm.complete.call_count == 3, (
@@ -471,372 +458,30 @@ async def test_happy_path_end_to_end(tmp_path):
         "El system prompt del parent debe nombrar al sub-agente 'child' (discovery, task 6.1)"
     )
 
-    # Assertion 7: el DelegationResult inyectado al parent (última llamada) es success
-    dr = DelegationResult.model_validate_json(
-        parent_llm.complete.call_args_list[-1].args[0][-1].content
+    # Assertion 7: lo que recibió la tool es "encolada"; el resultado vuelve como [bg-N]
+    queued = next(
+        m
+        for call in parent_llm.complete.call_args_list
+        for m in call.args[0]
+        if m.role is Role.TOOL
     )
-    assert dr.status == "success", f"DelegationResult must be status=success. Got: {dr.status}"
+    assert DelegationResult.model_validate_json(queued.content).summary == "Delegation queued"
+    assert delivered.startswith("[bg-") and "success: 2 + 2 = 4" in delivered
+    assert "Computed by basic arithmetic." in delivered
 
 
-# ===========================================================================
-# Task 7.2 — All failure modes (REQ-DG-2, REQ-DG-3, REQ-DG-5, REQ-DG-6, REQ-DG-8)
-# ===========================================================================
-
-
-async def _run_delegation_and_extract_result(
-    parent_container: _Draft,
-    task: str = "do something",
-) -> DelegationResult:
-    """
-    Run the parent's execute() and extract the DelegationResult from the LAST parent
-    LLM call's messages (que es el turno final del parent: lleva el tool result como
-    último mensaje). Usamos la ÚLTIMA llamada — no un índice fijo — porque bajo C el
-    hijo efímero hereda el llm del parent e intercala turnos: el conteo de llamadas
-    depende de si el hijo se alcanzó (target_not_allowed/unknown_agent no lo alcanzan).
-    """
-    await parent_container.run_agent.execute(task)
-    parent_llm = parent_container.llm
-    last_call_messages = parent_llm.complete.call_args_list[-1].args[0]  # type: ignore[attr-defined]
-    tool_result_msg = last_call_messages[-1]
-    return DelegationResult.model_validate_json(tool_result_msg.content)
-
-
-async def test_failure_target_not_allowed():
-    """
-    REQ-DG-2: Parent delegates to "evil_agent" which is not in allowed_targets.
-    DelegationResult.reason must be exactly "target_not_allowed".
-    The closure is NEVER called (no registry lookup for disallowed target).
-    """
+async def test_target_outside_allow_list_never_reaches_the_child():
     global_cfg = _make_global_config()
+    parent_cfg = _make_agent_config("parent", True, ["child"])
+    parent_llm = _make_scripted_llm([_tool_call_response("evil_agent", "x"), "No pude."])
+    parent = _build_container(parent_cfg, global_cfg, parent_llm)
+    child = _build_container(_make_agent_config("child", True), global_cfg, _make_scripted_llm([]))
+    _wire_both(parent, child, global_cfg)
 
-    parent_cfg = _make_agent_config(
-        agent_id="parent",
-        delegation_enabled=True,
-        allowed_targets=["child"],  # "evil_agent" is NOT allowed
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
+    await parent.run_agent.execute("do something")
 
-    parent_llm = _make_scripted_llm(
-        [
-            _tool_call_response("evil_agent", "do something sneaky"),
-            "I could not complete the task.",  # final answer
-        ]
-    )
-    child_llm = _make_scripted_llm([])  # child must NEVER be called
-
-    parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-    child_container = _build_container(child_cfg, global_cfg, child_llm)
-    _wire_both(parent_container, child_container, global_cfg)
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "target_not_allowed", f"Expected 'target_not_allowed', got {dr.reason!r}"
-    # Child LLM must never be called
-    assert child_llm.complete.call_count == 0, (
-        "Child LLM must NOT be invoked when target is not allowed"
-    )
-
-
-async def test_failure_unknown_agent():
-    """
-    REQ-DG-3: Parent delegates to "ghost" which is in allowed_targets but NOT
-    in the container dict → closure returns None → reason "unknown_agent".
-    """
-    global_cfg = _make_global_config()
-
-    parent_cfg = _make_agent_config(
-        agent_id="parent",
-        delegation_enabled=True,
-        allowed_targets=["ghost"],  # allowed, but won't be in containers dict
-    )
-
-    parent_llm = _make_scripted_llm(
-        [
-            _tool_call_response("ghost", "haunt the server"),
-            "I could not find the agent.",
-        ]
-    )
-
-    # Only build the parent container. "ghost" is NOT in the container registry.
-    parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-
-    # "ghost" es un sub-agente del registry SIN delta crudo → build_child devuelve None.
-    _wire(parent_container, global_cfg, sub_ids=["ghost"])
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "unknown_agent", f"Expected 'unknown_agent', got {dr.reason!r}"
-
-
-async def test_failure_result_parse_error_no_json_block():
-    """
-    REQ-DG-5 (no block): Child LLM returns plain text with no ```json``` block.
-    DelegationResult.reason must be exactly "result_parse_error".
-    """
-    global_cfg = _make_global_config()
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    parent_llm = _scripted_parent_llm(
-        target="child",
-        task="do something",
-        child="I did the thing but forgot to format the result.",  # sin bloque json
-        final="Child could not complete the task.",
-    )
-
-    parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-    child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-    _wire_both(parent_container, child_container, global_cfg)
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "result_parse_error", f"Expected 'result_parse_error', got {dr.reason!r}"
-
-
-async def test_failure_result_parse_error_invalid_json_in_block():
-    """
-    REQ-DG-5 (invalid JSON): Child returns text with a ```json``` block
-    containing syntactically invalid JSON.
-    DelegationResult.reason must be exactly "result_parse_error".
-    """
-    global_cfg = _make_global_config()
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    parent_llm = _scripted_parent_llm(
-        target="child",
-        task="do something",
-        child="Some output\n```json\n{not: valid json!!}\n```",
-        final="Child had a parse error.",
-    )
-
-    parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-    child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-    _wire_both(parent_container, child_container, global_cfg)
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "result_parse_error", f"Expected 'result_parse_error', got {dr.reason!r}"
-
-
-async def test_failure_timeout():
-    """
-    REQ-DG-6 (timeout): Child LLM sleeps longer than timeout_seconds.
-    DelegationResult.reason must be exactly "timeout".
-
-    Uses a very short timeout (0.05s) and a child LLM that sleeps longer.
-    """
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    parent_llm = _scripted_parent_llm(
-        target="child",
-        task="slow task",
-        child=("sleep", 10),  # el turno del hijo duerme >> timeout del delegate
-        final="Task timed out.",
-    )
-
-    short_timeout_global = _make_global_config(
-        max_iterations_per_sub=10,
-        timeout_seconds=1,
-    )
-
-    parent_container = _build_container(parent_cfg, short_timeout_global, parent_llm)
-    child_container = _build_container(child_cfg, short_timeout_global, _make_scripted_llm([]))
-    _wire_both(parent_container, child_container, short_timeout_global)
-
-    # timeout chico para distinguir del sleep de 10s
-    delegate_tool: DelegateTool = parent_container.tools._tools["delegate"]
-    delegate_tool._timeout_seconds = 1
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "timeout", f"Expected 'timeout', got {dr.reason!r}"
-
-
-async def test_failure_max_iterations_exceeded():
-    """
-    REQ-DG-6 (max_iterations): Child LLM always returns a tool call, never a
-    final text. With max_iterations_per_sub=2, the loop hits the limit.
-
-    Child has a real dummy tool registered so tool dispatch actually runs.
-    DelegationResult.reason must be exactly "max_iterations_exceeded".
-    """
-    global_cfg = _make_global_config(max_iterations_per_sub=2, timeout_seconds=60)
-
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    # El hijo SIEMPRE devuelve un tool_call de "dummy_tool" → nunca texto final.
-    child_tool_call = LLMResponse(
-        text_blocks=[],
-        tool_calls=[{"function": {"name": "dummy_tool", "arguments": "{}"}}],
-        raw="",
-    )
-    parent_llm = _scripted_parent_llm(
-        target="child",
-        task="infinite loop task",
-        child=("loop", child_tool_call),
-        final="Child exceeded max iterations.",
-    )
-
-    # dummy_tool ejecutable EN EL PARENT: bajo C el hijo efímero usa el toolkit del caller.
-    from inaki.kernel.ports.tool_port import ToolResult
-
-    dummy_tool = _make_dummy_tool("dummy_tool")
-    dummy_tool.execute = AsyncMock(
-        return_value=ToolResult(tool_name="dummy_tool", output="ok", success=True)
-    )
-
-    parent_container = _build_container(
-        parent_cfg, global_cfg, parent_llm, extra_tools=[dummy_tool]
-    )
-    child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-    _wire_both(parent_container, child_container, global_cfg)
-
-    # Force max_iterations_per_sub=2 on the delegate tool
-    delegate_tool: DelegateTool = parent_container.tools._tools["delegate"]
-    delegate_tool._max_iterations_per_sub = 2
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason == "max_iterations_exceeded", (
-        f"Expected 'max_iterations_exceeded', got {dr.reason!r}"
-    )
-
-
-async def test_failure_child_exception():
-    """
-    REQ-DG-8: Child LLM raises RuntimeError("boom") on its first call.
-    DelegationResult.reason must start with "child_exception:" and contain "RuntimeError".
-    Parent execute() must NOT raise.
-    """
-    global_cfg = _make_global_config()
-
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    parent_llm = _scripted_parent_llm(
-        target="child",
-        task="risky task",
-        child=RuntimeError("boom"),  # el turno del hijo lanza
-        final="Child failed unexpectedly.",
-    )
-
-    parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-    child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-    _wire_both(parent_container, child_container, global_cfg)
-
-    dr = await _run_delegation_and_extract_result(parent_container)
-
-    assert dr.status == "failed"
-    assert dr.reason is not None
-    assert dr.reason.startswith("child_exception:"), (
-        f"Reason must start with 'child_exception:'. Got: {dr.reason!r}"
-    )
-    assert "RuntimeError" in dr.reason, f"Reason must contain 'RuntimeError'. Got: {dr.reason!r}"
-
-
-@pytest.mark.parametrize(
-    "scenario,expected_reason",
-    [
-        ("target_not_allowed", "target_not_allowed"),
-        ("unknown_agent", "unknown_agent"),
-        ("result_parse_error_no_block", "result_parse_error"),
-        ("result_parse_error_invalid_json", "result_parse_error"),
-        ("child_exception", "child_exception:RuntimeError"),
-    ],
-)
-async def test_failure_modes_canonical_reason_strings(scenario: str, expected_reason: str):
-    """
-    REQ-DG-2, REQ-DG-3, REQ-DG-5, REQ-DG-8 — Parametrized sanity check.
-    All failure reasons match the canonical strings from the design table.
-    (Timeout and max_iterations_exceeded are covered by dedicated tests above
-    since they require specific timing or loop configuration.)
-    """
-    global_cfg = _make_global_config()
-    parent_cfg = _make_agent_config(
-        agent_id="parent", delegation_enabled=True, allowed_targets=["child"]
-    )
-    child_cfg = _make_agent_config(agent_id="child", delegation_enabled=True, allowed_targets=[])
-
-    if scenario == "target_not_allowed":
-        # Delegate to an agent not in allowed_targets → el hijo NUNCA se alcanza.
-        parent_llm = _scripted_parent_llm(
-            target="other_agent", task="task", child=None, final="Done."
-        )
-        parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-        child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-        _wire_both(parent_container, child_container, global_cfg)
-
-    elif scenario == "unknown_agent":
-        # "child" en allowed_targets pero SIN get_sub_agent_raw → build_child → None.
-        parent_llm = _scripted_parent_llm(target="child", task="task", child=None, final="Done.")
-        parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-        _wire(parent_container, global_cfg, sub_ids=["child"])
-
-    elif scenario in ("result_parse_error_no_block", "result_parse_error_invalid_json"):
-        child_response = (
-            "Plain text, no JSON block."
-            if "no_block" in scenario
-            else "Some output\n```json\n{not valid}\n```"
-        )
-        parent_llm = _scripted_parent_llm(
-            target="child", task="task", child=child_response, final="Done."
-        )
-        parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-        child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-        _wire_both(parent_container, child_container, global_cfg)
-
-    elif scenario == "child_exception":
-        parent_llm = _scripted_parent_llm(
-            target="child", task="risky task", child=RuntimeError("boom"), final="Done."
-        )
-        parent_container = _build_container(parent_cfg, global_cfg, parent_llm)
-        child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
-        _wire_both(parent_container, child_container, global_cfg)
-
-    else:
-        pytest.fail(f"Unknown scenario: {scenario}")
-
-    # Parent must NOT raise
-    result_text = await parent_container.run_agent.execute("task")
-    assert isinstance(result_text, str)
-
-    # Extraer el DelegationResult de la ÚLTIMA llamada del parent (lleva el tool result).
-    parent_llm_used = parent_container.llm
-    last_call_messages = parent_llm_used.complete.call_args_list[-1].args[0]  # type: ignore[attr-defined]
-    tool_result_msg = last_call_messages[-1]
-    dr = DelegationResult.model_validate_json(tool_result_msg.content)
-
-    assert dr.status == "failed"
-    if expected_reason.startswith("child_exception:"):
-        assert dr.reason is not None and dr.reason.startswith("child_exception:"), (
-            f"Expected reason starting with 'child_exception:', got: {dr.reason!r}"
-        )
-        assert "RuntimeError" in (dr.reason or ""), (
-            f"Expected 'RuntimeError' in reason, got: {dr.reason!r}"
-        )
-    else:
-        assert dr.reason == expected_reason, (
-            f"Canonical reason mismatch. Expected: {expected_reason!r}, got: {dr.reason!r}"
-        )
+    rejected = parent_llm.complete.call_args_list[-1].args[0][-1]
+    assert DelegationResult.model_validate_json(rejected.content).reason == "target_not_allowed"
 
 
 # ===========================================================================
@@ -895,7 +540,7 @@ async def test_req_dg9_child_schemas_exclude_delegate_even_when_child_has_delega
         "Precondition: parent must have 'delegate' tool in its registry"
     )
 
-    result = await parent_container.run_agent.execute("Do something complex")
+    result, _ = await _delegate(parent_container, "Do something complex")
 
     # Assertion 5b: el turno del hijo (heredado) corrió SIN 'delegate' en los schemas.
     child_calls = _child_turn_calls(parent_llm)
@@ -949,7 +594,7 @@ async def test_req_dg9_overlap_from_71_reconfirmed_in_73():
     child_container = _build_container(child_cfg, global_cfg, _make_scripted_llm([]))
     _wire_both(parent_container, child_container, global_cfg)
 
-    await parent_container.run_agent.execute("Do a simple task")
+    await _delegate(parent_container, "Do a simple task")
 
     # El turno del hijo (heredado) corrió SIN 'delegate' en los schemas.
     child_calls = _child_turn_calls(parent_llm)
@@ -1033,18 +678,8 @@ async def test_child_with_delegation_disabled_can_be_delegation_target(tmp_path)
         "worker must NOT have the 'delegate' tool when delegation.enabled=False (REQ-DG-1)"
     )
 
-    # Assertion 1: parent.execute() no debe romper
-    result = await parent_container.run_agent.execute("Delegate a task to worker")
-    assert isinstance(result, str), "parent.execute() must return a string"
-
-    # Assertion 2: DelegationResult success (última llamada del parent lleva el tool result)
-    dr = DelegationResult.model_validate_json(
-        parent_llm.complete.call_args_list[-1].args[0][-1].content
-    )
-    assert dr.status == "success", (
-        f"DelegationResult must be status=success when child has delegation.enabled=False. "
-        f"Got: {dr.status!r}, reason: {dr.reason!r}"
-    )
+    _, delivered = await _delegate(parent_container, "Delegate a task to worker")
+    assert "success: done" in delivered
 
 
 # ===========================================================================
@@ -1072,7 +707,7 @@ async def test_same_sub_def_inherits_each_callers_llm():
         s_cfg, global_cfg, _make_scripted_llm([])
     )  # llm del sub: jamás usado
     _wire_both(p, s_for_p, global_cfg, sub_delta=sub_delta)
-    await p.run_agent.execute("ask P")
+    await _delegate(p, "ask P")
 
     # Q delega la MISMA def S
     q_llm = _scripted_parent_llm(
@@ -1082,7 +717,7 @@ async def test_same_sub_def_inherits_each_callers_llm():
     q = _build_container(q_cfg, global_cfg, q_llm)
     s_for_q = _build_container(s_cfg, global_cfg, _make_scripted_llm([]))
     _wire_both(q, s_for_q, global_cfg, sub_delta=sub_delta)
-    await q.run_agent.execute("ask Q")
+    await _delegate(q, "ask Q")
 
     # Cada caller sirvió el turno del hijo con SU propio llm (herencia per-caller).
     assert len(_child_turn_calls(p_llm)) == 1, "el llm de P debe haber servido el turno del hijo"
@@ -1118,7 +753,7 @@ async def test_sub_llm_override_builds_new_llm_via_factory():
     with patch(
         "inaki.agents.wiring.LLMProviderFactory.create", return_value=override_llm
     ) as mock_create:
-        await p.run_agent.execute("ask P")
+        await _delegate(p, "ask P")
 
     mock_create.assert_called_once()
     llm_arg, providers_arg = mock_create.call_args[0]
@@ -1154,7 +789,7 @@ async def test_sub_allow_list_restricts_child_schemas():
     s_container = _build_container(s_cfg, global_cfg, _make_scripted_llm([]))
     _wire_both(p, s_container, global_cfg, sub_delta=sub_delta)
 
-    await p.run_agent.execute("ask P")
+    await _delegate(p, "ask P")
 
     child_calls = _child_turn_calls(parent_llm)
     assert len(child_calls) == 1, f"Debe haber 1 turno del hijo. Hubo: {len(child_calls)}"

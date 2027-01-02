@@ -7,13 +7,11 @@ caracteres de error; nada de lo investigado le llegó y relanzó la tarea entera
 from __future__ import annotations
 
 import asyncio
-import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from inaki.agents.delegation.background_queue import BackgroundDelegationQueueAdapter
-from inaki.agents.delegation.delegate_tool import DelegateTool
 from inaki.kernel._tool_loop import run_tool_loop
 from inaki.kernel.domain.llm_response import LLMResponse
 from inaki.kernel.ports.tool_port import ToolResult
@@ -132,48 +130,6 @@ def _child(exc: Exception) -> MagicMock:
     child.system_prompt = "hijo"
     child.execute = AsyncMock(side_effect=exc)
     return child
-
-
-async def _delegate_sync(exc: Exception) -> tuple[ToolResult, MagicMock]:
-    child = _child(exc)
-    tool = DelegateTool(
-        build_child=lambda agent_id: child,
-        allowed_targets=[],
-        max_iterations_per_sub=128,
-        timeout_seconds=60,
-        caller_agent_id="inaki",
-        caller_container=MagicMock(),
-    )
-    return await tool.execute(wait=True, agent_id="r", task="investigá"), child
-
-
-async def test_sync_parent_receives_the_partial_report_marked_incomplete() -> None:
-    result, child = await _delegate_sync(
-        ToolLoopMaxIterationsError(_REPORT, closing_report=_REPORT)
-    )
-
-    payload = json.loads(result.output)
-    assert child.execute.call_args.kwargs["close_at_limit"] is True
-    assert result.success is False
-    assert payload["status"] == "failed"
-    assert payload["reason"] == "max_iterations_exceeded"
-    assert "INCOMPLETE" in payload["summary"] and "dos de tres fuentes" in payload["summary"]
-    assert payload["details"] == "HALLAZGOS PARCIALES"
-
-
-async def test_sync_report_without_the_json_block_is_not_lost() -> None:
-    result, _ = await _delegate_sync(
-        ToolLoopMaxIterationsError("encontré A", closing_report="encontré A")
-    )
-    payload = json.loads(result.output)
-    assert payload["reason"] == "max_iterations_exceeded"
-    assert payload["details"] == "encontré A"
-
-
-async def test_sync_without_a_report_stays_a_plain_failure() -> None:
-    result, _ = await _delegate_sync(ToolLoopMaxIterationsError("voy a buscar"))
-    payload = json.loads(result.output)
-    assert payload["details"] is None and "INCOMPLETE" not in payload["summary"]
 
 
 async def test_background_parent_receives_the_partial_report() -> None:

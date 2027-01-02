@@ -94,6 +94,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`delegar-siempre-en-background`](#delegar-siempre-en-background) | `delegate` perdió el parámetro `wait`: siempre corre en background y el resultado llega como `[bg-N]`. `delegation.timeout_seconds` pasó de 60 a 300 por defecto |
 | [`dispositivos-de-otros-operadores`](#dispositivos-de-otros-operadores) | En un chat de la app, un operador puede elegir un dispositivo que otro operador comparte con ese agente, también un ordenador. Requiere las apps actualizadas |
 | [`alias-de-tools`](#alias-de-tools) | Una llamada a `bash`, `run_command` u otro nombre inventado ejecuta `shell_exec` en vez de fallar, y el historial guarda el nombre real. Requiere también `ext/public` (repo `inaki-ext`) actualizado |
 | [`knowledge-escritura-del-operador`](#knowledge-escritura-del-operador) | La tool `knowledge_admin` solo agrega, reindexa o borra documentos a pedido del operador, en privado. Un usuario normal, un grupo, un sub-agente o una tarea programada reciben un rechazo; `list`, `stats` y `sources` siguen libres. Para automatizarlo: `inaki knowledge ingest` |
@@ -210,9 +211,34 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `logs-sin-contenido-resto`, `knowledge-escritura-del-operador`, `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Delegación**: `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `delegar-siempre-en-background`
+
+*2027-01-02.* Con `delegate(wait=true)` el agente dejaba de leer los mensajes de esa conversación
+hasta que el sub-agente terminaba: el tool loop solo los incorpora entre llamadas al LLM o con el
+batch de tools completo. El default era `false`, pero la descripción del parámetro pedía `true` cuando
+el resultado hacía falta "para la próxima decisión", y eso el modelo lo justificaba casi siempre.
+Además, al vencer el timeout o con un `/stop` se perdía lo que el hijo había hecho.
+
+**Cambio.**
+- `delegate` perdió `wait` y el camino síncrono entero. Siempre encola y devuelve el `bg-N`.
+- Una llamada que todavía trae `wait=true` (el modelo imita su historial) se encola igual y el
+  resultado lo aclara.
+- El prompt pasó a explicar cómo corre una delegación: avisar al usuario, cerrar el turno y seguir
+  cuando llega el `[bg-N]`.
+- El default de `delegation.timeout_seconds` pasó de 60 a 300. Un valor escrito en el YAML se respeta.
+
+**Observable.** `delegate` dejó de ser interrumpible con `/stop` (solo encola); una delegación en curso
+se corta con `background_tasks(action=cancel)`. Una tarea programada sin `output_channel` que delega
+termina al encolar: el resultado del hijo no queda en el registro de esa corrida, y su fallo no la
+hace reintentar.
+
+**Acción del operador.** Ninguna.
+
+**Invariante.** NUNCA un modo de `delegate` que espere al hijo dentro del turno.
 
 ### `dispositivos-de-otros-operadores`
 

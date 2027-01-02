@@ -8,7 +8,7 @@ summary: versions were not bumped regularly, so 3.0.0 gathers more than seven mo
 Breaking changes and the steps they need are explained in
 [`docs/migraciones.md`](docs/migraciones.md) (Spanish).
 
-## [Unreleased]
+## [3.5.0] - 2027-01-02
 
 ### Added
 

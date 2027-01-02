@@ -71,6 +71,7 @@ def _make_tool_schema(name: str, description: str) -> dict:
 def mock_tools_registry() -> MagicMock:
     """Mock del ToolRegistry con get_schemas y execute."""
     registry = MagicMock()
+    registry.spends_user_message.return_value = False
     registry.get_schemas.return_value = [
         _make_tool_schema("web_search", "Busca en la web"),
         _make_tool_schema("shell_exec", "Ejecuta un comando"),
@@ -196,6 +197,21 @@ async def test_invoke_tool_happy_path(app, mock_tools_registry: MagicMock) -> No
     mock_tools_registry.execute.assert_awaited_once_with(
         "web_search", {"query": "Python"}, operator=True
     )
+
+
+async def test_invoke_rejects_what_only_a_user_message_allows(
+    app, mock_tools_registry: MagicMock
+) -> None:
+    """La admin key no prueba que lo pidió la persona: un agente con shell también la alcanza."""
+    mock_tools_registry.spends_user_message.return_value = True
+    args = {"resume": "bg-1000", "task": "x", "force_resume": True}
+    body = {"agent_id": "foo", "tool_name": "delegate", "args": args}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        resp = await ac.post("/admin/tool/invoke", json=body, headers=VALID_KEY)
+
+    assert resp.status_code == 200 and resp.json()["success"] is False
+    mock_tools_registry.spends_user_message.assert_called_once_with("delegate", args)
+    mock_tools_registry.execute.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

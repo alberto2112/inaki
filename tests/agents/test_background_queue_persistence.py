@@ -1081,9 +1081,10 @@ class TestTimeoutMidTool:
         steps, total = await store.messages(task_id, last_n=10)
         row = await store.get(task_id, "inaki")
 
-        assert [p.role.value for p in steps] == ["user", "assistant"]
+        # Las dos sin par quedan cerradas: la task se puede reanudar.
+        assert [p.role.value for p in steps] == ["user", "assistant", "tool", "tool"]
         assert [tc["id"] for tc in steps[1].tool_calls or []] == ["c1", "c2"]
-        assert total == 2
+        assert total == 4
         assert row.failure.in_flight_tool.name == "shell_exec"  # type: ignore[union-attr]
         assert row.failure.not_started_tools == ["write_file"]  # type: ignore[union-attr]
 
@@ -3300,24 +3301,6 @@ class TestDegradedPause:
             for r in _errors(caplog)
         )
 
-    async def test_without_iterations_remaining_no_pause(self, store, caplog) -> None:
-        """REQ-RES-3 S4: pausar prometería una continuación imposible."""
-        caplog.set_level(logging.ERROR, logger=_LOGGER)
-        # max_iterations=2 y el trace trae 3 ASSISTANT (2 idas a tools + cierre).
-        adapter, dispatcher = _build(store=store, one_shot_for={"r": _child_that_pauses(rounds=2)})
-
-        task_id = await _pause(adapter, max_iterations=2)
-        row = await store.get(task_id, "inaki")
-        await adapter.stop()
-
-        prompt = dispatcher.dispatch.await_args.kwargs["prompt"]
-        assert row.status == "delivered"
-        assert row.result_status == "needs_input"
-        assert row.transcript_incomplete is False  # el transcript está bien: falta presupuesto
-        assert "NOT resumable" in prompt and "NEW delegation" in prompt
-        assert "delegate(resume" not in prompt  # nunca promete continuación
-        assert row.iterations_used == 3
-
     async def test_limit_exact_still_pause(self, store) -> None:
         """max=3, usadas=2 → queda 1: se puede pausar."""
         adapter, _ = _build(store=store, one_shot_for={"r": _child_that_pauses(rounds=1)})
@@ -4203,23 +4186,6 @@ class TestResumeRejections:
         assert any(_CAPACITY in r.getMessage() for r in _errors(caplog))
         assert retry.outcome == "resumed"
 
-    async def test_without_iterations_remaining_no_reservation_stay_awaiting_input(
-        self, store
-    ) -> None:
-        task_id = await _seed_paused(store)
-        await store.update(task_id, iterations_used=5)  # la fila sembrada tiene max=5
-        child = _child_continues()
-        adapter, _ = _build(store=store, one_shot_for={"r": child})
-        await adapter.start()
-
-        result = await adapter.resume(task_id, "inaki", _ANSWER)
-        row = await store.get(task_id, "inaki")
-        await adapter.stop()
-
-        assert result.outcome == "no_iterations_left"
-        assert row.status == "awaiting_input"
-        child.execute.assert_not_awaited()
-
     async def test_agent_id_different_row_target_mismatch(self, store) -> None:
         task_id = await _seed_paused(store)
         adapter, _ = _build(store=store, one_shot_for={"r": _child_continues()})
@@ -4419,7 +4385,7 @@ class TestHappyResume:
 
         result, row, en_dict = seen["resultado"], seen["fila"], seen["en_dict"]
         assert result.outcome == "resumed" and result.task_id == enqueued.task_id
-        assert result.iterations_left == 3  # max=5, el tramo 1 usó 2 (tool + cierre)
+        assert result.iterations == 5  # el presupuesto entero en cada tramo
         assert row.id == enqueued.task_id and row.status == "queued"
         assert row.workdir == enqueued.workdir and Path(row.workdir).is_dir()
         # Se limpia lo del tramo 1 y la retención no cuenta 14 días desde la pausa vieja.
@@ -4427,7 +4393,7 @@ class TestHappyResume:
         assert row.result is None and row.result_status is None
         assert row.error is None and row.failure is None and row.result_parse_error is False
         assert row.notified is True
-        assert row.iterations_used == 2  # se conserva: el presupuesto es acumulado
+        assert row.iterations_used == 2  # se conserva: cuenta el total de la task
         assert en_dict.question is None
 
     async def test_segment_2_see_history_continue_seq(self, store) -> None:
@@ -4451,7 +4417,7 @@ class TestHappyResume:
         assert [e.seq for e in steps] == [1, 2, 3, 4, 5, 6]  # el primer mensaje nuevo: seq=N+1
         assert total == 6 and steps[4].role is Role.USER and steps[4].content == _ANSWER
 
-    async def test_budget_row_under_used_timeout_renewed(self, store) -> None:
+    async def test_each_run_gets_the_whole_budget(self, store) -> None:
         child2 = _child_continues()
         pool: dict = {"r": _child_that_pauses()}
         adapter, _ = _build(store=store, one_shot_for=pool, dispatcher=_Parent())
@@ -4463,7 +4429,7 @@ class TestHappyResume:
         await adapter.stop()
 
         kw = child2.execute.await_args.kwargs
-        assert kw["max_iterations"] == 8  # max 10 - 2 usadas en el tramo 1
+        assert kw["max_iterations"] == 10  # entero en cada tramo
         assert kw["timeout_seconds"] == 300  # el de la fila, completo, aunque el tramo 1 gastó
         assert kw["system_prompt"].endswith(RESULT_FORMAT_FOOTER)
 
@@ -4536,21 +4502,6 @@ class TestHappyResume:
         assert row.status == "awaiting_input"
         assert row.iterations_used == 4
         assert adapter._tasks[task_id].question == "¿Y la región?"
-
-    async def test_second_pause_without_budget_deliver_as_no_resumable(self, store) -> None:
-        pool: dict = {"r": _child_that_pauses()}
-        parent = _Parent()
-        adapter, _ = _build(store=store, one_shot_for=pool, dispatcher=parent)
-        task_id = await _paused_live(adapter, max_iterations=5)  # el tramo 1 usó 2
-        pool["r"] = _child_continues(raw=_json_pause("¿Y la región?"), rounds=2)  # +3 => 5/5
-
-        await adapter.resume(task_id, "inaki", _ANSWER)
-        await _until(lambda: task_id not in adapter._tasks)
-        row = await store.get(task_id, "inaki")
-        await adapter.stop()
-
-        assert row.status == "delivered" and row.result_status == "needs_input"
-        assert "NOT resumable" in parent.calls[1]["prompt"]
 
     async def test_error_guard_one_shot_failure_child_no_pause(self, store) -> None:
         pool: dict = {"r": _child_that_pauses()}
@@ -4681,12 +4632,12 @@ class TestSegment1Guards:
             raise RuntimeError("provider caído")
 
         pool["r"] = _child_that_pauses()
-        parent = _Parent(resumes_and_fails, resumes_and_fails, resumes_and_fails)
+        parent = _Parent(resumes_and_fails)
         adapter, _ = _build(store=store, one_shot_for=pool, dispatcher=parent)
         await adapter.start()
         task_id = await _enqueue(adapter)
         await _until(lambda: "handle1" in seen)
-        await asyncio.wait({seen["handle1"]}, timeout=5)  # agotó los 3 intentos
+        await asyncio.wait({seen["handle1"]}, timeout=5)  # no reintenta: ya es de otro tramo
         task = adapter._tasks[task_id]
         row = await store.get(task_id, "inaki")
         status = (len(parent.calls), task.error, task.status)
@@ -4694,7 +4645,7 @@ class TestSegment1Guards:
         await _until(lambda: task_id not in adapter._tasks)
         await adapter.stop()
 
-        assert status == (3, None, "running")
+        assert status == (1, None, "running")
         assert row.error is None and row.status == "running"
 
     async def test_second_pause_no_mark_notified_hook_segment_1(self, store) -> None:

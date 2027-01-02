@@ -100,9 +100,14 @@ CREATE TABLE IF NOT EXISTS bg_tasks (
     workdir             TEXT,
     input_files         TEXT    NOT NULL DEFAULT '[]',
     transcript_incomplete INTEGER NOT NULL DEFAULT 0,
-    grant_parent_workspace INTEGER NOT NULL DEFAULT 0
+    grant_parent_workspace INTEGER NOT NULL DEFAULT 0,
+    resume_count        INTEGER NOT NULL DEFAULT 0,
+    forced_resumes      INTEGER NOT NULL DEFAULT 0,
+    stalled_resumes     INTEGER NOT NULL DEFAULT 0
 )
 """
+# Columnas que una base anterior gana al abrirse, sin perder filas.
+_ADDED_COLUMNS = ("grant_parent_workspace", "resume_count", "forced_resumes", "stalled_resumes")
 _SCHEMA_INDICES = (
     "CREATE INDEX IF NOT EXISTS ix_bg_tasks_caller_status ON bg_tasks(caller_agent_id, status)",
     "CREATE INDEX IF NOT EXISTS ix_bg_tasks_aviso_pendiente ON bg_tasks(notified) "
@@ -139,6 +144,9 @@ _UPDATABLE_FIELDS = frozenset(
         "notified",
         "transcript_incomplete",
         "grant_parent_workspace",
+        "resume_count",
+        "forced_resumes",
+        "stalled_resumes",
     }
 )
 
@@ -147,7 +155,7 @@ _TASK_COLUMNS = (
     "max_iterations, timeout_seconds, status, created_at, run_started_at, finished_at, "
     "iterations_used, result, result_status, result_parse_error, failure_json, "
     "delivery_error, notified, workdir, input_files, transcript_incomplete, "
-    "grant_parent_workspace"
+    "grant_parent_workspace, resume_count, forced_resumes, stalled_resumes"
 )
 
 # Retención (REQ-BGP-7). Dos cotas SIMULTÁNEAS sobre las terminadas (incluida la
@@ -313,6 +321,9 @@ def _row_to_task(row: aiosqlite.Row) -> BackgroundTask:
         input_files=_inputs_list(row["input_files"], row["id"]),
         transcript_incomplete=bool(row["transcript_incomplete"]),
         grant_parent_workspace=bool(row["grant_parent_workspace"]),
+        resume_count=row["resume_count"],
+        forced_resumes=row["forced_resumes"],
+        stalled_resumes=row["stalled_resumes"],
     )
 
 
@@ -339,11 +350,12 @@ def _assignments(fields: dict[str, Any]) -> dict[str, Any]:
     return columns
 
 
-def _verify_resumable(rows: Sequence[aiosqlite.Row]) -> list[Message]:
+def _verify_resumable(rows: Sequence[aiosqlite.Row], *, paused: bool) -> list[Message]:
     """Reconstruye el trace de ``filas`` o lanza ``NonResumableTranscript`` (REQ-RES-9).
 
     Un historial a medias no se reanuda: el provider lo rechazaría con 400 (tool call sin
-    par) o el hijo seguiría sobre contenido recortado sin saberlo.
+    par) o el hijo seguiría sobre contenido recortado sin saberlo. Una pausa termina siempre en
+    la pregunta del hijo; un tramo cortado por tiempo puede terminar en cualquier mensaje.
     """
     if not rows:
         raise NonResumableTranscript("el transcript está vacío")
@@ -365,7 +377,7 @@ def _verify_resumable(rows: Sequence[aiosqlite.Row]) -> list[Message]:
         raise NonResumableTranscript("el primer mensaje no es del user")
     if any(f["original_chars"] is not None for f in rows):
         raise NonResumableTranscript("hay mensajes acotados (el snapshot no los completó)")
-    if trace[-1].role is not Role.ASSISTANT or trace[-1].tool_calls:
+    if paused and (trace[-1].role is not Role.ASSISTANT or trace[-1].tool_calls):
         raise NonResumableTranscript("el último mensaje no es un assistant final sin tool_calls")
     unpaired = unpaired_tool_calls(trace)
     if unpaired.in_flight is not None:
@@ -505,8 +517,8 @@ class SQLiteBackgroundTaskStore:
     async def _ensure_schema(db: aiosqlite.Connection) -> None:
         """Crea tablas e índices; siembra el contador solo si la tabla es NUEVA.
 
-        Una base anterior al 2027-01-02 gana la columna ``grant_parent_workspace`` sin perder
-        filas: el registro de delegaciones sobrevive a la actualización.
+        Una base anterior gana las columnas de ``_ADDED_COLUMNS`` sin perder filas: el registro
+        de delegaciones sobrevive a la actualización.
 
         Todo en una transacción ``IMMEDIATE``: dos procesos que abren a la vez se
         serializan, y la detección ("¿existía ``bg_tasks``?") y la siembra no se parten.
@@ -520,11 +532,11 @@ class SQLiteBackgroundTaskStore:
             await db.execute(_SCHEMA_TASKS)
             async with db.execute("PRAGMA table_info(bg_tasks)") as cur:
                 columns = {row[1] for row in await cur.fetchall()}
-            if "grant_parent_workspace" not in columns:
-                await db.execute(
-                    "ALTER TABLE bg_tasks ADD COLUMN "
-                    "grant_parent_workspace INTEGER NOT NULL DEFAULT 0"
-                )
+            for column in _ADDED_COLUMNS:
+                if column not in columns:
+                    await db.execute(
+                        f"ALTER TABLE bg_tasks ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                    )
             for index in _SCHEMA_INDICES:
                 await db.execute(index)
             await db.execute(_SCHEMA_MESSAGES)
@@ -618,7 +630,11 @@ class SQLiteBackgroundTaskStore:
             (rowid,),
         ) as cur:
             rows = list(await cur.fetchall())
-        trace = _verify_resumable(rows)
+        async with self._conn().execute(
+            "SELECT status FROM bg_tasks WHERE id = ?", (rowid,)
+        ) as cur:
+            row = await cur.fetchone()
+        trace = _verify_resumable(rows, paused=row is not None and row[0] == "awaiting_input")
         return SqliteDelegationTranscript(self, task_id, rowid, trace=trace, seq=len(trace))
 
     async def full_snapshot(self, task_id: str, trace: Sequence[Message], *, from_seq: int) -> None:
@@ -626,6 +642,9 @@ class SQLiteBackgroundTaskStore:
         if rowid is None:
             raise ValueError(f"snapshot_completo: {task_id!r} no es un id durable")
         db = self._conn()
+        if self._pending:
+            # Un timeout corta al hijo en el ``await`` de su INSERT, que sigue en vuelo.
+            await asyncio.gather(*self._pending, return_exceptions=True)
         async with db.execute(
             "SELECT COALESCE(MAX(seq), 0) FROM bg_task_messages WHERE task_id = ?", (rowid,)
         ) as cur:

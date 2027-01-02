@@ -22,6 +22,7 @@ def _make_tool(
     tool.name = name
     # A bare MagicMock attribute is truthy: say explicitly the tool is not privileged.
     tool.requires_operator = False
+    tool.is_privileged.return_value = False
     tool.unlocked_operations = frozenset()
     tool.description = "desc"
     schema: dict = {"type": "object", "properties": properties or {}}

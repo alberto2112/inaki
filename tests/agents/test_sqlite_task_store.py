@@ -866,6 +866,8 @@ class TestReopening:
             _call("c1", "web_fetch"),
         )
 
+        await store.update(task_id, status="awaiting_input")
+
         with pytest.raises(NonResumableTranscript) as exc:
             await store.reopen_transcript(task_id)
 
@@ -880,6 +882,8 @@ class TestReopening:
             Message(role=Role.ASSISTANT, content="y"),
             Message(role=Role.TOOL, content="z", tool_call_id="c1"),
         )
+
+        await store.update(task_id, status="awaiting_input")
 
         with pytest.raises(NonResumableTranscript):
             await store.reopen_transcript(task_id)

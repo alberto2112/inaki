@@ -476,7 +476,7 @@ async def test_e2e_pause_resume_and_success_with_full_transcript(tmp_path: Path)
         result = await _resume(m, task_id)
         assert result["status"] == "success" and "Delegation resumed" in result["summary"]
         assert result["details"].startswith(f"{task_id} continues")
-        assert "8 iterations left" in result["details"]  # max 10 - 2 usadas en el tramo 1
+        assert "10 iterations" in result["details"]  # presupuesto entero
 
         await m.parent.arrived(2)
         await _until_finished(m)
@@ -611,36 +611,3 @@ async def test_e2e_second_pause_in_segment_2_resumes_again(tmp_path: Path) -> No
         await store2.close()
     assert total == 10 and [p.seq for p in steps] == list(range(1, 11))
     assert all(p.original_chars is None for p in steps)
-
-
-async def test_e2e_budget_is_cumulative_and_exhausted_cannot_pause_again(
-    tmp_path: Path,
-) -> None:
-    """Techo de iteraciones: con ``max_iterations=3`` el tramo 1 gasta 2 (tool + pausa), el
-    tramo 2 recibe 1 y su cierre ``needs_input`` ya no encuentra presupuesto: la task termina
-    ``delivered`` no reanudable. En total el modelo habló 3 veces, nunca más que sin pausas."""
-    llm = ScriptedLLM(
-        _go_to_tool("c1"),
-        _pause("¿Qué cuenta?"),
-        _pause("¿Y ahora qué monto?"),
-    )
-    m = _setup(tmp_path / "bg.db", llm, max_iterations=3)
-    await m.queue.start()
-    try:
-        task_id = await _delegate(m)
-        await m.parent.arrived(1)
-        await _until_notified(m, task_id)
-        assert (await _resume(m, task_id))["status"] == "success"
-
-        await m.parent.arrived(2)
-        await _until_finished(m)
-        final = await _row(m, task_id)
-        attempt = await _resume(m, task_id, "otra vez")
-    finally:
-        await m.queue.stop()
-
-    assert final.status == "delivered" and final.result_status == "needs_input"
-    assert "NOT resumable" in m.parent.prompts[1] and "¿Y ahora qué monto?" in m.parent.prompts[1]
-    assert len(llm.calls) == 3  # techo total = max_iterations (3), sin llamadas de más
-    # Y el padre no puede reanudar lo que no está pausado.
-    assert attempt["status"] == "failed" and attempt["reason"] == "not_awaiting"

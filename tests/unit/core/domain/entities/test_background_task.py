@@ -543,28 +543,28 @@ class TestPendingQuestion:
 class TestResumeOutcome:
     """REQ-RES-7: el port ``resume`` devuelve uno de diez desenlaces honestos."""
 
-    _THE_TEN = (
+    _OUTCOMES = (
         "resumed",
         "not_found",
         "not_awaiting",
         "already_resuming",
         "transcript_incomplete",
-        "no_iterations_left",
+        "resume_limit_reached",
+        "no_progress",
         "target_mismatch",
         "target_not_allowed",
         "unknown_target",
         "unavailable",
     )
 
-    def test_exposes_exactly_ten_outcomes(self) -> None:
+    def test_exposes_exactly_these_outcomes(self) -> None:
         from typing import get_args
 
         from inaki.kernel.domain.background_task import ResumeOutcomeKind
 
-        assert set(get_args(ResumeOutcomeKind)) == set(self._THE_TEN)
-        assert len(get_args(ResumeOutcomeKind)) == 10
+        assert set(get_args(ResumeOutcomeKind)) == set(self._OUTCOMES)
 
-    @pytest.mark.parametrize("outcome", _THE_TEN)
+    @pytest.mark.parametrize("outcome", _OUTCOMES)
     def test_accepts_each_outcome(self, outcome: str) -> None:
         assert ResumeOutcome(outcome=outcome, task_id="bg-1").outcome == outcome  # type: ignore[arg-type]
 
@@ -577,15 +577,15 @@ class TestResumeOutcome:
 
         assert res.status is None
         assert res.target_agent_id is None
-        assert res.iterations_left is None
+        assert res.iterations is None
         assert res.detail is None
 
-    def test_resumed_carries_iterations_remaining(self) -> None:
+    def test_resumed_carries_the_budget_of_the_run(self) -> None:
         res = ResumeOutcome(
-            outcome="resumed", task_id="bg-1", target_agent_id="researcher", iterations_left=6
+            outcome="resumed", task_id="bg-1", target_agent_id="researcher", iterations=6
         )
 
-        assert res.iterations_left == 6
+        assert res.iterations == 6
         assert res.target_agent_id == "researcher"
 
     def test_not_awaiting_names_state(self) -> None:

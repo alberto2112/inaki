@@ -42,7 +42,7 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | GET | `/admin/chat/history` | Devuelve el historial del agente |
 | DELETE | `/admin/chat/history` | Borra el historial del agente |
 | GET | `/admin/tool/list` | Lista las tools registradas en un agente |
-| POST | `/admin/tool/invoke` | Invoca una tool directamente. La admin key cuenta como operador (`operator=True`): pasa las tools `requires_operator` |
+| POST | `/admin/tool/invoke` | Invoca una tool directamente. La admin key cuenta como operador (`operator=True`): pasa las tools `requires_operator`. Excepción: `delegate` con `force_resume` se rechaza, solo vale en respuesta a un mensaje del operador en el chat |
 | POST | `/admin/send` | Manda texto/media a un canal desde un agente |
 | GET | `/admin/config/agents` | Ids de agentes y sub-agentes, y si la UI corre en el daemon |
 | GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados; `solo_global` marca lo que un agente no puede pisar |

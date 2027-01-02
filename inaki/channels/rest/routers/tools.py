@@ -87,6 +87,21 @@ async def invoke_tool(body: ToolInvokeRequest, request: Request) -> ToolInvokeRe
     general), devuelve 500.
     """
     agent = resolve_agent(request, body.agent_id)
+    if agent.tools.spends_user_message(body.tool_name, body.args):
+        # Un agente con shell o con el CLI llega hasta acá: la admin key no prueba que la
+        # persona lo haya pedido, y esto vale una vez por cada mensaje suyo.
+        rejection = (
+            "Esta llamada solo vale en respuesta a un mensaje del operador en el chat: "
+            "pedísela al agente."
+        )
+        logger.warning(
+            "invoke_tool rechazada: sin mensaje del operador agent=%s tool=%s",
+            body.agent_id,
+            body.tool_name,
+        )
+        return ToolInvokeResponse(
+            tool_name=body.tool_name, output=rejection, success=False, error=rejection
+        )
 
     try:
         # La admin key ES el operador: quien llega hasta acá pasó `check_admin_auth`.

@@ -109,6 +109,13 @@ _NOT_GRANTED_REJECTION = (
 )
 
 
+# Rechazo de una llamada que vale una vez por mensaje del operador (``ITool.spends_user_message``).
+_MESSAGE_SPENT_REJECTION = (
+    "YA USADO — {objective} vale una sola vez por cada mensaje del usuario, y en este turno ya se "
+    "usó. NO la vuelvas a llamar: contale cómo va y esperá a que te lo pida de nuevo."
+)
+
+
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
 # en un mismo turno. Sin tope, un usuario impaciente que manda N mensajes
 # ("hola?", "seguís ahí?") mientras el turno corre le regala N × max_iterations
@@ -137,6 +144,11 @@ async def _drain_new_user_messages(
     if waiting:
         await sink.messages_taken(waiting)
     return drained
+
+
+def _written_by_user(drained: list[Message]) -> int:
+    """Cuántos escribió la persona: un ``[bg-N]`` o un aviso del scheduler no cuentan."""
+    return sum(1 for m in drained if m.origin is None)
 
 
 async def _cancel_requested(
@@ -567,6 +579,10 @@ async def run_tool_loop(
 
     limit_noticed = not close_at_limit
 
+    # Mensajes del operador que este turno todavía puede gastar. Un turno de operador siempre lo
+    # abre una persona: los del scheduler y los de un ``[bg-N]`` nunca lo son.
+    user_messages = 1 if operator_turn else 0
+
     iteration = 0
     while iteration < max_iterations:
         # Checkpoint A — drenar antes de llamar al LLM. Cualquier mensaje
@@ -576,6 +592,7 @@ async def run_tool_loop(
         drained = await _drain_new_user_messages(inflight_source, sink)
         if drained:
             working_messages.extend(drained)
+            user_messages += _written_by_user(drained)
             reroute_extra_used += await _reroute_visible_tools(
                 reroute_tools=reroute_tools,
                 drained=drained,
@@ -651,6 +668,7 @@ async def run_tool_loop(
             if response.text.strip():
                 working_messages.append(Message(role=Role.ASSISTANT, content=response.text))
             working_messages.extend(drained)
+            user_messages += _written_by_user(drained)
             reroute_extra_used += await _reroute_visible_tools(
                 reroute_tools=reroute_tools,
                 drained=drained,
@@ -785,6 +803,7 @@ async def run_tool_loop(
             # Este solo evita avisar "en curso" al canal por una llamada que no va a correr
             # y loguea el agente. El resultado sintético sigue el camino normal de abajo:
             # traza, historial, circuit breaker.
+            privileged = tools.requires_operator(tool_name, kwargs)
             if can_run is not None and not can_run(tool_name):
                 rejection = _NOT_GRANTED_REJECTION.format(name=tool_name)
                 result = ToolResult(
@@ -799,7 +818,7 @@ async def run_tool_loop(
                     tool_name,
                     agent_id,
                 )
-            elif not operator_turn and tools.requires_operator(tool_name, kwargs):
+            elif privileged and not operator_turn:
                 operation = tools.operation_of(tool_name, kwargs)
                 rejection = privilege_rejection(tool_name, operation)
                 result = ToolResult(
@@ -813,6 +832,22 @@ async def run_tool_loop(
                     "[privilegio] '%s'%s rechazada: turno sin operador (agent=%s)",
                     tool_name,
                     f" (operación '{operation}')" if operation else "",
+                    agent_id,
+                )
+            elif privileged and user_messages < 1 and tools.spends_user_message(tool_name, kwargs):
+                rejection = _MESSAGE_SPENT_REJECTION.format(
+                    objective=operation_goal(tool_name, tools.operation_of(tool_name, kwargs))
+                )
+                result = ToolResult(
+                    tool_name=tool_name,
+                    output=rejection,
+                    success=False,
+                    error=rejection,
+                    retryable=False,
+                )
+                logger.warning(
+                    "[privilegio] '%s' rechazada: ya gastó el mensaje del operador (agent=%s)",
+                    tool_name,
                     agent_id,
                 )
             elif without_trace and tools.leaves_trace(tool_name, kwargs):
@@ -844,6 +879,8 @@ async def run_tool_loop(
                     scope_registry=scope_registry,
                     scope=scope,
                 )
+                if privileged and result.success and tools.spends_user_message(tool_name, kwargs):
+                    user_messages -= 1
                 if interrupted:
                     cancelled = True
                     logger.info("[kill-switch] tool '%s' detenida agent=%s", tool_name, agent_id)
@@ -905,6 +942,7 @@ async def run_tool_loop(
         drained = await _drain_new_user_messages(inflight_source, sink)
         if drained:
             working_messages.extend(drained)
+            user_messages += _written_by_user(drained)
             reroute_extra_used += await _reroute_visible_tools(
                 reroute_tools=reroute_tools,
                 drained=drained,

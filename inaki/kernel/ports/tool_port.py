@@ -64,6 +64,21 @@ class ITool(ABC):
     # lectura cuando le faltan las dependencias de escritura).
     unlocked_operations: frozenset[str] = frozenset()
 
+    def is_privileged(self, kwargs: Mapping[str, Any]) -> bool:
+        """``True`` si ESTA llamada necesita al operador; lo hace cumplir el executor.
+
+        Una operación ausente (``None``) no está desbloqueada: falla cerrado. La sobrescribe la
+        tool cuyo privilegio depende de otro parámetro, sin una operación que lo nombre.
+        """
+        return self.requires_operator and self.operation_of(kwargs) not in self.unlocked_operations
+
+    def spends_user_message(self, kwargs: Mapping[str, Any]) -> bool:
+        """``True`` si ESTA llamada vale UNA sola vez por cada mensaje que escribe el operador.
+
+        Para lo que la persona tiene que pedir cada vez. Solo se mira en llamadas privilegiadas.
+        """
+        return False
+
     # Nombre del parámetro que despacha la operación (casi siempre "operation").
     operation_param: str | None = None
 
@@ -178,6 +193,10 @@ class IToolExecutor(ABC):
         inexistente devuelve ``False``: el rechazo de "no encontrada" ya la corta.
         """
         ...
+
+    def spends_user_message(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        """True si ESTA llamada gasta un mensaje del operador (ver ``ITool``)."""
+        return False
 
     def leaves_trace(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
         """True si ESTA llamada deja rastro fuera de la conversación (ver ``ITool``).

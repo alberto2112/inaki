@@ -163,10 +163,11 @@ class ToolRegistry(IToolExecutor):
 
     def requires_operator(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
         tool = self._current().get(tool_name)
-        if tool is None or not getattr(tool, "requires_operator", False):
-            return False
-        # `None` (operación ausente) no está en el set: falla cerrado.
-        return tool.operation_of(kwargs) not in tool.unlocked_operations
+        return tool.is_privileged(kwargs) if tool is not None else False
+
+    def spends_user_message(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
+        tool = self._current().get(tool_name)
+        return tool.spends_user_message(kwargs) if tool is not None else False
 
     def leaves_trace(self, tool_name: str, kwargs: Mapping[str, Any]) -> bool:
         tool = self._current().get(tool_name)

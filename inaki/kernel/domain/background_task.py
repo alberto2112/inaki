@@ -33,6 +33,12 @@ _PROMPT_PREVIEW_MAX = 80
 _QUESTION_PREVIEW_MAX = 120
 _ELLIPSIS = "…"
 
+# Cuántas veces se reanuda una task sin que lo pida el operador. El trabajo largo suele
+# necesitar varias por iteraciones: con menos, el tope saltaría en usos normales.
+RESUME_LIMIT = 7
+# Reanudaciones SEGUIDAS cortadas sin una sola respuesta del modelo: insistir no la arregla.
+STALL_LIMIT = 2
+
 # Ciclo de vida de una delegación async:
 # - ``queued``: esperando un slot del semáforo.
 # - ``running``: el hijo está trabajando.
@@ -99,11 +105,12 @@ CancelOutcomeKind = Literal["cancelled", "dismissed", "finished", "not_found", "
 # - ``resumed``: la task volvió a ``queued`` con la respuesta; el tramo corre solo.
 # - ``not_found``: no hay una task con ese id de ese caller (podada, inexistente o de
 #   otro agente: indistinguibles a propósito). No afirma que nunca existió.
-# - ``not_awaiting``: la task existe pero no está esperando una respuesta (``status``
-#   dice en cuál está).
+# - ``not_awaiting``: la task existe pero ni espera una respuesta ni se cortó por tiempo o
+#   iteraciones (``status`` dice en cuál está).
 # - ``already_resuming``: otro ``resume`` de la misma task ya reservó el turno.
 # - ``transcript_incomplete``: el historial persistido no permite reanudar sin mentir.
-# - ``no_iterations_left``: el presupuesto acumulado de la fila ya se agotó.
+# - ``resume_limit_reached``: ya se reanudó ``RESUME_LIMIT`` veces; seguir lo pide el operador.
+# - ``no_progress``: las últimas ``STALL_LIMIT`` reanudaciones no avanzaron; ídem.
 # - ``target_mismatch``: el ``agent_id`` que dio el caller no es el de la fila.
 # - ``target_not_allowed``: el target de la fila ya no está en la allow-list del caller.
 # - ``unknown_target``: el target de la fila ya no se resuelve (la config cambió).
@@ -114,7 +121,8 @@ ResumeOutcomeKind = Literal[
     "not_awaiting",
     "already_resuming",
     "transcript_incomplete",
-    "no_iterations_left",
+    "resume_limit_reached",
+    "no_progress",
     "target_mismatch",
     "target_not_allowed",
     "unknown_target",
@@ -157,6 +165,9 @@ class DelegationFailure(BaseModel):
     # Tools del mismo batch que NO llegaron a despacharse (sí se sabe que no
     # corrieron: el loop es secuencial).
     not_started_tools: list[str] = []
+    # El tramo se cortó por tiempo o iteraciones y su transcript quedó entero y emparejado:
+    # se puede continuar. ``False`` en las filas anteriores al 2027-01-02, que no lo guardaban.
+    resumable: bool = False
 
 
 class ChildReach(BaseModel):
@@ -225,6 +236,34 @@ class BackgroundTask(BaseModel):
     # es columna del store (sin migración): se fija al pausar y se recupera en el arranque
     # parseando el último mensaje del transcript.
     question: str | None = None
+    # Reanudaciones: todas, las que pidió el operador pasando un corte, y las últimas seguidas
+    # que no avanzaron.
+    resume_count: int = 0
+    forced_resumes: int = 0
+    stalled_resumes: int = 0
+
+    @property
+    def can_continue(self) -> bool:
+        """El hijo puede seguir donde quedó: pausó con una pregunta o se cortó a medias.
+
+        ``delivering`` cuenta: el padre suele reanudar en el turno que procesa el fallo.
+        """
+        if self.status == "awaiting_input":
+            return True
+        return (
+            self.failure is not None
+            and self.failure.resumable
+            and self.status in ("delivering", "delivery_failed", "delivered")
+        )
+
+    @property
+    def resume_block(self) -> Literal["resume_limit_reached", "no_progress"] | None:
+        """Por qué otra reanudación necesita al operador, o ``None`` si el padre puede solo."""
+        if self.resume_count >= RESUME_LIMIT:
+            return "resume_limit_reached"
+        if self.stalled_resumes >= STALL_LIMIT:
+            return "no_progress"
+        return None
 
 
 class BackgroundTaskView(BaseModel):
@@ -313,15 +352,15 @@ class ResumeOutcome(BaseModel):
 
     ``status`` solo viene con ``not_awaiting`` (el estado en que la task sí está);
     ``target_agent_id`` con ``resumed`` y ``target_mismatch`` (el de la fila);
-    ``iterations_left`` solo con ``resumed``; ``detail`` es una nota libre para el
-    mensaje al LLM (p. ej. por qué no se puede reanudar).
+    ``iterations`` (el presupuesto del tramo nuevo) solo con ``resumed``; ``detail`` es una
+    nota libre para el mensaje al LLM (p. ej. por qué no se puede reanudar).
     """
 
     outcome: ResumeOutcomeKind
     task_id: str
     status: BackgroundTaskStatus | None = None
     target_agent_id: str | None = None
-    iterations_left: int | None = None
+    iterations: int | None = None
     detail: str | None = None
 
 

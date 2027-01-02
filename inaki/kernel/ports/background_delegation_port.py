@@ -12,7 +12,7 @@ expone seis operaciones:
 - ``cancel`` — corta una task en cola o corriendo, o descarta una cuya entrega
   falló devolviendo su resultado.
 - ``inspect`` — transcript y desenlace de una task, viva o terminada (REQ-BGI-1).
-- ``resume`` — reanuda una task que pausó con una pregunta (``awaiting_input``) sobre la
+- ``resume`` — reanuda una task que pausó con una pregunta o se cortó a medias, sobre la
   MISMA fila: mismo id, transcript y workdir (REQ-RES-5).
 - ``start`` / ``stop`` — ciclo de vida del consumer interno (REQ-BGD-1).
 
@@ -117,8 +117,14 @@ class IBackgroundDelegationQueue(Protocol):
         target_agent_id: str | None = None,
         allowed_targets: Collection[str] = (),
         grant_parent_workspace: bool = False,
+        force: bool = False,
     ) -> ResumeOutcome:
-        """Reanuda ``task_id`` (en ``awaiting_input``) con ``answer`` como siguiente turno.
+        """Reanuda ``task_id`` con ``answer`` como siguiente turno del hijo.
+
+        Solo una task en ``awaiting_input`` o cortada por tiempo o iteraciones
+        (``BackgroundTask.can_continue``). Cada tramo recibe el presupuesto entero. Tras
+        ``RESUME_LIMIT`` reanudaciones, o ``STALL_LIMIT`` seguidas sin avance, hace falta
+        ``force``: QUIÉN puede pedirlo lo hacen cumplir el executor y el tool loop, no la cola.
 
         Reabre la MISMA fila: mismo id, transcript y workdir; vuelve a ``queued`` y el
         resultado del nuevo tramo llega como un ``[bg-N] ...`` más. ``target_agent_id``,

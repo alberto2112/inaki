@@ -26,6 +26,9 @@ from typing import TYPE_CHECKING
 
 from inaki.kernel.ports.tool_port import ITool, ToolResult
 
+from inaki.agents.delegation.failure_report import how_to_continue
+from inaki.kernel.domain.background_task import RESUME_LIMIT
+
 if TYPE_CHECKING:
     from inaki.kernel.domain.background_task import (
         BackgroundTask,
@@ -125,29 +128,25 @@ def _workdir_a_dict(w: "WorkdirState") -> dict:
 
 
 def _pause_to_dict(insp: "TaskInspection") -> dict:
-    """Campos de una task en ``awaiting_input``: la pregunta completa y cómo continuar.
+    """Campos de una task que puede continuar: la pregunta, si pausó, y cómo seguir.
 
     ``pending_question`` es ``None`` si el proceso no la tiene en memoria (la rehidratación
     no pudo recuperarla): se dice, no se inventa.
     """
     t = insp.task
     resumable = not (t.transcript_incomplete or insp.transcript_incomplete)
-    template = _HOW_TO_RESUME if resumable else _NOT_RESUMABLE
-    return {
-        "pending_question": t.question,
-        "resumable": resumable,
-        "how_to_resume": template.format(id=t.id),
-    }
+    how = how_to_continue(t) if resumable else _NOT_RESUMABLE.format(id=t.id)
+    if t.status != "awaiting_input":
+        return {"resumable": resumable, "how_to_resume": how}
+    if resumable:
+        how += f' Or abandon it with background_tasks(action=cancel, task_id="{t.id}").'
+    return {"pending_question": t.question, "resumable": resumable, "how_to_resume": how}
 
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-_HOW_TO_RESUME = (
-    'Resume it with delegate(resume="{id}", task=<your answer>) — do NOT start a new '
-    'delegation — or abandon it with background_tasks(action=cancel, task_id="{id}").'
-)
 _NOT_RESUMABLE = (
     "It cannot be resumed (its saved transcript is incomplete). If the answer is still "
     "needed, ask the user and delegate again including the answer; dismiss this one with "
@@ -353,6 +352,12 @@ class BackgroundTasksTool(ITool):
             "finished_at": _iso(t.finished_at),
             "budget": {"timeout_seconds": t.timeout_seconds, "max_iterations": t.max_iterations},
             "iterations_used": t.iterations_used,
+            "resumes": {
+                "count": t.resume_count,
+                "limit": RESUME_LIMIT,
+                "forced": t.forced_resumes,
+                "without_progress": t.stalled_resumes,
+            },
             "outcome": (
                 {"result_status": t.result_status, "result_parse_error": t.result_parse_error}
                 if _has_outcome(t)
@@ -368,7 +373,7 @@ class BackgroundTasksTool(ITool):
             "messages_omitted": max(0, insp.messages_total - len(insp.messages)),
             "messages": [_step_to_dict(m) for m in insp.messages],
         }
-        if t.status == "awaiting_input":
+        if t.can_continue:
             payload.update(_pause_to_dict(insp))
         notes = []
         if not insp.persisted:

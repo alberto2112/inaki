@@ -282,21 +282,28 @@ background child closes with {"status":"needs_input","question":"..."}
 
 parent / user answers → delegate(resume="bg-N", task=<answer>)
   └─ queue.resume: SYNCHRONOUS reservation on the in-memory dict (not_awaiting / already_resuming /
-     transcript_incomplete / no_iterations_left / target_* / unknown_target)
+     transcript_incomplete / resume_limit_reached / no_progress / target_* / unknown_target)
      └─ await store.reopen_transcript   (checks seq, endpoints and original_chars)
         └─ synchronous re-check → _transition(queued, notified=True) → put_nowait
            └─ segment 2: RunAgentOneShotUseCase.execute(task=<answer>,
-              previous_history=<transcript>, max_iterations = task's budget − used, reopened recorder)
+              previous_history=<transcript>, max_iterations = the task's whole budget, reopened recorder)
               └─ closes with success/failed/needs_input → delivers [bg-N] or pauses again
 ```
 
 There is NO pause if the snapshot fails, the store is degraded (`bg-m*`), the recorder is
-incomplete, no iteration budget is left or the transition to `awaiting_input` could not be
+incomplete or the transition to `awaiting_input` could not be
 written: the task ends `delivered` with a `[bg-N] needs_input (NOT resumable)` that suggests
 delegating again with the answer included. A restart with the task in `awaiting_input` keeps
 and rehydrates it; a restart with segment 2 `queued`/`running` leaves it `interrupted` (the
 answer only lived in memory). The result of segment 2 goes out through the original
 `channel/chat_id`.
+
+**Resuming a child that was cut off** (`reanudar-delegacion-cortada`). A `timeout` or
+`max_iterations` failure takes the same path: the queue first adds a result to every tool call left
+without one, takes the snapshot and marks `failure.resumable`. The task stays `delivered` and
+`resume` loads it from the store. After 7 resumes, or 2 in a row without progress, it needs
+`force_resume=true`: the executor accepts it only in an operator turn and the tool loop only once
+per message the operator writes.
 
 ---
 

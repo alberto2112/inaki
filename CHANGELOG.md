@@ -15,9 +15,16 @@ Breaking changes and the steps they need are explained in
 - `grant_parent_workspace`, a parameter of `delegate`, off by default. With it the agent lends its
   own workspace to the sub-agent for that task, never beyond what the agent itself can reach. It can
   also be granted when resuming a paused task.
+- A delegation that ran out of time or iterations can be resumed, with all its work intact, by
+  calling `delegate(resume="bg-N", task=...)`. Before, only one paused with a question could.
+  Delegations that failed before this version cannot be resumed.
+- A limit of 7 resumes per delegation, and a stop after two in a row that made no progress. The
+  agent has to ask before going on: `force_resume=true` only works in a turn started by the operator
+  in a private chat, once per message.
 
 ### Changed
 
+- A resumed delegation gets its full iteration budget again instead of what was left of it.
 - Every delegation now has its own working directory, and the sub-agent's file tools (`read_file`,
   `write_file`, `patch_file`, `edit_file`) cannot leave it unless the agent lends its workspace.
   Relative paths start there. Before, they reached the whole workspace of the agent that delegated.

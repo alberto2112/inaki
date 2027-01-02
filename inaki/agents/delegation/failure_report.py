@@ -21,6 +21,8 @@ from typing import NamedTuple
 from inaki.agents.delegation.result_contract import incomplete_result
 from inaki.agents.delegation.workdirs import relative_path
 from inaki.kernel.domain.background_task import (
+    RESUME_LIMIT,
+    STALL_LIMIT,
     BackgroundTask,
     DelegationFailure,
     DelegationFailureKind,
@@ -67,20 +69,45 @@ def _args_preview(tool_call: dict) -> str:
     return _preview(text, _ARGS_PREVIEW_MAX)
 
 
-def unpaired_tool_calls(trace: list[Message]) -> ToolsWithoutPair:
-    """Separa las tool calls sin resultado en "en vuelo" y "no iniciadas".
-
-    Opera sobre el transcript CRUDO (REQ-BGP-2): el pareo ``tool_call_id`` es la
-    evidencia, no se normaliza ni se descartan grupos incompletos.
-    """
+def _without_result(trace: list[Message]) -> list[dict]:
     with_result = {m.tool_call_id for m in trace if m.role is Role.TOOL and m.tool_call_id}
-    unpaired = [
+    return [
         tc
         for m in trace
         if m.role is Role.ASSISTANT and m.tool_calls
         for tc in m.tool_calls
         if tc.get("id", "") not in with_result
     ]
+
+
+def results_for_unpaired(trace: list[Message]) -> list[Message]:
+    """Los resultados que le faltan al transcript de un tramo cortado para poder continuarlo.
+
+    Dicen la verdad: la primera tool pudo tener efectos, las que le seguían no arrancaron.
+    """
+    return [
+        Message(
+            role=Role.TOOL,
+            content=(
+                f"INTERRUPTED — your previous run was cut off while this tool was running: "
+                f"{_UNKNOWN_EFFECT}. Verify before repeating it."
+                if position == 0
+                else "NOT EXECUTED — your previous run was cut off before this tool started."
+            ),
+            tool_call_id=tc.get("id", ""),
+            tool_ok=False,
+        )
+        for position, tc in enumerate(_without_result(trace))
+    ]
+
+
+def unpaired_tool_calls(trace: list[Message]) -> ToolsWithoutPair:
+    """Separa las tool calls sin resultado en "en vuelo" y "no iniciadas".
+
+    Opera sobre el transcript CRUDO (REQ-BGP-2): el pareo ``tool_call_id`` es la
+    evidencia, no se normaliza ni se descartan grupos incompletos.
+    """
+    unpaired = _without_result(trace)
     if not unpaired:
         return ToolsWithoutPair(in_flight=None, not_started=[])
     first = unpaired[0]
@@ -237,6 +264,50 @@ def render_failure(
         if partial.details:
             lines += ["", partial.details]
     return "\n".join(lines)
+
+
+_CUT_REASONS = {"timeout": "ran out of time", "max_iterations": "ran out of iterations"}
+
+
+def resumed_after_cut(failure: DelegationFailure, instructions: str) -> str:
+    """Lo que lee el hijo al continuar un tramo cortado: por qué se cortó y qué hacer ahora."""
+    return (
+        f"[Your previous run was cut off: you {_CUT_REASONS[failure.kind]}. Everything above is "
+        f"what you already did. Continue from there.]\n\n{instructions}"
+    )
+
+
+def how_to_continue(task: BackgroundTask) -> str:
+    """Cómo sigue una task que puede continuar; si otra reanudación pide al operador, lo dice."""
+    call = f'delegate(resume="{task.id}", task="<answer or instructions>"'
+    if task.resume_block is None:
+        return (
+            f"It keeps all its work. Continue it with {call}) — do NOT start a new delegation "
+            "for it."
+        )
+    cause = (
+        f"it was already resumed {task.resume_count} times (limit {RESUME_LIMIT})"
+        if task.resume_block == "resume_limit_reached"
+        else f"its last {STALL_LIMIT} resumes made no progress at all"
+    )
+    return (
+        f"You cannot resume it on your own: {cause}. Explain to the user what happened and ask "
+        f"whether to continue. Only if the user says yes, call {call}, force_resume=true) in the "
+        "turn of that reply."
+    )
+
+
+def resume_note(task: BackgroundTask, *, can_continue: bool, paused: bool) -> str:
+    """Pie de un ``[bg-N]``: cuántas veces se reanudó y cómo seguir. Vacío si no aporta."""
+    parts = []
+    if task.resume_count > RESUME_LIMIT:
+        parts.append(f"Resumed {task.resume_count} times (limit {RESUME_LIMIT}).")
+    elif task.resume_count:
+        parts.append(f"Resumed {task.resume_count} of {RESUME_LIMIT} times.")
+    # Una pausa normal ya trae cómo responderla.
+    if can_continue and (not paused or task.resume_block is not None):
+        parts.append(how_to_continue(task))
+    return " ".join(parts)
 
 
 def _quoted_prompt(task: BackgroundTask) -> str:

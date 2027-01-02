@@ -168,7 +168,7 @@ def incomplete_result(raw: str, headline: str) -> DelegationResult:
         status="failed",
         summary=(
             f"INCOMPLETE — {headline} It reported what it had so far.{said} Use it, and if "
-            "more is needed delegate only what is missing."
+            "more is needed ask only for what is missing."
         ),
         details=details,
         reason="max_iterations_exceeded",
@@ -200,7 +200,7 @@ def render_non_resumable_question(task_id: str, rendered: RenderedResult, reason
     """Mensaje para una pregunta del hijo que NO se puede reanudar (REQ-RES-3).
 
     Se usa cuando la pausa no es posible (snapshot fallido, store degradado, recorder
-    incompleto, sin iteraciones restantes): el padre igual recibe la pregunta y lo que el
+    incompleto): el padre igual recibe la pregunta y lo que el
     hijo dejó dicho, pero con la verdad por delante: no hay continuación. Nunca promete
     ``delegate(resume=...)``; sugiere una delegación NUEVA que incluya la respuesta.
     """

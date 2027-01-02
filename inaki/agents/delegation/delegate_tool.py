@@ -111,9 +111,9 @@ def _resume_result(outcome: ResumeOutcome) -> DelegationResult:
     """
     tid = outcome.task_id
     if outcome.outcome == "resumed":
-        detail = f"{tid} continues with your answer"
-        if outcome.iterations_left is not None:
-            detail += f" ({outcome.iterations_left} iterations left)"
+        detail = f"{tid} continues where it stopped"
+        if outcome.iterations is not None:
+            detail += f" (up to {outcome.iterations} iterations in this run)"
         return DelegationResult(
             status="success",
             summary="Delegation resumed",
@@ -131,21 +131,19 @@ def _resume_result(outcome: ResumeOutcome) -> DelegationResult:
             else f"I no longer have {tid}. It may have been pruned, or it is not one of your tasks."
         ),
         "not_awaiting": (
-            f"{tid} is not waiting for an answer (status: {outcome.status}). Only a task "
-            "that ended in needs_input can be resumed."
+            f"{tid} cannot be resumed (status: {outcome.status}). Only a task that ended in "
+            "needs_input, or that was cut off by its time or iteration limit, can continue."
         ),
         "already_resuming": (
             f"{tid} is already being resumed by another call. Do not resume it again: its "
             "result will arrive as a [bg-N] message."
         ),
         "transcript_incomplete": (
-            f"{tid} cannot be resumed; delegate again including the answer{queue_detail}. "
+            f"{tid} cannot be resumed{queue_detail}; delegate again including the answer. "
             "You can dismiss it with background_tasks(action=cancel)."
         ),
-        "no_iterations_left": (
-            f"{tid} has no iterations left in its budget, so it cannot continue. Delegate "
-            "again including the answer, or dismiss it with background_tasks(action=cancel)."
-        ),
+        "resume_limit_reached": f"{tid} was not resumed. {outcome.detail}",
+        "no_progress": f"{tid} was not resumed. {outcome.detail}",
         "target_mismatch": (
             f"{tid} belongs to agent '{objective}', not to the agent_id you passed. Omit "
             "agent_id when you resume."
@@ -189,6 +187,21 @@ class DelegateTool(ITool):
         """
         return True
 
+    def is_privileged(self, kwargs: Mapping[str, Any]) -> bool:
+        """Solo ``force_resume``: pasar el tope lo decide el operador, nunca el agente.
+
+        Un turno del scheduler, de un ``[bg-N]``, de un grupo o de un hijo no es de operador.
+        """
+        return _as_bool(kwargs.get("force_resume"))
+
+    def spends_user_message(self, kwargs: Mapping[str, Any]) -> bool:
+        """Un mensaje del operador vale UNA reanudación forzada."""
+        return _as_bool(kwargs.get("force_resume"))
+
+    def operation_of(self, kwargs: Mapping[str, Any]) -> str | None:
+        """Nombra lo privilegiado en el texto del rechazo."""
+        return "force_resume" if _as_bool(kwargs.get("force_resume")) else None
+
     # NOTE: keep this description as plain text — no markdown, no newlines.
     # Structured guidance on when to delegate lives in the agent-discovery
     # section injected by the assembler (_wire_delegation).
@@ -200,7 +213,8 @@ class DelegateTool(ITool):
         "if you need the result to continue, end your turn and continue when it arrives. "
         "A background child that paused with a question (a [bg-N] needs_input message) "
         "continues when you call this tool again with resume set to its bg-N id and your "
-        "answer in task."
+        "answer in task. The same call continues one that was cut off by its time or iteration "
+        "limit, with its work intact."
     )
     parameters_schema = {
         "type": "object",
@@ -215,7 +229,8 @@ class DelegateTool(ITool):
                 "type": "string",
                 "description": (
                     "Description of the work to delegate to the target agent. "
-                    "With resume, your ANSWER to the question the child asked."
+                    "With resume, your ANSWER to the question the child asked, or what to do "
+                    "next if it was cut off."
                 ),
             },
             "system_prompt": {
@@ -251,11 +266,22 @@ class DelegateTool(ITool):
                 "type": "string",
                 "description": (
                     "Optional. The bg-N id of a background task that ended in needs_input "
-                    "(the child paused with one question). When set, task is your answer and "
-                    "the SAME child continues where it stopped: its result "
+                    "(the child paused with one question) or failed by timeout or "
+                    "max_iterations. The SAME child continues where it stopped, with all its "
+                    "work and a full new budget: its result "
                     "arrives as a new [bg-N] message. Never start a new delegation for a "
-                    "paused task. agent_id is not needed; input_files and "
+                    "task you can resume. agent_id is not needed; input_files and "
                     "system_prompt are not accepted together with resume."
+                ),
+            },
+            "force_resume": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Only with resume, for a task that reached its resume limit or stopped "
+                    "making progress. Use it ONLY when the user has just asked you to continue "
+                    "that task: it is rejected in any turn not started by the operator, and "
+                    "each user message allows one. Never decide it yourself."
                 ),
             },
         },
@@ -314,9 +340,10 @@ class DelegateTool(ITool):
         input_files: list[str] | str | None = None,
         resume: str | None = None,
         grant_parent_workspace: bool | str | None = None,
+        force_resume: bool | str | None = None,
         **kwargs,
     ) -> ToolResult:
-        """``resume`` → reanudar una task pausada; si no, encolar una delegación nueva.
+        """``resume`` → reanudar una task pausada o cortada; si no, encolar una delegación nueva.
 
         ``agent_id`` no es ``required`` en el schema (con ``resume`` no hace falta), así que se
         valida acá: sin ``resume`` y sin ``agent_id`` → ``agent_id_required``.
@@ -335,6 +362,7 @@ class DelegateTool(ITool):
                 system_prompt=system_prompt,
                 input_files=inputs,
                 grant=grant,
+                force=_as_bool(force_resume),
             )
         if agent_id is None or not agent_id.strip():
             return self._build_tool_result(
@@ -494,12 +522,13 @@ class DelegateTool(ITool):
         system_prompt: str | None,
         input_files: tuple[str, ...],
         grant: bool,
+        force: bool,
     ) -> ToolResult:
-        """Reanuda la task ``task_id`` (en ``awaiting_input``) con ``respuesta``.
+        """Reanuda la task ``task_id`` (pausada o cortada) con ``respuesta``.
 
         Los parámetros que no tienen sentido al reanudar se rechazan ANTES de tocar la
-        cola, con un ``reason`` estable y sin mutar nada (REQ-RES-6): la task sigue
-        esperando su respuesta. Todo ``ResumeOutcome`` distinto de ``resumed`` es ``failed``
+        cola, con un ``reason`` estable y sin mutar nada (REQ-RES-6): la task queda
+        como estaba. Todo ``ResumeOutcome`` distinto de ``resumed`` es ``failed``
         con ``reason`` = el nombre del outcome. NUNCA propaga excepciones (REQ-DG-8).
         """
         if input_files:
@@ -517,7 +546,8 @@ class DelegateTool(ITool):
         if not response.strip():
             return self._resume_rejection(
                 "resume_answer_empty",
-                "task must contain your answer to the child's question when you use resume.",
+                "task must contain your answer to the child's question, or what to do next, when "
+                "you use resume.",
             )
         if self._queue is None:
             return self._build_tool_result(
@@ -536,6 +566,7 @@ class DelegateTool(ITool):
                 target_agent_id=objective,
                 allowed_targets=self._allowed_targets,
                 grant_parent_workspace=grant,
+                force=force,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("DelegateTool(resume): queue.resume() falló para '%s'", task_id)

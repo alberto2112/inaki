@@ -208,6 +208,9 @@ Cada una salió de un fallo en producción. El caso completo está en
 - **NUNCA** un modo de `delegate` que espere al hijo dentro del turno: la conversación deja de
   leer mensajes hasta que termina. Siempre encola; si el agente necesita el resultado, sigue
   cuando llega el `[bg-N]`. → `delegar-siempre-en-background`
+- **NUNCA** dejar en manos del modelo (ni de su prompt) algo que solo puede pedir la persona: pasar el
+  tope de reanudaciones (`force_resume`) lo autoriza el executor, solo en un turno de operador, y el
+  tool loop, una vez por mensaje suyo. → `reanudar-delegacion-cortada`
 - **NUNCA** presentar como `running` una delegación cuyo hijo ya terminó, ni dejar su
   resultado solo en una variable local de un camino que puede fallar: una entrega fallida
   es `delivery_failed`, con el resultado guardado y cancelable. → `bg-stuck-task`

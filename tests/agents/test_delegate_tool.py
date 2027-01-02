@@ -457,7 +457,7 @@ def _resume_tool(outcome: ResumeOutcome | None = None, *, allowed=None):
     queue.resume = AsyncMock(
         return_value=outcome
         or ResumeOutcome(
-            outcome="resumed", task_id="bg-7", target_agent_id="researcher", iterations_left=6
+            outcome="resumed", task_id="bg-7", target_agent_id="researcher", iterations=6
         )
     )
     tool, queue, _ = _make_async_tool(queue=queue, allowed_targets=allowed)
@@ -543,7 +543,7 @@ class TestHappyResume:
         assert dr.status == "success"
         assert dr.summary == "Delegation resumed"
         assert "bg-7" in (dr.details or "")
-        assert "6 iterations left" in (dr.details or "")
+        assert "6 iterations" in (dr.details or "")
         assert "[bg-N] message" in (dr.details or "")
         queue.enqueue.assert_not_awaited()
 
@@ -559,6 +559,7 @@ class TestHappyResume:
             target_agent_id="researcher",
             allowed_targets=["researcher", "coder"],
             grant_parent_workspace=False,
+            force=False,
         )
 
     async def test_without_agent_id_target_is_none(self) -> None:
@@ -658,7 +659,7 @@ class TestResumeUnhappyOutcomes:
             ResumeOutcome(outcome="not_awaiting", task_id="bg-7", status="delivered"),
             ResumeOutcome(outcome="already_resuming", task_id="bg-7"),
             ResumeOutcome(outcome="transcript_incomplete", task_id="bg-7"),
-            ResumeOutcome(outcome="no_iterations_left", task_id="bg-7"),
+            ResumeOutcome(outcome="resume_limit_reached", task_id="bg-7"),
             ResumeOutcome(outcome="target_mismatch", task_id="bg-7", target_agent_id="coder"),
             ResumeOutcome(outcome="target_not_allowed", task_id="bg-7", target_agent_id="coder"),
             ResumeOutcome(outcome="unknown_target", task_id="bg-7", target_agent_id="coder"),
@@ -741,8 +742,10 @@ class TestResumeUnhappyOutcomes:
         assert "try again later" in _dr(res).summary
 
     async def test_no_rejection_text_promises_continuation(self) -> None:
-        tool, _ = _resume_tool(ResumeOutcome(outcome="no_iterations_left", task_id="bg-7"))
+        tool, _ = _resume_tool(
+            ResumeOutcome(outcome="resume_limit_reached", task_id="bg-7", detail="Ask the user.")
+        )
 
         res = await tool.execute(resume="bg-7", task="x")
 
-        assert "iterations" in _dr(res).summary
+        assert _dr(res).summary == "bg-7 was not resumed. Ask the user."

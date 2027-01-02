@@ -203,7 +203,8 @@ It has nine statuses:
 
 The entity keeps `result`, `result_status`, `result_parse_error`, `failure` (`DelegationFailure`,
 whose kind is `timeout` / `max_iterations` / `exception` / `unknown_target` / `interrupted`, with
-the last step and the unpaired tool call), `iterations_used`, `notified`, `transcript_incomplete`,
+the last step, the unpaired tool call and `resumable`), `iterations_used`, `resume_count`,
+`forced_resumes`, `stalled_resumes`, `notified`, `transcript_incomplete`,
 `workdir` (absolute path; `None` only in rows older than 2027-01-02), `input_files` (basenames) and
 `grant_parent_workspace` (the parent lent its workspace to the child's file tools). `question` is the pending
 question; it lives only in memory (not a column) and is recovered from the last transcript message
@@ -217,7 +218,7 @@ Supporting models:
 | `EnqueuedTask` | Returned by `enqueue`: `task_id`, `workdir`, `input_files` |
 | `ChildReach` | What the child's file tools reach: its `workdir` and, if lent, the parent's workspace |
 | `CancelOutcome` | Returned by `cancel` |
-| `ResumeOutcome` | Returned by `IBackgroundDelegationQueue.resume`: an `outcome` (`resumed`, `not_found`, `not_awaiting`, `already_resuming`, `transcript_incomplete`, `no_iterations_left`, `target_mismatch`, `target_not_allowed`, `unknown_target`, `unavailable`) plus `task_id`, `status`, `target_agent_id`, `iterations_left` and `detail` |
+| `ResumeOutcome` | Returned by `IBackgroundDelegationQueue.resume`: an `outcome` (`resumed`, `not_found`, `not_awaiting`, `already_resuming`, `transcript_incomplete`, `resume_limit_reached`, `no_progress`, `target_mismatch`, `target_not_allowed`, `unknown_target`, `unavailable`) plus `task_id`, `status`, `target_agent_id`, `iterations` (budget of the new run) and `detail` |
 | `TaskInspection` | Returned by `inspect`, including `persisted` |
 | `TranscriptEntry` | One step of the child |
 | `WorkdirState` / `WorkdirEntry` | Shallow listing of the workdir, capped at 20 entries |

@@ -41,7 +41,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +49,10 @@ from typing import TYPE_CHECKING, Any
 
 from inaki.agents.delegation.failure_report import (
     classify_failure,
+    how_to_continue,
+    results_for_unpaired,
+    resume_note,
+    resumed_after_cut,
     unknown_target_failure,
     render_interruption_warning,
     render_failure,
@@ -69,6 +73,7 @@ from inaki.agents.delegation.workdirs import (
 )
 from inaki.kernel._result_parser import parse_delegation_result
 from inaki.kernel.domain.background_task import (
+    RESUME_LIMIT,
     BackgroundTask,
     BackgroundTaskStatus,
     BackgroundTaskView,
@@ -183,6 +188,22 @@ def _with_workdir_warning(task: BackgroundTask, content: str) -> str:
     return (
         f"{content}\n\nWorking directory: {relative_path(task.workdir)} "
         "(deleted when this task is pruned)."
+    )
+
+
+def _with_resume_note(task: BackgroundTask, outcome: _Outcome) -> _Outcome:
+    """Agrega al mensaje cuántas veces se reanudó la task y, si se puede, cómo continuarla."""
+
+    def add(content: str, *, can_continue: bool) -> str:
+        note = resume_note(task, can_continue=can_continue, paused=outcome.pause)
+        return f"{content}\n\n{note}" if note else content
+
+    resumable = outcome.failure is not None and outcome.failure.resumable
+    degraded = outcome.content_not_resumable
+    return replace(
+        outcome,
+        content=add(outcome.content, can_continue=outcome.pause or resumable),
+        content_not_resumable=degraded and add(degraded, can_continue=False),
     )
 
 
@@ -550,8 +571,9 @@ class BackgroundDelegationQueueAdapter:
         target_agent_id: str | None = None,
         allowed_targets: Collection[str] = (),
         grant_parent_workspace: bool = False,
+        force: bool = False,
     ) -> ResumeOutcome:
-        """Reanuda una task en ``awaiting_input`` con ``answer`` (ver ``IBackgroundDelegationQueue``).
+        """Reanuda una task pausada o cortada con ``answer`` (ver ``IBackgroundDelegationQueue``).
 
         Decisión y reserva son SÍNCRONAS sobre el dict (sin ``await`` entre el chequeo y
         ``_resuming.add``): dos resume simultáneos no pueden ganar los dos. La carga del
@@ -562,8 +584,12 @@ class BackgroundDelegationQueueAdapter:
         """
         task = self._tasks.get(task_id)
         if task is None or task.caller_agent_id != caller_agent_id:
-            return await self._resume_of_not_alive(task_id, caller_agent_id)
-        rejection = self._resume_rejection(task, target_agent_id, allowed_targets)
+            found = await self._resume_of_not_alive(task_id, caller_agent_id)
+            if isinstance(found, ResumeOutcome):
+                return found
+            # Durante la lectura otra llamada pudo volver a cargarla: manda la del dict.
+            task = self._tasks.get(task_id, found)
+        rejection = self._resume_rejection(task, target_agent_id, allowed_targets, force=force)
         if rejection is not None:
             return rejection
         assert self._store is not None  # _rechazo_de_resume lo garantiza
@@ -579,7 +605,7 @@ class BackgroundDelegationQueueAdapter:
                 self._log_loss(
                     task_id,
                     f"no se pudo reabrir el transcript para reanudar ({type(exc).__name__}: "
-                    f"{exc}); la task sigue esperando respuesta, se puede reintentar",
+                    f"{exc}); la task queda como estaba, se puede reintentar",
                 )
                 return ResumeOutcome(
                     outcome="unavailable",
@@ -606,14 +632,22 @@ class BackgroundDelegationQueueAdapter:
             if not self._consumer_alive():
                 return self._resume_unavailable(task_id)
             assert recorder is not None
-            return await self._requeue(task, recorder, answer, grant=grant_parent_workspace)
+            return await self._requeue(
+                task, recorder, answer, grant=grant_parent_workspace, force=force
+            )
         finally:
             self._resuming.discard(task_id)
 
     async def _requeue(
-        self, task: BackgroundTask, recorder: IDelegationTranscript, answer: str, *, grant: bool
+        self,
+        task: BackgroundTask,
+        recorder: IDelegationTranscript,
+        answer: str,
+        *,
+        grant: bool,
+        force: bool,
     ) -> ResumeOutcome:
-        """``awaiting_input`` → ``queued`` con la respuesta lista para el tramo 2.
+        """Pausada o cortada → ``queued`` con la respuesta lista para el tramo nuevo.
 
         Todo lo previo al primer ``await`` de ``_transition`` es síncrono: ningún otro resume,
         ``cancel`` ni ``stop`` ve un estado intermedio. El handle del tramo 1, si todavía está
@@ -621,7 +655,11 @@ class BackgroundDelegationQueueAdapter:
         re-encolada no corta el turno del padre, y el handle que registre el consumer para el
         tramo 2 no choca con él.
         """
-        remaining = task.max_iterations - (task.iterations_used or 0)
+        if task.failure is not None:
+            answer = resumed_after_cut(task.failure, answer)
+        forced = force and task.resume_block is not None
+        # Una cortada ya entregada había salido del dict.
+        self._tasks[task.id] = task
         self._resumptions[task.id] = _Resumption(
             response=answer, recorder=recorder, n_previous=len(recorder.trace)
         )
@@ -641,23 +679,30 @@ class BackgroundDelegationQueueAdapter:
             notified=True,
             # Concede, nunca quita: el hijo pudo dejar trabajo a medias en el workspace.
             grant_parent_workspace=task.grant_parent_workspace or grant,
+            resume_count=task.resume_count + 1,
+            forced_resumes=task.forced_resumes + int(forced),
         )
         if self._tasks.get(task.id) is not task or task.status != "queued":
             # Un cancel/stop se coló durante la escritura: el tramo 2 ya no corre.
             return ResumeOutcome(outcome="not_awaiting", task_id=task.id, status=task.status)
         self._queue.put_nowait(task)
         logger.info(
-            "background-delegation %s: reanudada (le quedan %d iteraciones)", task.id, remaining
+            "background-delegation %s: reanudada (%d de %d%s)",
+            task.id,
+            task.resume_count,
+            RESUME_LIMIT,
+            ", forzada por el operador" if forced else "",
         )
         return ResumeOutcome(
             outcome="resumed",
             task_id=task.id,
             target_agent_id=task.target_agent_id,
-            iterations_left=remaining,
+            iterations=task.max_iterations,
         )
 
     def _still_waiting(self, task: BackgroundTask) -> bool:
-        return self._tasks.get(task.id) is task and task.status == "awaiting_input"
+        # Una cortada sale del dict cuando termina de entregarse, y sigue siendo reanudable.
+        return self._tasks.get(task.id, task) is task and task.can_continue
 
     def _consumer_alive(self) -> bool:
         return self._consumer_task is not None and not self._consumer_task.done()
@@ -671,15 +716,20 @@ class BackgroundDelegationQueueAdapter:
         )
 
     def _resume_rejection(
-        self, task: BackgroundTask, target_agent_id: str | None, allowed_targets: Collection[str]
+        self,
+        task: BackgroundTask,
+        target_agent_id: str | None,
+        allowed_targets: Collection[str],
+        *,
+        force: bool,
     ) -> ResumeOutcome | None:
-        """Precondiciones SINCRÓNICAS de ``resume`` sobre una task viva del caller.
+        """Precondiciones SINCRÓNICAS de ``resume`` sobre una task del caller.
 
         ``None`` = se puede reservar. Ningún rechazo cambia el estado de la task. Los chequeos
         van de lo que el padre puede corregir a lo que no: estado, reserva ajena, transcript,
-        presupuesto, y recién entonces target y consumer.
+        tope, y recién entonces target y consumer.
         """
-        if task.status != "awaiting_input":
+        if not task.can_continue:
             return ResumeOutcome(outcome="not_awaiting", task_id=task.id, status=task.status)
         if task.id in self._resuming:
             return ResumeOutcome(outcome="already_resuming", task_id=task.id)
@@ -689,8 +739,10 @@ class BackgroundDelegationQueueAdapter:
                 task_id=task.id,
                 detail="its saved transcript is incomplete",
             )
-        if task.max_iterations - (task.iterations_used or 0) < 1:
-            return ResumeOutcome(outcome="no_iterations_left", task_id=task.id)
+        if task.resume_block is not None and not force:
+            return ResumeOutcome(
+                outcome=task.resume_block, task_id=task.id, detail=how_to_continue(task)
+            )
         if target_agent_id is not None and target_agent_id != task.target_agent_id:
             return ResumeOutcome(
                 outcome="target_mismatch", task_id=task.id, target_agent_id=task.target_agent_id
@@ -713,8 +765,12 @@ class BackgroundDelegationQueueAdapter:
             return self._resume_unavailable(task.id)
         return None
 
-    async def _resume_of_not_alive(self, task_id: str, caller_agent_id: str) -> ResumeOutcome:
+    async def _resume_of_not_alive(
+        self, task_id: str, caller_agent_id: str
+    ) -> ResumeOutcome | BackgroundTask:
         """``resume`` de algo que no está en el dict: lo dice el store.
+
+        Devuelve la task si ya se entregó como cortada: se puede continuar. Si no, el rechazo.
 
         ``not_found`` cubre inexistente, podada y de otro caller sin distinguirlas (el id es
         monotónico: una ausente por debajo del máximo se podó, y "no la tengo" es cierto en
@@ -740,6 +796,8 @@ class BackgroundDelegationQueueAdapter:
         if row is None:
             return ResumeOutcome(outcome="not_found", task_id=task_id)
         if row.status != "awaiting_input":
+            if row.can_continue:
+                return row
             return ResumeOutcome(outcome="not_awaiting", task_id=task_id, status=row.status)
         # Espera respuesta pero este proceso no la tiene cargada (la rehidratación falló):
         # reanudarla a ciegas saltearía las precondiciones que viven en el dict.
@@ -1356,7 +1414,17 @@ class BackgroundDelegationQueueAdapter:
             try:
                 await self._lifecycle(task)
             except Exception as exc:  # noqa: BLE001 — la task no puede quedar atascada
+                if self._superseded():
+                    logger.exception("background-delegation %s: falló un tramo ya viejo", task.id)
+                    return
                 await self._rescue_stuck_task(task, exc)
+
+    def _superseded(self) -> bool:
+        """¿El padre reanudó la task mientras ESTE tramo le entregaba su mensaje?
+
+        El estado ya es del tramo nuevo: el viejo no lo toca (``_requeue`` pasó su handle).
+        """
+        return asyncio.current_task() in self._in_delivery
 
     async def _rescue_stuck_task(self, task: BackgroundTask, exc: Exception) -> None:
         """Saca de ``running``/``delivering`` a una task cuyo ciclo de vida lanzó. Nunca lanza.
@@ -1457,6 +1525,8 @@ class BackgroundDelegationQueueAdapter:
             iterations_used=outcome.iterations_used,
         )
         last_error = await self._dispatch_result(task, outcome.content)
+        if self._superseded():
+            return
         if last_error is None:
             await self._transition(task, "delivered")
             return
@@ -1630,13 +1700,21 @@ class BackgroundDelegationQueueAdapter:
         """
         resumption = self._resumptions.pop(task.id, None)
         recorder = resumption.recorder if resumption is not None else self._recorder_of(task)
+        from_seq = resumption.n_previous if resumption is not None else 0
         try:
-            return await self._run_child(
+            outcome = await self._run_child(
                 task,
                 recorder,
-                from_seq=resumption.n_previous if resumption is not None else 0,
+                from_seq=from_seq,
                 response=resumption.response if resumption is not None else None,
             )
+            if resumption is not None:
+                stalled = outcome.failure is not None and not _iterations_used(
+                    recorder.trace[from_seq:]
+                )
+                task.stalled_resumes = task.stalled_resumes + 1 if stalled else 0
+                await self._persist(task, stalled_resumes=task.stalled_resumes)
+            return _with_resume_note(task, outcome)
         finally:
             if getattr(recorder, "incomplete", False):
                 await self._mark_incomplete_transcript(task)
@@ -1668,9 +1746,8 @@ class BackgroundDelegationQueueAdapter:
 
         Con ``respuesta`` es el TRAMO 2 de una reanudación: el hijo recibe el historial ya
         persistido (``recorder.trace[:desde_seq]``, una copia tomada justo antes de ejecutar)
-        más la respuesta como siguiente turno del usuario. El presupuesto es el de la FILA
-        (inmutable) menos lo ya gastado —el tool loop solo cuenta las iteraciones del tramo
-        nuevo—, y el timeout se renueva por tramo.
+        más la respuesta como siguiente turno del usuario. Cada tramo recibe ENTERO el
+        presupuesto de la fila, iteraciones y tiempo: lo que acota el total es ``RESUME_LIMIT``.
         """
         start = time.monotonic()
         try:
@@ -1699,22 +1776,27 @@ class BackgroundDelegationQueueAdapter:
                 raw = await one_shot.execute(
                     task=self._child_answer(task, response),
                     system_prompt=system_prompt,
-                    max_iterations=task.max_iterations - (task.iterations_used or 0),
+                    max_iterations=task.max_iterations,
                     timeout_seconds=task.timeout_seconds,
                     recorder=recorder,
                     previous_history=recorder.trace[:from_seq],
                     close_at_limit=True,
                 )
         except Exception as exc:  # noqa: BLE001
-            failure = classify_failure(exc, recorder.trace, task, time.monotonic() - start)
+            segment = recorder.trace[from_seq:]
+            failure = classify_failure(exc, segment, task, time.monotonic() - start)
             logger.warning(
                 "background-delegation %s falló (%s): %s", task.id, failure.kind, failure.detail
             )
+            # Después de clasificar: cerrar los pares borra la evidencia de qué quedó en vuelo.
+            if failure.kind in ("timeout", "max_iterations"):
+                failure.resumable = await self._seal_cut_segment(task, recorder, from_seq)
             report = exc.closing_report if isinstance(exc, ToolLoopMaxIterationsError) else ""
             return _Outcome(
                 content=render_failure(task, failure, closing_report=report),
                 failure=failure,
-                iterations_used=failure.iterations_used,
+                iterations_used=_iterations_used(recorder.trace[:from_seq])
+                + failure.iterations_used,
             )
         rendered = render_result(
             task.id,
@@ -1730,6 +1812,33 @@ class BackgroundDelegationQueueAdapter:
             iterations_used=_iterations_used(recorder.trace),
         )
 
+    async def _seal_cut_segment(
+        self, task: BackgroundTask, recorder: IDelegationTranscript, from_seq: int
+    ) -> bool:
+        """Deja el transcript de un tramo cortado listo para continuarlo. ``True`` si se pudo.
+
+        Cierra las tool calls sin resultado (un provider rechaza el historial con un par a
+        medias) y reescribe enteros los mensajes que el tope por fila recortó.
+        """
+        if self._store is None or task.id in self._unpersisted or not recorder.trace:
+            return False
+        try:
+            self._store.transcript(task.id)  # un ``bg-m*`` no tiene filas: ``ValueError``
+            for message in results_for_unpaired(recorder.trace):
+                recorder.trace.append(message)
+                await recorder.record(message)
+            if getattr(recorder, "incomplete", False):
+                return False
+            await self._store.full_snapshot(task.id, recorder.trace, from_seq=from_seq)
+        except Exception as exc:  # noqa: BLE001 — sin foto no se promete continuar
+            self._log_loss(
+                task.id,
+                f"no se pudo guardar entero el transcript del tramo cortado "
+                f"({type(exc).__name__}: {exc}); la task NO es reanudable",
+            )
+            return False
+        return True
+
     async def _pause_outcome(
         self,
         task: BackgroundTask,
@@ -1741,8 +1850,8 @@ class BackgroundDelegationQueueAdapter:
         """Decide si el ``needs_input`` del hijo se puede pausar de verdad (REQ-RES-2/3).
 
         Pausar es prometerle al padre una continuación, así que solo se pausa si hay con qué
-        cumplirla: transcript durable y entero (snapshot hecho) y al menos una iteración de
-        presupuesto. Si no, la pregunta se entrega igual pero como ``delivered`` y con un
+        cumplirla: transcript durable y entero (snapshot hecho). Si no, la pregunta
+        se entrega igual pero como ``delivered`` y con un
         mensaje que dice la verdad (``render_non_resumable_question``), nunca prometiendo un
         ``delegate(resume=...)`` que fallaría. Cada causa deja un ERROR que nombra la
         capacidad perdida.
@@ -1753,7 +1862,7 @@ class BackgroundDelegationQueueAdapter:
         nombre la causa real y no el síntoma.
         """
         used = _iterations_used(recorder.trace)
-        reason = self._reason_without_pause(task, recorder, used)
+        reason = self._reason_without_pause(task, recorder)
         if reason is None:
             assert self._store is not None  # _motivo_sin_pausa lo garantiza
             try:
@@ -1787,12 +1896,12 @@ class BackgroundDelegationQueueAdapter:
         )
 
     def _reason_without_pause(
-        self, task: BackgroundTask, recorder: IDelegationTranscript, used: int
+        self, task: BackgroundTask, recorder: IDelegationTranscript
     ) -> str | None:
         """Por qué NO se puede pausar (texto para el padre), o ``None`` si se puede.
 
-        Los chequeos previos al snapshot, en orden de causa: sin disco, transcript cortado, sin
-        presupuesto. Loguea la causa; el snapshot en sí lo hace el caller.
+        Los chequeos previos al snapshot, en orden de causa: sin disco, transcript cortado.
+        Loguea la causa; el snapshot en sí lo hace el caller.
         """
         if self._store is None or task.id.startswith("bg-m") or task.id in self._unpersisted:
             self._log_loss(
@@ -1808,15 +1917,6 @@ class BackgroundDelegationQueueAdapter:
                 "no se puede reanudar; se entrega la pregunta como resultado final",
             )
             return "its transcript is incomplete"
-        if task.max_iterations - used < 1:
-            logger.warning(
-                "background-delegation %s: needs_input sin pausa: el hijo usó %d de %d "
-                "iteraciones y no queda presupuesto para continuar con la respuesta",
-                task.id,
-                used,
-                task.max_iterations,
-            )
-            return "no iterations left in its budget"
         return None
 
     def _recorder_of(self, task: BackgroundTask) -> IDelegationTranscript:
@@ -1910,6 +2010,13 @@ class BackgroundDelegationQueueAdapter:
                 return dispatch_exc
             except Exception as dispatch_exc:  # noqa: BLE001
                 last_error = dispatch_exc
+                if self._superseded():
+                    # El padre la reanudó en ese turno: repetirle el mensaje viejo lo confunde.
+                    logger.warning(
+                        "background-delegation %s: falló el turno que la reanudó; no se reintenta",
+                        task.id,
+                    )
+                    return dispatch_exc
                 logger.warning(
                     "background-delegation %s: dispatch intento %d/%d falló: %s: %s",
                     task.id,

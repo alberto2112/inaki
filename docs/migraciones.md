@@ -94,6 +94,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`reanudar-delegacion-cortada`](#reanudar-delegacion-cortada) | Una delegación cortada por tiempo o por iteraciones se reanuda con `delegate(resume=)`, con el presupuesto entero. Tope de 7 reanudaciones y corte a las dos seguidas sin avance; pasarlos (`force_resume`) lo pide el operador |
 | [`workdir-por-delegacion`](#workdir-por-delegacion) | Cada delegación tiene siempre su directorio de trabajo y las tools de ficheros del sub-agente no salen de él, salvo `delegate(grant_parent_workspace=true)`. `delegation.grant_workdir` se retiró: si sigue en el YAML se ignora con un aviso |
 | [`delegar-siempre-en-background`](#delegar-siempre-en-background) | `delegate` perdió el parámetro `wait`: siempre corre en background y el resultado llega como `[bg-N]`. `delegation.timeout_seconds` pasó de 60 a 300 por defecto |
 | [`dispositivos-de-otros-operadores`](#dispositivos-de-otros-operadores) | En un chat de la app, un operador puede elegir un dispositivo que otro operador comparte con ese agente, también un ordenador. Requiere las apps actualizadas |
@@ -212,9 +213,36 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `logs-sin-contenido-resto`, `knowledge-escritura-del-operador`, `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `workdir-por-delegacion`, `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Delegación**: `reanudar-delegacion-cortada`, `workdir-por-delegacion`, `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `reanudar-delegacion-cortada`
+
+**2027-01-02.** Una delegación que agotaba su tiempo o sus iteraciones perdía lo hecho: solo se
+podía reanudar la que pausaba con una pregunta, y el padre delegaba de nuevo desde cero.
+
+- **Qué se reanuda.** Además de `awaiting_input`, los fallos `timeout` y `max_iterations`
+  (`DelegationFailure.resumable`), sobre la misma fila, transcript y workdir. `exception`,
+  `interrupted` y los fallos anteriores a esta versión quedaron fuera: su transcript pudo
+  guardarse recortado.
+- **Cierre del tramo.** Al cortarse, la cola agrega un resultado a cada tool call sin respuesta: la
+  que estaba en vuelo dice "resultado desconocido, pudo tener efectos"; las siguientes, "no
+  ejecutada". Después hace el `full_snapshot`. Si algo falla, no se ofrece reanudar.
+- **Presupuesto.** Cada tramo recibe `max_iterations` entero (antes, lo que quedaba). El total lo
+  acota el tope: 7 reanudaciones por task (`RESUME_LIMIT`) y corte tras 2 seguidas que fallan sin
+  una sola respuesta del modelo (`STALL_LIMIT`). Los rechazos son `resume_limit_reached` y
+  `no_progress`; `no_iterations_left` se retiró.
+- **`force_resume`.** Pasa los dos cortes, y no depende de la buena conducta del agente: el executor
+  la rechaza fuera de un turno de operador (`ITool.is_privileged`), así que un `[bg-N]`, el
+  scheduler o un grupo no pueden; y el tool loop acepta una por mensaje escrito por el operador
+  (`ITool.spends_user_message`). Un usuario que no es operador tampoco puede.
+  `/admin/tool/invoke` también la rechaza: la admin key no prueba que la persona lo haya pedido.
+- **Base de datos.** `bg_tasks` ganó `resume_count`, `forced_resumes` y `stalled_resumes` con
+  `ALTER TABLE` al abrirse, sin perder filas. No requirió acción del operador.
+
+El padre suele reanudar dentro del turno que procesa el `[bg-N] failed`. Por eso el tramo viejo, al
+volver de su entrega, no toca la fila si ya es de otro (`_superseded`).
 
 ### `workdir-por-delegacion`
 
@@ -2091,6 +2119,10 @@ simulados, no contra el API real.
 [`convenciones.md`](convenciones.md) y no en `CLAUDE.md`): no reanudar un historial que no
 pasó la reapertura verificada; no abrir una transacción explícita sobre la conexión
 compartida del store; el tramo viejo muta estado solo si sigue siendo dueño de él.
+
+*Cerrado después:* desde 2027-01-02 también se reanuda una delegación cortada por tiempo o
+iteraciones, y cada tramo recibe el presupuesto entero. Ver
+[`reanudar-delegacion-cortada`](#reanudar-delegacion-cortada).
 
 ---
 

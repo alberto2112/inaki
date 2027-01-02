@@ -226,8 +226,8 @@ def build_discovery_section(
         "- You need tight back-and-forth with the user — the child is not a chat partner: "
         "it returns a single structured result. At most a background child can pause with "
         "ONE question (see below).\n"
-        "- You already delegated the same task and it failed — try a different approach "
-        "or ask the user.\n\n"
+        "- You already delegated the same task and it failed — resume it if its message says "
+        "you can; otherwise try a different approach or ask the user.\n\n"
         "## How a delegation runs\n\n"
         "- A delegation always runs in background: `delegate` only returns a task_id, and the "
         "result arrives later as a `[bg-N]` message.\n"
@@ -242,6 +242,12 @@ def build_discovery_section(
         "know the answer yourself — and then continue the SAME child with "
         '`delegate(resume="bg-N", task="<answer>")`. Never start a new delegation for a '
         "paused task: the work it already did would be lost.\n\n"
+        "## When a background child is cut off\n\n"
+        "A child that ran out of time or iterations keeps all its work. If its message says it "
+        'can be resumed, continue it with `delegate(resume="bg-N", task="<what to do next>")` '
+        "instead of delegating again. When the message says you cannot resume it on your own, "
+        "tell the user what happened and ask. Use `force_resume=true` only in the turn in which "
+        "the user tells you to continue.\n\n"
         "## Available agents\n"
     )
     return "\n" + header + "\n" + "\n".join(lines)

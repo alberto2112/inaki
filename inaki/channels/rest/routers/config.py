@@ -114,8 +114,14 @@ def _view(web: ConfigWeb, agent_id: str | None) -> dict[str, Any]:
 
 @router.get("/agents", dependencies=[Depends(check_admin_auth)])
 async def list_agents(request: Request) -> dict[str, Any]:
-    regular, subs = _web(request).agents()
-    return {"agents": regular, "sub_agents": subs, "daemon": _web(request).daemon}
+    web = _web(request)
+    regular, subs = web.agents()
+    return {
+        "agents": regular,
+        "sub_agents": subs,
+        "daemon": web.daemon,
+        "avisos": web.issues(),
+    }
 
 
 @router.get("/effective", dependencies=[Depends(check_admin_auth)])

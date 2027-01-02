@@ -208,6 +208,13 @@ def build_export_plan(
     against the instance first: an unknown one is a ``BackupError`` that lists the valid
     ones, never a silent empty export.
     """
+    if registry.skipped:
+        # Un agente que no cargó no se puede clasificar: saldría un backup incompleto que
+        # parece entero.
+        raise BackupError(
+            f"No se exporta: la config de {', '.join(registry.skipped)} no carga y quedaría "
+            "fuera del backup. Corregila y repetí (`inaki status` dice qué falla)."
+        )
     selection = selection or Selection(caches=include_caches)
     include_caches = include_caches or selection.caches
     home = home.resolve()

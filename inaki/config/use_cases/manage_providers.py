@@ -10,7 +10,7 @@ y el daemon muere al ensamblar ese agente.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Hashable
 from typing import TYPE_CHECKING, Any
 
 from inaki.config.ports import LayerName
@@ -42,7 +42,9 @@ def _read(data: dict[str, Any], path: str) -> Any:
 
 
 class ManageProvidersUseCase:
-    def __init__(self, repo: IConfigRepository, validate: Callable[[], None]) -> None:
+    def __init__(
+        self, repo: IConfigRepository, validate: Callable[[], Collection[Hashable] | None]
+    ) -> None:
         self._repo = repo
         self._validate = validate
 

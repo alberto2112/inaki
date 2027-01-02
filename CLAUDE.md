@@ -357,9 +357,9 @@ Cada una salió de un fallo en producción. El caso completo está en
   el `type` de `providers:`). Si un consumidor necesita algo distinto, extendé la
   factory única. La prevalidación de `config` (`set`) usa `verify()`, la primera mitad de
   `create`: verificar no es construir. → `llm-un-solo-camino-de-construccion`
-- **NUNCA** borrar ni renombrar un campo del schema sin migración: desde que las
-  claves desconocidas abortan el arranque, quitar un campo que el bootstrap escribió
-  alguna vez rompe TODAS las instalaciones existentes. → `config-limpieza-final`
+- **NUNCA** renombrar un campo del schema sin migración: el valor escrito con el nombre
+  viejo se ignora (con aviso) y pasa a regir el default. Retirar uno que ya nadie lee no
+  necesita nada. → `config-limpieza-final`, `carga-tolerante`
 - **NUNCA** dejar que un agente tenga dos identidades: el registry indexa por nombre
   de carpeta y el wiring por `cfg.id`, así que si difieren cada lookup que cruza las
   dos falla en silencio y lejos de la causa (la delegación anuncia un target que no
@@ -383,10 +383,12 @@ Cada una salió de un fallo en producción. El caso completo está en
   sobre la config EFECTIVA con origen (`ShowEffectiveConfigUseCase`, `inaki config
   show`, `inaki config web`). Sobre ficheros crudos + semántica de merge es el problema en el que el setup TUI se
   enterró con 5.000 líneas (retirado en 2026-09). → `config-show-effective`
-- **NUNCA** sanitizar un valor de config a un default "para no romper el arranque":
-  un default silencioso que contradice el YAML es un bug que no se puede diagnosticar.
-  La única degradación legítima es la de una **dependencia externa** (no de la config),
-  y el log tiene que nombrar qué capacidad queda muda. → `config-falla-ruidoso`
+- **NUNCA** ignorar algo de la config en silencio, ni abortar el arranque por ello: se ignora,
+  rige la capa anterior o el default, y se anota en `ConfigIssues` nombrando fichero y clave
+  (`inaki/config/tolerance.py`). Todo caller del loader pasa `issues=`. Excepción: un campo cuyo
+  default borra datos, abre otra base, amplía permisos o enciende algo que actúa solo lleva `UNSAFE_DEFAULT` en el schema y
+  PARA la carga, también con un typo en su nombre. Un campo nuevo así nace marcado.
+  → `carga-tolerante`
 - **NUNCA** dejar que un `ConfigError` cruce el composition root sin handler: un
   mensaje accionable enterrado bajo treinta frames de traceback NO es accionable.
   El borde es UNO (`inaki/config/boundary.py`), no un `try` por call-site. Y una

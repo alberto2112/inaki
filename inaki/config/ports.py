@@ -39,6 +39,14 @@ class LayerName(str, Enum):
     SUB_AGENT = "sub_agent"
 
 
+class ILayerReader(Protocol):
+    """La parte de lectura de ``IConfigRepository``: lo único que necesita una vista."""
+
+    def read_layer(self, layer: LayerName, agent_id: str | None = None) -> dict: ...
+
+    def layer_exists(self, layer: LayerName, agent_id: str | None = None) -> bool: ...
+
+
 @runtime_checkable
 class IConfigRepository(Protocol):
     """

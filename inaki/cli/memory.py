@@ -34,6 +34,7 @@ def _group(ctx: typer.Context) -> None:
 def _open() -> "tuple[MemoryAdmin, tzinfo]":
     from inaki.cli._common import resolve_dirs
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
     from inaki.embedding.wiring import EmbeddingProviderFactory
@@ -42,8 +43,9 @@ def _open() -> "tuple[MemoryAdmin, tzinfo]":
 
     config_dir, agents_dir = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        global_cfg, global_raw = load_global_config(config_dir)
-        registry = AgentRegistry(agents_dir, global_raw)
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
+        registry = AgentRegistry(agents_dir, global_raw, issues=issues)
     admin = build_memory_admin(
         registry.list_regular(),
         agent_dir=registry.agent_dir,

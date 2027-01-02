@@ -44,7 +44,7 @@ El canal gateway (la app) sirve `/v1` en su propio listener y nunca monta `/admi
 | GET | `/admin/tool/list` | Lista las tools registradas en un agente |
 | POST | `/admin/tool/invoke` | Invoca una tool directamente. La admin key cuenta como operador (`operator=True`): pasa las tools `requires_operator`. Excepción: `delegate` con `force_resume` se rechaza, solo vale en respuesta a un mensaje del operador en el chat |
 | POST | `/admin/send` | Manda texto/media a un canal desde un agente |
-| GET | `/admin/config/agents` | Ids de agentes y sub-agentes, y si la UI corre en el daemon |
+| GET | `/admin/config/agents` | Ids de agentes y sub-agentes, si la UI corre en el daemon y `avisos`: lo que el arranque ignora de los YAML |
 | GET | `/admin/config/effective` | Config efectiva con origen y ayuda del schema (`?agent=X`); secretos redactados; `solo_global` marca lo que un agente no puede pisar |
 | PUT | `/admin/config/layer` | Edita una capa — body `{"layer": "global\|agent\|sub_agent", "agent_id", "cambios": {path: valor}, "heredar": [path]}`. Valida con el loader del arranque; `422` con el mensaje del loader y la capa intacta si no carga |
 | POST | `/admin/config/agents` | Crea un agente (`{agent_id, name, description, system_prompt, sub_agent}`); `201` al crearlo, `409` si existe, `422` si el loader rechaza (no queda carpeta). Escribe `SOUL.md` (prompt, `name`, `description`) y `config.yaml` en `agents/main/<id>/` o `agents/sub/<id>/` |

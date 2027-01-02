@@ -86,11 +86,13 @@ def web(
     auth_key: str | None = None
     if not is_loopback(host):
         from inaki.config import load_global_config
+        from inaki.config.tolerance import ConfigIssues
         from inaki.config.boundary import config_boundary
 
         config_dir, _ = _common.resolve_dirs()
         with config_boundary(str(config_dir)):
-            global_cfg, _ = load_global_config(config_dir)
+            issues = ConfigIssues(echo=True)
+            global_cfg, _ = load_global_config(config_dir, issues=issues)
         auth_key = global_cfg.admin.auth_key
     try:
         app = build_app(host=host, auth_key=auth_key)

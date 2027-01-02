@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Mapping, get_args
+from typing import TYPE_CHECKING, Mapping, get_args
 
 import yaml
 from pydantic import BaseModel
@@ -52,6 +52,16 @@ from inaki.config.schema import (
     UserConfig,
     WorkspaceConfig,
 )
+from inaki.config.tolerance import (
+    ConfigIssues,
+    UnsafeDefaultError,
+    repair_agent,
+    repair_global,
+    repair_merged_agent,
+)
+
+if TYPE_CHECKING:
+    from inaki.shared.errors import ConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +170,7 @@ def read_soul(path: Path) -> tuple[dict, str]:
     )
 
 
-def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
+def read_agent_delta(directory: Path, *, is_sub: bool, issues: ConfigIssues | None = None) -> dict:
     """Arma el delta crudo de un agente desde su carpeta (antes, su ``{id}.yaml``).
 
     ``id`` es el nombre de la carpeta; ``name`` (por defecto, el ``id``) y
@@ -172,6 +182,9 @@ def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
     En un sub-agente la ``description`` es obligatoria (es lo que el LLM lee para
     elegir a quién delegar) y un ``ext/`` propio es error: los sub-agentes corren
     con las tools de quien delega y ese ``ext/`` nunca se cargaría.
+
+    Con ``issues``, lo que está en el fichero equivocado se ignora y queda anotado; que
+    falte ``SOUL.md`` o no se pueda leer un fichero sigue siendo error.
     """
     from inaki.shared.errors import ConfigError
 
@@ -184,7 +197,15 @@ def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
         )
     meta, body = read_soul(soul)
     extras = sorted(str(k) for k in meta if k not in FRONTMATTER_FIELDS)
-    if extras:
+    if extras and issues is not None:
+        for key in extras:
+            issues.add(
+                str(soul),
+                key,
+                f"el frontmatter solo lleva `name` y `description`; lo demás va en "
+                f"{CONFIG_FILENAME}. Se ignora.",
+            )
+    elif extras:
         raise ConfigError(
             f"Claves no admitidas en el frontmatter de {soul}: {', '.join(extras)}. "
             f"El frontmatter solo lleva `name` y `description`; "
@@ -199,7 +220,15 @@ def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
     if not isinstance(config_raw, dict):
         raise ConfigError(f"{config_yaml} tiene que ser un mapa de claves.")
     misplaced = [k for k in _FIELDS_OUTSIDE_CONFIG if k in config_raw]
-    if misplaced:
+    if misplaced and issues is not None:
+        for key in misplaced:
+            issues.add(
+                str(config_yaml),
+                key,
+                f"va en {SOUL_FILENAME} (el id es el nombre de la carpeta). Se ignora.",
+            )
+        config_raw = {k: v for k, v in config_raw.items() if k not in misplaced}
+    elif misplaced:
         raise ConfigError(
             f"{config_yaml} declara {', '.join(misplaced)}: el id es el nombre de la "
             f"carpeta, `name` y `description` van en el frontmatter de {soul} y el prompt "
@@ -213,7 +242,14 @@ def read_agent_delta(directory: Path, *, is_sub: bool) -> dict:
             f"es obligatoria en un sub-agente (es lo que lee el modelo para decidir a quién "
             f"delegar)."
         )
-    if is_sub and (directory / EXT_DIRNAME).exists():
+    if is_sub and (directory / EXT_DIRNAME).exists() and issues is not None:
+        issues.add(
+            str(directory / EXT_DIRNAME),
+            "",
+            "un sub-agente no tiene extensiones propias (corre con las tools del agente que "
+            "delega). Se ignora.",
+        )
+    elif is_sub and (directory / EXT_DIRNAME).exists():
         raise ConfigError(
             f"{directory / EXT_DIRNAME}: un sub-agente no tiene extensiones propias (corre con "
             f"las tools del agente que delega). Movelas a la carpeta ext/ de ese agente o a "
@@ -549,7 +585,13 @@ def _apply_runtime(
 # ---------------------------------------------------------------------------
 
 
-def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[GlobalConfig, dict]:
+def global_only_by_block() -> dict[str, frozenset[str]]:
+    return {name: global_only_fields(name) for name in AgentConfig.model_fields}
+
+
+def load_global_config(
+    config_dir: Path, runtime: dict | None = None, *, issues: ConfigIssues | None = None
+) -> tuple[GlobalConfig, dict]:
     """
     Carga global.yaml (capa base, credenciales incluidas).
     Retorna (GlobalConfig, raw_dict) — el dict raw se usa para merge con agentes.
@@ -557,8 +599,19 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     ``runtime`` es la capa de overrides en memoria (``config set``): se apila DESPUÉS
     del YAML y antes de validar, así que el ``raw_dict`` devuelto —la base de los
     agentes— ya la incluye. Ver ``inaki/config/runtime_overrides.py``.
+
+    Con ``issues`` la carga es TOLERANTE: lo que no valida del YAML se ignora y queda
+    anotado ahí (ver ``inaki/config/tolerance.py``), y el dict devuelto viene sin eso. Sin
+    ``issues`` cualquier error aborta. Los overrides de ``runtime`` son siempre estrictos.
     """
-    merged = _apply_runtime(_load_yaml_safe(config_dir / "global.yaml"), runtime, GlobalConfig)
+    from inaki.shared.errors import ConfigError
+
+    raw = _load_yaml_safe(config_dir / "global.yaml")
+    if not isinstance(raw, dict):
+        raise ConfigError("config/global.yaml tiene que ser un mapa de claves.")
+    if issues is not None:
+        raw = repair_global(raw, "config/global.yaml", issues)
+    merged = _apply_runtime(raw, runtime, GlobalConfig)
 
     _check_top_level(merged, GlobalConfig, "config/global.yaml")
     providers = _parse_providers(merged)
@@ -579,8 +632,6 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
     identity = IdentityConfig(**merged.get("identity", {}))
     backup_raw = merged.get("backup")
     if backup_raw is not None and not isinstance(backup_raw, dict):
-        from inaki.shared.errors import ConfigError
-
         raise ConfigError(
             "config/global.yaml: 'backup' es un bloque (por ejemplo `backup:` con "
             "`retention_days: 0` debajo para no borrar copias)."
@@ -662,8 +713,6 @@ def load_global_config(config_dir: Path, runtime: dict | None = None) -> tuple[G
             providers=providers,
         )
     except ValueError as exc:
-        from inaki.shared.errors import ConfigError
-
         raise ConfigError(f"config/global.yaml: {exc}") from exc
     return global_cfg, merged
 
@@ -776,6 +825,7 @@ def load_agent_config(
     runtime: dict | None = None,
     *,
     is_sub: bool = False,
+    issues: ConfigIssues | None = None,
 ) -> AgentConfig | None:
     """
     Carga y mergea la config de un agente:
@@ -793,7 +843,10 @@ def load_agent_config(
 
     Retorna ``None`` solo si la carpeta NO EXISTE (caso legítimo: el caller
     pregunta por un agente que no está). Una config presente pero inválida
-    levanta ``ConfigError`` y aborta el arranque: ver el comentario en el except.
+    levanta ``ConfigError``: ver el comentario en el except.
+
+    Con ``issues``, lo que no valida del YAML se ignora y queda anotado (el gemelo de
+    ``load_global_config``); ``ConfigError`` queda para lo que no tiene arreglo.
     """
     directory = agents_dir / (SUB_DIRNAME if is_sub else MAIN_DIRNAME) / agent_id
 
@@ -801,12 +854,24 @@ def load_agent_config(
         logger.warning("Config del agente '%s' no encontrada: %s", agent_id, directory)
         return None
 
-    agent_raw = read_agent_delta(directory, is_sub=is_sub)
+    agent_raw = read_agent_delta(directory, is_sub=is_sub, issues=issues)
     # Avisos de cada canal sobre el YAML CRUDO, ANTES del chequeo de top-level: si
     # este aborta, el operador necesita leer también cuál es el path válido.
     for channel in registered_channels().values():
         if channel.validate_raw is not None:
             channel.validate_raw(agent_id, agent_raw)
+    if issues is not None:
+        agent_raw = repair_agent(
+            agent_raw,
+            str(directory),
+            issues,
+            base=global_raw,
+            global_only=global_only_by_block(),
+            is_sub=is_sub,
+        )
+    if is_sub:
+        # Acá contra el global; al delegar, `build_ephemeral_child` lo resuelve contra el caller.
+        agent_raw = resolver_inherit(agent_raw, global_raw)
     # Sobre el fichero CRUDO del agente, antes del merge: tras mergear ya no se
     # puede distinguir lo que el agente declaró de lo que heredó del global.
     _check_top_level(agent_raw, AgentConfig, str(directory))
@@ -820,14 +885,17 @@ def load_agent_config(
         global_raw = _deep_merge(global_raw, extra_base)
 
     # Merge: global como base, agente como override
-    merged = _apply_runtime(_deep_merge(global_raw, agent_raw), runtime, AgentConfig)
+    merged = _deep_merge(global_raw, agent_raw)
+    if issues is not None:
+        merged = repair_merged_agent(
+            merged, str(directory), issues, global_only=global_only_by_block()
+        )
+    merged = _apply_runtime(merged, runtime, AgentConfig)
 
     try:
         cfg = assemble_agent_config(merged)
-    # Ambas ramas ABORTAN, no degradan. Antes esto era un WARNING y el agente
-    # simplemente desaparecía del registry: el operador veía el daemon "sano", su
-    # bot sin responder, y ninguna relación evidente entre las dos cosas. Un
-    # agente que no existe es indistinguible de uno que nunca se configuró.
+    # Ambas ramas levantan: un agente que no carga nunca vuelve como ``None``, que
+    # significa "no existe". Qué hacer con eso lo decide ``AgentRegistry``.
     except KeyError as exc:
         # Un KeyError stringifica a la clave PELADA (`'description'`), que leído
         # detrás de dos puntos no dice si sobra, falta o está mal escrita. La
@@ -853,6 +921,12 @@ def load_agent_config(
 # ---------------------------------------------------------------------------
 
 
+def _inherits(name: str, block: object) -> bool:
+    """Si un bloque del delta de un sub-agente se resuelve contra el caller."""
+    default = SUBAGENT_DEFAULTS.get(name, {}).get("inherit", False)
+    return bool(block.get("inherit", default)) if isinstance(block, dict) else False
+
+
 class AgentRegistry:
     """
     Escanea el directorio de agentes al arrancar y construye el registro.
@@ -864,10 +938,10 @@ class AgentRegistry:
     ``read_agent_delta``. Un mismo id en ``main/`` y ``sub/`` aborta: el registry
     y la delegación resuelven por id, y uno pisaría al otro en silencio.
 
-    Un agente con config inválida **aborta el arranque** con ``ConfigError``
-    nombrando el fichero (ver ``config-falla-ruidoso``): omitirlo con WARNING
-    dejaba al operador con el bot mudo y el daemon diciéndose sano. Un agente que
-    NO EXISTE es otra cosa y sigue devolviendo ``None``.
+    Sin ``issues``, un agente con config inválida aborta con ``ConfigError`` nombrando
+    el fichero. Con ``issues`` (``carga-tolerante``) se ignora lo que no valida; el agente
+    que ni así carga no arranca, queda en ``skipped`` y anotado, y los demás siguen. Si no
+    carga NINGUNO es error: un daemon vacío que se dice sano no avisa de nada.
     """
 
     def __init__(
@@ -875,16 +949,22 @@ class AgentRegistry:
         agents_dir: Path,
         global_raw: dict,
         runtime_per_agent: Mapping[str, dict] | None = None,
+        *,
+        issues: ConfigIssues | None = None,
     ) -> None:
         # `runtime_per_agent`: capa de overrides en memoria por id, SOLO para los agentes
         # regulares. Los sub-agentes no la reciben: heredan el LLM ya pisado del caller en
         # la delegación (`build_ephemeral_child`).
+        from inaki.shared.errors import ConfigError
+
         runtime_per_agent = runtime_per_agent or {}
         self._agents: dict[str, AgentConfig] = {}
         self._sub_agent_ids: set[str] = set()
         self._sub_agent_raw: dict[str, dict] = {}
         self._private_ext: dict[str, Path] = {}
         self._agent_dirs: dict[str, Path] = {}
+        self._issues = issues
+        self._skipped: dict[str, str] = {}
 
         if not agents_dir.exists():
             logger.warning("Directorio de agentes no encontrado: %s", agents_dir)
@@ -896,9 +976,17 @@ class AgentRegistry:
 
         for directory in main_agents:
             agent_id = directory.name
-            cfg = load_agent_config(
-                agent_id, agents_dir, global_raw, runtime=runtime_per_agent.get(agent_id)
-            )
+            try:
+                cfg = load_agent_config(
+                    agent_id,
+                    agents_dir,
+                    global_raw,
+                    runtime=runtime_per_agent.get(agent_id),
+                    issues=issues,
+                )
+            except ConfigError as exc:
+                self._skip(directory, exc, overridden=agent_id in runtime_per_agent)
+                continue
             if cfg is not None:
                 self._agents[agent_id] = cfg
                 self._agent_dirs[agent_id] = directory.resolve()
@@ -912,16 +1000,27 @@ class AgentRegistry:
         extra_base = resolve_inherit(SUBAGENT_DEFAULTS, global_raw)
         for directory in subs:
             agent_id = directory.name
-            raw_delta = read_agent_delta(directory, is_sub=True)
-            _check_delegation_budgets_in_sub(raw_delta, agent_id, directory)
-            cfg = load_agent_config(
-                agent_id, agents_dir, global_raw, extra_base=extra_base, is_sub=True
-            )
+            try:
+                raw_delta = self._read_sub_delta(directory, global_raw)
+                cfg = load_agent_config(
+                    agent_id,
+                    agents_dir,
+                    global_raw,
+                    extra_base=extra_base,
+                    is_sub=True,
+                    issues=issues,
+                )
+            except ConfigError as exc:
+                self._skip(directory, exc)
+                continue
             if cfg is not None:
                 self._agents[agent_id] = cfg
                 self._sub_agent_ids.add(agent_id)
                 self._sub_agent_raw[agent_id] = raw_delta
                 logger.debug("Sub-agente '%s' cargado: %s", agent_id, cfg.name)
+
+        if self._skipped and not self.list_regular():
+            raise ConfigError("Ningún agente carga. " + " ".join(self._skipped.values()))
 
         regular_count = len(self._agents) - len(self._sub_agent_ids)
         logger.info(
@@ -937,6 +1036,58 @@ class AgentRegistry:
         for channel in registered_channels().values():
             if channel.validate_agents is not None:
                 channel.validate_agents(regular_agents)
+
+    def _skip(self, directory: Path, exc: ConfigError, *, overridden: bool = False) -> None:
+        """Deja fuera un agente que no carga, o relanza si eso no corresponde.
+
+        Un campo peligroso para todo, y un ``config set`` que rompe a su agente se rechaza
+        en vez de apagarlo.
+        """
+        if self._issues is None or isinstance(exc, UnsafeDefaultError) or overridden:
+            raise exc
+        self._skipped[directory.name] = str(exc)
+        self._issues.add(str(directory), "", f"este agente no arranca. {exc}")
+
+    def _read_sub_delta(self, directory: Path, global_raw: dict) -> dict:
+        """El delta de un sub-agente, ya reparado: la delegación lo vuelve a validar entero."""
+        raw = read_agent_delta(directory, is_sub=True, issues=self._issues)
+        if self._issues is None:
+            _check_delegation_budgets_in_sub(raw, directory.name, directory)
+            return raw
+        block = raw.get("delegation")
+        block = block if isinstance(block, dict) else {}
+        declared = DelegationConfig.model_fields.keys() & block.keys()
+        for key in sorted(declared):
+            self._issues.add(
+                str(directory),
+                f"delegation.{key}",
+                "no tiene efecto en un sub-agente: lo fija el agente que delega. Se ignora.",
+            )
+        if declared:
+            raw = {**raw, "delegation": {k: v for k, v in block.items() if k not in declared}}
+        where, global_only = str(directory), global_only_by_block()
+        raw = repair_agent(
+            raw, where, self._issues, base=global_raw, global_only=global_only, is_sub=True
+        )
+        # Lo que no se hereda ya está completo: una contradicción fallaría recién al delegar.
+        own = {k: v for k, v in raw.items() if not _inherits(k, v)}
+        inherited = {k: v for k, v in raw.items() if k not in own}
+        # `inherit: false` no es del schema: se aparta para validar y vuelve, porque sin él la
+        # delegación heredaría igual los bloques que heredan por defecto.
+        refuses = {k for k, v in own.items() if isinstance(v, dict) and "inherit" in v}
+        plain = {
+            k: {f: x for f, x in v.items() if f != "inherit"} if k in refuses else v
+            for k, v in own.items()
+        }
+        fixed = repair_merged_agent(plain, where, self._issues, global_only=global_only)
+        for name in refuses:
+            fixed[name] = {"inherit": False, **(fixed.get(name) or {})}
+        return {**fixed, **inherited}
+
+    @property
+    def skipped(self) -> tuple[str, ...]:
+        """Ids de los agentes que existen en disco pero no cargaron."""
+        return tuple(self._skipped)
 
     def get(self, agent_id: str) -> AgentConfig:
         if agent_id not in self._agents:

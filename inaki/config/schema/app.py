@@ -9,9 +9,9 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, RuntimePath, _ConfigBaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ class AppConfig(_ConfigBaseModel):
     tocar el YAML y gana sobre este campo. Apagado por default: las trazas
     contienen el contenido de las conversaciones."""
 
-    data_dir: RuntimePath = "data"
+    data_dir: RuntimePath = Field(default="data", json_schema_extra=UNSAFE_DEFAULT)
     """Directorio raíz de las bases de datos de la instancia.
 
     Un ``db_filename`` relativo (``memories``, ``chat_history``, ``identity``,

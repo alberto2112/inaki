@@ -41,6 +41,7 @@ def init(
     """Configura una instalación nueva: provider, primer agente, Telegram y modelo de embeddings."""
     _common.reject_remote(ctx, "init")
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.ports import LayerName
     from inaki.config.schema.llm import LLMConfig
@@ -134,8 +135,9 @@ def init(
 
     # --- validar con el loader del arranque ---------------------------------
     with config_boundary(str(home)):
-        global_cfg, global_raw = load_global_config(config_dir)
-        AgentRegistry(agents_dir, global_raw)
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
+        AgentRegistry(agents_dir, global_raw, issues=issues)
     typer.secho("\n✓ Configuración válida.", fg="green")
 
     # --- [4] usuario operador ------------------------------------------------

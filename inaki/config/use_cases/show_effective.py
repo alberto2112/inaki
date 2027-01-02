@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from inaki.config.merge import Layer, merge_layers
 
 if TYPE_CHECKING:
-    from inaki.config.ports import IConfigRepository
+    from inaki.config.ports import ILayerReader
 
 REDACTED = "********"
 """Marca de un secreto con valor. Nunca se emite el valor real."""
@@ -135,7 +135,7 @@ class ShowEffectiveConfigUseCase:
 
     def __init__(
         self,
-        repo: "IConfigRepository",
+        repo: "ILayerReader",
         defaults: dict[str, Any] | None = None,
         secret_paths: frozenset[str] = frozenset(),
     ) -> None:

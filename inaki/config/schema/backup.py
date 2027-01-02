@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from inaki.config.schema._base import _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, _ConfigBaseModel
 
 
 class BackupConfig(_ConfigBaseModel):
@@ -19,7 +19,7 @@ class BackupConfig(_ConfigBaseModel):
     ``global.yaml``. Ver ``docs/backup.md``.
     """
 
-    retention_days: int = Field(default=7, ge=0, le=36500)
+    retention_days: int = Field(default=7, ge=0, le=36500, json_schema_extra=UNSAFE_DEFAULT)
     """Días que se conserva cada copia de ``<home>/backups`` antes de caducar.
 
     Una copia caducada se borra en la siguiente exportación, sea del daemon o de

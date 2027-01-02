@@ -19,7 +19,7 @@ un carril que puede dejar en disco algo que no arranca.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Hashable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -40,7 +40,7 @@ class InvalidConfigError(Exception):
 @contextmanager
 def validated_write(
     repo: IConfigRepository,
-    validate: Callable[[], None],
+    validate: Callable[[], Collection[Hashable] | None],
     layer: LayerName,
     agent_id: str | None = None,
 ) -> Iterator[None]:
@@ -48,12 +48,23 @@ def validated_write(
 
     Si la capa NO existía antes (crear un agente), deshacer es borrarla: no
     queda ni el fichero recién nacido. Si existía, se reescribe el snapshot.
+
+    ``validate()`` levanta si la config no carga y devuelve lo que el arranque ignoraría
+    (``carga-tolerante``). Un aviso NUEVO también se rechaza: acá el operador está delante.
+    Uno que ya estaba en disco no impide guardar otra cosa.
     """
     existed = repo.layer_exists(layer, agent_id=agent_id)
     snapshot = repo.read_layer(layer, agent_id=agent_id) if existed else None
+    try:
+        before: set[Hashable] | None = set(validate() or ())
+    except Exception:  # noqa: BLE001 — ya estaba roto: lo que se edita puede ser el arreglo
+        before = None
     yield
     try:
-        validate()
+        after = validate() or ()
+        fresh = [] if before is None else [issue for issue in after if issue not in before]
+        if fresh:
+            raise InvalidConfigError("\n".join(map(str, fresh)))
     except Exception as exc:
         if existed:
             repo.write_layer(layer, snapshot or {}, agent_id=agent_id)
@@ -92,7 +103,9 @@ def _put(node: dict[str, Any], path: str, value: Any) -> None:
 
 
 class ApplyConfigChangesUseCase:
-    def __init__(self, repo: IConfigRepository, validate: Callable[[], None]) -> None:
+    def __init__(
+        self, repo: IConfigRepository, validate: Callable[[], Collection[Hashable] | None]
+    ) -> None:
         self._repo = repo
         self._validate = validate
 

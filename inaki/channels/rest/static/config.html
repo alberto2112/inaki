@@ -228,6 +228,7 @@
       <h1 id="title"></h1>
       <input id="search" class="input" type="search" aria-label="Buscar en todos los ajustes" placeholder="Buscar en todos los ajustes">
     </div>
+    <div id="issues" role="status" style="padding: 12px 22px 0" hidden><strong>Inaki ignora esto al arrancar</strong><ul id="issues-list" class="small"></ul></div>
     <div id="content"></div>
     <div id="pending" class="pending bar" hidden>
       <strong class="grow"><span id="pending-text" role="status"></span> <span id="pending-error" class="error"></span></strong>
@@ -359,6 +360,8 @@
   async function refresh() {
     const d = await api('/admin/config/agents');
     state.agents = d.agents; state.subAgents = d.sub_agents; state.daemon = d.daemon;
+    $('#issues').hidden = !d.avisos.length;
+    $('#issues-list').innerHTML = d.avisos.map((a) => `<li>${esc(a)}</li>`).join('');
     for (const scope of Object.keys(state.edits)) if (!scopes().includes(scope)) delete state.edits[scope];
     if (!scopes().includes(state.scope)) Object.assign(state, { scope: GLOBAL, area: OVERVIEW, selected: null });
     const all = scopes();

@@ -32,6 +32,8 @@ Próximas tareas
 - Sale con 0 si el daemon responde y con 1 si no: sirve en un script.
 - Cada sección falla por separado. Una config rota no lo aborta: el error va al final por
   stderr (`errores` en el JSON) y el resto se muestra igual.
+- **Configuración ignorada** lista lo que el arranque no aplica de los YAML, con fichero y clave
+  (`avisos_config` en el JSON). Solo aparece si hay algo.
 - **Canales** muestra lo que cada canal cuenta de sí mismo al daemon
   ([`GET /admin/status`](admin-api.md#get-adminstatus)): `en marcha`, `reintentando` (sin
   conexión, la recupera solo), `con error` (no vuelve sin intervención), `detenido` o

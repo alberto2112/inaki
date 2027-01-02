@@ -17,8 +17,10 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    JsonValue,
     model_validator,
 )
+from pydantic.fields import FieldInfo
 
 from inaki.config.home import get_data_dir, get_inaki_home
 
@@ -103,8 +105,30 @@ def _resolve_data_path(v: Any) -> Any:
     return os.path.normpath(get_data_dir() / p)
 
 
-DataPath = Annotated[str, BeforeValidator(_resolve_data_path), FIXED_AT_RUNTIME]
+@dataclass(frozen=True)
+class _UnsafeDefaultType:
+    """Gemela de ``UNSAFE_DEFAULT`` para tipos: todo campo que la lleva queda marcado."""
+
+
+_UNSAFE_DEFAULT_TYPE = _UnsafeDefaultType()
+
+DataPath = Annotated[
+    str, BeforeValidator(_resolve_data_path), FIXED_AT_RUNTIME, _UNSAFE_DEFAULT_TYPE
+]
 """Fichero de una base de datos: un path relativo se ancla en ``app.data_dir``."""
+
+UNSAFE_DEFAULT: dict[str, JsonValue] = {"sin_default_seguro": True}
+"""``json_schema_extra`` de un campo que, mal escrito, PARA la carga en vez de caer al default.
+
+Para los pocos donde el default hace daño: borra datos, abre otra base, amplía permisos o
+enciende algo que actúa solo cuando se quiso apagar
+(``carga-tolerante``). Lo demás se ignora con un aviso."""
+
+
+def is_unsafe_default(field: FieldInfo) -> bool:
+    extra = field.json_schema_extra
+    marked = isinstance(extra, dict) and bool(extra.get("sin_default_seguro"))
+    return marked or _UNSAFE_DEFAULT_TYPE in field.metadata
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +159,7 @@ class _ConfigBaseModel(BaseModel):
     modelo no declara es un typo del operador, y tragárselo en silencio hacía
     que el campo pareciera configurado sin estarlo. El validador de abajo se
     adelanta a Pydantic para nombrar la clave y sugerir la que quiso escribir.
+    Que eso pare o no el arranque lo decide el loader: ``inaki/config/tolerance.py``.
     """
 
     model_config = ConfigDict(use_attribute_docstrings=True, extra="forbid")

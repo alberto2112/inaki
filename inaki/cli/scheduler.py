@@ -82,8 +82,10 @@ def _create_lightweight_uc(
     from inaki.scheduler.adapters.sqlite_repo import SQLiteSchedulerRepo
     from inaki.scheduler.use_cases.schedule_task import ScheduleTaskUseCase
     from inaki.config import load_global_config
+    from inaki.config.tolerance import ConfigIssues
 
-    global_config, _ = load_global_config(config_dir)
+    issues = ConfigIssues(echo=True)
+    global_config, _ = load_global_config(config_dir, issues=issues)
     repo = SQLiteSchedulerRepo(
         global_config.scheduler.db_filename,
         user_timezone=global_config.user.timezone,

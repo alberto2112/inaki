@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from inaki.config.schema._base import _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, _ConfigBaseModel
 
 
 class ToolsConfig(_ConfigBaseModel):
@@ -91,7 +91,7 @@ class ToolsConfig(_ConfigBaseModel):
     fuerza ``tools_override`` (triggers del scheduler) ni en el flujo one-shot
     de delegación (sin routing). Lista vacía = sin pinning."""
 
-    allowed: list[str] | None = None
+    allowed: list[str] | None = Field(default=None, json_schema_extra=UNSAFE_DEFAULT)
     """Allow-list de nombres de tools. ``None`` (default) = sin restricción.
 
     Solo tiene efecto en el flujo ``delegate`` (sub-agente efímero one-shot): el sub

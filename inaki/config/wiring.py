@@ -12,9 +12,10 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from inaki.config.adapters.yaml_repository import YamlRepository
+from inaki.config.adapters.repaired_layers import RepairedLayers
 from inaki.config.boundary import operator_errors
 from inaki.config.home import get_inaki_home
 from inaki.config.introspection import (
@@ -29,6 +30,7 @@ from inaki.config.ports import IReloadRequester
 from inaki.config.runtime_overrides import RuntimeOverrides
 from inaki.config.schema import AgentConfig, GlobalConfig
 from inaki.config.tools.config_tool import ConfigTool, ConfigWrite
+from inaki.config.tolerance import ConfigIssue, ConfigIssues
 from inaki.config.use_cases.apply_changes import ApplyConfigChangesUseCase
 from inaki.config.use_cases.manage_agents import ManageAgentsUseCase
 from inaki.config.use_cases.manage_providers import ManageProvidersUseCase
@@ -40,6 +42,9 @@ from inaki.config.use_cases.runtime_overrides import (
 from inaki.config.use_cases.show_effective import ShowEffectiveConfigUseCase
 from inaki.shared.channel_context import ChannelContext
 from inaki.shared.errors import ConfigError
+
+if TYPE_CHECKING:
+    from inaki.config.loader import AgentRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +58,8 @@ class ConfigWeb:
     show: ShowEffectiveConfigUseCase
     apply: ApplyConfigChangesUseCase
     schema: list[SchemaField]
+    issues: Callable[[], list[str]]
+    """Lo que el arranque ignora hoy de los YAML o, si no carga, por qué."""
     agents: Callable[[], tuple[list[str], list[str]]]
     """``() -> (agentes regulares, sub-agentes)``, leídos de disco en cada llamada."""
     manage_agents: ManageAgentsUseCase
@@ -63,27 +70,49 @@ class ConfigWeb:
     """``True`` en el admin server: la UI ofrece recargar el daemon tras guardar."""
 
 
+def _load(
+    config_dir: Path, agents_dir: Path, overrides: RuntimeOverrides
+) -> tuple[GlobalConfig, AgentRegistry, ConfigIssues]:
+    """La carga del arranque (global + todos los agentes), con lo que ignoraría."""
+    from inaki.config.loader import AgentRegistry, load_global_config
+
+    issues = ConfigIssues()
+    global_cfg, global_raw = load_global_config(
+        config_dir, runtime=overrides.global_layer(), issues=issues
+    )
+    registry = AgentRegistry(
+        agents_dir, global_raw, runtime_per_agent=overrides.layers_per_agent(), issues=issues
+    )
+    return global_cfg, registry, issues
+
+
 def build_config_web(*, daemon: bool) -> ConfigWeb:
     """La UI edita SOLO lo que arranca: ``validate`` es el loader del arranque entero
     (global + todos los agentes + unicidad de canal), y el use case deshace la
     escritura si lo rechaza (``borde-de-config``: una vista que no valida con el
     mismo loader puede decir "todo bien" sobre lo que no arranca)."""
-    from inaki.config.loader import AgentRegistry, is_global_only_path, load_global_config
+    from inaki.config.loader import is_global_only_path
 
     home = get_inaki_home()
     config_dir, agents_dir = home / "config", home / "agents"
     repo = YamlRepository(config_dir=config_dir, agents_dir=agents_dir)
 
-    def validate() -> None:
-        _, global_raw = load_global_config(config_dir)
-        AgentRegistry(agents_dir, global_raw)
+    def validate() -> set[ConfigIssue]:
+        return set(_load(config_dir, agents_dir, RuntimeOverrides())[2])
+
+    def current_issues() -> list[str]:
+        try:
+            return sorted(str(issue) for issue in validate())
+        except operator_errors() as exc:
+            return [str(exc)]
 
     return ConfigWeb(
         show=ShowEffectiveConfigUseCase(
-            repo=repo, defaults=schema_defaults(), secret_paths=secret_paths()
+            repo=RepairedLayers(repo), defaults=schema_defaults(), secret_paths=secret_paths()
         ),
         apply=ApplyConfigChangesUseCase(repo, validate),
         schema=schema_fields(),
+        issues=current_issues,
         agents=lambda: (repo.list_agents(), repo.list_sub_agents()),
         manage_agents=ManageAgentsUseCase(repo, validate),
         manage_providers=ManageProvidersUseCase(repo, validate),
@@ -188,17 +217,17 @@ def _manage_overrides(
     config_dir: Path | None,
     agents_dir: Path | None,
 ) -> ManageOverridesUseCase:
-    from inaki.config.loader import AgentRegistry, load_global_config
-
     home = get_inaki_home()
     config_dir = config_dir or home / "config"
     agents_dir = agents_dir or home / "agents"
 
     def validate(candidate: RuntimeOverrides) -> dict[str, Any]:
-        global_cfg, global_raw = load_global_config(config_dir, runtime=candidate.global_layer())
-        registry = AgentRegistry(
-            agents_dir, global_raw, runtime_per_agent=candidate.layers_per_agent()
-        )
+        already = set(_load(config_dir, agents_dir, RuntimeOverrides())[2])
+        global_cfg, registry, issues = _load(config_dir, agents_dir, candidate)
+        # Un cambio nuevo no se acepta a medias: lo que el arranque ignoraría POR él, se rechaza.
+        fresh = [str(issue) for issue in issues if issue not in already]
+        if fresh:
+            raise ConfigError("; ".join(fresh))
         try:
             verify_construction(global_cfg, registry.list_all())
         except ConstructionRejectedError:
@@ -230,7 +259,9 @@ def _config_origins(agent_id: str) -> dict[str, str]:
     home = get_inaki_home()
     try:
         view = ShowEffectiveConfigUseCase(
-            repo=YamlRepository(config_dir=home / "config", agents_dir=home / "agents"),
+            repo=RepairedLayers(
+                YamlRepository(config_dir=home / "config", agents_dir=home / "agents")
+            ),
             defaults=schema_defaults(),
             secret_paths=secret_paths(),
         ).execute(agent_id)

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from inaki.config.schema._base import ExpandedPath, _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, ExpandedPath, _ConfigBaseModel
 
 ContainmentMode = Literal["strict", "warn", "off"]
 
@@ -33,7 +33,7 @@ class WorkspaceConfig(_ConfigBaseModel):
     la config."""
 
     containment: ContainmentMode = Field(
-        default="strict", json_schema_extra={"fijo_en_runtime": True}
+        default="strict", json_schema_extra={"fijo_en_runtime": True, **UNSAFE_DEFAULT}
     )
     """Qué hacer cuando un path resuelto se sale del workspace (absoluto o vía ``..``).
 

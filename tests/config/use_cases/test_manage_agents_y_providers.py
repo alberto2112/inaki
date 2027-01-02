@@ -61,10 +61,8 @@ def test_create_rejected_by_loader_leaves_no_file(tmp_path: Path, repo: YamlRepo
 
 
 def test_create_with_taken_id_touches_nothing(tmp_path: Path, repo: YamlRepository) -> None:
-    validate = MagicMock()
     with pytest.raises(AgentAlreadyExistsError):
-        ManageAgentsUseCase(repo, validate).create("dev", "Otro Dev")
-    validate.assert_not_called()
+        ManageAgentsUseCase(repo, MagicMock()).create("dev", "Otro Dev")
     assert repo.read_layer(LayerName.AGENT, agent_id="dev")["name"] == "Dev"
 
 

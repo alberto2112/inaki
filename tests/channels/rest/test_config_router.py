@@ -76,7 +76,7 @@ async def test_in_daemon_requires_key_and_lists_agents(daemon_app: FastAPI) -> N
         assert (await ac.get("/admin/config/agents")).status_code == 401
         r = await ac.get("/admin/config/agents", headers={"X-Admin-Key": KEY})
     assert r.status_code == 200
-    assert r.json() == {"agents": ["dev"], "sub_agents": ["worker"], "daemon": True}
+    assert r.json() == {"agents": ["dev"], "sub_agents": ["worker"], "daemon": True, "avisos": []}
 
 
 async def test_view_brings_origin_schema_and_redacted_secrets(daemon_app: FastAPI) -> None:

@@ -275,27 +275,38 @@ def test_a_missing_home_is_not_created(tmp_path: Path, no_daemon: None) -> None:
 
 
 def test_broken_global_config_does_not_hide_the_rest(home: Path, daemon: list[str]) -> None:
-    (home / "config" / "global.yaml").write_text("nonsense_key: 1\n")
+    (home / "config" / "global.yaml").write_text("backup: {retention_days: never}\n")
 
     result = _status("--json")
 
     assert result.exit_code == 1  # without the config the daemon cannot be checked
     data = json.loads(result.stdout)
-    assert any("nonsense_key" in e for e in data["errores"])
+    assert any("retention_days" in e for e in data["errores"])
     assert data["servicio"]["estado"] == "active"
     assert data["disco"]["total"] > 0
     assert data["canales"] is None
 
 
 def test_a_broken_agent_still_lets_the_daemon_be_checked(home: Path, daemon: list[str]) -> None:
-    (home / "agents" / "main" / "dev" / "config.yaml").write_text("nonsense_key: 1\n")
+    (home / "agents" / "main" / "dev" / "config.yaml").write_text("tools: {alowed: []}\n")
 
     result = _status("--json")
 
     assert result.exit_code == 0
     data = json.loads(result.stdout)
     assert data["daemon"]["responde"] is True
-    assert any("nonsense_key" in e for e in data["errores"])
+    assert any("alowed" in e for e in data["errores"])
+
+
+def test_ignored_config_is_listed(home: Path, daemon: list[str]) -> None:
+    (home / "agents" / "main" / "dev" / "config.yaml").write_text("nonsense_key: 1\n")
+
+    data = json.loads(_status("--json").stdout)
+    assert data["errores"] == []
+    assert any("nonsense_key" in e for e in data["avisos_config"])
+
+    text = _status().stdout
+    assert "Configuración ignorada" in text and "nonsense_key" in text
 
 
 def test_an_unreadable_database_only_loses_its_section(home: Path, daemon: list[str]) -> None:

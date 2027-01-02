@@ -59,6 +59,31 @@ pegarse en un issue. `--secrets` la acota a las credenciales, marcando las que
 siguen `(sin configurar)` — pero solo de las secciones presentes en la config
 efectiva, así no se llena de campos pendientes de features que no usás.
 
+## Qué pasa si algo está mal escrito
+
+Inaki arranca igual. Lo que no reconoce o no valida se **ignora**, rige la capa anterior o el
+default, y lo dice nombrando fichero y clave: en el journal (`inaki logs`), en `inaki status`, en la
+UI web y por stderr en cualquier comando.
+
+```
+Config ignorada — config/global.yaml: llm.temperatura: no existe y se ignora. ¿Quisiste decir 'temperature'?
+```
+
+Un agente que no se puede cargar (sin `SOUL.md`, con el YAML roto) se queda fuera y los demás
+arrancan. `inaki backup export` se niega mientras haya uno así: la copia saldría incompleta.
+
+**No arranca** (exit 78) cuando seguir sería peor:
+
+- `global.yaml` no se puede leer, o ningún agente carga.
+- Está mal escrito un campo cuyo default borra datos, abre otra base, amplía permisos o enciende
+  algo que quisiste apagar, incluido un typo en su nombre. Son los que llevan 🛑 en [`config-reference.md`](config-reference.md):
+  por ejemplo `backup.retention_days`, `app.data_dir` o `tools.allowed`.
+- Lo que no es del schema sino del ensamblado: un provider que no existe, un Telegram encendido sin
+  token, dos agentes con el mismo token.
+
+Al **editar** (UI web, `config set`) un error nuevo se rechaza; los que ya estaban en disco no
+impiden guardar otra cosa. → `carga-tolerante` en [`migraciones.md`](migraciones.md).
+
 ## Editar desde el navegador
 
 `inaki config web` sirve la **misma vista efectiva con origen**, editable por

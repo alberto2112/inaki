@@ -24,6 +24,15 @@ Breaking changes and the steps they need are explained in
 
 ### Changed
 
+- A mistake in the config no longer stops Inaki from starting. Unknown keys and invalid values are
+  ignored, the previous layer or the default applies, and the notice names the file and the key: in
+  the log, in `inaki status`, in the web UI and on stderr for every command.
+- An agent that cannot be loaded is left out and the others start. `inaki backup export` refuses to
+  run while there is one, because the copy would be incomplete.
+- Inaki still refuses to start when the default could delete data, open another database, widen
+  permissions or turn on something meant to be off (`backup.retention_days`, `app.data_dir`, `tools.allowed` and a few more, marked in
+  `docs/config-reference.md`), even if the mistake is a typo in the name.
+- Leftovers in the config no longer block saving something else from the web UI or `config set`.
 - A resumed delegation gets its full iteration budget again instead of what was left of it.
 - Every delegation now has its own working directory, and the sub-agent's file tools (`read_file`,
   `write_file`, `patch_file`, `edit_file`) cannot leave it unless the agent lends its workspace.

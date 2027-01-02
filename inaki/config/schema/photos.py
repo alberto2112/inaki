@@ -69,7 +69,7 @@ class SceneConfig(_ConfigBaseModel):
     Registry PROPIO, independiente del de ``llm``: cada opción tiene su adapter
     de escena. Si ``api_key`` está vacío, la credencial se busca en
     ``providers:`` por esta misma key (o por una entrada cuyo ``type`` coincida).
-    Un valor fuera de los cuatro soportados aborta el arranque del pipeline."""
+    Un valor fuera de los cuatro soportados se ignora con un aviso al arrancar."""
 
     model: str = "claude-sonnet-4-6"
     """Modelo multimodal a usar, en el nombre que espera el ``provider`` elegido.
@@ -125,7 +125,8 @@ class AgentPhotosConfig(_ConfigBaseModel):
     ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la
     misma dimensión de embedding compararían vectores de espacios distintos sin que
     nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si
-    esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` aborta la carga."""
+    esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` no tiene
+    efecto: la carga los ignora con un aviso."""
 
     scene: SceneConfig = SceneConfig()
     """Escena de ESTE agente: pisa campo a campo ``photos.scene`` del global.

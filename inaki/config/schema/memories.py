@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import DataPath, _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, DataPath, _ConfigBaseModel
 from inaki.config.schema.llm import LLMConfig
 
 # Los DTOs ``Resolved*Config`` (feature + creds compuestas) viven en su módulo —
@@ -78,7 +78,7 @@ class MemoryLLMConfig(_ConfigBaseModel):
 class ConsolidationConfig(_ConfigBaseModel):
     """Configuración del job de consolidación (extracción → digest → trim)."""
 
-    enabled: bool = True
+    enabled: bool = Field(default=True, json_schema_extra=UNSAFE_DEFAULT)
     """Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/main/<id>/config.yaml)."""
 
     schedule: str = "0 3 * * *"
@@ -90,7 +90,7 @@ class ConsolidationConfig(_ConfigBaseModel):
     como entre scopes ``(channel, chat_id)`` del mismo agente. Evita rate-limits.
     """
 
-    keep_last_messages: int = 0
+    keep_last_messages: int = Field(default=0, json_schema_extra=UNSAFE_DEFAULT)
     """Mensajes CONVERSACIONALES a preservar por scope tras consolidar.
 
     0 = fallback del sistema (84). Cuenta ``user`` + ``assistant`` de texto: el
@@ -102,7 +102,7 @@ class ConsolidationConfig(_ConfigBaseModel):
     min_relevance_score: float = 0.5
     """Umbral mínimo (0.0-1.0) para persistir un recuerdo extraído por el LLM."""
 
-    channels_infused: list[str] | None = None
+    channels_infused: list[str] | None = Field(default=None, json_schema_extra=UNSAFE_DEFAULT)
     """
     Canales cuyo historial se incluye en la consolidación.
 

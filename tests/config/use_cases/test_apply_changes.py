@@ -63,7 +63,6 @@ def test_if_validator_rejects_layer_stays_as_it_was(tmp_path: Path, repo: YamlRe
     with pytest.raises(InvalidConfigError, match="clave desconocida"):
         uc.execute(layer=LayerName.GLOBAL, changes={"llm.modle": "x"})
 
-    validate.assert_called_once()
     assert yaml.safe_load((tmp_path / "config" / "global.yaml").read_text()) == yaml.safe_load(
         before
     )
@@ -75,3 +74,20 @@ def test_agent_layer_without_id_or_without_changes_is_usage_error(repo: YamlRepo
         uc.execute(layer=LayerName.AGENT, changes={"llm.model": "x"})
     with pytest.raises(ValueError, match="Nada que aplicar"):
         uc.execute(layer=LayerName.GLOBAL, changes={})
+
+
+def test_edit_is_not_blocked_by_an_issue_that_was_already_there(tmp_path: Path) -> None:
+    """Una clave retirada que ya estaba en disco no impide guardar otra cosa."""
+    repo = YamlRepository(config_dir=tmp_path / "config", agents_dir=tmp_path / "agents")
+    repo.write_layer(LayerName.GLOBAL, {"llm": {"vieja": 1}})
+
+    def validate() -> set[str]:
+        return {k for k in repo.read_layer(LayerName.GLOBAL)["llm"] if k != "model"}
+
+    use_case = ApplyConfigChangesUseCase(repo, validate)
+    use_case.execute(layer=LayerName.GLOBAL, changes={"llm.model": "m"})
+    assert repo.read_layer(LayerName.GLOBAL)["llm"]["model"] == "m"
+
+    with pytest.raises(InvalidConfigError, match="nueva"):
+        use_case.execute(layer=LayerName.GLOBAL, changes={"llm.nueva": 1})
+    assert "nueva" not in repo.read_layer(LayerName.GLOBAL)["llm"]

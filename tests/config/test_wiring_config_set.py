@@ -238,3 +238,17 @@ def test_incomplete_write_wiring_fails_loudly(dirs, missing):
 def test_reloader_without_store_fails_loudly(dirs):
     with pytest.raises(ValueError, match="overrides"):
         build_config_tool(global_cfg(), agent_cfg("ana"), None, reloader=FakeReloader())
+
+
+async def test_leftovers_on_disk_do_not_block_set_but_a_bad_change_is_rejected(dirs):
+    """``set`` es estricto con lo que se cambia, no con lo que ya estaba en el YAML."""
+    config_dir, _ = dirs
+    (config_dir / "global.yaml").write_text("delegation: {grant_workdir: true}\n")
+    a = Assembled(dirs)
+
+    ok = await a.tool.execute(operation="set", path="llm.model", value="gpt-5-mini")
+    bad = await a.tool.execute(operation="set", path="llm.timeout_seconds", value=-1)
+
+    assert ok.success is True
+    assert bad.success is False
+    assert a.store.agent_layer("ana") == {"llm": {"model": "gpt-5-mini"}}

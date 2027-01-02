@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from inaki.config.schema.delegation import _warn_grant_workdir
 from inaki.config import AgentRegistry
+from inaki.config.tolerance import ConfigIssues
 from inaki.shared.errors import ConfigError
 from tests.agents_on_disk import agent_dir, write_agent
 
@@ -392,19 +392,18 @@ def test_delegation_budget_in_sub_agent_aborts(tmp_path: Path, field: str) -> No
 
 
 @pytest.mark.parametrize("sub", [False, True])
-def test_retired_grant_workdir_is_ignored_with_a_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, sub: bool
-) -> None:
-    _warn_grant_workdir.cache_clear()
+def test_retired_grant_workdir_is_ignored_with_a_warning(tmp_path: Path, sub: bool) -> None:
     agents_dir = tmp_path / "agents"
     _write_agent(agents_dir, "principal")
     _write_raw(agents_dir, "viejo", "delegation:\n  grant_workdir: true\n", sub=sub)
-    global_raw = {**_GLOBAL_RAW, "delegation": {"grant_workdir": True, "timeout_seconds": 77}}
+    issues = ConfigIssues()
 
-    registry = AgentRegistry(agents_dir, global_raw)
+    registry = AgentRegistry(
+        agents_dir, {**_GLOBAL_RAW, "delegation": {"timeout_seconds": 77}}, issues=issues
+    )
 
     assert registry.get("viejo").delegation.timeout_seconds == 77  # el resto del bloque vale
-    assert caplog.text.count("delegation.grant_workdir ya no existe") == 1
+    assert [i.path for i in issues] == ["delegation.grant_workdir"]
 
 
 def test_other_unknown_delegation_keys_still_fail(tmp_path: Path) -> None:

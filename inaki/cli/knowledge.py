@@ -37,6 +37,7 @@ def _group(ctx: typer.Context) -> None:
 def _load_global_config():
     """Carga la configuración global del home de instancia. Retorna GlobalConfig."""
     from inaki.config import ensure_user_config, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.home import get_inaki_home
 
     config_dir = get_inaki_home() / "config"
@@ -44,7 +45,8 @@ def _load_global_config():
     ensure_user_config(config_dir, agents_dir)
 
     try:
-        global_cfg, _ = load_global_config(config_dir)
+        issues = ConfigIssues(echo=True)
+        global_cfg, _ = load_global_config(config_dir, issues=issues)
         return global_cfg
     except Exception as exc:
         typer.echo(f"Error al cargar la config de {config_dir}: {exc}", err=True)

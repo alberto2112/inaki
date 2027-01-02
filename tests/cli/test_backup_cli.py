@@ -440,9 +440,18 @@ def test_a_repeated_key_fails_without_printing_any_credential(home: Path) -> Non
 
 
 def test_invalid_config_aborts_before_packing_anything(home: Path) -> None:
-    (home / "config" / "global.yaml").write_text("schedulr: {}\n")
+    (home / "config" / "global.yaml").write_text("backup: {retention_days: nunca}\n")
     code, _ = _run()
     assert code != 0
+    assert not (home / "backups").exists()
+
+
+def test_an_agent_that_does_not_load_stops_the_export(home: Path) -> None:
+    """Dejarlo fuera daría un backup incompleto que parece entero."""
+    (home / "agents" / "main" / "roto").mkdir()
+    code, output = _run()
+    assert code != 0
+    assert "roto" in output
     assert not (home / "backups").exists()
 
 

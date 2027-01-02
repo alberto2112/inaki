@@ -6,9 +6,9 @@ Importá desde ``inaki.config.schema`` (o ``inaki.config``).
 
 from __future__ import annotations
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import DataPath, RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, DataPath, RuntimePath, _ConfigBaseModel
 from inaki.config.schema.channels import ChannelFallbackConfig
 
 
@@ -29,7 +29,7 @@ class SchedulerConfig(_ConfigBaseModel):
 
     model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
 
-    enabled: bool = True
+    enabled: bool = Field(default=True, json_schema_extra=UNSAFE_DEFAULT)
     """Kill-switch del scheduler. ``False`` = el daemon no arranca el loop de tareas.
 
     Con ``False`` tampoco se reconcilian las tareas builtin (consolidación,

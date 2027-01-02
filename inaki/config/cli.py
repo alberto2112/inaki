@@ -30,6 +30,7 @@ config_app = typer.Typer(help="Inspeccionar y editar la configuración efectiva.
 
 
 def _build_use_case():
+    from inaki.config.adapters.repaired_layers import RepairedLayers
     from inaki.config.adapters.yaml_repository import YamlRepository
     from inaki.config.home import get_inaki_home
     from inaki.config.introspection import schema_defaults, secret_paths
@@ -37,7 +38,7 @@ def _build_use_case():
 
     home = get_inaki_home()
     return ShowEffectiveConfigUseCase(
-        repo=YamlRepository(config_dir=home / "config", agents_dir=home / "agents"),
+        repo=RepairedLayers(YamlRepository(config_dir=home / "config", agents_dir=home / "agents")),
         defaults=schema_defaults(),
         secret_paths=secret_paths(),
     )
@@ -48,6 +49,7 @@ def _validated_view(agent: Optional[str]) -> "ConfigWithOrigin":
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
+    from inaki.config.tolerance import ConfigIssues
 
     home = get_inaki_home()
     config_dir, agents_dir = home / "config", home / "agents"
@@ -64,11 +66,12 @@ def _validated_view(agent: Optional[str]) -> "ConfigWithOrigin":
     # Se valida con el MISMO loader del arranque (global + todos los agentes +
     # unicidad de canal): así `show` no puede discrepar del daemon por
     # construcción. Que aborte por un agente distinto del consultado es
-    # deliberado — el daemon tampoco levanta a medias.
+    # deliberado. Lo que el arranque ignora sale por stderr y NO aparece en la vista.
     with config_boundary(str(home)):
         ensure_user_config(config_dir, agents_dir)
-        _, global_raw = load_global_config(config_dir)
-        AgentRegistry(agents_dir, global_raw)
+        issues = ConfigIssues(echo=True)
+        _, global_raw = load_global_config(config_dir, issues=issues)
+        AgentRegistry(agents_dir, global_raw, issues=issues)
 
     from inaki.shared.errors import AgentNotFoundError
 

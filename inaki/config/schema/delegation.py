@@ -6,24 +6,9 @@ Importá desde ``inaki.config.schema`` (o ``inaki.config``).
 
 from __future__ import annotations
 
-import logging
-from functools import lru_cache
-from typing import Any
+from pydantic import Field
 
-from pydantic import model_validator
-
-from inaki.config.schema._base import _ConfigBaseModel
-
-logger = logging.getLogger(__name__)
-
-
-@lru_cache(maxsize=1)
-def _warn_grant_workdir() -> None:
-    """Una vez por proceso: el bloque se valida en cada capa y por cada agente."""
-    logger.warning(
-        "delegation.grant_workdir ya no existe y se ignora: cada delegación tiene siempre "
-        "su directorio de trabajo. Podés borrar esa línea del YAML."
-    )
+from inaki.config.schema._base import UNSAFE_DEFAULT, _ConfigBaseModel
 
 
 class DelegationConfig(_ConfigBaseModel):
@@ -36,8 +21,8 @@ class DelegationConfig(_ConfigBaseModel):
     En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y
     los pisa en su propio bloque ``delegation`` (``AgentDelegationConfig``).
     Manda el valor del agente que DELEGA (el caller): el que delega fija el
-    presupuesto de la tarea. Declararlos en un sub-agente es un
-    error de carga — el sub no delega, así que ahí no tendrían efecto."""
+    presupuesto de la tarea. Declararlos en un sub-agente no tiene
+    efecto y la carga lo avisa: el sub no delega."""
 
     max_iterations_per_sub: int = 10
     """Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
@@ -60,18 +45,6 @@ class DelegationConfig(_ConfigBaseModel):
     espera en la cola, y se renueva al reanudar una tarea pausada. Lo fija el agente que
     delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_grant_workdir(cls, data: Any) -> Any:
-        """Ignora ``grant_workdir``, retirado el 2027-01-02, en vez de abortar el arranque.
-
-        No decide nada: desde entonces TODA delegación tiene su directorio de trabajo.
-        """
-        if not isinstance(data, dict) or "grant_workdir" not in data:
-            return data
-        _warn_grant_workdir()
-        return {k: v for k, v in data.items() if k != "grant_workdir"}
-
 
 class AgentDelegationConfig(DelegationConfig):
     """Config de delegación por agente: si delega, a quién, y con qué presupuesto."""
@@ -84,7 +57,7 @@ class AgentDelegationConfig(DelegationConfig):
     al system prompt el bloque de descubrimiento con los agentes disponibles y
     sus tools."""
 
-    allowed_targets: list[str] = []
+    allowed_targets: list[str] = Field(default=[], json_schema_extra=UNSAFE_DEFAULT)
     """Allow-list de sub-agentes a los que delegar. Lista vacía = todos los disponibles.
 
     Se INTERSECA con los sub-agentes registrados (``agents/sub/<id>/``):

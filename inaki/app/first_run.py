@@ -385,6 +385,7 @@ class FirstRunService:
         DESHACER lo escrito: sin vuelta atrás, un fallo posterior dejaría el agente a medio
         crear, el reintento fallaría ("ya existe") y el próximo arranque ya no entraría acá."""
         from inaki.config import AgentRegistry, load_global_config
+        from inaki.config.tolerance import ConfigIssues
         from inaki.config.adapters.yaml_repository import YamlRepository
         from inaki.config.ports import LayerName
         from inaki.config.use_cases.create_agent import CreateAgentUseCase
@@ -432,8 +433,9 @@ class FirstRunService:
                     **embedding_layer,
                 }
             )
-            global_cfg, global_raw = load_global_config(self._config_dir)
-            AgentRegistry(self._agents_dir, global_raw)
+            issues = ConfigIssues(echo=True)
+            global_cfg, global_raw = load_global_config(self._config_dir, issues=issues)
+            AgentRegistry(self._agents_dir, global_raw, issues=issues)
         except ConfigError as exc:
             undo()
             raise FirstRunError(f"La configuración no es válida: {exc}") from exc
@@ -495,10 +497,11 @@ class FirstRunService:
 
     def start_model_download(self) -> None:
         from inaki.config import load_global_config
+        from inaki.config.tolerance import ConfigIssues
         from inaki.embedding.download import APPROX_SIZE_MB, e5_model_complete
 
         with self._lock:
-            global_cfg, _ = load_global_config(self._config_dir)
+            global_cfg, _ = load_global_config(self._config_dir, issues=ConfigIssues())
             if global_cfg.embedding.provider != "e5_onnx":
                 # Embeddings remotos: no hay nada que bajar. Una descarga que ya estuviera
                 # en vuelo (eligió local y cambió de idea) deja de contar.
@@ -600,9 +603,10 @@ def run_first_run(config_dir: Path, agents_dir: Path) -> bool:
     from inaki.channels.rest.setup_gate import SetupGate
     from inaki.config import load_global_config
     from inaki.config.boundary import config_boundary
+    from inaki.config.tolerance import ConfigIssues
 
     with config_boundary(str(config_dir)):
-        global_cfg, _ = load_global_config(config_dir)
+        global_cfg, _ = load_global_config(config_dir, issues=ConfigIssues(echo=True))
     port = global_cfg.admin.port
     service = FirstRunService(config_dir, agents_dir)
     gate = SetupGate(announce=lambda code: _banner(port, code))

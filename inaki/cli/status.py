@@ -92,17 +92,21 @@ def _collect() -> dict[str, Any]:
     from inaki.config import AgentRegistry, load_global_config
     from inaki.config.boundary import operator_errors
     from inaki.config.home import get_inaki_home
+    from inaki.config.tolerance import ConfigIssues
 
     home = get_inaki_home()
     probe = _Probe()
+    issues = ConfigIssues()
     config_errors = operator_errors()
-    loaded = probe.run("config", lambda: load_global_config(home / "config"), *config_errors)
+    loaded = probe.run(
+        "config", lambda: load_global_config(home / "config", issues=issues), *config_errors
+    )
     global_cfg, global_raw = loaded if loaded else (None, {})
     # Un agente roto no impide preguntarle al daemon: su puerto sale del global.
     agents = (
         probe.run(
             "config",
-            lambda: AgentRegistry(home / "agents", global_raw).list_regular(),
+            lambda: AgentRegistry(home / "agents", global_raw, issues=issues).list_regular(),
             *config_errors,
         )
         if global_cfg
@@ -128,6 +132,7 @@ def _collect() -> dict[str, Any]:
         ),
         "disco": probe.run("disco", lambda: _disk(home), OSError),
         "memoria": probe.run("memoria", _memory, OSError, ValueError),
+        "avisos_config": [str(issue) for issue in issues],
         "errores": probe.errors,
     }
 
@@ -325,6 +330,10 @@ def _render(data: dict[str, Any]) -> None:
     _echo_items(data["canales"], _channel_text, "ninguno encendido")
     typer.echo("\nPróximas tareas")
     _echo_items(data["tareas"], _task_text, "ninguna")
+    if data["avisos_config"]:
+        typer.echo("\nConfiguración ignorada")
+        for issue in data["avisos_config"]:
+            typer.echo(f"  {issue}")
     for error in data["errores"]:
         typer.echo(f"\nError en {error}", err=True)
 

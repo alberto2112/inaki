@@ -62,15 +62,19 @@ def _admin(*, with_history: bool = False, for_writing: bool = False) -> "Session
     from inaki.channels.gateway.wiring import build_session_admin
     from inaki.cli._common import resolve_dirs
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
     from inaki.memory.wiring import build_history_store
 
     config_dir, agents_dir = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        global_cfg, global_raw = load_global_config(config_dir)
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
         listener = global_cfg.listener("gateway", GatewayListenerConfig) or GatewayListenerConfig()
-        agents = AgentRegistry(agents_dir, global_raw).list_all() if with_history else []
+        agents = (
+            AgentRegistry(agents_dir, global_raw, issues=issues).list_all() if with_history else []
+        )
     if not Path(listener.db_filename).is_file():
         return None
     histories = {
@@ -157,14 +161,19 @@ def _owner_and_agent(user: str | None, agent: str | None) -> tuple[str, str]:
     from inaki.channels.cli.config import CliChannelConfig
     from inaki.cli._common import resolve_dirs
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
     from inaki.identity.wiring import build_identity_cli
 
     config_dir, agents_dir = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        global_cfg, global_raw = load_global_config(config_dir)
-        agents = {cfg.id: cfg for cfg in AgentRegistry(agents_dir, global_raw).list_regular()}
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
+        agents = {
+            cfg.id: cfg
+            for cfg in AgentRegistry(agents_dir, global_raw, issues=issues).list_regular()
+        }
 
     agent_id = agent or global_cfg.app.default_agent
     if agent_id not in agents:
@@ -381,6 +390,7 @@ def _chat_instructions(
 ) -> tuple[str, str]:
     from inaki.cli._common import resolve_dirs
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.channels import registered_channels
     from inaki.config.home import get_inaki_home
@@ -394,8 +404,11 @@ def _chat_instructions(
 
     config_dir, agents_dir = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        _, global_raw = load_global_config(config_dir)
-        agents = {cfg.id: cfg for cfg in AgentRegistry(agents_dir, global_raw).list_all()}
+        issues = ConfigIssues(echo=True)
+        _, global_raw = load_global_config(config_dir, issues=issues)
+        agents = {
+            cfg.id: cfg for cfg in AgentRegistry(agents_dir, global_raw, issues=issues).list_all()
+        }
     # Los que conversan declaran ``enabled``; ``cli`` solo configura y su chat no tiene id.
     channels = [n for n, c in registered_channels().items() if "enabled" in c.model.model_fields]
     if channel not in channels:

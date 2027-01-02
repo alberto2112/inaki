@@ -145,8 +145,8 @@ class AgentConfig(_ConfigBaseModel):
 
     ``None`` cuando ni el global ni el agente declaran ``photos`` (feature apagada).
     Pisa campo a campo ``photos.scene`` del global. ``photos.faces``,
-    ``photos.dedup`` y ``photos.enabled`` son del arnés: declararlos acá aborta la
-    carga nombrando el campo."""
+    ``photos.dedup`` y ``photos.enabled`` son del arnés: declararlos acá no tiene
+    efecto y la carga lo avisa nombrando el campo."""
 
     transcription: TranscriptionConfig | None = None
     """Transcripción de audio de este agente. ``None`` → hereda el global.
@@ -257,8 +257,8 @@ class GlobalConfig(_ConfigBaseModel):
     2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
        ``identity``, ``backup``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
        contraparte per-agente. Son recursos del arnés o políticas del proceso;
-       escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
-       rechaza como clave desconocida o se filtra.
+       escribirlos en ``agents/main/<id>/config.yaml`` no los override — la carga los
+       ignora con un aviso.
 
     Las credenciales viven en este mismo fichero (registry ``providers``,
     ``admin.auth_key``), que se crea con permisos 600 y NUNCA se commitea. La
@@ -381,11 +381,11 @@ class GlobalConfig(_ConfigBaseModel):
     """Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
 
     Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config
-    vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada
+    vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` se ignora con un aviso. Cada
     clave debe ser un canal registrado QUE declare un modelo global
     (``register_channel(..., global_model=)``); el bloque llega **ya validado y
     coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo
-    global, aborta la carga nombrando los válidos. Para acceso tipado usá
+    global, se ignora con un aviso. Para acceso tipado usá
     ``listener(nombre, Modelo)``.
 
     No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales

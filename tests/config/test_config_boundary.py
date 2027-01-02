@@ -18,6 +18,8 @@ Estos tests fijan las dos mitades de la regla:
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -148,7 +150,37 @@ def test_adds_context_when_error_names_no_file(
 # Los dos comandos que el operador tipea cuando algo no anda
 # ---------------------------------------------------------------------------
 
-_BROKEN_AGENT = "name: Dev\ndescription: d\nschedulr:\n  enabled: true\n"
+
+@pytest.fixture(autouse=True)
+def _restore_logging() -> Iterator[None]:
+    """``bootstrap`` configura el logging sobre el stderr de ESTE test: no dejarlo colgado."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+_TYPO_AGENT = "name: Dev\ndescription: d\nschedulr:\n  enabled: true\n"
+_BROKEN_AGENT = "name: Dev\ndescription: d\ntools:\n  alowed: [read_file]\n"
+"""Un typo de un campo con default peligroso: lo que todavía para el arranque."""
+
+
+def test_startup_goes_on_and_logs_what_it_ignored(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from inaki.app.bootstrap import bootstrap
+
+    (home / "config").mkdir(parents=True, exist_ok=True)
+    (home / "config" / "global.yaml").write_text("delegation: {grant_workdir: true}\n")
+    write_agent(home / "agents", "dev", _TYPO_AGENT)
+
+    _, registry = bootstrap(home / "config", home / "agents")
+
+    assert registry.get("dev")
+    captured = capsys.readouterr()
+    log = captured.out + captured.err
+    assert "delegation.grant_workdir" in log and "schedulr" in log
 
 
 def test_startup_does_not_dump_traceback_with_broken_agent(
@@ -168,7 +200,7 @@ def test_startup_does_not_dump_traceback_with_broken_agent(
     assert exc.value.code == EXIT_CONFIG
     err = capsys.readouterr().err
     assert "main/dev" in err
-    assert "schedulr" in err
+    assert "alowed" in err
     assert "Traceback" not in err
 
 
@@ -192,8 +224,8 @@ def test_without_agents_startup_exits_as_config_error(
 def test_config_show_does_not_say_ok_for_config_that_does_not_start(home: Path) -> None:
     """La regresión que más daño hizo.
 
-    ``show`` mergea los YAML crudos contra los defaults del schema sin validar:
-    con ``schedulr:`` en un agente devolvía exit 0 listándolo como campo real,
+    ``show`` mergeaba los YAML crudos contra los defaults del schema sin validar:
+    con una clave mal escrita en un agente devolvía exit 0 listándolo como campo real,
     mientras el daemon se negaba a levantar por esa misma clave. El operador
     leía el OK de su única herramienta de diagnóstico.
     """
@@ -207,8 +239,19 @@ def test_config_show_does_not_say_ok_for_config_that_does_not_start(home: Path) 
 
     assert result.exit_code == EXIT_CONFIG, "un exit 0 acá es la herramienta mintiendo"
     output = _output(result)
-    assert "schedulr" in output
-    assert "schedulr.enabled" not in output, "no listarlo como si fuera config real"
+    assert "alowed" in output
+
+
+def test_config_show_names_what_is_ignored_without_listing_it(home: Path) -> None:
+    from inaki.cli import app
+
+    write_agent(home / "agents", "dev", _TYPO_AGENT)
+
+    result = CliRunner().invoke(app, ["config", "show", "--agent", "dev"])
+
+    assert result.exit_code == 0
+    assert "schedulr" in _output(result)
+    assert "schedulr.enabled" not in _output(result), "no listarlo como si fuera config real"
 
 
 def test_config_show_still_works_with_healthy_config(home: Path) -> None:

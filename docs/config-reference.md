@@ -9,6 +9,10 @@
 > vive la referencia exhaustiva: cada bloque con su propósito, y cada campo con
 > su forma y su descripción completa.
 
+En las tablas, 🔒 es una credencial y 🛑 un campo que, mal escrito, impide el arranque; los demás
+se ignoran con un aviso.
+
+
 ## GlobalConfig — `config/global.yaml`
 
 Config del sistema (``config/global.yaml``) — sin agentes.
@@ -23,12 +27,12 @@ Cumple dos roles que conviene no confundir:
 2. **Config exclusivamente global**: ``app``, ``scheduler``, ``knowledge``,
    ``identity``, ``backup``, ``photos``, ``admin``, ``user``, ``channels``, ``listeners`` y ``providers`` no tienen
    contraparte per-agente. Son recursos del arnés o políticas del proceso;
-   escribirlos en ``agents/main/<id>/config.yaml`` no los override — según el caso se
-   rechaza como clave desconocida o se filtra.
+   escribirlos en ``agents/main/<id>/config.yaml`` no los override — la carga los
+   ignora con un aviso.
 
 Las credenciales viven en este mismo fichero (registry ``providers``, ``admin.auth_key``), que se crea con permisos 600 y NUNCA se commitea. La marca ``secret`` del schema sirve para redactar el campo al mostrarlo (``inaki config show``), no para separarlo en otro archivo.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `app` | `AppConfig` | **required** |  |
 | `llm` | `LLMConfig` | **required** |  |
@@ -120,7 +124,7 @@ No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la 
 
 **`listeners`** — Canales que ESCUCHAN en el proceso (un listener propio), indexados por nombre de canal.
 
-Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` aborta la carga. Cada clave debe ser un canal registrado QUE declare un modelo global (``register_channel(..., global_model=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, aborta la carga nombrando los válidos. Para acceso tipado usá ``listener(nombre, Modelo)``.
+Recurso HARNESS-GLOBAL: un listener por proceso, no por agente, así que su config vive solo acá y un ``listeners:`` en ``agents/main/<id>/config.yaml`` se ignora con un aviso. Cada clave debe ser un canal registrado QUE declare un modelo global (``register_channel(..., global_model=)``); el bloque llega **ya validado y coercionado a ese modelo**. Un nombre desconocido, o de un canal sin modelo global, se ignora con un aviso. Para acceso tipado usá ``listener(nombre, Modelo)``.
 
 No se cambia en runtime con ``config set``: acá viven el puerto y las credenciales de la superficie expuesta, y cambiarlos desde un chat sería escalar privilegios.
 
@@ -130,13 +134,13 @@ Arranque del proceso: identidad, logging, agente por defecto y extensiones.
 
 Bloque SOLO global (``global.yaml`` → ``app:``). No admite override per-agente: lo consumen el composition root (``inaki/app/bootstrap.py``) y el ensamblador antes de que exista ningún agente.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `name` | `str` | `'Inaki'` |  |
 | `log_level` | `str` | `'INFO'` |  |
 | `log_format` | `Literal['console', 'json']` | `'console'` |  |
 | `debug` | `bool` | `False` |  |
-| `data_dir` | `str` | `'data'` |  |
+| `data_dir` | `str` | `'data'` | 🛑 |
 | `ext_dirs` | `list[str]` | `['ext']` |  |
 | `default_agent` | `str` | `'general'` |  |
 
@@ -176,7 +180,7 @@ Bloque per-agente: se declara en ``global.yaml`` como default de todos y se pisa
 
 Los jobs de memoria pueden usar otro modelo sin tocar este bloque: ver ``memories.llm`` (``MemoryLLMConfig``), que lo hereda y lo override campo a campo.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `provider` | `str` | `'openrouter'` |  |
 | `model` | `str` | `'anthropic/claude-3-5-haiku'` |  |
@@ -230,12 +234,12 @@ Un solo vectorizador sirve a tres consumidores: el semantic routing de tools y s
 
 ⚠ Cambiar de modelo (o de ``dimension``) invalida TODOS los vectores ya persistidos: no hay auto-migración — hay que borrar y recrear la DB de memoria y los índices de knowledge.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `provider` | `str` | `'e5_onnx'` |  |
+| `provider` | `str` | `'e5_onnx'` | 🛑 |
 | `model_dirname` | `str` | `'models/e5-small'` |  |
-| `model` | `str` | `'text-embedding-3-small'` |  |
-| `dimension` | `int` | `384` |  |
+| `model` | `str` | `'text-embedding-3-small'` | 🛑 |
+| `dimension` | `int` | `384` | 🛑 |
 | `cache_filename` | `str` | `'data/embedding_cache.db'` |  |
 
 **`provider`** — KEY del registry ``providers:`` que vectoriza. ``e5_onnx`` (local) u ``openai``.
@@ -269,9 +273,9 @@ Estructura:
     ``agent_id`` de sub-agente en las dos primeras; ``dedup_similarity`` en
     ``capture``).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `db_filename` | `str` | `'inaki.db'` |  |
+| `db_filename` | `str` | `'inaki.db'` | 🛑 |
 | `digest_size` | `int` | `14` |  |
 | `llm` | `MemoryLLMConfig \| None` | `null` |  |
 | `consolidation` | `ConsolidationConfig` | _(sub-config)_ |  |
@@ -316,7 +320,7 @@ Las credenciales NO viven acá — si el override cambia ``provider``, las creds
 
 NOTA: ``agent_id`` ya NO vive acá. La delegación a sub-agente es POR JOB y se declara en ``consolidation.agent_id`` / ``reconciliation.agent_id`` — cada job tiene su propio sub-agente especializado (extractor vs reconciler), con prompts distintos. El sub-agente, vía el merge de 2 capas, sobreescribe esta config LLM base de forma individual en su propio fichero.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `provider` | `str \| None` | `null` |  |
 | `model` | `str \| None` | `null` |  |
@@ -349,14 +353,14 @@ Es el campo donde más se nota el tri-estado: escribir ``reasoning_effort: null`
 
 Configuración del job de consolidación (extracción → digest → trim).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `enabled` | `bool` | `True` |  |
+| `enabled` | `bool` | `True` | 🛑 |
 | `schedule` | `str` | `'0 3 * * *'` |  |
 | `delay_seconds` | `int` | `2` |  |
-| `keep_last_messages` | `int` | `0` |  |
+| `keep_last_messages` | `int` | `0` | 🛑 |
 | `min_relevance_score` | `float` | `0.5` |  |
-| `channels_infused` | `list[str] \| None` | `null` |  |
+| `channels_infused` | `list[str] \| None` | `null` | 🛑 |
 | `agent_id` | `str \| None` | `null` |  |
 
 **`enabled`** — Habilita la consolidación para ESTE agente. Flag PER-AGENT (agents/main/<id>/config.yaml).
@@ -383,7 +387,7 @@ Cuando se especifica, la extracción delega a ese sub-agente vía ``RunAgentOneS
 
 Configuración del job de reconciliación de memoria («reflection»).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `False` |  |
 | `schedule` | `str` | `'0 4 * * 1'` |  |
@@ -409,7 +413,7 @@ Cuando se especifica, la reconciliación delega a ese sub-agente vía one-shot e
 
 Configuración de la captura EN VIVO de recuerdos (operación ``create`` de la tool ``memory``).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
 | `dedup_similarity` | `float` | `0.8` |  |
@@ -428,9 +432,9 @@ Bloque per-agente. Es la ventana deslizante que se inyecta al prompt, distinta d
 
 Los dos knobs de acá gobiernan el costo de contexto de cada turno: cuánto historial entra (``max_messages``) y cuánto rastro de tools se guarda (``persist_tool_calls`` / ``persist_tool_result_max_chars``).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `db_filename` | `str` | `'history.db'` |  |
+| `db_filename` | `str` | `'history.db'` | 🛑 |
 | `max_messages` | `int` | `0` |  |
 | `merge_chats` | `bool` | `False` |  |
 | `persist_tool_calls` | `bool` | `True` |  |
@@ -469,7 +473,7 @@ El bloque ``channels:`` de ``global.yaml`` lleva dos cosas distintas:
   solo si su ``enabled`` termina en ``true`` tras ese merge: dejar acá un bloque con
   ``enabled: false`` comparte los demás campos sin encender nada.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `thinking_indicator` | `bool` | `False` |  |
 
@@ -485,7 +489,7 @@ Una skill es un bloque de instrucciones en markdown. Cuando el agente tiene poca
 
 Bloque hermano de ``tools``, con la MISMA mecánica pero presupuesto propio: acá se paga en tokens de prompt, allá en schemas ofrecidos al LLM. Las políticas comunes a ambos pipelines viven en ``semantic_routing``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `semantic_routing_min_skills` | `int` | `10` |  |
 | `semantic_routing_top_k` | `int` | `3` |  |
@@ -525,7 +529,7 @@ Dos responsabilidades en un mismo bloque:
 
 Bloque per-agente. Las políticas comunes con ``skills`` viven en ``semantic_routing``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `semantic_routing_min_tools` | `int` | `10` |  |
 | `semantic_routing_top_k` | `int` | `5` |  |
@@ -534,7 +538,7 @@ Bloque per-agente. Las políticas comunes con ``skills`` viven en ``semantic_rou
 | `circuit_breaker_threshold` | `int` | `2` |  |
 | `sticky_ttl` | `int` | `3` |  |
 | `pinned` | `list[str]` | _(default factory)_ |  |
-| `allowed` | `list[str] \| None` | `null` |  |
+| `allowed` | `list[str] \| None` | `null` | 🛑 |
 
 **`semantic_routing_min_tools`** — Nº de tools a partir del cual se ACTIVA el routing. Con menos o igual, entran todas.
 
@@ -574,7 +578,7 @@ Políticas transversales al pipeline de semantic routing (skills + tools).
 
 Lo que se configura acá vale para AMBOS pipelines a la vez. Los parámetros propios de cada uno (umbrales, ``top_k``, TTL) viven en ``skills`` y ``tools``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `min_words_threshold` | `int` | `0` |  |
 
@@ -590,10 +594,10 @@ Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y el ensamblador cons
 
 Solo corre bajo ``inaki daemon``: en la CLI interactiva no hay proceso vivo que dispare nada. Los límites de acá (``max_retries``, ``max_tasks_per_agent``, ``output_truncation_size``) son las barandas contra un agente que programa de más o contra una tarea que falla en loop.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `enabled` | `bool` | `True` |  |
-| `db_filename` | `str` | `'scheduler.db'` |  |
+| `enabled` | `bool` | `True` | 🛑 |
+| `db_filename` | `str` | `'scheduler.db'` | 🛑 |
 | `fallback_log_filename` | `str` | `'data/scheduler-fallback.log'` |  |
 | `max_retries` | `int` | `3` |  |
 | `retry_backoff_seconds` | `float` | `10.0` |  |
@@ -642,7 +646,7 @@ Cuando una task dispara un envío a un canal que no tiene sink nativo (p. ej. ``
   3. ``default`` global (si está configurado).
   4. Fallback final: el fichero de ``scheduler.fallback_log_filename``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `default` | `str \| None` | `null` |  |
 | `overrides` | `dict[str, str]` | `{}` |  |
@@ -661,9 +665,9 @@ Identidad de usuario: quién es cada persona y por qué puertas (canales) entra.
 
 Recurso HARNESS-GLOBAL: se declara SOLO en ``global.yaml`` y todos los agentes comparten una única ``identity.db``. Un usuario se da de alta con ``inaki users add`` y vincula cada puerta (por ejemplo su chat de Telegram) canjeando un token de registro de un solo uso.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `db_filename` | `str` | `'identity.db'` |  |
+| `db_filename` | `str` | `'identity.db'` | 🛑 |
 | `token_ttl_invitacion_hours` | `int` | `24` |  |
 | `token_ttl_autoservicio_minutes` | `int` | `15` |  |
 | `canjes_fallidos_por_hora` | `int` | `5` |  |
@@ -686,9 +690,9 @@ Copias de seguridad de la instancia (``inaki backup export``, la tool ``backup``
 
 Recurso HARNESS-GLOBAL: las copias quedan en ``<home>/backups`` y se declara SOLO en ``global.yaml``. Ver ``docs/backup.md``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
-| `retention_days` | `int` | `7` |  |
+| `retention_days` | `int` | `7` | 🛑 |
 
 **`retention_days`** — Días que se conserva cada copia de ``<home>/backups`` antes de caducar.
 
@@ -700,10 +704,10 @@ Workspace sobre el que operan las tools de filesystem.
 
 Define el sandbox de ``read_file``, ``write_file``, ``patch_file`` y ``edit_file``: dónde resuelven los paths relativos y qué pasa cuando el LLM pide uno que se sale. Bloque per-agente — darle a cada agente su propio ``path`` los mantiene separados en disco.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `path` | `str` | `'~/inaki-workspace'` |  |
-| `containment` | `Literal['strict', 'warn', 'off']` | `'strict'` |  |
+| `containment` | `Literal['strict', 'warn', 'off']` | `'strict'` | 🛑 |
 
 **`path`** — Directorio raíz contra el que las tools de filesystem resuelven los paths relativos.
 
@@ -725,9 +729,9 @@ Presupuestos de una llamada delegada: iteraciones y timeout.
 
 El directorio de trabajo de cada delegación (``<workspace.path del que delega>/dwss/<8 caracteres>``) no se configura: lo tiene siempre, y vive lo que el registro de la tarea (14 días, o fuera de las últimas 20 terminadas por agente).
 
-En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y los pisa en su propio bloque ``delegation`` (``AgentDelegationConfig``). Manda el valor del agente que DELEGA (el caller): el que delega fija el presupuesto de la tarea. Declararlos en un sub-agente es un error de carga — el sub no delega, así que ahí no tendrían efecto.
+En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y los pisa en su propio bloque ``delegation`` (``AgentDelegationConfig``). Manda el valor del agente que DELEGA (el caller): el que delega fija el presupuesto de la tarea. Declararlos en un sub-agente no tiene efecto y la carga lo avisa: el sub no delega.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `max_iterations_per_sub` | `int` | `10` |  |
 | `timeout_seconds` | `int` | `300` |  |
@@ -744,7 +748,7 @@ Se aplica como ``asyncio.wait_for`` sobre el turno del sub-agente: al vencerse, 
 
 Configuración del admin server del daemon.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `port` | `int` | `6497` |  |
 | `host` | `str` | `'127.0.0.1'` |  |
@@ -769,7 +773,7 @@ Es un SECRETO: ``inaki config show`` lo redacta. Con ``null`` (default) el daemo
 
 Preferencias del usuario.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `timezone` | `str` | `''` |  |
 
@@ -783,7 +787,7 @@ Config de la transcripción de audio (opcional).
 
 Sin el bloque (ni en el agente ni en el global), o sin ``enabled: true``, el agente no transcribe: los audios que llegan por un canal quedan en el historial como marcador ``@audio``, sin disparar turno (Telegram), o la nota de voz se guarda igual, sin transcribir, y la app recibe un aviso (gateway).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `False` |  |
 | `provider` | `str` | `'groq'` |  |
@@ -812,7 +816,7 @@ El límite se chequea localmente y levanta ``TranscriptionFileTooLargeError`` si
 
 Configuración global del pipeline de knowledge pre-fetch.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
 | `db_dirname` | `str` | `'knowledge'` |  |
@@ -840,7 +844,7 @@ Configuración global del pipeline de knowledge pre-fetch.
 
 Configuración de una fuente de conocimiento externa.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `id` | `str` | **required** |  |
 | `type` | `str` | **required** |  |
@@ -877,7 +881,7 @@ Configuración de una fuente de conocimiento externa.
 
 Configuración del pipeline de fotos (reconocimiento facial + escena).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
 | `faces` | `FacesConfig` | _(sub-config)_ |  |
@@ -898,7 +902,7 @@ Es el DEFAULT de todos los agentes: cada ``agents/main/<id>/config.yaml`` puede 
 
 Configuración del proveedor de reconocimiento facial (InsightFace).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `provider` | `Literal['insightface']` | `'insightface'` |  |
 | `model` | `Literal['buffalo_sc', 'buffalo_s', 'buffalo_l']` | `'buffalo_sc'` |  |
@@ -926,7 +930,7 @@ DECLARATIVO: al haber una sola opción, ningún componente lo lee — el adapter
 
 Configuración del proveedor de descripción de escena (LLM multimodal).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `provider` | `Literal['anthropic', 'openai', 'groq', 'deepseek']` | `'anthropic'` |  |
 | `model` | `str` | `'claude-sonnet-4-6'` |  |
@@ -935,7 +939,7 @@ Configuración del proveedor de descripción de escena (LLM multimodal).
 
 **`provider`** — Vendor del LLM multimodal que describe la foto: ``anthropic``, ``openai``, ``groq`` o ``deepseek``.
 
-Registry PROPIO, independiente del de ``llm``: cada opción tiene su adapter de escena. Si ``api_key`` está vacío, la credencial se busca en ``providers:`` por esta misma key (o por una entrada cuyo ``type`` coincida). Un valor fuera de los cuatro soportados aborta el arranque del pipeline.
+Registry PROPIO, independiente del de ``llm``: cada opción tiene su adapter de escena. Si ``api_key`` está vacío, la credencial se busca en ``providers:`` por esta misma key (o por una entrada cuyo ``type`` coincida). Un valor fuera de los cuatro soportados se ignora con un aviso al arrancar.
 
 **`model`** — Modelo multimodal a usar, en el nombre que espera el ``provider`` elegido.
 
@@ -949,7 +953,7 @@ Tiene que soportar visión: ``claude-sonnet-4-6`` para anthropic, ``gpt-4o`` par
 
 Configuración del job nocturno de deduplicación de personas.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
 | `schedule` | `str` | `'0 3 * * *'` |  |
@@ -971,7 +975,7 @@ Cada entrada representa UN vendor (groq, openai, openrouter, ollama, etc.) con s
 
 ``extra="forbid"`` atrapa typos temprano (``api_ky``).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `type` | `str \| None` | `null` |  |
 | `api_key` | `str \| None` | `null` | 🔒 |
@@ -1001,7 +1005,7 @@ Acá viven únicamente los recursos del tier PER-AGENTE (``llm``, ``embedding``,
 
 Los use cases NO reciben este objeto: el composition root lo traduce a Settings VOs (``inaki/kernel/domain/agent_settings.py``) para que el dominio no dependa del schema de infraestructura.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `id` | `str` | **required** |  |
 | `name` | `str` | **required** |  |
@@ -1067,7 +1071,7 @@ Además de heredar el bloque global, es donde un SUB-agente declara ``tools.allo
 
 **`photos`** — La parte per-agente del pipeline de fotos: hoy, la descripción de escena.
 
-``None`` cuando ni el global ni el agente declaran ``photos`` (feature apagada). Pisa campo a campo ``photos.scene`` del global. ``photos.faces``, ``photos.dedup`` y ``photos.enabled`` son del arnés: declararlos acá aborta la carga nombrando el campo.
+``None`` cuando ni el global ni el agente declaran ``photos`` (feature apagada). Pisa campo a campo ``photos.scene`` del global. ``photos.faces``, ``photos.dedup`` y ``photos.enabled`` son del arnés: declararlos acá no tiene efecto y la carga lo avisa nombrando el campo.
 
 **`transcription`** — Transcripción de audio de este agente. ``None`` → hereda el global.
 
@@ -1087,12 +1091,12 @@ No se cambia en runtime con ``config set``: un ``base_url`` pisado mandaría la 
 
 Config de delegación por agente: si delega, a quién, y con qué presupuesto.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `max_iterations_per_sub` | `int` | `10` |  |
 | `timeout_seconds` | `int` | `300` |  |
 | `enabled` | `bool` | `False` |  |
-| `allowed_targets` | `list[str]` | `[]` |  |
+| `allowed_targets` | `list[str]` | `[]` | 🛑 |
 
 **`max_iterations_per_sub`** — Vueltas máximas del tool loop que puede gastar UNA llamada delegada.
 
@@ -1114,9 +1118,9 @@ Se INTERSECA con los sub-agentes registrados (``agents/sub/<id>/``): nunca ampl�
 
 Lo de ``photos`` que un agente puede pisar: solo la descripción de escena.
 
-El resto del bloque es del tier harness-global y no tiene campo acá a propósito: ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la misma dimensión de embedding compararían vectores de espacios distintos sin que nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` aborta la carga.
+El resto del bloque es del tier harness-global y no tiene campo acá a propósito: ``faces`` es UN modelo en RAM y UN ``faces.db`` compartido (dos modelos con la misma dimensión de embedding compararían vectores de espacios distintos sin que nada lo detecte), ``dedup`` es UN job sobre ese registro, y ``enabled`` decide si esos singletons se cargan. Declararlos en ``agents/main/<id>/config.yaml`` no tiene efecto: la carga los ignora con un aviso.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `scene` | `SceneConfig` | _(sub-config)_ |  |
 
@@ -1132,7 +1136,7 @@ Config tipada del canal CLI/REST.
 
 Es el bloque ``channels.cli`` que consume el admin server al armar el ``ChannelContext`` de un turno conversacional sin canal de mensajería.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `user` | `str \| None` | `null` |  |
 
@@ -1146,7 +1150,7 @@ Bloque ``channels.gateway`` de un agente.
 
 Con ``enabled: true`` el agente es alcanzable desde las apps cliente (hoy, la de Android): aparece en ``GET /v1/me`` de los usuarios que lo tienen permitido. Apagado, el agente no existe para la app. Basta un agente encendido para que se abra el listener HTTP global (``listeners.gateway``).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `False` |  |
 | `add_llm_timestamp` | `bool` | `False` |  |
@@ -1163,7 +1167,7 @@ Config tipada del canal Telegram.
 
 Se valida al cargar: un campo que no está acá es un typo y se rechaza, como en el resto del schema.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `False` |  |
 | `token` | `str` | `''` | 🔒 |
@@ -1202,7 +1206,7 @@ Validaciones (solo con ``enabled=True``; apagado no se exige topología):
 - ``auth`` es obligatorio.
 - Los rangos de puerto (1024..65535) los validan los sub-modelos.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `enabled` | `bool` | `True` |  |
 | `auth` | `str \| None` | `null` | 🔒 |
@@ -1224,7 +1228,7 @@ Validaciones (solo con ``enabled=True``; apagado no se exige topología):
 
 Rol **server** del broadcast: esta instancia escucha conexiones entrantes.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `port` | `int` | **required** |  |
 
@@ -1234,7 +1238,7 @@ Rol **server** del broadcast: esta instancia escucha conexiones entrantes.
 
 Rol **client** del broadcast: esta instancia se conecta a un server remoto.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `host` | `str` | **required** |  |
 | `port` | `int` | **required** |  |
@@ -1259,7 +1263,7 @@ Cada flag corresponde a un ``event_type`` del ``BroadcastMessage``:
 
 El modelo es ``strict=True`` para rechazar coerciones implícitas (e.g., string ``"yes"`` o entero ``2`` no-booleano).
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `assistant_response` | `bool` | `True` |  |
 | `user_input_voice` | `bool` | `False` |  |
@@ -1284,7 +1288,7 @@ Cubre dos cosas:
   vivían en ``BroadcastConfig``, lo que obligaba a levantar el transporte TCP
   solo para configurarlos. Ahora aplican a cualquier grupo, con o sin broadcast.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `min_delay_response` | `float \| None` | `null` |  |
 | `max_delay_response` | `float \| None` | `null` |  |
@@ -1328,7 +1332,7 @@ Recurso HARNESS-GLOBAL: un único listener por proceso, compartido por todos los
 
 Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 
-| Field | Type | Default | Secret |
+| Field | Type | Default | Marks |
 |---|---|---|---|
 | `host` | `str` | `'127.0.0.1'` |  |
 | `port` | `int` | `6510` |  |
@@ -1339,7 +1343,7 @@ Pensado para ir detrás de un túnel (cloudflared) que apunta a ``host:port``.
 | `event_retention_hours` | `int` | `72` |  |
 | `ephemeral_attachment_ttl_hours` | `int` | `24` |  |
 | `tls_dir` | `str` | `'data/gateway_tls'` |  |
-| `db_filename` | `str` | `'gateway.db'` |  |
+| `db_filename` | `str` | `'gateway.db'` | 🛑 |
 
 **`host`** — Dirección en la que escucha el listener. El default es el loopback: el túnel (cloudflared) corre en la misma máquina y apunta acá, así que nada más llega al puerto. Un valor no loopback (``0.0.0.0``, una IP de la LAN) expone el servicio directamente: la cabecera ``CF-Connecting-IP`` deja de ser confiable (cualquiera podría falsearla), así que el rate limit pasa a usar la IP del socket. El arranque lo avisa con un WARNING.
 

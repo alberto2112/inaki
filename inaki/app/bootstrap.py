@@ -38,11 +38,16 @@ def bootstrap(
     """
     from inaki.config import AgentRegistry, load_global_config
     from inaki.config.boundary import EXIT_CONFIG, config_boundary
+    from inaki.config.tolerance import ConfigIssues
 
+    # Lo que la carga ignora se junta acá y sale al log cuando ya hay logging.
+    issues = ConfigIssues()
     code = EXIT_CONFIG if exit_code is None else exit_code
     with config_boundary(str(config_dir), exit_code=code):
         global_config, global_raw = load_global_config(
-            config_dir, runtime=overrides.global_layer() if overrides else None
+            config_dir,
+            runtime=overrides.global_layer() if overrides else None,
+            issues=issues,
         )
 
     # --debug gana sobre app.debug; con debug el nivel es DEBUG sin importar log_level.
@@ -54,12 +59,16 @@ def bootstrap(
     # (`_check_top_level`, shape legacy, unicidad de canal), y su `ConfigError`
     # salía crudo porque el `try` cubría la carga del global y nada más. El
     # mensaje del core era bueno; llegaba enterrado bajo el traceback.
-    with config_boundary(str(agents_dir), exit_code=code):
-        registry = AgentRegistry(
-            agents_dir,
-            global_raw,
-            runtime_per_agent=overrides.layers_per_agent() if overrides else None,
-        )
+    try:
+        with config_boundary(str(agents_dir), exit_code=code):
+            registry = AgentRegistry(
+                agents_dir,
+                global_raw,
+                runtime_per_agent=overrides.layers_per_agent() if overrides else None,
+                issues=issues,
+            )
+    finally:
+        issues.log()  # también si aborta: son pistas del mismo problema
     if not registry.list_all():
         print(
             f"No hay agentes configurados en {agents_dir}. "

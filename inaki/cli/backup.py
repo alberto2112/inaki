@@ -235,6 +235,7 @@ def export(
 def _load_instance() -> tuple[Path, GlobalConfig, AgentRegistry]:
     """Home, global config and agent registry, validated with the startup loader."""
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
 
@@ -242,8 +243,9 @@ def _load_instance() -> tuple[Path, GlobalConfig, AgentRegistry]:
     config_dir, agents_dir = home / "config", home / "agents"
     with config_boundary(str(home)):
         ensure_user_config(config_dir, agents_dir)
-        global_cfg, global_raw = load_global_config(config_dir)
-        registry = AgentRegistry(agents_dir, global_raw)
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
+        registry = AgentRegistry(agents_dir, global_raw, issues=issues)
     return home, global_cfg, registry
 
 
@@ -255,10 +257,14 @@ def inspect(
     import json
 
     from inaki.app.backup_catalog import build_catalog
+    from inaki.shared.errors import BackupError
 
     home, global_cfg, registry = _load_instance()
     try:
         catalog = build_catalog(home, global_cfg, registry)
+    except BackupError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
     except OSError as exc:
         typer.echo(f"Error: no pude leer la instancia: {exc}", err=True)
         raise typer.Exit(1) from exc

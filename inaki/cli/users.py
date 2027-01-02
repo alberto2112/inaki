@@ -40,12 +40,14 @@ def _group(ctx: typer.Context) -> None:
 def _global_config() -> "GlobalConfig":
     from inaki.cli._common import resolve_dirs
     from inaki.config import load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
 
     config_dir, _ = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        global_config, _ = load_global_config(config_dir)
+        issues = ConfigIssues(echo=True)
+        global_config, _ = load_global_config(config_dir, issues=issues)
     return global_config
 
 

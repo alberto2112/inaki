@@ -49,6 +49,7 @@ def _open() -> "tuple[SqliteHistoryReader, tzinfo]":
     """El lector sobre las bases de todos los agentes, y la zona horaria del usuario."""
     from inaki.cli._common import resolve_dirs
     from inaki.config import AgentRegistry, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
     from inaki.memory.adapters.sqlite_history_reader import SqliteHistoryReader
@@ -56,8 +57,9 @@ def _open() -> "tuple[SqliteHistoryReader, tzinfo]":
 
     config_dir, agents_dir = resolve_dirs()
     with config_boundary(str(get_inaki_home())):
-        global_cfg, global_raw = load_global_config(config_dir)
-        agents = AgentRegistry(agents_dir, global_raw).list_all()
+        issues = ConfigIssues(echo=True)
+        global_cfg, global_raw = load_global_config(config_dir, issues=issues)
+        agents = AgentRegistry(agents_dir, global_raw, issues=issues).list_all()
     # La base global va aunque ningún agente la use hoy: puede guardar los de antes.
     paths = [global_cfg.chat_history.db_filename, *(a.chat_history.db_filename for a in agents)]
     return SqliteHistoryReader(paths), resolve_timezone(global_cfg.user.timezone)

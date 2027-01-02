@@ -6,9 +6,9 @@ Importá desde ``inaki.config.schema`` (o ``inaki.config``).
 
 from __future__ import annotations
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
-from inaki.config.schema._base import RuntimePath, _ConfigBaseModel
+from inaki.config.schema._base import UNSAFE_DEFAULT, RuntimePath, _ConfigBaseModel
 
 
 class EmbeddingConfig(_ConfigBaseModel):
@@ -26,7 +26,7 @@ class EmbeddingConfig(_ConfigBaseModel):
 
     model_config = ConfigDict(validate_default=True)  # RuntimePath en los defaults
 
-    provider: str = "e5_onnx"
+    provider: str = Field(default="e5_onnx", json_schema_extra=UNSAFE_DEFAULT)
     """KEY del registry ``providers:`` que vectoriza. ``e5_onnx`` (local) u ``openai``.
 
     ``e5_onnx`` corre multilingual-e5-small con ONNX Runtime en la propia
@@ -41,10 +41,10 @@ class EmbeddingConfig(_ConfigBaseModel):
     instancia; se reancla con ``--home`` / ``INAKI_HOME``. Un path absoluto se
     usa tal cual."""
 
-    model: str = "text-embedding-3-small"
+    model: str = Field(default="text-embedding-3-small", json_schema_extra=UNSAFE_DEFAULT)
     """Nombre del modelo remoto. SOLO lo usa el provider ``openai``; ``e5_onnx`` lo ignora."""
 
-    dimension: int = 384
+    dimension: int = Field(default=384, json_schema_extra=UNSAFE_DEFAULT)
     """Dimensión del vector de embedding. Debe coincidir con la del modelo.
 
     ``multilingual-e5-small`` produce 384 y no admite otro valor. Con el provider

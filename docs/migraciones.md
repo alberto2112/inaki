@@ -58,6 +58,7 @@ existe este documento— y la contradicción no queda flotando.
 | [`telegram-group-auth`](#telegram-group-auth) | Agregar `chat_id` a `allowed_chat_ids` o el bot deja de responder en grupos |
 | [`channel-contextid`](#channel-contextid) | `mv` de los ficheros de contexto a `{context_id}.md` + cambiar la variable del prompt |
 | [`per-user-context-files`](#per-user-context-files) | *(superseded)* `mv` de `USER.md` a `users/{channel}/…` |
+| [`carga-tolerante`](#carga-tolerante) | Ninguna obligatoria. Conviene mirar `inaki status`: lista lo que Inaki ignora de los YAML |
 | [`config-falla-ruidoso`](#config-falla-ruidoso) | **Puede impedir el arranque**: corregir el typo/valor que el error nombra (antes se ignoraba en silencio) |
 | [`kernel-plano`](#kernel-plano) | Sin cambios de comportamiento: `inaki/kernel` pierde un nivel (`domain/`, `ports/` planos; el turno en la raíz) |
 | [`refactor-modular`](#refactor-modular) | Índice del refactor modular 2026-09 (fases 0–12, PRs #40–#60): qué se movió y qué nota dejó cada fase |
@@ -208,7 +209,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Fotos**: `photos-scene-por-agente`, `telegram-photo-recognition`, `kernel-limpio`
 - **Tools y config**: `alias-de-tools`, `web-search-como-extension`, `migraciones-retiradas`, `data-dir`, `reload-refresca-extensiones`, `runtimes-tipados`, `wiring-por-modulo`, `kernel-y-fachada-de-tools`, `modulos-tools-llm-extensions`, `write-file-explicit-mode`, `tool-config-protocol`,
   `tool-config-own-file`, `secrets-layer-eradication`, `motor-de-merge-unico`,
-  `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
+  `carga-tolerante`, `config-falla-ruidoso`, `config-show-effective`, `docs-de-config-autogeneradas`,
   `docs-de-config-completas`, `config-limpieza-final`, `borde-de-config`, `reload-fallido-reinicia`,
   `logs-sin-contenido-resto`, `knowledge-escritura-del-operador`, `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
@@ -216,6 +217,41 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 - **Delegación**: `reanudar-delegacion-cortada`, `workdir-por-delegacion`, `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `carga-tolerante`
+
+**2027-01-02.** Cualquier clave de más o valor inválido en un YAML impedía el arranque. El caso que lo
+cerró: al retirar `delegation.grant_workdir`, toda instalación que lo tuviera escrito dejaba de
+arrancar por un parámetro que ya nadie leía.
+
+`config-falla-ruidoso` había llegado a eso porque antes los errores se tragaban **en silencio**. El
+problema era el silencio, no seguir.
+
+**Cambio.**
+- `inaki/config/tolerance.py` repara cada capa de disco antes de validarla: quita la clave desconocida
+  o el valor inválido, rige la capa anterior o el default, y lo anota en un `ConfigIssues`. El loader
+  siguió estricto por dentro; sin `issues=` aborta como antes.
+- Los avisos salieron por el log del daemon (ERROR), por stderr en el CLI, en `inaki status` y en la UI
+  web. Nunca llevan el valor de un secreto. Las vistas de config dejaron de mostrar lo ignorado como
+  si rigiera (`RepairedLayers`).
+- Dos campos que se contradicen no señalan a uno: se apaga su bloque (un `broadcast` con `server` y
+  `client` a la vez).
+- Un agente que no carga quedó fuera (`AgentRegistry.skipped`) sin arrastrar a los demás. Si no carga
+  ninguno, no arranca. El backup se niega a exportar mientras haya uno fuera.
+- **Siguió parando** lo marcado con `UNSAFE_DEFAULT` en el schema, y sus typos: `app.data_dir` y todo
+  `db_filename` (abrirían otra base), `backup.retention_days` y
+  `memories.consolidation.keep_last_messages` (borrarían más de lo pedido), `embedding.provider`,
+  `model` y `dimension` (mezclarían vectores), `tools.allowed`, `delegation.allowed_targets` y
+  `workspace.containment` (ampliarían permisos), y `memories.consolidation.enabled`, su
+  `channels_infused` y `scheduler.enabled` (se encenderían cuando alguien quiso apagarlos).
+- Editar siguió estricto con lo NUEVO: la UI y `config set` comparan los avisos de antes y después.
+- El validador propio de `grant_workdir` se quitó: lo cubre la regla general.
+
+Lo que rechaza el ensamblado (provider inexistente, Telegram encendido sin token, tokens repetidos) no
+cambió.
+
+**Invariante.** **NUNCA** ignorar algo de la config sin avisarlo, ni seguir con un default que borra
+datos, abre otra base, amplía permisos o enciende lo que se quiso apagar.
 
 ### `reanudar-delegacion-cortada`
 
@@ -4659,6 +4695,9 @@ romper el arranque". Un valor mal escrito es un error del operador, y el
 arranque es el único momento en que se puede señalar con precisión. La única
 degradación legítima es la de una **dependencia externa** (no de la config), y
 tiene que nombrar en el log qué capacidad queda muda.
+
+*Cerrado después:* [`carga-tolerante`](#carga-tolerante) conservó el aviso y dejó de abortar, salvo
+con los campos cuyo default hace daño.
 
 ---
 

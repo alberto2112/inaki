@@ -89,7 +89,16 @@ def test_unknown_path_suggests(home: Path) -> None:
 def test_unknown_agent_and_broken_config(home: Path) -> None:
     assert _get("llm.model", "--agent", "nope").exit_code == 1
     (home / "config" / "global.yaml").write_text("schedulr: {}\n")
+    assert _get("llm.model").exit_code == 0  # se ignora con aviso (carga-tolerante)
+    (home / "config" / "global.yaml").write_text("app: {data_dri: x}\n")
     assert _get("llm.model").exit_code == 78
+
+
+def test_shows_the_value_that_applies_not_the_ignored_one(home: Path) -> None:
+    (home / "config" / "global.yaml").write_text("llm: {timeout_seconds: sesenta}\n")
+    result = _get("llm.timeout_seconds")
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "60"
 
 
 def test_rejects_remote(home: Path) -> None:

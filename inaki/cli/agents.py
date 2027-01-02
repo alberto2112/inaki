@@ -32,6 +32,7 @@ def _avatars() -> "IAgentAvatars":
     """The avatar store over the instance home, validated with the startup loader."""
     from inaki.agents.wiring import build_agent_avatars
     from inaki.config import AgentRegistry, ensure_user_config, load_global_config
+    from inaki.config.tolerance import ConfigIssues
     from inaki.config.boundary import config_boundary
     from inaki.config.home import get_inaki_home
 
@@ -39,8 +40,9 @@ def _avatars() -> "IAgentAvatars":
     config_dir, agents_dir = home / "config", home / "agents"
     with config_boundary(str(home)):
         ensure_user_config(config_dir, agents_dir)
-        _, global_raw = load_global_config(config_dir)
-        registry = AgentRegistry(agents_dir, global_raw)
+        issues = ConfigIssues(echo=True)
+        _, global_raw = load_global_config(config_dir, issues=issues)
+        registry = AgentRegistry(agents_dir, global_raw, issues=issues)
     return build_agent_avatars(registry.agent_dir)
 
 

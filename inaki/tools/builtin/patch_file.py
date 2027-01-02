@@ -6,20 +6,16 @@ import contextlib
 import json
 import logging
 import uuid
-from pathlib import Path
 from typing import Any
 
-from inaki.shared.path_resolution import (
-    ContainmentMode,
-    WorkspaceEscapeError,
-    resolve_path,
-)
-from inaki.kernel.ports.tool_port import ITool, ToolResult
+from inaki.shared.path_resolution import WorkspaceEscapeError
+from inaki.kernel.ports.tool_port import ToolResult
+from inaki.tools.builtin._file_tool import FileTool
 
 logger = logging.getLogger(__name__)
 
 
-class PatchFileTool(ITool):
+class PatchFileTool(FileTool):
     name = "patch_file"
     description = (
         "Modifies an existing file in place by line ranges — the precise way to update a file "
@@ -74,15 +70,11 @@ class PatchFileTool(ITool):
         "required": ["file_path", "patches"],
     }
 
-    def __init__(self, workspace: Path, containment: ContainmentMode = "strict") -> None:
-        self._workspace = workspace
-        self._containment = containment
-
     async def execute(  # type: ignore[override]
         self, patches: list[dict[str, Any]], file_path: str, **kwargs
     ) -> ToolResult:
         try:
-            resolved = resolve_path(file_path, self._workspace, self._containment)
+            resolved = self._resolve(file_path)
         except WorkspaceEscapeError as exc:
             logger.warning("patch_file containment violation: %s", exc)
             payload = {"success": False, "error": str(exc)}

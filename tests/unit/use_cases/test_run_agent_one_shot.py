@@ -1224,3 +1224,72 @@ async def test_empty_prior_history_behaves_as_without_history():
         Role.ASSISTANT,
     ]
     assert recorder.trace == recorder.recorded
+
+
+# ---------------------------------------------------------------------------
+# REQ-OS-5 / REQ-DG-9 — lo que el hijo no puede usar tampoco se ejecuta
+# ---------------------------------------------------------------------------
+
+
+def _schema(name: str) -> dict:
+    return {"type": "function", "function": {"name": name, "description": name}}
+
+
+async def _run_calling(called: str, allowed: frozenset[str] | None) -> tuple[MagicMock, AsyncMock]:
+    """Un hijo cuyo LLM nombra ``called`` y después cierra."""
+    tools = _make_tools(schemas=[_schema("read_file"), _schema("shell_exec"), _schema("delegate")])
+    tools.resolve_name.side_effect = lambda name: {"bash": "shell_exec"}.get(name, name)
+    tools.unavailable_names.return_value = frozenset()
+    call = {"id": "c1", "type": "function", "function": {"name": called, "arguments": "{}"}}
+    llm = AsyncMock()
+    llm.complete.side_effect = [
+        LLMResponse(tool_calls=[call]),
+        LLMResponse.of_text("listo"),
+    ]
+    cfg = OneShotSettings(
+        agent_id="child", system_prompt="p", allowed_tools=allowed, request_delay_seconds=0
+    )
+    uc = _make_use_case(llm=llm, tools=tools, settings=cfg)
+    assert (
+        await uc.execute(task="t", system_prompt="p", max_iterations=5, timeout_seconds=30)
+        == "listo"
+    )
+    return tools, llm
+
+
+@pytest.mark.parametrize(
+    ("called", "allowed"),
+    [
+        ("shell_exec", frozenset({"read_file"})),
+        ("bash", frozenset({"read_file"})),
+        ("read_file", frozenset()),
+        ("delegate", None),
+        ("delegate", frozenset({"delegate"})),
+    ],
+)
+async def test_a_tool_outside_the_allow_list_is_not_executed(
+    called: str, allowed: frozenset[str] | None
+) -> None:
+    """Ocultarla del schema no alcanza: el modelo la puede nombrar igual."""
+    tools, llm = await _run_calling(called, allowed)
+
+    tools.execute.assert_not_awaited()
+    answer = llm.complete.await_args_list[1].args[0][-1]
+    assert answer.role is Role.TOOL and answer.tool_ok is False
+    assert called in answer.content
+
+
+@pytest.mark.parametrize(
+    ("called", "ran", "allowed"),
+    [
+        ("read_file", "read_file", frozenset({"read_file"})),
+        ("shell_exec", "shell_exec", None),
+        ("bash", "shell_exec", frozenset({"shell_exec"})),
+    ],
+)
+async def test_an_allowed_tool_still_runs(
+    called: str, ran: str, allowed: frozenset[str] | None
+) -> None:
+    tools, _ = await _run_calling(called, allowed)
+
+    assert tools.execute.await_args_list[0].args[0] == ran

@@ -100,6 +100,14 @@ _TRACE_REJECTION = (
     "que para eso abra una sesión persistente."
 )
 
+# Rechazo de una tool que el caller no le dio a este turno (``can_run``). La schema oculta
+# no alcanza: el modelo puede nombrar una tool que no ve, y el executor las conoce todas.
+_NOT_GRANTED_REJECTION = (
+    "NO DISPONIBLE — la tool '{name}' no está entre las que te dieron para esta tarea: NO la "
+    "vuelvas a llamar. Seguí con las que tenés; si sin ella no podés terminar, decilo en tu "
+    "resultado."
+)
+
 
 # Tope de veces que un drain in-flight puede resetear el contador de iteraciones
 # en un mismo turno. Sin tope, un usuario impaciente que manda N mensajes
@@ -364,6 +372,7 @@ async def run_tool_loop(
     operator_turn: bool = False,
     without_trace: bool = False,
     close_at_limit: bool = False,
+    can_run: Callable[[str], bool] | None = None,
 ) -> str:
     """
     Ejecuta el loop LLM + tool-dispatch hasta obtener respuesta final o
@@ -473,6 +482,11 @@ async def run_tool_loop(
             declara ``requires_operator`` se rechaza ANTES de ejecutarse. Default
             ``False`` (falla cerrado): el one-shot de la delegación no lo pasa, así
             que un hijo nunca hereda el privilegio del turno del padre.
+        can_run: Si devuelve ``False`` para el nombre de una tool, la llamada se rechaza sin
+            ejecutarla, esté o no en ``tool_schemas``. Lo pasa el one-shot para que
+            ``tools.allowed`` y la exclusión de ``delegate`` valgan al ejecutar y no solo al
+            mostrar. Default ``None`` → sin restricción (el agente principal: routing y
+            page-in eligen qué se muestra, no qué se permite).
         sin_rastro: True en un turno que no puede dejar rastro fuera de la
             conversación (el efímero). Una llamada que ``tools.leaves_trace``
             reporta (escribir memoria, agendar, delegar en background) se rechaza
@@ -771,7 +785,21 @@ async def run_tool_loop(
             # Este solo evita avisar "en curso" al canal por una llamada que no va a correr
             # y loguea el agente. El resultado sintético sigue el camino normal de abajo:
             # traza, historial, circuit breaker.
-            if not operator_turn and tools.requires_operator(tool_name, kwargs):
+            if can_run is not None and not can_run(tool_name):
+                rejection = _NOT_GRANTED_REJECTION.format(name=tool_name)
+                result = ToolResult(
+                    tool_name=tool_name,
+                    output=rejection,
+                    success=False,
+                    error=rejection,
+                    retryable=False,
+                )
+                logger.warning(
+                    "[tools] '%s' rechazada: no está entre las permitidas (agent=%s)",
+                    tool_name,
+                    agent_id,
+                )
+            elif not operator_turn and tools.requires_operator(tool_name, kwargs):
                 operation = tools.operation_of(tool_name, kwargs)
                 rejection = privilege_rejection(tool_name, operation)
                 result = ToolResult(

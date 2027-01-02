@@ -154,7 +154,7 @@ see the full argument contract. Implemented in `run_tool_loop` via the
 `page_in_schemas` parameter (the full catalog), which only `RunAgentUseCase`
 passes. One-shot sub-agents do NOT get page-in on purpose: their visible set is
 a sandbox (`tools.allowed` + the `delegate` / `background_tasks` exclusion) that page-in would
-escape. Same for `tools_override` turns.
+escape. The tool loop also refuses to run anything outside it (`can_run`). Same for `tools_override` turns.
 
 Together: routing keeps the per-turn menu small (token budget + selection
 quality), pinning guarantees orchestration tools are always on the menu, and

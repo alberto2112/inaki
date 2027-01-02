@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 
 ContainmentMode = Literal["strict", "warn", "off"]
+
+PathResolver = Callable[[str], Path]
+"""Del path que mandó el LLM al path real, o ``WorkspaceEscapeError``."""
 
 
 class WorkspaceEscapeError(Exception):

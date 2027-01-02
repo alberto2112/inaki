@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -26,6 +26,7 @@ from inaki.config import (
     assemble_agent_config,
 )
 from inaki.config.merge import deep_merge, resolver_inherit
+from inaki.kernel.domain.background_task import ChildReach
 from inaki.kernel.domain.agent_settings import OneShotSettings
 from inaki.kernel.ports.agent_avatar_port import IAgentAvatars
 from inaki.kernel.ports.background_delegation_port import IBackgroundDelegationQueue
@@ -52,20 +53,17 @@ def build_background_task_store(db_path: str | Path) -> IBackgroundTaskStore:
 def build_background_queue(
     *,
     dispatcher: ILLMDispatcher,
-    one_shot_resolver: Callable[[str, str], RunAgentOneShotUseCase | None],
+    one_shot_resolver: Callable[[str, str, ChildReach | None], RunAgentOneShotUseCase | None],
     result_sender: IChannelSender,
     store: IBackgroundTaskStore | None = None,
     workspaces: Mapping[str, Path] | None = None,
-    with_workdir: Iterable[str] = (),
 ) -> BackgroundDelegationQueueAdapter:
     """Cola de delegaciones en background.
 
     ``store``: persistencia del estado y del transcript (``None`` = modo en memoria).
-    ``workspaces``: ``caller_id`` → ``workspace.path`` de cada agente que puede delegar;
-    ``with_workdir``: los callers con ``delegation.grant_workdir``. Las decide el composition
-    root (esta cola es harness-global y los workspaces son per-agente). El gestor se arma
-    SIEMPRE, aunque ningún caller tenga el flag: ``inspect`` y la poda lo usan igual sobre
-    filas que pueden traer un workdir de una config anterior.
+    ``workspaces``: ``caller_id`` → ``workspace.path`` de cada agente que puede delegar, donde
+    nace el directorio de trabajo de cada delegación. Los decide el composition root (esta cola
+    es harness-global y los workspaces son per-agente).
     """
     return BackgroundDelegationQueueAdapter(
         dispatcher=dispatcher,
@@ -73,7 +71,7 @@ def build_background_queue(
         max_concurrent=3,
         result_sender=result_sender,
         store=store,
-        workdirs=WorkdirManager(workspaces or {}, with_workdir),
+        workdirs=WorkdirManager(workspaces or {}),
     )
 
 

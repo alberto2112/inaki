@@ -362,6 +362,7 @@ class BackgroundTasksTool(ITool):
             "delivery_error": t.error,
             "workdir": _workdir_a_dict(insp.workdir) if insp.workdir is not None else None,
             "input_files": t.input_files,
+            "grant_parent_workspace": t.grant_parent_workspace,
             "persisted": insp.persisted,
             "messages_total": insp.messages_total,
             "messages_omitted": max(0, insp.messages_total - len(insp.messages)),

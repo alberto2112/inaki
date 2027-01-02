@@ -256,15 +256,6 @@ async def test_queued_without_workdir_remains_only_the_id() -> None:
     assert dr.details == "bg-1000"
 
 
-async def test_queued_with_workdir_unavailable_says_so_without_faking_path() -> None:
-    dr = await _queued_with(EnqueuedTask(task_id="bg-1000", workdir_unavailable=True))
-
-    assert dr.details is not None
-    assert dr.details.splitlines()[0] == "bg-1000"
-    assert "Working directory: unavailable (it could not be created)" in dr.details
-    assert "dwss" not in dr.details
-
-
 # ---------------------------------------------------------------------------
 # input_files (REQ-BGW-11/12/13/14): el parámetro, sus precondiciones y el mapeo de errores
 # ---------------------------------------------------------------------------
@@ -340,14 +331,12 @@ async def test_input_files_as_single_string_is_list_of_one() -> None:
 @pytest.mark.parametrize(
     ("reason", "path"),
     [
-        ("input_files_require_workdir", None),
         ("input_file_outside_workspace", "../../etc/passwd"),
         ("input_file_not_found", "notas/falta.md"),
         ("input_file_not_a_file", "notas"),
         ("input_file_name_collision", "x.md"),
         ("input_files_too_many", None),
         ("input_files_too_large", None),
-        ("input_files_workdir_unavailable", "/ws/dwss"),
         ("input_file_copy_failed", "notas/a.md"),
     ],
 )
@@ -569,6 +558,7 @@ class TestHappyResume:
             "la respuesta",
             target_agent_id="researcher",
             allowed_targets=["researcher", "coder"],
+            grant_parent_workspace=False,
         )
 
     async def test_without_agent_id_target_is_none(self) -> None:

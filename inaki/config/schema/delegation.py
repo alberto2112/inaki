@@ -6,17 +6,37 @@ Importá desde ``inaki.config.schema`` (o ``inaki.config``).
 
 from __future__ import annotations
 
+import logging
+from functools import lru_cache
+from typing import Any
+
+from pydantic import model_validator
+
 from inaki.config.schema._base import _ConfigBaseModel
+
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _warn_grant_workdir() -> None:
+    """Una vez por proceso: el bloque se valida en cada capa y por cada agente."""
+    logger.warning(
+        "delegation.grant_workdir ya no existe y se ignora: cada delegación tiene siempre "
+        "su directorio de trabajo. Podés borrar esa línea del YAML."
+    )
 
 
 class DelegationConfig(_ConfigBaseModel):
-    """Lo que lleva una llamada delegada: presupuestos (iteraciones y timeout) y, en
-    background, un directorio de trabajo propio.
+    """Presupuestos de una llamada delegada: iteraciones y timeout.
+
+    El directorio de trabajo de cada delegación (``<workspace.path del que
+    delega>/dwss/<8 caracteres>``) no se configura: lo tiene siempre, y vive lo que el
+    registro de la tarea (14 días, o fuera de las últimas 20 terminadas por agente).
 
     En ``global.yaml`` son los DEFAULTS; cada agente los hereda por el merge y
     los pisa en su propio bloque ``delegation`` (``AgentDelegationConfig``).
     Manda el valor del agente que DELEGA (el caller): el que delega fija el
-    presupuesto y el directorio de la tarea. Declararlos en un sub-agente es un
+    presupuesto de la tarea. Declararlos en un sub-agente es un
     error de carga — el sub no delega, así que ahí no tendrían efecto."""
 
     max_iterations_per_sub: int = 10
@@ -40,27 +60,17 @@ class DelegationConfig(_ConfigBaseModel):
     espera en la cola, y se renueva al reanudar una tarea pausada. Lo fija el agente que
     delega: en ``global.yaml`` es el default, en ``agents/main/<id>/config.yaml`` lo pisa."""
 
-    grant_workdir: bool = False
-    """Da a cada delegación un directorio de trabajo propio dentro del workspace.
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_grant_workdir(cls, data: Any) -> Any:
+        """Ignora ``grant_workdir``, retirado el 2027-01-02, en vez de abortar el arranque.
 
-    Con ``True``, al encolar una delegación se crea
-    ``<workspace.path del que delega>/dwss/<8 caracteres a-z0-9>``. El resultado
-    ``queued`` de ``delegate`` le devuelve la ruta al agente, y el prompt del
-    sub-agente le ordena crear ahí todo lo que produzca. Los ficheros de entrada se
-    pasan con el parámetro ``input_files`` de ``delegate``, que los copia ahí ANTES
-    de encolar (solo disponible con este flag; hasta 20 ficheros y 50 MiB en total,
-    siempre dentro del workspace).
-
-    La contención es SOLO por instrucción: el sub-agente usa las tools del que
-    delega, que resuelven contra su workspace entero, así que nada le impide
-    escribir fuera del directorio. ``shell_exec`` no arranca en él.
-
-    El directorio vive lo que vive el registro de la task: se borra cuando la
-    retención poda la task (14 días o fuera de las últimas 20 terminadas por
-    agente) y al arrancar se barren los que quedaron sin registro. No tiene tope de
-    tamaño (los insumos sí). Lo fija el agente que delega: en ``global.yaml`` es el
-    default, en ``agents/main/<id>/config.yaml`` lo pisa; declararlo en un sub-agente es error
-    de carga."""
+        No decide nada: desde entonces TODA delegación tiene su directorio de trabajo.
+        """
+        if not isinstance(data, dict) or "grant_workdir" not in data:
+            return data
+        _warn_grant_workdir()
+        return {k: v for k, v in data.items() if k != "grant_workdir"}
 
 
 class AgentDelegationConfig(DelegationConfig):

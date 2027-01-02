@@ -94,6 +94,7 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
 
 | Nota | Cambio observable |
 |---|---|
+| [`workdir-por-delegacion`](#workdir-por-delegacion) | Cada delegación tiene siempre su directorio de trabajo y las tools de ficheros del sub-agente no salen de él, salvo `delegate(grant_parent_workspace=true)`. `delegation.grant_workdir` se retiró: si sigue en el YAML se ignora con un aviso |
 | [`delegar-siempre-en-background`](#delegar-siempre-en-background) | `delegate` perdió el parámetro `wait`: siempre corre en background y el resultado llega como `[bg-N]`. `delegation.timeout_seconds` pasó de 60 a 300 por defecto |
 | [`dispositivos-de-otros-operadores`](#dispositivos-de-otros-operadores) | En un chat de la app, un operador puede elegir un dispositivo que otro operador comparte con ese agente, también un ordenador. Requiere las apps actualizadas |
 | [`alias-de-tools`](#alias-de-tools) | Una llamada a `bash`, `run_command` u otro nombre inventado ejecuta `shell_exec` en vez de fallar, y el historial guarda el nombre real. Requiere también `ext/public` (repo `inaki-ext`) actualizado |
@@ -211,9 +212,52 @@ de `global.yaml`), `photos-scene-por-agente` (mueve `photos.enrollment_chats` a 
   `logs-sin-contenido-resto`, `knowledge-escritura-del-operador`, `config-set-efimero`, `privilegio-por-operacion`, `privilegio-en-el-executor`, `operator-user-ids`,
   `agent-id-igual-al-fichero`, `agente-como-carpeta`, `knowledge-token-budget-retirado`
 - **Providers LLM y embeddings**: `proveedor-saturado`, `bg-delivery-sin-routing` (embeddings `openai`), `llm-un-solo-camino-de-construccion`, `openai-habla-responses`, `anthropic-api-actual`
-- **Delegación**: `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
+- **Delegación**: `workdir-por-delegacion`, `delegar-siempre-en-background`, `secciones-del-turno`, `informe-al-agotar-iteraciones`, `proveedor-saturado`, `delegation-resume`, `bg-delivery-sin-routing`, `bg-scope-del-turno`, `agent-id-igual-al-fichero`, `bg-stuck-task`, `delegation-limites-per-agente`, `subagent-inheritance`, `background-delegation`, `bg-delegation-transcript`
 
 ---
+
+### `workdir-por-delegacion`
+
+*2027-01-02.* El directorio de trabajo de una delegación era opcional (`delegation.grant_workdir`,
+apagado por defecto) y solo un consejo en el prompt: el sub-agente usaba las tools del que delega, así
+que podía leer y modificar su workspace entero sin que nadie lo hubiera decidido.
+
+**Cambio.**
+- Toda delegación pasó a tener su directorio `<workspace del que delega>/dwss/<8 caracteres>`, sin
+  configuración. `input_files` pasó a funcionar siempre. Si el directorio no se puede crear, la
+  delegación falla (`workdir_unavailable`) y no se encola; antes corría sin él.
+- `read_file`, `write_file`, `patch_file` y `edit_file` del sub-agente quedaron encerradas ahí, en
+  `strict` aunque el que delega tenga `containment: warn` u `off`. Los paths relativos salen de ese
+  directorio, ya no del workspace del que delega.
+- `delegate` ganó `grant_parent_workspace` (apagado por defecto): el agente le presta su workspace a esa
+  tarea. El techo es lo que alcanza él mismo, con su misma `containment`. Se guarda con la tarea; al
+  reanudar se conserva o se concede, nunca se quita. `background_tasks(action=inspect)` lo muestra.
+- `tools.allowed` y la exclusión de `delegate` y `background_tasks` pasaron a valer también al ejecutar
+  (`can_run` de `run_tool_loop`). Antes solo recortaban lo que el sub-agente veía: si nombraba una tool
+  oculta, corría, y con `delegate` le habría prestado el workspace a otro.
+- `background_tasks.db` ganó la columna `grant_parent_workspace` con un `ALTER TABLE` al abrirla; las
+  tareas que ya estaban se conservan.
+- `delegation.grant_workdir` se retiró del schema. Si sigue escrito, se ignora con un WARNING.
+
+**Observable.** Una delegación que editaba ficheros del workspace del que delega sin decirlo ahora recibe
+un error que le explica qué pedir. Las tareas que estaban en pausa sin directorio propio se reanudan con
+el alcance que tenían; las que tenían directorio quedan encerradas en él, y el permiso se les puede dar al
+reanudarlas.
+
+Un sub-agente con `tools.allowed` que usaba tools fuera de su lista ahora recibe un rechazo.
+
+**No es un sandbox completo.** `shell_exec` y las demás extensiones no están encerradas: para ellas el
+directorio sigue siendo solo una instrucción del prompt. Las tools que envían o guardan ficheros
+(`send_file`, `send_artifact`, las de Telegram y las de dispositivos) siguen resolviendo contra el
+workspace del que delega, así que el sub-agente les tiene que dar paths absolutos.
+
+**Acción del operador.** Ninguna obligatoria: se puede borrar la línea `grant_workdir` del YAML. Un
+`grant_workdir: true` viejo NO equivale a `grant_parent_workspace=true`.
+
+**Invariante.** NUNCA darle al hijo de una delegación las tools de ficheros del padre sin pasar por
+`build_child_file_tools`, ni decidir su alcance dentro de una tool o por `ContextVar`: se fija al
+construirlo y nunca supera el del padre. NUNCA restringir una tool solo ocultando su schema: el modelo
+la puede nombrar igual.
 
 ### `delegar-siempre-en-background`
 
@@ -2190,6 +2234,8 @@ existido.
   pasa por una compuerta (ruta absoluta, padre `dwss`, nombre `^[a-z0-9]{8}$`, ni la
   ruta ni su padre son symlink, sin `..`); lo que no la cumple se loguea en ERROR y
   NO se borra.
+  *Cerrado después:* dejó de ser opt-in y las tools de ficheros quedaron encerradas ahí; ver
+  [`workdir-por-delegacion`](#workdir-por-delegacion).
 - **`input_files`.** `delegate(input_files=[...])` copia ficheros (solo ficheros,
   hasta 20 y 50 MiB en total) al workdir ANTES de encolar, así que no hay carrera con
   el hijo. Solo con `wait=false` y con el flag activo. La contención es estricta

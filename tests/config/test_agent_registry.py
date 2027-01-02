@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from inaki.config.schema.delegation import _warn_grant_workdir
 from inaki.config import AgentRegistry
 from inaki.shared.errors import ConfigError
 from tests.agents_on_disk import agent_dir, write_agent
@@ -387,49 +388,28 @@ def test_delegation_budget_in_sub_agent_aborts(tmp_path: Path, field: str) -> No
     assert "agente que delega" in message
 
 
-# --- delegation.grant_workdir (REQ-BGW-1): lo fija el caller, igual que los presupuestos ------
+# --- delegation.grant_workdir, retirado: un YAML viejo no puede impedir el arranque -----------
 
 
-def test_global_grant_workdir_is_inherited_and_agent_overrides_it(tmp_path: Path) -> None:
-    """REQ-BGW-1 S2: default en ``global.yaml``, override en ``agents/main/<id>/config.yaml``."""
-    agents_dir = tmp_path / "agents"
-    _write_raw(agents_dir, "ana", "delegation:\n  enabled: true\n  grant_workdir: true\n")
-    _write_raw(agents_dir, "beto", "delegation:\n  enabled: true\n  grant_workdir: false\n")
-    _write_agent(agents_dir, "carla")
-    global_raw = {**_GLOBAL_RAW, "delegation": {"grant_workdir": False}}
-
-    without_global = AgentRegistry(agents_dir, global_raw)
-
-    assert without_global.get("ana").delegation.grant_workdir is True
-    assert without_global.get("beto").delegation.grant_workdir is False
-    assert without_global.get("carla").delegation.grant_workdir is False
-
-    with_global = AgentRegistry(agents_dir, {**_GLOBAL_RAW, "delegation": {"grant_workdir": True}})
-
-    assert with_global.get("ana").delegation.grant_workdir is True
-    assert with_global.get("beto").delegation.grant_workdir is False  # el agente pisa al global
-    assert with_global.get("carla").delegation.grant_workdir is True  # hereda
-
-
-def test_undeclared_grant_workdir_is_false(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sub", [False, True])
+def test_retired_grant_workdir_is_ignored_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, sub: bool
+) -> None:
+    _warn_grant_workdir.cache_clear()
     agents_dir = tmp_path / "agents"
     _write_agent(agents_dir, "principal")
+    _write_raw(agents_dir, "viejo", "delegation:\n  grant_workdir: true\n", sub=sub)
+    global_raw = {**_GLOBAL_RAW, "delegation": {"grant_workdir": True, "timeout_seconds": 77}}
 
-    registry = AgentRegistry(agents_dir, _GLOBAL_RAW)
+    registry = AgentRegistry(agents_dir, global_raw)
 
-    assert registry.get("principal").delegation.grant_workdir is False
+    assert registry.get("viejo").delegation.timeout_seconds == 77  # el resto del bloque vale
+    assert caplog.text.count("delegation.grant_workdir ya no existe") == 1
 
 
-def test_grant_workdir_in_sub_agent_aborts_naming_the_field(tmp_path: Path) -> None:
-    """REQ-BGW-1 S3: el sub no delega, así que ahí el flag no tendría efecto."""
+def test_other_unknown_delegation_keys_still_fail(tmp_path: Path) -> None:
     agents_dir = tmp_path / "agents"
-    _write_agent(agents_dir, "principal")
-    _write_raw(agents_dir, "worker", "delegation:\n  grant_workdir: true\n", sub=True)
+    _write_raw(agents_dir, "ana", "delegation:\n  grant_workdirs: true\n")
 
-    with pytest.raises(ConfigError) as exc:
+    with pytest.raises(ConfigError, match="grant_workdirs"):
         AgentRegistry(agents_dir, _GLOBAL_RAW)
-
-    message = str(exc.value)
-    assert "delegation.grant_workdir" in message
-    assert "sub/worker" in message
-    assert "lo fija el agente que delega" in message

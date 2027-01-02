@@ -24,6 +24,7 @@ from inaki.kernel.domain.background_task import (
     EnqueuedTask,
     InputFilesRejected,
     ResumeOutcome,
+    WorkdirUnavailable,
 )
 from inaki.kernel.domain.delegation_result import DelegationResult
 from inaki.kernel.ports.tool_port import ITool, ToolResult
@@ -70,26 +71,19 @@ _WAIT_IGNORED = (
 )
 
 
-def _asked_to_wait(kwargs: Mapping[str, Any]) -> bool:
-    """``True`` si la llamada trae el ``wait=true`` retirado (el modelo imita su historial)."""
-    value = kwargs.get("wait")
+def _as_bool(value: object) -> bool:
+    """Booleano tal como lo manda el LLM: un string solo vale si dice ``true``."""
     return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
 
 
 def _queued_detail(enqueued: EnqueuedTask) -> str:
     """Texto ``details`` del resultado ``queued`` (lo lee el LLM, en inglés).
 
-    Sin workdir es solo el id. Con workdir le dice al padre dónde quedó, que el hijo
-    escribe ahí, y que el directorio muere con el registro de la task. NUNCA lo invita a
+    Le dice al padre dónde quedó el directorio de trabajo, que el hijo escribe ahí, y que el directorio muere con el registro de la task. NUNCA lo invita a
     dejar ficheros ahí después de encolar: el hijo puede haber arrancado ya, y los insumos
     van por ``input_files``, que los copia ANTES de encolar.
     """
-    if enqueued.workdir is None:
-        if enqueued.workdir_unavailable:
-            return (
-                f"{enqueued.task_id}\nWorking directory: unavailable (it could not be "
-                "created); the child will work in your workspace as usual."
-            )
+    if enqueued.workdir is None:  # cola sin gestor de directorios (tests)
         return enqueued.task_id
     lines = [
         enqueued.task_id,
@@ -238,8 +232,19 @@ class DelegateTool(ITool):
                     "Optional. Paths of files in YOUR workspace to copy into the child's "
                     "working directory before it starts, so it can read them from its first "
                     "step. Regular files only (max 20, 50 MiB total), copied flat by file "
-                    "name (names must be unique). Only works when this agent is granted working "
-                    "directories; otherwise the call fails."
+                    "name (names must be unique)."
+                ),
+            },
+            "grant_parent_workspace": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "If false (default), the child can only read and write files in its own "
+                    "working directory; pass what it needs with `input_files`. If true, its file "
+                    "tools can also read and modify YOUR workspace. Use true ONLY when the task "
+                    "is to edit files in place or explore a folder too large to copy. If you "
+                    "only need it to read a few files or produce new ones, leave it false. "
+                    "With resume, true grants it from now on; false keeps what it already had."
                 ),
             },
             "resume": {
@@ -308,6 +313,7 @@ class DelegateTool(ITool):
         system_prompt: str | None = None,
         input_files: list[str] | str | None = None,
         resume: str | None = None,
+        grant_parent_workspace: bool | str | None = None,
         **kwargs,
     ) -> ToolResult:
         """``resume`` → reanudar una task pausada; si no, encolar una delegación nueva.
@@ -320,6 +326,7 @@ class DelegateTool(ITool):
         al modelo esperando un resultado que no viene en este turno.
         """
         inputs = _normalize_input_files(input_files)
+        grant = _as_bool(grant_parent_workspace)
         if resume is not None and resume.strip():
             return await self._execute_resume(
                 task_id=resume.strip(),
@@ -327,6 +334,7 @@ class DelegateTool(ITool):
                 agent_id=agent_id,
                 system_prompt=system_prompt,
                 input_files=inputs,
+                grant=grant,
             )
         if agent_id is None or not agent_id.strip():
             return self._build_tool_result(
@@ -344,7 +352,8 @@ class DelegateTool(ITool):
             task=task,
             system_prompt=system_prompt,
             input_files=inputs,
-            note=_WAIT_IGNORED if _asked_to_wait(kwargs) else None,
+            grant=grant,
+            note=_WAIT_IGNORED if _as_bool(kwargs.get("wait")) else None,
         )
 
     async def _enqueue(
@@ -354,6 +363,7 @@ class DelegateTool(ITool):
         task: str,
         system_prompt: str | None,
         input_files: tuple[str, ...] = (),
+        grant: bool = False,
         note: str | None = None,
     ) -> ToolResult:
         """Encola la delegación en background y retorna ``task_id`` inmediatamente.
@@ -425,6 +435,16 @@ class DelegateTool(ITool):
                 max_iterations=self._max_iterations_per_sub,
                 timeout_seconds=self._timeout_seconds,
                 input_files=input_files,
+                grant_parent_workspace=grant,
+            )
+        except WorkdirUnavailable as exc:
+            return self._build_tool_result(
+                DelegationResult(
+                    status="failed",
+                    summary=str(exc),
+                    details=exc.path,
+                    reason="workdir_unavailable",
+                )
             )
         except InputFilesRejected as rejection:
             logger.warning(
@@ -473,6 +493,7 @@ class DelegateTool(ITool):
         agent_id: str | None,
         system_prompt: str | None,
         input_files: tuple[str, ...],
+        grant: bool,
     ) -> ToolResult:
         """Reanuda la task ``task_id`` (en ``awaiting_input``) con ``respuesta``.
 
@@ -514,6 +535,7 @@ class DelegateTool(ITool):
                 response,
                 target_agent_id=objective,
                 allowed_targets=self._allowed_targets,
+                grant_parent_workspace=grant,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("DelegateTool(resume): queue.resume() falló para '%s'", task_id)

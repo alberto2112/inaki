@@ -65,7 +65,7 @@ async def test_huge_result_is_delivered_without_embedding(
     one_shot.execute = AsyncMock(return_value=huge_result)
     adapter = BackgroundDelegationQueueAdapter(
         dispatcher=dispatcher,
-        one_shot_resolver=lambda caller, target: one_shot,
+        one_shot_resolver=lambda caller, target, reach: one_shot,
         max_concurrent=1,
     )
     await adapter.start()

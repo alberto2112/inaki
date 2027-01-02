@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Iterable, Mapping
@@ -121,6 +122,24 @@ class ToolRegistry(IToolExecutor):
         self._register_aliases(tool)
         self._embeddings_ready = False  # invalidar cache si se registran más tools
         logger.debug("Tool registrada: '%s'", tool.name)
+
+    def with_replaced(self, tools: Iterable[ITool]) -> ToolRegistry:
+        """Una vista de este registro con ``tools`` en lugar de las suyas del mismo nombre.
+
+        Para el hijo de una delegación: las mismas tools, fuentes de turno y privilegios que el
+        padre, pero con las de ficheros encerradas en su directorio. El padre no cambia. Una
+        tool pisada por una extensión (otra clase) se deja: es otra tool y su privilegio es suyo.
+        """
+        view = copy.copy(self)
+        replacements = {t.name: t for t in tools}
+        view._tools = {
+            name: replacements[name] if type(replacements.get(name)) is type(tool) else tool
+            for name, tool in self._tools.items()
+        }
+        view._embeddings = {}
+        view._embeddings_ready = False
+        view._turn_embeddings = {}
+        return view
 
     def _register_aliases(self, tool: ITool) -> None:
         self._aliases = {a: name for a, name in self._aliases.items() if name != tool.name}

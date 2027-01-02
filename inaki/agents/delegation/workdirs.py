@@ -1,6 +1,6 @@
 """GestorDeWorkdirs — directorios de trabajo propios de las delegaciones en background.
 
-Con ``delegation.grant_workdir`` el que delega recibe, por cada delegación,
+Cada delegación tiene SIEMPRE el suyo (constante de diseño, no config):
 un directorio ``<workspace del caller>/dwss/<8 chars a-z0-9>`` donde el hijo deja lo que
 produce (y donde se copian los ``input_files`` ANTES de encolar). Este módulo es el ÚNICO
 dueño del ciclo de vida de esos directorios: crearlos, borrarlos, barrer los huérfanos y
@@ -15,8 +15,9 @@ Decisiones (ver ``bg-delegation-transcript``, delta de workdir):
   nombre ``^[a-z0-9]{8}$``, ni la ruta ni su padre son symlink) antes de tocar nada con ``rmtree``.
 - ``delete`` NUNCA lanza: un directorio que no se pudo borrar es un ERROR en el log, no un
   arranque caído.
-- La contención del hijo es solo por prompt (``instruction_for_child``): usa las tools
-  del caller, que resuelven contra su workspace entero.
+- Las tools de ficheros del hijo están encerradas ahí (``inaki/tools/child_files.py``), salvo
+  que el padre le preste su workspace. El resto de sus tools, ``shell_exec`` incluida, NO: para
+  ellas la contención es solo la instrucción del prompt (``instruction_for_child``).
 
 El módulo solo conoce stdlib, ``inaki.shared`` y el dominio del kernel: ``agents`` no importa
 ``inaki.tools`` ni ``inaki.config``.
@@ -34,7 +35,12 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from inaki.kernel.domain.background_task import InputFilesRejected, WorkdirEntry, WorkdirState
+from inaki.kernel.domain.background_task import (
+    InputFilesRejected,
+    WorkdirEntry,
+    WorkdirState,
+    WorkdirUnavailable,
+)
 from inaki.shared.path_resolution import WorkspaceEscapeError, resolve_path
 
 logger = logging.getLogger(__name__)
@@ -53,8 +59,7 @@ MAX_ATTEMPTS = 5
 MAX_ENTRIES = 20
 
 # Topes de ``input_files``: la copia DUPLICA bytes en la SD de la Pi y vive lo que vive la
-# task. Un insumo grande no necesita copia: el hijo comparte el workspace del caller y puede
-# leerlo por su ruta.
+# task. Para algo más grande está ``delegate(grant_parent_workspace=true)``.
 MAX_INPUT_FILES = 20
 MAX_INPUT_BYTES = 50 * 1024 * 1024
 _MIB = 1024 * 1024
@@ -103,18 +108,39 @@ def relative_path(dir_path: str) -> str:
     return f"{SUBDIR}/{Path(dir_path).name}/"
 
 
-def instruction_for_child(dir_path: str, input_files: Iterable[str]) -> str:
-    """Texto (en inglés, lo lee el LLM) que se agrega al prompt de tarea del hijo.
+def reach_for_child(dir_path: str, parent_workspace: Path | None) -> str:
+    """Dónde trabaja el hijo y qué alcanza, en inglés (lo lee el LLM).
 
-    Le dice dónde crear lo que produzca y de dónde leer sus insumos. Es contención SOLO
-    por instrucción: nada impide técnicamente que escriba fuera del directorio.
+    ``parent_workspace``: la raíz que le prestó el padre, o ``None`` si no le prestó nada.
     """
+    if parent_workspace is None:
+        limit = (
+            "Your file tools only reach this directory. Do not look for a way around it: if the "
+            "task needs something else from the workspace of the agent that delegated to you, "
+            "ask for it with needs_input or say so in your result."
+        )
+    else:
+        limit = (
+            f"You may also read and modify the workspace of the agent that delegated to you, "
+            f"`{parent_workspace}`: use absolute paths for it. Only change there what the task "
+            "asks for."
+        )
+    return (
+        f"\n\n---\nWorking directory for this task: `{dir_path}`. Relative paths in your file "
+        "tools (read_file, write_file, patch_file, edit_file) start there. "
+        f"{limit} "
+        "Shell commands and every other tool do not start in it: give them absolute paths."
+    )
+
+
+def instruction_for_child(
+    dir_path: str, input_files: Iterable[str], parent_workspace: Path | None = None
+) -> str:
+    """Lo que se agrega al prompt de tarea del hijo: su alcance, qué entregar y sus insumos."""
     text = (
-        f"\n\n---\nWorking directory for this task: `{relative_path(dir_path)}` "
-        f"(relative to the workspace; absolute path: `{dir_path}`). "
-        "Create every file you produce there and read your input files from there. "
-        "Shell commands do not start in it: use the absolute path. "
-        "List the files you created in your result."
+        f"{reach_for_child(dir_path, parent_workspace)} "
+        "Create every file you produce in your working directory and list those files in your "
+        "result."
     )
     inputs = list(input_files)
     if inputs:
@@ -144,35 +170,48 @@ class WorkdirManager:
     Args:
         workspaces: ``caller_id`` → raíz (``workspace.path`` efectivo) de CADA agente que
             puede delegar. El barrido recorre todas esas raíces.
-        con_workdir: ``caller_id`` de los que tienen ``delegation.grant_workdir``.
 
-    Ambos los reparte el composition root al ensamblar; son estáticos porque ``/reload`` y
+    Lo reparte el composition root al ensamblar; es estático porque ``/reload`` y
     ``config set`` reensamblan.
     """
 
-    def __init__(self, workspaces: Mapping[str, Path], with_workdir: Iterable[str]) -> None:
+    def __init__(self, workspaces: Mapping[str, Path]) -> None:
         self._workspaces = {aid: Path(root) for aid, root in workspaces.items()}
-        self._with_workdir = frozenset(with_workdir)
 
-    def has_workdir(self, caller_id: str) -> bool:
-        """¿El caller tiene el flag Y un workspace donde crear los directorios?"""
-        return caller_id in self._with_workdir and caller_id in self._workspaces
+    def workspace_of(self, caller_id: str) -> Path | None:
+        """Raíz del workspace del caller; ``None`` si no está entre los que pueden delegar."""
+        root = self._workspaces.get(caller_id)
+        return root.resolve() if root is not None else None
 
     def _root(self, caller_id: str) -> Path:
-        return self._workspaces[caller_id].resolve()
+        root = self.workspace_of(caller_id)
+        if root is None:
+            raise WorkdirUnavailable()
+        return root
 
     # -- crear ---------------------------------------------------------------
 
-    def create(self, caller_id: str) -> Path | None:
+    def create(self, caller_id: str) -> Path:
         """Crea ``<raíz>/dwss/<nombre>`` y devuelve su ruta absoluta.
 
-        ``None`` si el caller no tiene workdir (no es un error). Lanza ``OSError`` si no se
-        pudo crear (``dwss`` no escribible o symlink, nombres agotados): quien llama decide
-        cómo degradar y loguea la capacidad perdida.
+        Lanza ``WorkdirUnavailable`` si no se pudo crear (``dwss`` no escribible o symlink,
+        nombres agotados, caller sin workspace), y loguea el motivo: la delegación no arranca.
         """
-        if not self.has_workdir(caller_id):
-            return None
         base = self._root(caller_id) / SUBDIR
+        try:
+            return self._create_in(base)
+        except OSError as exc:
+            logger.error(
+                "background task workdir unavailable: no se pudo crear el directorio de "
+                "trabajo de '%s' (%s: %s); la delegación NO se encola",
+                caller_id,
+                type(exc).__name__,
+                exc,
+            )
+            raise WorkdirUnavailable(str(base)) from exc
+
+    @staticmethod
+    def _create_in(base: Path) -> Path:
         if base.is_symlink():
             raise OSError(f"'{base}' es un symlink; no se crean workdirs ahí")
         base.mkdir(parents=True, exist_ok=True)
@@ -203,19 +242,10 @@ class WorkdirManager:
 
         Raises:
             InputFilesRejected: con un ``reason`` estable (ver ``InputFilesRejection``).
+            WorkdirUnavailable: no se pudo crear el directorio.
         """
-        if not self.has_workdir(caller_id):
-            raise InputFilesRejected("input_files_require_workdir")
         sources = self._validate(caller_id, input_files)
-
-        try:
-            target = self.create(caller_id)
-        except OSError as exc:
-            raise InputFilesRejected(
-                "input_files_workdir_unavailable", str(self._root(caller_id) / SUBDIR)
-            ) from exc
-        if target is None:  # inalcanzable: tiene_workdir ya se verificó
-            raise InputFilesRejected("input_files_workdir_unavailable")
+        target = self.create(caller_id)
 
         try:
             for requested_item, source in zip(input_files, sources, strict=True):

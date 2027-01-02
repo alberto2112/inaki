@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 
-from inaki.shared.path_resolution import (
-    ContainmentMode,
-    WorkspaceEscapeError,
-    resolve_path,
-)
-from inaki.kernel.ports.tool_port import ITool, ToolResult
+from inaki.shared.path_resolution import WorkspaceEscapeError
+from inaki.kernel.ports.tool_port import ToolResult
+from inaki.tools.builtin._file_tool import FileTool
 
 logger = logging.getLogger(__name__)
 
 
-class ReadFileTool(ITool):
+class ReadFileTool(FileTool):
     name = "read_file"
     description = (
         "Reads a file with optional pagination (offset + max_lines). "
@@ -61,10 +57,6 @@ class ReadFileTool(ITool):
         "required": ["file_path"],
     }
 
-    def __init__(self, workspace: Path, containment: ContainmentMode = "strict") -> None:
-        self._workspace = workspace
-        self._containment = containment
-
     async def execute(  # type: ignore[override]
         self,
         file_path: str,
@@ -80,7 +72,7 @@ class ReadFileTool(ITool):
         if line_numbers is None:
             line_numbers = False
         try:
-            resolved = resolve_path(file_path, self._workspace, self._containment)
+            resolved = self._resolve(file_path)
         except WorkspaceEscapeError as exc:
             logger.warning("read_file containment violation: %s", exc)
             payload = {"success": False, "error": str(exc)}

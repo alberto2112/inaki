@@ -13,7 +13,9 @@ Contratos clave:
 - REQ-OS-4: Pasa `tool_registry.get_schemas()` completo al LLM — sin RAG.
 - REQ-OS-5: Si `settings.allowed_tools` no es None, restringe el schema a ese subset
              (intersección con el registry recibido). Usado por el sub-agente efímero
-             del flujo delegate para acotar qué tools del caller ve el hijo.
+             del flujo delegate para acotar qué tools del caller puede usar el hijo: vale al
+             mostrar y al ejecutar (``can_run`` del loop), porque el modelo puede nombrar una
+             tool que no ve. Lo mismo para REQ-DG-9.
 - REQ-BGP-2: con ``recorder`` el transcript del hijo se anota mensaje a mensaje
              (user inicial, assistant+tool_calls, tool results, respuesta final):
              ``recorder.trace`` es el espejo en memoria y ``recorder.record`` la
@@ -174,17 +176,16 @@ class RunAgentOneShotUseCase:
         all_schemas = self._tools.get_schemas()
         allowed = self._cfg.allowed_tools
 
+        # Una sola regla para lo que el hijo ve y lo que puede ejecutar.
+        def _can_run(name: str) -> bool:
+            return name not in _TOOLS_EXCLUDED_FROM_CHILD and (allowed is None or name in allowed)
+
         # ToolRegistry.get_schemas() devuelve {"type": "function", "function": {"name": ...}}.
         # El nombre vive en s["function"]["name"], no en s["name"].
         def _tool_name(schema: dict) -> str:
             return schema.get("function", {}).get("name", "")
 
-        tool_schemas = [
-            s
-            for s in all_schemas
-            if _tool_name(s) not in _TOOLS_EXCLUDED_FROM_CHILD
-            and (allowed is None or _tool_name(s) in allowed)
-        ]
+        tool_schemas = [s for s in all_schemas if _can_run(_tool_name(s))]
         # Lo que no sirve en este turno (``ITool.available``) tampoco lo ve el hijo.
         tool_schemas = without_unavailable(tool_schemas, frozenset(self._tools.unavailable_names()))
 
@@ -227,6 +228,7 @@ class RunAgentOneShotUseCase:
                     tool_trace=tool_trace,
                     persist_message=persist_message,
                     close_at_limit=close_at_limit,
+                    can_run=_can_run,
                     tracer=self._tracer.bind(
                         agent_id=self._cfg.agent_id, turn_id=uuid.uuid4().hex[:12], mode="one_shot"
                     ),

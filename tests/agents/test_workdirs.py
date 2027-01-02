@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from inaki.agents.delegation import workdirs
-from inaki.kernel.domain.background_task import InputFilesRejected
+from inaki.kernel.domain.background_task import InputFilesRejected, WorkdirUnavailable
 from inaki.agents.delegation.workdirs import (
     MAX_ENTRIES,
     MAX_INPUT_BYTES,
@@ -40,7 +40,7 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def manager(root: Path) -> WorkdirManager:
-    return WorkdirManager(workspaces={"ana": root}, with_workdir=["ana"])
+    return WorkdirManager(workspaces={"ana": root})
 
 
 def _force_names(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[int]:
@@ -61,9 +61,7 @@ def _force_names(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[int]:
 
 
 class TestCreate:
-    def test_with_flag_creates_dwss_name_inside_root(
-        self, manager: WorkdirManager, root: Path
-    ) -> None:
+    def test_creates_dwss_name_inside_root(self, manager: WorkdirManager, root: Path) -> None:
         path = manager.create("ana")
 
         assert path is not None
@@ -72,23 +70,9 @@ class TestCreate:
         assert path.parent == root / "dwss"
         assert NAME_RE.fullmatch(path.name)
 
-    def test_without_flag_creates_nothing_and_returns_none(self, root: Path) -> None:
-        manager = WorkdirManager(workspaces={"ana": root, "bob": root}, with_workdir=["ana"])
-
-        assert manager.create("bob") is None
-        assert not (root / "dwss").exists()
-
-    def test_unknown_caller_returns_none(self, manager: WorkdirManager) -> None:
-        assert manager.create("nadie") is None
-
-    def test_has_workdir_requires_flag_and_a_workspace(self, root: Path) -> None:
-        manager = WorkdirManager(
-            workspaces={"ana": root, "bob": root}, with_workdir=["ana", "fantasma"]
-        )
-
-        assert manager.has_workdir("ana") is True
-        assert manager.has_workdir("bob") is False  # tiene workspace pero no el flag
-        assert manager.has_workdir("fantasma") is False  # tiene el flag pero no workspace
+    def test_unknown_caller_is_an_error_not_a_silent_none(self, manager: WorkdirManager) -> None:
+        with pytest.raises(WorkdirUnavailable):
+            manager.create("nadie")
 
     def test_two_creations_give_different_directories(self, manager: WorkdirManager) -> None:
         a, b = manager.create("ana"), manager.create("ana")
@@ -117,32 +101,32 @@ class TestCreate:
         assert len(calls) == 3
         assert (existing / "mio.txt").read_text() == "no me toques"
 
-    def test_exhausted_attempts_raises_oserror(
+    def test_exhausted_attempts_is_unavailable(
         self, manager: WorkdirManager, root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (root / "dwss" / "aaaaaaaa").mkdir(parents=True)
         calls = _force_names(monkeypatch, "aaaaaaaa")
 
-        with pytest.raises(OSError, match="aaaaaaaa|intentos"):
+        with pytest.raises(WorkdirUnavailable):
             manager.create("ana")
 
         assert len(calls) == MAX_ATTEMPTS
 
-    def test_unwritable_dwss_raises_oserror(self, manager: WorkdirManager, root: Path) -> None:
-        """REQ-BGW-2 S4 (la cola lo degrada): ``dwss`` existe pero es un fichero."""
+    def test_unwritable_dwss_is_unavailable(self, manager: WorkdirManager, root: Path) -> None:
+        """``dwss`` existe pero es un fichero."""
         (root / "dwss").write_text("no soy un directorio")
 
-        with pytest.raises(OSError):
+        with pytest.raises(WorkdirUnavailable):
             manager.create("ana")
 
-    def test_dwss_symlink_raises_oserror_and_creates_nothing_in_target(
+    def test_dwss_symlink_is_unavailable_and_creates_nothing_in_target(
         self, manager: WorkdirManager, root: Path, tmp_path: Path
     ) -> None:
         outside = tmp_path / "afuera"
         outside.mkdir()
         (root / "dwss").symlink_to(outside, target_is_directory=True)
 
-        with pytest.raises(OSError, match="es un symlink"):
+        with pytest.raises(WorkdirUnavailable):
             manager.create("ana")
 
         assert list(outside.iterdir()) == []
@@ -408,11 +392,11 @@ class TestSweep:
         assert (outside / "abcd1234").is_dir()
         assert any("es un symlink" in r.getMessage() for r in caplog.records)
 
-    def test_sweeps_root_of_each_known_caller_even_without_flag(self, tmp_path: Path) -> None:
+    def test_sweeps_root_of_each_known_caller(self, tmp_path: Path) -> None:
         r1, r2 = tmp_path / "w1", tmp_path / "w2"
         for r in (r1, r2):
             (r / "dwss" / "huerfano").mkdir(parents=True)
-        manager = WorkdirManager(workspaces={"ana": r1, "bob": r2}, with_workdir=["ana"])
+        manager = WorkdirManager(workspaces={"ana": r1, "bob": r2})
 
         deleted_items = manager.sweep(set(), being_created=set())
 
@@ -422,7 +406,7 @@ class TestSweep:
 
     def test_two_callers_with_same_root_sweep_it_only_once(self, root: Path) -> None:
         (root / "dwss" / "huerfano").mkdir(parents=True)
-        manager = WorkdirManager(workspaces={"ana": root, "bob": root}, with_workdir=["ana"])
+        manager = WorkdirManager(workspaces={"ana": root, "bob": root})
 
         assert manager.sweep(set(), being_created=set()) == 1
 
@@ -590,9 +574,8 @@ class TestTextForChild:
         text = instruction_for_child("/home/pi/ws/dwss/x7k2p9qa", [])
 
         assert text.startswith("\n\n---\n")
-        assert "`dwss/x7k2p9qa/`" in text
         assert "`/home/pi/ws/dwss/x7k2p9qa`" in text
-        assert "Shell commands do not start in it" in text
+        assert "Shell commands and every other tool do not start in it" in text
         assert "Input files" not in text
 
     def test_instruction_with_inputs_adds_the_line(self) -> None:
@@ -679,16 +662,6 @@ class TestPrepare:
         assert ready.dir_path.is_dir()
         assert ready.input_files == []
         assert list(ready.dir_path.iterdir()) == []
-
-    def test_without_flag_rejects_with_input_files_require_workdir(self, root: Path) -> None:
-        manager = WorkdirManager(workspaces={"ana": root}, with_workdir=[])
-        _file(root, "a.md")
-
-        with pytest.raises(InputFilesRejected) as info:
-            manager.prepare("ana", ["a.md"])
-
-        assert info.value.reason == "input_files_require_workdir"
-        assert not (root / "dwss").exists()
 
     # -- validación previa: nada se crea (REQ-BGW-12) -------------------------
 
@@ -838,9 +811,10 @@ class TestPrepare:
         _file(root, "a.md")
         (root / "dwss").write_text("no soy un directorio")
 
-        exc = _rejection(manager, ["a.md"])
+        with pytest.raises(WorkdirUnavailable) as info:
+            manager.prepare("ana", ["a.md"])
 
-        assert exc.reason == "input_files_workdir_unavailable"
+        assert info.value.path == str(root / "dwss")
         assert (root / "dwss").read_text() == "no soy un directorio"
 
     def test_file_vanishing_between_validate_and_copy_deletes_workdir(

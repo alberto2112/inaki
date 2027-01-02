@@ -143,7 +143,7 @@ async def test_background_parent_receives_the_partial_report() -> None:
     dispatcher = MagicMock()
     dispatcher.dispatch = dispatch
     queue = BackgroundDelegationQueueAdapter(
-        dispatcher=dispatcher, one_shot_resolver=lambda caller, target: child
+        dispatcher=dispatcher, one_shot_resolver=lambda caller, target, reach: child
     )
     await queue.start()
     try:

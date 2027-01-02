@@ -97,7 +97,8 @@ class ToolsConfig(_ConfigBaseModel):
     Solo tiene efecto en el flujo ``delegate`` (sub-agente efímero one-shot): el sub
     declara este campo en su YAML para **restringir** qué tools del CALLER puede usar el
     hijo. El builder efímero lo pasa a ``OneShotSettings.allowed_tools`` y
-    ``RunAgentOneShotUseCase`` filtra el schema por estos nombres. El filtro corre sobre
+    ``RunAgentOneShotUseCase`` filtra el schema por estos nombres y rechaza cualquier otra
+    tool que el modelo nombre sin verla. El filtro corre sobre
     el registry del caller, así que un nombre inexistente se ignora — nunca AMPLÍA sobre el
     padre. En el turno normal (``RunAgentUseCase`` con semantic routing) el campo es inerte."""
 

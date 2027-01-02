@@ -62,19 +62,24 @@ from inaki.agents.delegation.result_contract import (
     render_non_resumable_question,
     render_result,
 )
-from inaki.agents.delegation.workdirs import instruction_for_child, relative_path
+from inaki.agents.delegation.workdirs import (
+    instruction_for_child,
+    reach_for_child,
+    relative_path,
+)
 from inaki.kernel._result_parser import parse_delegation_result
 from inaki.kernel.domain.background_task import (
     BackgroundTask,
     BackgroundTaskStatus,
     BackgroundTaskView,
     CancelOutcome,
+    ChildReach,
     DelegationFailure,
     EnqueuedTask,
-    InputFilesRejected,
     ResumeOutcome,
     TaskInspection,
     WorkdirState,
+    WorkdirUnavailable,
 )
 from inaki.kernel.ports.delegation_transcript_port import (
     IDelegationTranscript,
@@ -160,14 +165,15 @@ class _Resumption:
     n_previous: int
 
 
-def _child_task(task: BackgroundTask) -> str:
-    """Mensaje de tarea del hijo: el prompt original más, si hay workdir, dónde trabajar.
+def _reach(task: BackgroundTask) -> ChildReach | None:
+    """Qué alcanzan las tools de ficheros del hijo.
 
-    La fila guarda el prompt ORIGINAL; la instrucción se agrega recién al ejecutar.
+    ``None`` = fila anterior al 2027-01-02, sin directorio propio: sigue con las del padre,
+    que es con lo que empezó.
     """
     if task.workdir is None:
-        return task.prompt
-    return task.prompt + instruction_for_child(task.workdir, task.input_files)
+        return None
+    return ChildReach(workdir=task.workdir, parent_workspace=task.grant_parent_workspace)
 
 
 def _with_workdir_warning(task: BackgroundTask, content: str) -> str:
@@ -266,7 +272,7 @@ class BackgroundDelegationQueueAdapter:
         self,
         *,
         dispatcher: "ILLMDispatcher",
-        one_shot_resolver: Callable[[str, str], "RunAgentOneShotUseCase | None"],
+        one_shot_resolver: Callable[[str, str, ChildReach | None], "RunAgentOneShotUseCase | None"],
         max_concurrent: int = 3,
         result_sender: "IChannelSender | None" = None,
         store: "IBackgroundTaskStore | None" = None,
@@ -298,8 +304,8 @@ class BackgroundDelegationQueueAdapter:
         self._store = store
         # Tasks cuya persistencia se rompió: se saltean sus escrituras siguientes.
         self._unpersisted: set[str] = set()
-        # Directorios de trabajo por delegación (``delegation.grant_workdir``). ``None`` =
-        # ningún caller los tiene. ``_being_created`` protege del barrido de arranque a un
+        # Directorios de trabajo, uno por delegación. ``None`` solo en tests: producción siempre
+        # inyecta el gestor. ``_being_created`` protege del barrido de arranque a un
         # directorio ya creado cuya fila todavía no existe.
         self._workdirs = workdirs
         self._being_created: set[str] = set()
@@ -323,6 +329,7 @@ class BackgroundDelegationQueueAdapter:
         max_iterations: int,
         timeout_seconds: int,
         input_files: Sequence[str] = (),
+        grant_parent_workspace: bool = False,
     ) -> EnqueuedTask:
         """Registra una nueva delegación y devuelve su ``task_id`` (REQ-BGD-2).
 
@@ -332,9 +339,7 @@ class BackgroundDelegationQueueAdapter:
         (REQ-BGP-8). El ``bg-m`` es honesto sobre lo que falta: ``inspect`` y el aviso
         tras un reinicio no cubren a esa task.
         """
-        workdir, workdir_unavailable, copied = await self._prepare_workdir(
-            caller_agent_id, input_files
-        )
+        workdir, copied = await self._prepare_workdir(caller_agent_id, input_files)
         try:
             task = BackgroundTask(
                 id="",
@@ -350,6 +355,7 @@ class BackgroundDelegationQueueAdapter:
                 status="queued",
                 workdir=workdir,
                 input_files=copied,
+                grant_parent_workspace=grant_parent_workspace,
             )
             task.id = await self._register(task)
             self._tasks[task.id] = task
@@ -365,80 +371,61 @@ class BackgroundDelegationQueueAdapter:
         return EnqueuedTask(
             task_id=task.id,
             workdir=workdir,
-            workdir_unavailable=workdir_unavailable,
             input_files=copied,
         )
 
     async def _prepare_workdir(
         self, caller_agent_id: str, input_files: Sequence[str]
-    ) -> tuple[str | None, bool, list[str]]:
-        """Workdir (y su contenido inicial) de la task: ``(ruta, no_disponible, insumos)``.
+    ) -> tuple[str | None, list[str]]:
+        """Crea el workdir de la task, con sus insumos copiados: ``(ruta, insumos)``.
 
-        Con ``input_files`` el directorio nace CON los insumos copiados y cualquier
-        problema aborta el encolado (``InputFilesRejected``): arrancar al hijo sin lo que
-        se le prometió es peor que no arrancarlo. Sin insumos, un workdir que no se pudo
-        crear degrada ruidosamente (ver ``_create_workdir``).
+        Cualquier problema aborta el encolado (``WorkdirUnavailable``, ``InputFilesRejected``):
+        arrancar al hijo sin su directorio o sin lo que se le prometió es peor que no
+        arrancarlo.
 
-        La copia es síncrona (hasta 50 MiB de E/S): se mueve a un hilo para no bloquear el
-        event loop, que atiende a todos los canales.
+        Crear y copiar (hasta 50 MiB) es E/S síncrona: va a un hilo para no bloquear el event
+        loop, que atiende a todos los canales. La ruta queda en ``_being_created`` hasta que
+        existe la fila que la referencia, y se registra en el mismo hilo, pegado a la creación:
+        el barrido de arranque no debe ver un directorio sin dueño.
         """
         manager = self._workdirs
-        if not input_files:
-            path, unavailable = await self._create_workdir(caller_agent_id)
-            return path, unavailable, []
-        if manager is None or not manager.has_workdir(caller_agent_id):
-            raise InputFilesRejected("input_files_require_workdir")
+        if manager is None:
+            if input_files:
+                raise WorkdirUnavailable()
+            return None, []
         requested = list(input_files)
 
         def prepare_and_register() -> "PreparedWorkdir":
-            # El registro va en el mismo hilo, pegado a la creación: la ventana en la que
-            # el barrido de arranque podría ver un directorio sin fila se reduce al mínimo.
             prepared = manager.prepare(caller_agent_id, requested)
             self._being_created.add(str(prepared.dir_path))
             return prepared
 
         prepared = await asyncio.to_thread(prepare_and_register)
-        return str(prepared.dir_path), False, prepared.input_files
+        return str(prepared.dir_path), prepared.input_files
 
-    async def _create_workdir(self, caller_agent_id: str) -> tuple[str | None, bool]:
-        """Crea el workdir del caller si lo tiene. Devuelve ``(ruta, no_disponible)``.
+    def _lent_workspace(self, task: BackgroundTask) -> Path | None:
+        """La raíz que el padre le prestó al hijo, o ``None`` si no le prestó nada."""
+        if not task.grant_parent_workspace or self._workdirs is None:
+            return None
+        return self._workdirs.workspace_of(task.caller_agent_id)
 
-        Sin flag → ``(None, False)``. Si el flag está pero el directorio no se puede crear
-        (``dwss`` no escribible...) la delegación se encola igual SIN workdir: degradación
-        ruidosa (ERROR que nombra la capacidad perdida) y ``no_disponible=True`` para que
-        el resultado ``queued`` lo diga en vez de fingir un directorio.
+    def _child_task(self, task: BackgroundTask) -> str:
+        """Mensaje de tarea del hijo: el prompt original más dónde trabajar.
 
-        La ruta queda en ``_being_created`` hasta que existe la fila que la referencia: el
-        barrido de huérfanos no debe borrar un directorio recién creado.
-
-        ``create`` (mkdir + ``secrets``) es E/S síncrona: corre en un hilo, como ``prepare``,
-        para no bloquear el event loop. El registro en ``_being_created`` va en el mismo hilo,
-        pegado a la creación.
+        La fila guarda el prompt ORIGINAL; la instrucción se agrega recién al ejecutar.
         """
-        manager = self._workdirs
-        if manager is None or not manager.has_workdir(caller_agent_id):
-            return None, False
+        if task.workdir is None:
+            return task.prompt
+        return task.prompt + instruction_for_child(
+            task.workdir, task.input_files, self._lent_workspace(task)
+        )
 
-        def create_and_register() -> Path | None:
-            created = manager.create(caller_agent_id)
-            if created is not None:
-                self._being_created.add(str(created))
-            return created
-
-        try:
-            path = await asyncio.to_thread(create_and_register)
-        except OSError as exc:
-            logger.error(
-                "background task workdir unavailable: no se pudo crear el directorio de "
-                "trabajo de '%s' (%s: %s); la delegación se encola SIN workdir",
-                caller_agent_id,
-                type(exc).__name__,
-                exc,
-            )
-            return None, True
-        if path is None:  # inalcanzable: tiene_workdir ya se verificó
-            return None, False
-        return str(path), False
+    def _child_answer(self, task: BackgroundTask, answer: str) -> str:
+        """La respuesta del padre más el alcance VIGENTE: ``resume`` pudo ampliarlo, y una task
+        pausada antes de 2027-01-02 arrancó con otras reglas."""
+        if task.workdir is None:
+            return answer
+        return answer + reach_for_child(task.workdir, self._lent_workspace(task))
 
     async def _register(self, task: BackgroundTask) -> str:
         """Id definitivo de ``task``: el durable del store o, degradando, uno en memoria."""
@@ -562,6 +549,7 @@ class BackgroundDelegationQueueAdapter:
         *,
         target_agent_id: str | None = None,
         allowed_targets: Collection[str] = (),
+        grant_parent_workspace: bool = False,
     ) -> ResumeOutcome:
         """Reanuda una task en ``awaiting_input`` con ``answer`` (ver ``IBackgroundDelegationQueue``).
 
@@ -618,12 +606,12 @@ class BackgroundDelegationQueueAdapter:
             if not self._consumer_alive():
                 return self._resume_unavailable(task_id)
             assert recorder is not None
-            return await self._requeue(task, recorder, answer)
+            return await self._requeue(task, recorder, answer, grant=grant_parent_workspace)
         finally:
             self._resuming.discard(task_id)
 
     async def _requeue(
-        self, task: BackgroundTask, recorder: IDelegationTranscript, answer: str
+        self, task: BackgroundTask, recorder: IDelegationTranscript, answer: str, *, grant: bool
     ) -> ResumeOutcome:
         """``awaiting_input`` → ``queued`` con la respuesta lista para el tramo 2.
 
@@ -651,6 +639,8 @@ class BackgroundDelegationQueueAdapter:
             result_parse_error=False,
             finished_at=None,
             notified=True,
+            # Concede, nunca quita: el hijo pudo dejar trabajo a medias en el workspace.
+            grant_parent_workspace=task.grant_parent_workspace or grant,
         )
         if self._tasks.get(task.id) is not task or task.status != "queued":
             # Un cancel/stop se coló durante la escritura: el tramo 2 ya no corre.
@@ -710,7 +700,9 @@ class BackgroundDelegationQueueAdapter:
                 outcome="target_not_allowed", task_id=task.id, target_agent_id=task.target_agent_id
             )
         try:
-            resoluble = self._one_shot_resolver(task.caller_agent_id, task.target_agent_id)
+            resoluble = self._one_shot_resolver(
+                task.caller_agent_id, task.target_agent_id, _reach(task)
+            )
         except Exception:  # noqa: BLE001 — una config rota es un target que no se resuelve
             resoluble = None
         if resoluble is None:
@@ -1682,7 +1674,9 @@ class BackgroundDelegationQueueAdapter:
         """
         start = time.monotonic()
         try:
-            one_shot = self._one_shot_resolver(task.caller_agent_id, task.target_agent_id)
+            one_shot = self._one_shot_resolver(
+                task.caller_agent_id, task.target_agent_id, _reach(task)
+            )
             if one_shot is None:
                 failure = unknown_target_failure(task.target_agent_id)
                 logger.warning(
@@ -1694,7 +1688,7 @@ class BackgroundDelegationQueueAdapter:
             system_prompt = with_footer(task.system_prompt, default_value=one_shot.system_prompt)
             if response is None:
                 raw = await one_shot.execute(
-                    task=_child_task(task),
+                    task=self._child_task(task),
                     system_prompt=system_prompt,
                     max_iterations=task.max_iterations,
                     timeout_seconds=task.timeout_seconds,
@@ -1703,7 +1697,7 @@ class BackgroundDelegationQueueAdapter:
                 )
             else:
                 raw = await one_shot.execute(
-                    task=response,
+                    task=self._child_answer(task, response),
                     system_prompt=system_prompt,
                     max_iterations=task.max_iterations - (task.iterations_used or 0),
                     timeout_seconds=task.timeout_seconds,

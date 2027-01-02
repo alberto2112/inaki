@@ -175,12 +175,12 @@ def test_child_resolver_resolves_against_caller_and_unknown_gives_none() -> None
     resolve = child_resolver(registry, agents)
     agents["late-a"] = caller  # enlace tardío: los agentes se congelan después del arnés
 
-    child = resolve("late-a", "late-b")
+    child = resolve("late-a", "late-b", None)
     assert isinstance(child, RunAgentOneShotUseCase)
     assert child._llm is b.llm, "el hijo efímero hereda el LLM del caller"
     assert child._tools is b.tools
-    assert resolve("late-a", "ghost") is None
-    assert resolve("ghost", "late-b") is None
+    assert resolve("late-a", "ghost", None) is None
+    assert resolve("ghost", "late-b", None) is None
 
 
 def test_section_discovery_exits_delta_raw_registry() -> None:
